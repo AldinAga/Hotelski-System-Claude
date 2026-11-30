@@ -16,6 +16,10 @@ services:
     command: ['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']
     tmpfs:
       - /var/lib/postgresql/data:rw,size=1g
+      # Socket and lock file live here. In the writable layer a lock left empty by an unclean stop
+      # survives restarts, the entrypoint's temporary server then fails ("lock file is empty") and the
+      # container loops: exit 1, restart, a Container Manager mail every time.
+      - /var/run/postgresql:rw,size=1m
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres']
       interval: 5s
