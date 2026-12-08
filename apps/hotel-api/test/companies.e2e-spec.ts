@@ -176,17 +176,17 @@ describe('companies (e2e)', () => {
       const c = (await company()).body.id as string;
       const b = await book(c);
       const version = await checkIn({ stayId: b.stayId!, version: b.version! });
-      const before = await folio(b.stayId!);
-      expect(before.balanceMinor).toBe(1_000_000);
+      // The night is posted by check-out (or the night audit); the account payment is taken first, as at the desk.
+      expect((await folio(b.stayId!)).unpostedNights).toEqual([{ night: '2026-11-02', priceMinor: 1_000_000 }]);
 
       const paid = await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'company_account', amountMinor: 1_000_000, key: key() });
       expect(paid.status).toBe(201);
       expect(paid.body).toMatchObject({ method: 'company_account', amountMinor: 1_000_000 });
-      expect((await folio(b.stayId!)).balanceMinor).toBe(0);
+      expect((await folio(b.stayId!)).paymentsMinor).toBe(1_000_000);
 
       const out = await fd.post(`/stays/${b.stayId}/check-out`, { version });
       expect(out.status).toBe(200);
-      expect((await folio(b.stayId!)).status).toBe('closed');
+      expect(await folio(b.stayId!)).toMatchObject({ status: 'closed', chargesMinor: 1_000_000, paymentsMinor: 1_000_000, balanceMinor: 0 });
     });
 
     it('a company_account payment can be voided; a refund cannot use company_account', async () => {
