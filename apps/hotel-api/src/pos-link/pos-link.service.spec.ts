@@ -62,7 +62,13 @@ describe('PosDeviceGuard', () => {
     const c = credential();
     const guard = new PosDeviceGuard(build([device(c)]).service);
     const answers: unknown[] = [];
-    for (const headers of [{}, { 'x-device-id': ID }, { 'x-device-credential': c }, { 'x-device-id': ID, 'x-device-credential': credential() }]) {
+    const attempts: Array<Record<string, string>> = [
+      {},
+      { 'x-device-id': ID },
+      { 'x-device-credential': c },
+      { 'x-device-id': ID, 'x-device-credential': credential() },
+    ];
+    for (const headers of attempts) {
       const err = await guard.canActivate(context(headers).ctx).catch((e: unknown) => e);
       expect(err).toMatchObject({ status: 401, code: 'device_unauthorized' });
       answers.push(JSON.stringify(err));
