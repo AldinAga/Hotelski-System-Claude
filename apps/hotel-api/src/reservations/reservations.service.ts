@@ -15,7 +15,9 @@ import {
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { parseGuestInput, stayGuestsOf, type StayGuestView } from '../guests/guests.service';
+import { B2B_MODULE, lockAssignableCompany } from '../companies/companies.service';
 import { InventoryService, scopeFor, scopeOrder, type Scope } from '../inventory/inventory.service';
+import { LicenceService } from '../licensing/licence.service';
 import { OutboxService } from '../mail/outbox.service';
 import { RatesService } from '../rates/rates.service';
 import { validateStayDates, MAX_STAY_NIGHTS, type StayDatesReason } from './stay-dates';
@@ -55,6 +57,8 @@ export interface BookInput {
   externalId?: string;
   holder: { firstName: string; lastName: string; email?: string; phone?: string; language?: string };
   note?: string;
+  /** hotel.b2b: the company that pays; refused 403 without the module. */
+  companyId?: string;
   stays: BookStayInput[];
 }
 
@@ -93,6 +97,7 @@ export interface ReservationView {
   externalId: string | null;
   guarantee: string | null;
   note: string | null;
+  companyId: string | null;
   version: number;
   createdAt: string;
   holder: {
@@ -180,6 +185,7 @@ export function parseBookInput(raw: unknown): BookInput {
   const phone = holder.phone ?? undefined;
   const language = holder.language;
   const note = textOf(b, 'note', 'note', 2000);
+  const companyId = companyIdOf(b.companyId);
 
   if (!Array.isArray(b.stays) || b.stays.length === 0 || b.stays.length > MAX_STAYS) throw validationFailed('stays');
   const stays = b.stays.map((rawStay, i): BookStayInput => {
@@ -222,9 +228,19 @@ export function parseBookInput(raw: unknown): BookInput {
       ...(language !== undefined ? { language } : {}),
     },
     ...(note !== undefined ? { note } : {}),
+    ...(companyId ? { companyId } : {}),
     stays,
   };
 }
+
+/** companyId as sent: absent and null are the same (no company), otherwise a uuid. */
+function companyIdOf(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string' || !isUuid(v)) throw validationFailed('companyId');
+  return v.toLowerCase();
+}
+
+const moduleNotLicensed = () => new DomainError('module_not_licensed', 'Ovaj modul nije uključen u licencu.', 403);
 
 /** A stay's inventory scope, from what the stay stores (see migration 0007). */
 export function scopeOfStay(s: { unit_type_id: string | null; unit_id: string | null }): Scope {
@@ -295,12 +311,15 @@ export class ReservationsService {
     private readonly inventory: InventoryService,
     private readonly rates: RatesService,
     private readonly outbox: OutboxService,
+    private readonly licence: LicenceService,
   ) {}
 
   // ---- book ----
 
   async book(input: BookInput, actor: Actor): Promise<BookResult> {
     const data = parseBookInput(input);
+    // Existing reservations are never touched; only a new company link needs the module.
+    if (data.companyId && !this.licence.isModuleEnabled(B2B_MODULE)) throw moduleNotLicensed();
     const propertyId = await this.property.id();
     try {
       return await this.db.transaction((tx) => this.bookIn(tx, propertyId, data, actor));
@@ -325,6 +344,9 @@ export class ReservationsService {
       if (existing) return existing;
     }
 
+    // The company (FOR SHARE, no other lock held by its writers), before any unit or inventory lock.
+    if (data.companyId) await lockAssignableCompany(tx, propertyId, data.companyId);
+
     // 1–2. Dates, then the units named by a stay, locked.
     const plan = await this.checkStays(tx, propertyId, data, 'lock');
 
@@ -344,9 +366,9 @@ export class ReservationsService {
       RETURNING id`);
     const number = await this.nextNumber(tx, propertyId, Number(data.stays[0].arrival.slice(0, 4)));
     const { rows: resRows } = await tx.execute<{ id: string }>(sql`
-      INSERT INTO reservation (property_id, number, source, channel, external_id, holder_guest_id, status, note, created_by)
+      INSERT INTO reservation (property_id, number, source, channel, external_id, holder_guest_id, status, note, created_by, company_id)
       VALUES (${propertyId}, ${number}, ${data.source}, ${data.channel ?? null}, ${data.externalId ?? null},
-              ${guestRows[0].id}, 'confirmed', ${data.note ?? null}, ${actor.id})
+              ${guestRows[0].id}, 'confirmed', ${data.note ?? null}, ${actor.id}, ${data.companyId ?? null}::uuid)
       RETURNING id`);
     const reservationId = resRows[0].id;
 
@@ -393,6 +415,7 @@ export class ReservationsService {
         channel: data.channel ?? null,
         externalId: data.externalId ?? null,
         status: 'confirmed',
+        companyId: data.companyId ?? null,
         holder: { guestId: guestRows[0].id, firstName: h.firstName, lastName: h.lastName },
         stays: stayAudit,
       },
@@ -658,6 +681,50 @@ export class ReservationsService {
     }
   }
 
+  // ---- company ----
+
+  /** Sets (or clears, with null) the company of a live reservation; needs hotel.b2b either way. */
+  async setCompany(
+    id: string,
+    companyIdRaw: unknown,
+    expectedVersion: unknown,
+    actor: Actor,
+  ): Promise<{ id: string; companyId: string | null; version: number }> {
+    if (!isUuid(id)) throw reservationNotFound();
+    if (companyIdRaw === undefined) throw validationFailed('companyId');
+    const companyId = companyIdOf(companyIdRaw);
+    const version = versionOf(expectedVersion);
+    if (!this.licence.isModuleEnabled(B2B_MODULE)) throw moduleNotLicensed();
+    const propertyId = await this.property.id();
+
+    return this.db.transaction(async (tx) => {
+      // Lock order: the reservation, then the company (booking takes only the company).
+      const r = await this.lockReservation(tx, propertyId, id);
+      if (r.version !== version) throw versionConflict(r.version);
+      if (r.status !== 'requested' && r.status !== 'confirmed') {
+        throw new DomainError('reservation_not_editable', 'Rezervacija se ne može menjati u ovom stanju.', 409, { status: r.status });
+      }
+      if (companyId) await lockAssignableCompany(tx, propertyId, companyId);
+      const { rows: old } = await tx.execute<{ company_id: string | null }>(
+        sql`SELECT company_id FROM reservation WHERE id = ${id} AND property_id = ${propertyId}`,
+      );
+      const next = r.version + 1;
+      await tx.execute(sql`
+        UPDATE reservation SET company_id = ${companyId}::uuid, version = ${next}
+         WHERE id = ${id} AND property_id = ${propertyId}`);
+      await this.audit.record(tx, {
+        propertyId,
+        actorUserId: actor.id,
+        action: 'reservation.set_company',
+        entity: 'reservation',
+        entityId: id,
+        before: { companyId: old[0].company_id, version: r.version },
+        after: { companyId, version: next },
+      });
+      return { id, companyId, version: next };
+    });
+  }
+
   // ---- reading ----
 
   async list(query: { from?: unknown; to?: unknown; status?: unknown; q?: unknown }): Promise<ReservationSummary[]> {
@@ -736,6 +803,7 @@ export class ReservationsService {
         external_id: string | null;
         guarantee: string | null;
         note: string | null;
+        company_id: string | null;
         version: number;
         created_at: Date | string;
         guest_id: string;
@@ -745,7 +813,7 @@ export class ReservationsService {
         phone: string | null;
         language: string;
       }>(sql`
-        SELECT r.id, r.number, r.status, r.source, r.channel, r.external_id, r.guarantee, r.note, r.version, r.created_at,
+        SELECT r.id, r.number, r.status, r.source, r.channel, r.external_id, r.guarantee, r.note, r.company_id, r.version, r.created_at,
                g.id AS guest_id, g.first_name, g.last_name, g.email::text AS email, g.phone, g.language
           FROM reservation r
           JOIN guest g ON g.id = r.holder_guest_id AND g.property_id = r.property_id
@@ -800,6 +868,7 @@ export class ReservationsService {
         externalId: r.external_id,
         guarantee: r.guarantee,
         note: r.note,
+        companyId: r.company_id,
         version: r.version,
         createdAt: new Date(r.created_at).toISOString(),
         holder: {
