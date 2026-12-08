@@ -179,7 +179,7 @@ export class DocumentsService {
           INSERT INTO document_counter (property_id, kind, year, last) VALUES (${propertyId}, ${kind}, ${year}, 0)
           ON CONFLICT (property_id, kind, year) DO NOTHING`);
         const { rows: locked } = await tx.execute<{ last: number }>(sql`
-          SELECT last FROM document_counter WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year}`);
+          SELECT last FROM document_counter WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year} FOR UPDATE`);
         const folio = await this.folio.ensureFolio(tx, propertyId, stayId);
 
         const found = await findKey(tx, propertyId, key);
@@ -204,7 +204,7 @@ export class DocumentsService {
            WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year}`);
         const number = `${PREFIX[kind]}-${year}-${String(next).padStart(6, '0')}`;
         const content: DocumentContent = {
-          kind, number, issuedAt, businessDate, notice: NOT_FISCAL, ...body,
+          kind, number, issuedAt, businessDate, notice: NOT_FISCAL, ...body, ...(company ? { company } : {}),
         };
 
         const { rows } = await tx.execute<{ id: string }>(sql`
