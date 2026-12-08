@@ -335,6 +335,19 @@ export function typeLabel(t: Pick<UnitType, 'code' | 'name'>): string {
   return `${t.code} – ${t.name.sr}`;
 }
 
+/** GET /licence/details (owner and manager): the licence screen's data. `used` is filled for rooms and users only. */
+export interface LicenceDetails {
+  installationId: string | null;
+  state: 'VALID' | 'GRACE' | 'EXPIRED' | 'INVALID' | 'NOT_ACTIVATED';
+  reason: string | null;
+  validUntil: string | null;
+  graceUntil: string | null;
+  modules: string[];
+  limits: Array<{ key: string; limit: number | null; used: number | null }>;
+  lastContactAt: string | null;
+  update: { version: string; channel: string; notes: string | null } | null;
+}
+
 /** 1 osoba, 2–4 osobe, 5+ osoba (11–14 osoba). */
 export function persons(n: number): string {
   const ten = n % 10;
