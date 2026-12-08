@@ -45,7 +45,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 1: Housekeeping jezgro (zadaci, čistoća, hook pri odjavi)
+### Task 1: Housekeeping jezgro (zadaci, čistoća, hook pri odjavi)
 
 **Fajlovi:**
 - Create: `apps/hotel-api/src/db/migrations/0014_housekeeping.sql`, `src/housekeeping/housekeeping.module.ts`, `housekeeping.controller.ts`, `housekeeping.service.ts`, `housekeeping.service.spec.ts`
@@ -71,7 +71,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 2: Spoljne čistačice (token link)
+### Task 2: Spoljne čistačice (token link)
 
 **Fajlovi:**
 - Create: `src/db/migrations/0015_cleaners.sql`, `src/housekeeping/cleaners.controller.ts`, `cleaners.service.ts`, `public-cleaner.controller.ts`, `cleaners.service.spec.ts`
@@ -92,7 +92,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 3: Web: tabla čišćenja i stranica čistačice
+### Task 3: Web: tabla čišćenja i stranica čistačice
 
 **Fajlovi:**
 - Create: `apps/hotel-web/src/app/ciscenje/page.tsx` (+ `layout.tsx` sa `AppShell`), `src/app/ciscenje/[token]/page.tsx` + `layout.tsx` (bez `AppShell`, `portalViewport`, sa `BackToTop variant="portal"`), `src/components/housekeeping-board.tsx`, `cleaners-panel.tsx`, `src/lib/use-modules.ts`, odgovarajući `*.test.tsx`
@@ -108,7 +108,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 4: Održavanje (kvarovi i jedinice van funkcije)
+### Task 4: Održavanje (kvarovi i jedinice van funkcije)
 
 **Fajlovi:**
 - Create: `src/db/migrations/0016_maintenance.sql`, `src/maintenance/maintenance.module.ts`, `maintenance.controller.ts`, `maintenance.service.ts`, `maintenance.service.spec.ts`
@@ -127,7 +127,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 5: Web: održavanje
+### Task 5: Web: održavanje
 
 **Fajlovi:**
 - Create: `src/app/odrzavanje/page.tsx` + `layout.tsx`, `src/components/maintenance-board.tsx`, `new-issue-dialog.tsx`, testovi
@@ -139,7 +139,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 6: Veza sa POS-om (API i ugovor)
+### Task 6: Veza sa POS-om (API i ugovor)
 
 **Fajlovi:**
 - Create: `docs/contracts/pos-link.md`, `src/db/migrations/0017_pos_link.sql`, `src/pos-link/pos-link.module.ts`, `pos-devices.controller.ts`, `pos-api.controller.ts`, `pos-device.guard.ts`, `pos-link.service.ts`, `pos-link.service.spec.ts`
@@ -162,7 +162,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 7: Web: POS uređaji
+### Task 7: Web: POS uređaji
 
 **Fajlovi:**
 - Create: `src/app/podesavanja/pos/page.tsx`, `src/components/pos-devices.tsx`, test
@@ -174,7 +174,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 8: Firme (b2b jezgro)
+### Task 8: Firme (b2b jezgro)
 
 **Fajlovi:**
 - Create: `src/db/migrations/0018_companies.sql`, `src/companies/companies.module.ts`, `companies.controller.ts`, `companies.service.ts`, `companies.service.spec.ts`
@@ -193,7 +193,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 9: Faktura firmi i SEF (Noop)
+### Task 9: Faktura firmi i SEF (Noop)
 
 **Fajlovi:**
 - Create: `src/db/migrations/0019_company_invoice_sef.sql`, `src/companies/company-invoice.service.ts`, `src/sef/sef.module.ts`, `sef.provider.ts`, `noop-sef.provider.ts`, `sef.service.ts`, `sef.controller.ts`, `sef.service.spec.ts`
@@ -213,7 +213,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 10: Web: firme, faktura i SEF
+### Task 10: Web: firme, faktura i SEF
 
 **Fajlovi:**
 - Create: `src/app/firme/page.tsx` + `layout.tsx`, `src/app/firme/[id]/page.tsx`, `src/components/companies-list.tsx`, `company-form.tsx`, `src/components/company-invoice-button.tsx`, testovi
@@ -225,7 +225,7 @@ Izostavljeno u fazi 2, upisuje se u izveštaj: foto-potvrda čišćenja, prijava
 
 ---
 
-### Zadatak 11: Zaokruživanje faze
+### Task 11: Zaokruživanje faze
 
 **Fajlovi:**
 - Modify: `docs/contracts/admin-panel.md`, `CLAUDE.md` (samo ako nova pravila rada), `.env.example` (samo ako je dodata promenljiva)
