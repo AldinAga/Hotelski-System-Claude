@@ -7,6 +7,7 @@ import { IcalSyncScheduler } from './ical/ical-sync.scheduler';
 import { NightAuditScheduler } from './business-day/night-audit.scheduler';
 import { migrate } from './db/migrate';
 import { PG_POOL } from './db/tokens';
+import { CrashReporter } from './licensing/crash/crash-reporter';
 import { LicenceService } from './licensing/licence.service';
 import { OutboxDispatcher } from './mail/outbox.dispatcher';
 
@@ -32,4 +33,6 @@ export async function startServices(app: Pick<INestApplication, 'get'>): Promise
   // Phase 4i: the iCal sync checks the licence (hotel.channels) at every tick.
   app.get(IcalSyncScheduler).start();
   app.get(BookingRequestDeadlines).start();
+  // The crash reporter listens to ServerErrors and sends what it queued.
+  app.get(CrashReporter).start();
 }
