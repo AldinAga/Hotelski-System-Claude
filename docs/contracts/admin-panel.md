@@ -104,3 +104,8 @@ profil, poruke) stoje na modulima `hotel.core` i `hotel.folio`, koji su oba već
 pa plan iz koraka 4 ostaje kakav jeste. Da licenca staging instalacije zaista nosi `hotel.folio` vidi se na
 `GET /licence` (to proverava korak 3 skripte `smoke-1b` iz Taska 14); ako ga ne nosi, to je zahtev za Admin Panel i upisuje
 se ovde. Test `manifest.spec.ts` drži da nova akcija ne može da završi na modulu van `hotel.core` i `hotel.folio`.
+
+Faza 2, veza sa POS-om (Task 6): hotelske rute `/pos/*` stoje na modulu `hotel.pos_link`, koji je već u
+`product/manifest.json`; plan hotela mora da ga nosi da bi se kasa povezala. Otvoreni zahtev: POS strana traži modul
+**`pos.hotel_link`** u POS manifestu i u Admin Panelu (zaseban zadatak u POS i Admin Panel repou, unazad kompatibilan,
+samo uz odobrenje korisnika). Ugovor: `docs/contracts/pos-link.md`.

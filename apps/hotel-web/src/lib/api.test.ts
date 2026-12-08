@@ -161,6 +161,9 @@ describe('messageFor', () => {
       // Maintenance issues and their unit blocks (phase 2, Task 4).
       'maintenance/maintenance.service.ts',
       'inventory/unit-blocks.service.ts',
+      // The POS link (phase 2, Task 6 and 7).
+      'pos-link/pos-link.service.ts',
+      'pos-link/pos-device.guard.ts',
     ]) {
       for (const c of codesIn(resolve(api, file))) codes.add(c);
     }
