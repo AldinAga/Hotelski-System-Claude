@@ -86,6 +86,16 @@ export interface FolioView {
   fiscalNotice: 'not_available_yet' | null;
 }
 
+/** A bill from the POS (parsed by PosLinkService). */
+export interface PosChargeInput {
+  /** The POS bill id. */
+  key: string;
+  stayId: string;
+  description: string;
+  amountMinor: number;
+  vatRateBp: number;
+}
+
 /** A write's answer: `created` false when the request key replayed an earlier result (200, not 201). */
 export interface Written<T> {
   created: boolean;
@@ -602,6 +612,102 @@ export class FolioService {
     });
   }
 
+  // ---- the POS link (phase 2, Task 6) ----
+
+  /**
+   * A POS bill on the folio of a stay that is in house. The key is the POS bill
+   * id: it is both the request key and the line's source_id, so a retry (same
+   * body) answers the first line, and the same bill with another body or stay is
+   * 409 idempotency_key_reused. A stay that is not in house, or a closed folio,
+   * is 409 folio_closed and no line. Same lock order as charge(); the caller has
+   * checked the shape of `input`. The device is no user: created_by stays null
+   * and the audit names the device in `after`.
+   */
+  async chargeFromPos(deviceId: string, input: PosChargeInput): Promise<Written<{ lineId: string }>> {
+    const { key, stayId, description, amountMinor, vatRateBp } = input;
+    const propertyId = await this.property.id();
+    const hash = requestHash('pos.charge', stayId, { description, amountMinor, vatRateBp });
+
+    return this.write(async (tx) => {
+      const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
+      const found = await this.stay(tx, propertyId, stayId);
+      await tx.execute(sql`
+        SELECT 1 FROM reservation WHERE id = ${found.reservation_id} AND property_id = ${propertyId} FOR SHARE`);
+      const { status } = await this.stay(tx, propertyId, stayId);
+      const folio = await this.ensureFolio(tx, propertyId, stayId);
+      const replayed = await this.replay(tx, propertyId, key, 'folio_line', hash);
+      if (replayed) return { created: false, view: { lineId: replayed } };
+      if (folio.status === 'closed' || status !== 'in_house') throw folioClosed();
+      if (!(await this.settings.read(tx, propertyId)).vatRatesBp.includes(vatRateBp)) {
+        throw validationFailed('vatRateBp', 'PDV stopa nije među stopama u podešavanjima objekta.');
+      }
+      const { rows } = await tx.execute<{ id: string }>(sql`
+        INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
+                                source_type, source_id, idempotency_key, request_hash)
+        VALUES (${propertyId}, ${folio.id}, 'pos', ${description}, ${amountMinor}, ${vatRateBp}::int, ${businessDate}::date,
+                'pos', ${key}, ${key}, ${hash})
+        RETURNING id`);
+      const id = rows[0].id;
+      await this.audit.record(tx, {
+        propertyId,
+        actorUserId: null,
+        action: 'pos.charge',
+        entity: 'folio_line',
+        entityId: id,
+        after: { deviceId, folioId: folio.id, stayId, key, description, amountMinor, vatRateBp, businessDate },
+      });
+      return { created: true, view: { lineId: id } };
+    });
+  }
+
+  /**
+   * Reverses the line a POS bill made. Repeating it answers the first
+   * reversal (200, no new line), even after the folio was closed; a bill that
+   * was never posted is 404 charge_not_found, a closed folio 409 folio_closed.
+   * The reversal carries no request key (the unique reverses_line_id is its guard).
+   */
+  async voidFromPos(deviceId: string, key: string): Promise<Written<{ lineId: string }>> {
+    const propertyId = await this.property.id();
+
+    return this.write(async (tx) => {
+      const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
+      const { rows: lines } = await tx.execute<{
+        id: string;
+        folio_id: string;
+        description: string;
+        amount_minor: string;
+        vat_rate_bp: number | null;
+      }>(sql`
+        SELECT id, folio_id, description, amount_minor::text AS amount_minor, vat_rate_bp
+          FROM folio_line WHERE property_id = ${propertyId} AND source_type = 'pos' AND source_id = ${key}`);
+      const original = lines[0];
+      if (!original) throw new DomainError('charge_not_found', 'Račun sa POS-a nije poslat na folio.', 404);
+      const folio = await this.lockFolio(tx, propertyId, original.folio_id);
+      const { rows: reversed } = await tx.execute<{ id: string }>(sql`
+        SELECT id FROM folio_line WHERE property_id = ${propertyId} AND reverses_line_id = ${original.id}`);
+      if (reversed[0]) return { created: false, view: { lineId: reversed[0].id } };
+      if (folio.status === 'closed') throw folioClosed();
+      const amountMinor = negate(fromMinor(minorFrom(original.amount_minor), CURRENCY)).amount_minor;
+      const reason = 'Storno računa sa POS-a';
+      const { rows } = await tx.execute<{ id: string }>(sql`
+        INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
+                                source_type, reverses_line_id, reason)
+        VALUES (${propertyId}, ${folio.id}, 'correction', ${`Storno: ${original.description}`}, ${amountMinor},
+                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${original.id}, ${reason})
+        RETURNING id`);
+      const id = rows[0].id;
+      await this.audit.record(tx, {
+        propertyId,
+        actorUserId: null,
+        action: 'pos.void',
+        entity: 'folio_line',
+        entityId: id,
+        after: { deviceId, folioId: folio.id, key, reversesLineId: original.id, amountMinor, businessDate },
+      });
+      return { created: true, view: { lineId: id } };
+    });
+  }
+
   // ---- helpers ----
 
   /**
@@ -614,7 +720,12 @@ export class FolioService {
       return await this.db.transaction(fn);
     } catch (err) {
       const constraint = constraintOf(err);
-      if (isUniqueViolation(err) && (constraint === 'folio_line_key' || constraint === 'payment_key')) throw keyReused();
+      if (
+        isUniqueViolation(err) &&
+        (constraint === 'folio_line_key' || constraint === 'folio_line_pos_source' || constraint === 'payment_key')
+      ) {
+        throw keyReused();
+      }
       throw err;
     }
   }
