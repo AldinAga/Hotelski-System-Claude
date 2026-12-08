@@ -95,7 +95,7 @@ describe('ActivationService', () => {
     expect(publicKeyOfSeed(seed)).toBe(sent.publicKey);
     // ...and the fake accepts requests signed with it for this installation.
     await expect(
-      config.client!.heartbeat({ installationId: row!.installationId, privateKey: seed }, '0.0.0'),
+      config.client!.heartbeat({ installationId: row!.installationId, privateKey: seed }, { version: '0.0.0' }),
     ).resolves.toMatchObject({ latestRevision: 1 });
 
     const audits = await t.db.select().from(auditLog);
