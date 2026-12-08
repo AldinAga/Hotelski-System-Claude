@@ -13,8 +13,9 @@ const WARNING =
 
 /** True when a stay's folio holds a company_account payment that is still in force. */
 async function hasCompanyAccountPayments(r: Reservation): Promise<boolean> {
-  const folios = await Promise.all(r.stays.map((s) => api<Folio>(`/stays/${s.id}/folio`).catch(() => null)));
-  return folios.some((f) => f?.payments.some((p) => p.method === 'company_account' && p.amountMinor > 0 && p.voidedBy === null) ?? false);
+  // A failed read throws: the change is blocked (error shown) until the folio can be checked.
+  const folios = await Promise.all(r.stays.map((s) => api<Folio>(`/stays/${s.id}/folio`)));
+  return folios.some((f) => f.payments.some((p) => p.method === 'company_account' && p.amountMinor > 0 && p.voidedBy === null));
 }
 
 /**
@@ -83,13 +84,15 @@ export function ReservationCompany({ reservation, readOnly, onChanged }: { reser
           Firma
           <select
             value={choice}
-            disabled={busy || readOnly || !EDITABLE.has(reservation.status)}
+            disabled={busy || readOnly || companies === null || !EDITABLE.has(reservation.status)}
             onChange={(e) => {
               setChoice(e.target.value);
               setWarning(null);
             }}
           >
-            <option value="">Bez firme</option>
+            <option value="" disabled={companies === null}>
+              {companies === null ? 'Učitavanje…' : 'Bez firme'}
+            </option>
             {options.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.active ? c.name : `${c.name} (neaktivna)`}

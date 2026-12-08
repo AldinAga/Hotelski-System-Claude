@@ -286,6 +286,7 @@ function SefStatus({ documentId }: { documentId: string }) {
     setBusy(true);
     setError(null);
     try {
+      // The SEF route takes no key today and ignores this one; it is sent so a keyed route needs no web change.
       setState(await api<SefSubmission>(`/documents/${documentId}/sef`, send('POST', { key: newKey() })));
     } catch (err) {
       setError(messageFor(err));

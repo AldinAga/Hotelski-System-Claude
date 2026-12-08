@@ -82,6 +82,24 @@ describe('ReservationCompany', () => {
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ companyId: null, version: 4 });
   });
 
+  it('a failed folio read blocks the change with an error instead of skipping the warning', async () => {
+    const calls = mockFetch({
+      ...LICENCE,
+      ...LIST,
+      'GET /api/stays/s1/folio': { status: 500, body: { code: 'unknown', message: 'x', details: null } },
+      'POST /api/reservations/r1/company': { body: {} },
+    });
+    const user = userEvent.setup();
+    const onChanged = vi.fn(async () => undefined);
+    render(<ReservationCompany reservation={RES} readOnly={false} onChanged={onChanged} />);
+    await screen.findByRole('option', { name: 'Nova' });
+    await user.selectOptions(screen.getByLabelText('Firma'), '');
+    await user.click(screen.getByRole('button', { name: 'Sačuvaj firmu' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
   it('shows nothing without the b2b module', async () => {
     mockFetch({ 'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'VALID' } } });
     render(<ReservationCompany reservation={RES} readOnly={false} onChanged={async () => undefined} />);
