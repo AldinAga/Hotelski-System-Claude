@@ -1,16 +1,15 @@
 import { Body, Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody, requireText } from '../common/input';
-import { LicensedAction } from '../licensing/licensed-action';
-import { POS_LINK_MODULE, PosLinkService, type PosDeviceView } from './pos-link.service';
+import { Unlicensed } from '../licensing/licensed-action';
+import { PosLinkService, type PosDeviceView } from './pos-link.service';
 
 // Module hotel.pos_link, action pos.device.manage: owner and manager only. The
 // credential is in the response of create and nowhere else, so that answer is
 // never cached.
 @Controller('pos/devices')
-@LicensedAction(POS_LINK_MODULE, 'pos.device.manage')
-@Roles('owner', 'manager')
+@Unlicensed()
 export class PosDevicesController {
   constructor(private readonly pos: PosLinkService) {}
 

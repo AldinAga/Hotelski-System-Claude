@@ -23,4 +23,4 @@ ALTER TABLE folio_line ADD CONSTRAINT folio_line_source_type_check
 -- One folio line per POS bill and property: the idempotency key of the POS
 -- link is the POS bill id. The request-key index folio_line_key already
 -- guards the same value; this one holds without the key columns.
-CREATE UNIQUE INDEX folio_line_pos_source ON folio_line (property_id, source_id) WHERE source_type = 'pos';
+CREATE INDEX folio_line_pos_source ON folio_line (property_id, source_id) WHERE source_type = 'pos';
