@@ -9,7 +9,9 @@ import { findKey, parseKey, requestHash, type KeySource } from '../common/idempo
 import { asBody, isUniqueViolation, isUuid, optionalText, requireOneOf, requireText, validationFailed, type Body } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { B2B_MODULE } from '../companies/companies.service';
 import { LegalProfileService } from '../legal/legal-profile.service';
+import { LicenceService } from '../licensing/licence.service';
 import type { Actor } from '../reservations/reservations.service';
 
 // The folio of a stay (spec 5.5): its lines (charges, nights, corrections)
@@ -255,6 +257,7 @@ export class FolioService {
     private readonly days: BusinessDayService,
     private readonly settings: SettingsService,
     private readonly legal: LegalProfileService,
+    private readonly licence: LicenceService,
   ) {}
 
   // ---- building blocks for check-in/out and the night audit (Tasks 5-6) ----
@@ -487,6 +490,9 @@ export class FolioService {
     const reference = optionalText(b, 'reference', 100) ?? null;
     const key = parseKey(b);
     if (!isUuid(stayId)) throw stayNotFound();
+    if (method === 'company_account' && !this.licence.isModuleEnabled(B2B_MODULE)) {
+      throw new DomainError('module_not_licensed', 'Ovaj modul nije uključen u licencu.', 403);
+    }
     const propertyId = await this.property.id();
     const hash = requestHash('folio.pay', stayId, { method, amountMinor, reference });
 

@@ -35,7 +35,7 @@ describe('company invoice and SEF (e2e)', () => {
   };
 
   /** An in-house stay on unit `unit` with one charged service line; the reservation belongs to `companyId` when given. */
-  async function stayOf(companyId: string | null, unit = 0): Promise<{ stayId: string; reservationId: string }> {
+  async function stayOf(companyId: string | null, unit = 0): Promise<{ stayId: string; reservationId: string; version: number }> {
     const s = await fd.inHouse({ typeId, planId, unitId: unitIds[unit] }, '2026-11-02', '2026-11-03');
     if (companyId) await fd.sql('UPDATE reservation SET company_id = $1 WHERE id = $2', [companyId, s.reservationId]);
     const charge = await fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description: 'Mini bar', amountMinor: 40_000, key: key() });
@@ -119,6 +119,32 @@ describe('company invoice and SEF (e2e)', () => {
       expect([res.status, res.body.code]).toEqual([409, 'document_empty']);
       expect(await counters()).toEqual([]);
       expect(await fd.sql('SELECT 1 FROM folio_document')).toHaveLength(0);
+      // The refused attempt took no number: the next positive invoice is F-<year>-000001.
+      expect((await fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description: 'Doručak', amountMinor: 25_000, key: key() })).status).toBe(201);
+      const next = await invoice(s.stayId);
+      expect([next.status, next.body.number, next.body.content.totalMinor]).toEqual([201, 'F-2026-000001', 25_000]);
+      expect(await counters()).toEqual([{ kind: 'company_invoice', year: 2026, last: 1 }]);
+    });
+
+    it('what was settled to the company account is owed on the invoice; other payments stay paid', async () => {
+      const company = await makeCompany();
+      const a = await stayOf(company, 0); // 40 000 service + the night of 1 000 000
+      expect((await fd.post(`/stays/${a.stayId}/folio/payments`, { method: 'company_account', amountMinor: 1_040_000, key: key() })).status).toBe(201);
+      expect((await fd.post(`/stays/${a.stayId}/check-out`, { version: a.version })).status).toBe(200);
+      const full = await invoice(a.stayId);
+      expect(full.status).toBe(201);
+      expect(full.body.content).toMatchObject({ totalMinor: 1_040_000, paidMinor: 0, dueMinor: 1_040_000, payments: [] });
+
+      const b = await stayOf(company, 1);
+      expect((await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'cash', amountMinor: 400_000, key: key() })).status).toBe(201);
+      expect((await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'company_account', amountMinor: 640_000, key: key() })).status).toBe(201);
+      expect((await fd.post(`/stays/${b.stayId}/check-out`, { version: b.version })).status).toBe(200);
+      const partial = await invoice(b.stayId);
+      expect(partial.body.content).toMatchObject({ totalMinor: 1_040_000, paidMinor: 400_000, dueMinor: 640_000 });
+      expect(partial.body.content.payments.map((p: { method: string }) => p.method)).toEqual(['cash']);
+      // A receipt keeps counting every payment.
+      const receipt = await fd.post(`/stays/${b.stayId}/folio/documents`, { kind: 'receipt', key: key() });
+      expect(receipt.body.content).toMatchObject({ paidMinor: 1_040_000, dueMinor: 0 });
     });
 
     it('two issues at once with different keys get consecutive numbers without gaps', async () => {

@@ -95,17 +95,42 @@ Zatim korak 5 (`scripts/smoke-1a.mjs`, nastavljiv) i korak 6 (ručna provera) iz
 
 ## Zahtevi prema Admin Panelu (otvoreno)
 
-Trenutno nema otvorenih zahteva: proizvod `hotel`, moduli `hotel.*`, planovi, limiti i aktivacioni kodovi rade
-kroz postojeći UI i manifest.
+Otvoren je jedan zahtev, iz faze 2 (ispod): modul `pos.hotel_link` na POS strani. Proizvod `hotel`, moduli `hotel.*`,
+planovi, limiti i aktivacioni kodovi rade kroz postojeći UI i manifest.
 
 Faza 1b ne traži ništa od Admin Panela. Nove akcije (gosti, prijava i odjava, folio, poslovni dan, pravni
 profil, poruke) stoje na modulima `hotel.core` i `hotel.folio`, koji su oba već u manifestu kao core moduli
 (`product/manifest.json` ostaje `0.1.0`, nova verzija se ne objavljuje). Spec 4.1 vodi `hotel.folio` kao jezgro,
 pa plan iz koraka 4 ostaje kakav jeste. Da licenca staging instalacije zaista nosi `hotel.folio` vidi se na
 `GET /licence` (to proverava korak 3 skripte `smoke-1b` iz Taska 14); ako ga ne nosi, to je zahtev za Admin Panel i upisuje
-se ovde. Test `manifest.spec.ts` drži da nova akcija ne može da završi na modulu van `hotel.core` i `hotel.folio`.
+se ovde. Test `manifest.spec.ts` drži da akcije faze 1b (`ACTIONS_1B`) ne mogu da završe na modulu van `hotel.core` i
+`hotel.folio`.
 
 Faza 2, veza sa POS-om (Task 6): hotelske rute `/pos/*` stoje na modulu `hotel.pos_link`, koji je već u
 `product/manifest.json`; plan hotela mora da ga nosi da bi se kasa povezala. Otvoreni zahtev: POS strana traži modul
 **`pos.hotel_link`** u POS manifestu i u Admin Panelu (zaseban zadatak u POS i Admin Panel repou, unazad kompatibilan,
 samo uz odobrenje korisnika). Ugovor: `docs/contracts/pos-link.md`.
+
+### Faza 2: moduli u planu staging instalacije
+
+Faza 2 dodaje rute na četiri dodatna modula. Svi su već u `product/manifest.json` kao dodaci (`core: false`), pa
+**manifest ostaje `0.1.0` i ne objavljuje se ponovo** (`manifest.spec.ts` drži verziju `0.1.0` i da su modul
+`hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b` i `hotel.pos_link` dodaci):
+
+| Modul | Akcije | Šta bez njega |
+|---|---|---|
+| `hotel.housekeeping` | `hk.*`, `cleaner.*` | rute `/housekeeping/*`, `/cleaners/*`, `/ciscenje/*` su 403 `module_not_licensed`; hook pri odjavi ne pravi zadatak i ne prebacuje jedinicu u `dirty` |
+| `hotel.maintenance` | `maint.*` | rute kvarova su 403 `module_not_licensed` |
+| `hotel.b2b` | `company.*`, `invoice.*`, `sef.*` | firme, faktura firmi, SEF, `POST /reservations/:id/company` i plaćanje `company_account` su 403 `module_not_licensed` |
+| `hotel.pos_link` | `pos.*` | `/pos/*` i upravljanje kasama su 403 `module_not_licensed` |
+
+Test `manifest.spec.ts` drži da akcije sa tim prefiksima (`hk.`/`cleaner.`, `maint.`, `company.`/`invoice.`/`sef.`,
+`pos.`) stoje samo na svom modulu.
+
+Plan staging instalacije iz koraka 4 mora da nosi sva četiri modula (plus `hotel.folio` iz jezgra), inače se faza 2
+na stagingu ne vidi. Provera: `GET /licence` mora da navede `hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b` i
+`hotel.pos_link`; ako neki nedostaje, vlasnik ga dodaje planu u Admin Panel UI (bez izmene koda), pa licenca stiže
+sledećim heartbeat-om (do 5 min). Ako Admin Panel ne dozvoljava dodavanje, to je novi zahtev i upisuje se ovde.
+
+Otvoren zahtev (POS i Admin Panel repo, zasebni zadaci, unazad kompatibilni, samo uz odobrenje korisnika): modul
+`pos.hotel_link` u POS manifestu i u Admin Panelu. Hotel ga ne proverava i ne zavisi od njega.

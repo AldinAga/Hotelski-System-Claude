@@ -131,6 +131,7 @@ export class MaintenanceService {
 
     return this.db.transaction(async (tx) => {
       // The unit row first, as UnitBlocksService does: an issue and a change of the unit never interleave.
+      // setStatus locks issue then unit (inverted), but cannot deadlock with this: create only inserts a new issue row.
       const { rows: units } = await tx.execute<{ id: string }>(
         sql`SELECT id FROM unit WHERE id = ${unitId} AND property_id = ${propertyId} FOR UPDATE`,
       );

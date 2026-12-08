@@ -206,6 +206,27 @@ describe('companies (e2e)', () => {
       expect((await folio(b.stayId!)).paymentsMinor).toBe(0);
     });
 
+    it('the company cannot be changed or cleared while a company_account payment stands; same company is a no-op; a void frees it', async () => {
+      const c = (await company()).body.id as string;
+      const other = (await company({ name: 'Beta d.o.o.', pib: PIB_2 })).body.id as string;
+      const b = await book(c);
+      const paid = await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'company_account', amountMinor: 500_000, key: key() });
+      expect(paid.status).toBe(201);
+
+      const change = await fd.post(`/reservations/${b.reservationId}/company`, { companyId: other, version: b.version });
+      expect([change.status, change.body.code]).toEqual([409, 'company_account_in_use']);
+      const clear = await fd.post(`/reservations/${b.reservationId}/company`, { companyId: null, version: b.version });
+      expect([clear.status, clear.body.code]).toEqual([409, 'company_account_in_use']);
+      expect(await companyIdOf(b.reservationId!)).toBe(c);
+      // Setting the same company changes nothing, so it stays allowed.
+      expect((await fd.post(`/reservations/${b.reservationId}/company`, { companyId: c, version: b.version })).status).toBe(200);
+
+      expect((await fd.post(`/payments/${paid.body.id}/void`, { reason: 'greška', key: key() }, fd.manager)).status).toBe(201);
+      const freed = await fd.post(`/reservations/${b.reservationId}/company`, { companyId: other, version: b.version! + 1 });
+      expect(freed.status).toBe(200);
+      expect(await companyIdOf(b.reservationId!)).toBe(other);
+    });
+
     it('a deactivated company cannot be given to a new reservation; the old ones keep it', async () => {
       const c = (await company()).body.id as string;
       const old = await book(c, 0);
@@ -263,7 +284,7 @@ describe('companies (e2e)', () => {
       expect(answers.map((r) => [r.status, r.body.code])).toEqual(Array(6).fill([403, 'module_not_licensed']));
     });
 
-    it('an open stay that already has a company keeps working: the view, company_account payment and check-out', async () => {
+    it('an open stay that already has a company keeps working: the view and check-out; a company_account payment is 403 module_not_licensed', async () => {
       const b = await book(undefined);
       const [{ id: propertyId }] = await fd.sql<{ id: string }>('SELECT id FROM property');
       const [{ id: companyId }] = await fd.sql<{ id: string }>(
@@ -274,8 +295,11 @@ describe('companies (e2e)', () => {
       const version = await checkIn({ stayId: b.stayId!, version: b.version! });
 
       expect((await fd.get(`/reservations/${b.reservationId}`)).body.companyId).toBe(companyId);
-      const paid = await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'company_account', amountMinor: 1_000_000, key: key() });
-      expect(paid.status).toBe(201);
+      const refused = await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'company_account', amountMinor: 1_000_000, key: key() });
+      expect([refused.status, refused.body.code]).toEqual([403, 'module_not_licensed']);
+      expect(await fd.sql('SELECT 1 FROM payment')).toHaveLength(0);
+      const cash = await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: key() });
+      expect(cash.status).toBe(201);
       expect((await fd.post(`/stays/${b.stayId}/check-out`, { version })).status).toBe(200);
     });
   });

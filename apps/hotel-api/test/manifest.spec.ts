@@ -232,6 +232,23 @@ describe('product manifest', () => {
       expect([...new Set(added.map((a) => a.module))].sort()).toEqual(['hotel.core', 'hotel.folio']);
     });
 
+    // Phase 2 adds actions on add-on modules (core:false): they need those modules in the licence plan.
+    it('the phase 2 action prefixes sit on their add-on modules and nowhere else', () => {
+      const PHASE_2: Array<[RegExp, string]> = [
+        [/^(hk|cleaner)\./, 'hotel.housekeeping'],
+        [/^maint\./, 'hotel.maintenance'],
+        [/^pos\./, 'hotel.pos_link'],
+        [/^(company|invoice|sef)\./, 'hotel.b2b'],
+      ];
+      const actions = licensedActions(ta.app);
+      for (const [prefix, module] of PHASE_2) {
+        const mine = actions.filter((a) => prefix.test(a.action));
+        expect([String(prefix), mine.length > 0]).toEqual([String(prefix), true]);
+        expect([String(prefix), [...new Set(mine.map((a) => a.module))]]).toEqual([String(prefix), [module]]);
+        expect([module, manifest.modules.find((m) => m.key === module)?.core]).toEqual([module, false]);
+      }
+    });
+
     it('the scan reports a route on a module outside the manifest', () => {
       expect(unknownModules(licensedActions(probe.app))).toEqual([
         'ProbeController.probe: hotel.not_in_manifest',

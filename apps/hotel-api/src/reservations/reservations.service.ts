@@ -708,6 +708,22 @@ export class ReservationsService {
       const { rows: old } = await tx.execute<{ company_id: string | null }>(
         sql`SELECT company_id FROM reservation WHERE id = ${id} AND property_id = ${propertyId}`,
       );
+      // Under the reservation FOR UPDATE: company_account payments take it FOR SHARE, so none can appear meanwhile.
+      if (old[0].company_id !== companyId) {
+        const { rows: settled } = await tx.execute(sql`
+          SELECT 1 FROM payment p JOIN folio f ON f.id = p.folio_id AND f.property_id = p.property_id
+           WHERE p.property_id = ${propertyId} AND f.reservation_id = ${id} AND p.method = 'company_account'
+             AND p.reverses_payment_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM payment v WHERE v.property_id = p.property_id AND v.reverses_payment_id = p.id)
+           LIMIT 1`);
+        if (settled[0]) {
+          throw new DomainError(
+            'company_account_in_use',
+            'Firma se ne može menjati dok na rezervaciji postoji plaćanje na račun firme.',
+            409,
+          );
+        }
+      }
       const next = r.version + 1;
       await tx.execute(sql`
         UPDATE reservation SET company_id = ${companyId}::uuid, version = ${next}

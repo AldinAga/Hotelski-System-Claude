@@ -336,11 +336,14 @@ export class DocumentsService {
         }
       }
     }
-    const payments = (await this.folio.folioPayments(tx, propertyId, folioId)).map((p) => ({
-      method: p.method,
-      amountMinor: p.amountMinor,
-      businessDate: p.businessDate,
-    }));
+    // A company invoice is what the company owes, so what was settled to its account (and the voids of it) is not "paid".
+    const payments = (await this.folio.folioPayments(tx, propertyId, folioId))
+      .filter((p) => !(kind === 'company_invoice' && p.method === 'company_account'))
+      .map((p) => ({
+        method: p.method,
+        amountMinor: p.amountMinor,
+        businessDate: p.businessDate,
+      }));
 
     const profile = await this.legal.getIn(tx, propertyId); // on tx: a second pool connection could deadlock the pool
     const seller = {

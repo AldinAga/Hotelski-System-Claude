@@ -28,6 +28,11 @@ import { scopeOfStay, versionConflict, versionOf, type Actor, type StayStatus } 
 //   6. the folio row FOR UPDATE (FolioService.ensureFolio), last.
 //   7. check-out only: the unit row UPDATE through HousekeepingService.onCheckOut,
 //      after the folio; safe because no flow holds a folio while waiting for a unit.
+// Invariant: check-in writes in_house while holding the unit row (2). The two
+// guards that read stays under that same unit row are UnitsService.updateUnit
+// (assertNoOpenStays) and UnitBlocksService.createInTx (unit_occupied); each must
+// run its stay check right after taking the unit row and before its own
+// recomputeTotal/take (3, 4), so nobody may move a stay check after those.
 // A payment takes 0 and then 6, so a payment and a check-out of one stay meet
 // at the folio row: the check-out sees the payment's line in its balance, or
 // the payment waits and then finds the folio closed (409 folio_closed).

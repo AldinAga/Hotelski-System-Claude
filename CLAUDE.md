@@ -183,6 +183,23 @@ vlasnik izgubio aplikaciju za autentifikaciju, na NAS-u:
 `otpauth://` URI (QR), gasi sve sesije tog korisnika, a nova tajna postaje aktivna prvom prijavom sa kodom iz nje.
 URI je tajna: ne čuva se u logu ni u repou.
 
+## Faza 2 — operativa
+
+- **Licenca:** moduli `hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b` i `hotel.pos_link` su dodaci (`core: false`) i
+  moraju biti u planu staging instalacije; bez njih rute faze 2 odgovaraju 403 `module_not_licensed`, a hook pri
+  odjavi ne radi ništa. Provera na `GET /licence`. Manifest ostaje `0.1.0`. Detalji: `docs/contracts/admin-panel.md`.
+- **Migracije `0014`–`0019`** prolaze pri prvom pokretanju API-ja posle deploy-a faze 2; `backup-db.sh` već radi pre toga.
+- **Linkovi za čistačice** su nosilački URL-ovi `http://192.168.1.199:4201/ciscenje/<token>` (recepcija sluša na svim
+  adresama NAS-a, pa je link dostupan ko god ga ima). Token se menja ili gasi u panelu čistačica; deaktivirana
+  čistačica zadržava otvorene zadatke dok ih menadžer ne prebaci.
+- **POS kasa na stagingu:** `/podesavanja/pos` pravi uređaj, akreditiv se vidi samo jednom. Dok `vatRatesBp` u
+  podešavanjima objekta nije popunjen, svako POS zaduženje je 422 `validation_failed` (polje `vatRateBp`).
+- **SEF:** postoji samo `NoopSefProvider`, fakture ne stižu do SEF-a. Poziv provajdera je unutar DB transakcije, pa
+  pravi provider traži vremensko ograničenje pre uključivanja. Jedna faktura firmi (`F-`) može da se izda više puta po
+  foliju (nije ograničeno); sa pravim SEF-om to postaje pitanje duplih dokumenata.
+- **`company_account`:** plaćanje na račun firme traži `hotel.b2b`; firma na rezervaciji se ne menja dok postoji
+  neponišteno takvo plaćanje (409 `company_account_in_use`). Faktura firmi to plaćanje ne računa kao uplaćeno.
+
 ## Portovi
 
 Novi servis dobija sledeći slobodan port iz opsega `4200–4299` i upisuje se u tabelu, `.env.example` i

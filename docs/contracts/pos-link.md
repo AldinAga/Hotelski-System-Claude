@@ -113,10 +113,22 @@ napraviti, a korekciju radi recepcija.
 
 ## Redosled zaključavanja
 
-Zaduženje i `void` idu kroz `FolioService` (`chargeFromPos`, `voidFromPos`) u istom redosledu kao ručno zaduženje:
-poslovni dan (deljeno), rezervacija (deljeno), folio (`FOR UPDATE`), pa ključ zahteva. Pod zaključanim folijom
-redom: ponovljen zahtev (vraća prvi rezultat pre bilo kog pravila), `folio_closed`, status boravka, PDV stopa,
-upis. Zato ponovljen račun posle odjave ostaje 200, a novi račun je 409.
+Zaduženje i `void` idu kroz `FolioService` (`chargeFromPos`, `voidFromPos`). Zaduženje ide u istom redosledu kao
+ručno zaduženje: poslovni dan (deljeno), rezervacija (deljeno), folio (`FOR UPDATE`), pa ključ zahteva. Pod
+zaključanim folijom redom: ponovljen zahtev (vraća prvi rezultat pre bilo kog pravila), `folio_closed`, status
+boravka, PDV stopa, upis. Zato ponovljen račun posle odjave ostaje 200, a novi račun je 409.
+
+`void` uzima samo poslovni dan (deljeno), pa folio (`FOR UPDATE`): nema zaključavanja rezervacije ni provere statusa
+boravka. Posle odjave je folio zatvoren, pa je `void` tada 409 `folio_closed`. Dok je folio otvoren, `void` prolazi i
+na već odjavljenom boravku.
+
+## Odluke
+
+- Svaki aktivan POS uređaj objekta može da poništi bilo koji POS račun objekta, ne samo račun koji je sam poslao.
+  Prihvaćena odluka: revizija `pos.void` beleži uređaj koji je poništio (`deviceId`), a račun nosi uređaj koji ga je
+  poslao u reviziji `pos.charge`.
+- Preduslov uvođenja: vlasnik mora da podesi `vatRatesBp` u podešavanjima objekta (`/podesavanja`). Dok je lista
+  prazna, svako zaduženje je 422 `validation_failed` (polje `vatRateBp`).
 
 ## Šta POS strana mora da uradi (zaseban zadatak u POS repou)
 
