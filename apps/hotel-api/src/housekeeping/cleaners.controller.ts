@@ -1,0 +1,50 @@
+import { Body, Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
+import { CurrentUser, Roles } from '../auth/auth.guard';
+import type { AuthUser } from '../auth/sessions.service';
+import { asBody, requireText } from '../common/input';
+import { LicensedAction } from '../licensing/licensed-action';
+import { CleanersService, type CleanerView } from './cleaners.service';
+
+// Module hotel.housekeeping, action cleaner.manage: owner and manager only.
+// The raw token is in the response of create and rotate and nowhere else, so
+// those answers are never cached. The staff link is <web origin>/ciscenje/<token>.
+@Controller()
+@LicensedAction('hotel.housekeeping', 'cleaner.manage')
+@Roles('owner', 'manager')
+export class CleanersController {
+  constructor(private readonly cleaners: CleanersService) {}
+
+  @Post('cleaners')
+  @Header('Cache-Control', 'no-store')
+  async create(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    const name = requireText(asBody(body), 'name', 100);
+    const { id, token } = await this.cleaners.create(name, user);
+    return { id, name, token, path: `/ciscenje/${token}` };
+  }
+
+  @Get('cleaners')
+  list(): Promise<CleanerView[]> {
+    return this.cleaners.list();
+  }
+
+  @Post('cleaners/:id/rotate')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async rotate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const { token } = await this.cleaners.rotate(id, user);
+    return { id, token, path: `/ciscenje/${token}` };
+  }
+
+  @Post('cleaners/:id/deactivate')
+  @HttpCode(200)
+  deactivate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.cleaners.deactivate(id, user);
+  }
+
+  @Post('housekeeping/tasks/:id/assign')
+  @HttpCode(200)
+  assign(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown) {
+    const cleanerId = asBody(body).cleanerId;
+    return this.cleaners.assignTask(id, typeof cleanerId === 'string' ? cleanerId : '', user);
+  }
+}
