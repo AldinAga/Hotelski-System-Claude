@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { api, navigation } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, api, navigation, send } from '@/lib/api';
 import { formatDateTime, formatDay, formatRsd, formatVatRate } from '@/lib/format';
+import { newKey } from '@/lib/idempotency';
 import { messageFor } from '@/lib/messages';
-import { DOCUMENT_KIND_LABELS, paymentMethodLabel, type FolioDocument } from '@/lib/types';
+import { DOCUMENT_KIND_LABELS, paymentMethodLabel, type FolioDocument, type SefSubmission } from '@/lib/types';
+import { useRole } from '@/lib/use-role';
 
 /** The words every non-fiscal document carries (Ruling 4); shown whatever the stored snapshot says. */
 const NOT_FISCAL = 'Ovo nije fiskalni račun.';
@@ -123,6 +125,21 @@ export function DocumentView({ id }: { id: string }) {
               </section>
             )}
 
+            {c.company && (
+              <section className="doc-block" aria-label="Kupac">
+                <p className="doc-seller-name">{c.company.name}</p>
+                {[c.company.address, c.company.city, c.company.country !== 'RS' ? c.company.country : null].filter(Boolean).length > 0 && (
+                  <p>{[c.company.address, c.company.city, c.company.country !== 'RS' ? c.company.country : null].filter(Boolean).join(', ')}</p>
+                )}
+                {c.company.pib && <p>{`PIB ${c.company.pib}`}</p>}
+                {c.company.registryNo && <p>{`MB ${c.company.registryNo}`}</p>}
+                <p>
+                  <span className="doc-label">Rok plaćanja</span>
+                  {`${c.company.paymentTermsDays} dana · do ${formatDay(c.company.dueDate)}`}
+                </p>
+              </section>
+            )}
+
             <section className="doc-block" aria-label="Gost i rezervacija">
               <p>
                 <span className="doc-label">Gost</span> {c.guest.name}
@@ -226,8 +243,79 @@ export function DocumentView({ id }: { id: string }) {
               </table>
             )}
           </article>
+          {doc.kind === 'company_invoice' && <SefStatus documentId={doc.id} />}
         </>
       )}
     </main>
+  );
+}
+
+/**
+ * The SEF state of a company invoice (hotel.b2b): not sent, sent, or failed with the reason.
+ * Owner and manager can send again; every click is a new attempt with its own key.
+ */
+function SefStatus({ documentId }: { documentId: string }) {
+  const role = useRole();
+  const [state, setState] = useState<SefSubmission | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    let live = true;
+    api<SefSubmission>(`/documents/${documentId}/sef`)
+      .then((s) => {
+        if (live) setState(s);
+      })
+      .catch((err: unknown) => {
+        // Nobody tried yet: that is a state, not a failure.
+        if (live && !(err instanceof ApiError && err.code === 'sef_not_submitted')) setError(messageFor(err));
+      })
+      .finally(() => {
+        if (live) setLoaded(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [documentId]);
+
+  async function submit() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      // The SEF route takes no key today and ignores this one; it is sent so a keyed route needs no web change.
+      setState(await api<SefSubmission>(`/documents/${documentId}/sef`, send('POST', { key: newKey() })));
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  const canSubmit = (role === 'owner' || role === 'manager') && state?.status !== 'sent';
+  return (
+    <section className="doc-sef no-print" aria-label="SEF">
+      <h2>SEF</h2>
+      {!loaded && !error && <p className="muted">Učitavanje…</p>}
+      {loaded && !state && !error && <p>Nije poslato na SEF.</p>}
+      {state?.status === 'sent' && <p>{`Poslato na SEF${state.externalId ? ` (${state.externalId})` : ''}.`}</p>}
+      {state?.status === 'failed' && (
+        <p className="warn">{`Slanje na SEF nije uspelo${state.reason ? `: ${state.reason}` : '.'} Pokušaja: ${state.attempts}.`}</p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {loaded && canSubmit && (
+        <button type="button" disabled={busy} onClick={() => void submit()}>
+          {state ? 'Pošalji ponovo' : 'Pošalji na SEF'}
+        </button>
+      )}
+    </section>
   );
 }

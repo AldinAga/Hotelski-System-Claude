@@ -6,6 +6,7 @@ import { formatAmountInput, formatDateTime, formatDay, formatRsd, formatVatRate,
 import { useIdempotencyKey } from '@/lib/idempotency';
 import { messageFor } from '@/lib/messages';
 import {
+  COMPANY_ACCOUNT,
   DOCUMENT_KIND_LABELS,
   PAYMENT_METHODS,
   paymentMethodLabel,
@@ -20,8 +21,10 @@ import {
   type ReservationStay,
   type Unit,
 } from '@/lib/types';
+import { useModules } from '@/lib/use-modules';
 import { useLicenceMode } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
+import { CompanyInvoiceButton } from './company-invoice-button';
 import { Modal } from './modal';
 
 /** The API's upper limit for one amount (folio.service.ts), so a typo is caught before it is sent. The API decides. */
@@ -74,6 +77,7 @@ function creditOf(folio: Folio): number {
 export function FolioView({ stayId }: { stayId: string }) {
   const licence = useLicenceMode();
   const role = useRole();
+  const modules = useModules();
   const [folio, setFolio] = useState<Folio | null>(null);
   const [header, setHeader] = useState<Header | null>(null);
   const [docs, setDocs] = useState<FolioDocumentItem[]>([]);
@@ -205,6 +209,8 @@ export function FolioView({ stayId }: { stayId: string }) {
   const stay = header?.stay;
   const guest = stay?.guests[0] ?? header?.reservation.holder;
   const chargeable = stay ? CHARGEABLE.has(stay.status) : true;
+  // "Na račun firme" and the invoice only make sense on a reservation that has a company.
+  const hasCompany = Boolean(header?.reservation.companyId);
 
   return (
     <main className="folio-page">
@@ -285,6 +291,18 @@ export function FolioView({ stayId }: { stayId: string }) {
             stale={stale}
             onOpen={(d) => void openDialog(d)}
             onIssue={(kind) => void issue(kind)}
+            invoice={
+              hasCompany && modules.has('hotel.b2b') ? (
+                <CompanyInvoiceButton
+                  stayId={stayId}
+                  disabled={licence !== 'full' || issuing !== null}
+                  onError={(message) => {
+                    setNotice(null);
+                    setError(message);
+                  }}
+                />
+              ) : null
+            }
           />
 
           {role === 'receptionist' && folio.status === 'open' && (
@@ -355,7 +373,7 @@ export function FolioView({ stayId }: { stayId: string }) {
         <ChargeDialog stayId={stayId} rates={folio.vatRatesBp} onClose={closeDialog} onDone={() => done('Zaduženje je dodato.')} onRefused={refused} />
       )}
       {folio && dialog?.type === 'pay' && (
-        <PayDialog stayId={stayId} balanceMinor={folio.balanceMinor} onClose={closeDialog} onDone={() => done('Naplata je zabeležena.')} onRefused={refused} />
+        <PayDialog stayId={stayId} balanceMinor={folio.balanceMinor} hasCompany={hasCompany} onClose={closeDialog} onDone={() => done('Naplata je zabeležena.')} onRefused={refused} />
       )}
       {folio && dialog?.type === 'refund' && (
         <RefundDialog stayId={stayId} creditMinor={creditOf(folio)} onClose={closeDialog} onDone={() => done('Povraćaj je zabeležen.')} onRefused={refused} />
@@ -397,7 +415,9 @@ function FolioActions({
   stale,
   onOpen,
   onIssue,
+  invoice,
 }: {
+  invoice: ReactNode;
   folio: Folio;
   licence: 'full' | 'safe' | 'none';
   canCorrect: boolean;
@@ -440,6 +460,7 @@ function FolioActions({
         <button type="button" className="secondary" disabled={licence === 'none' || issuing !== null} onClick={() => onIssue('proforma')}>
           Predračun
         </button>
+        {invoice}
       </div>
       {hint && <p className="muted">{hint}</p>}
     </div>
@@ -776,12 +797,12 @@ function ChargeDialog({ stayId, rates, ...handlers }: DialogHandlers & { stayId:
   );
 }
 
-function MethodField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function MethodField({ value, onChange, withCompany = false }: { value: string; onChange: (value: string) => void; withCompany?: boolean }) {
   return (
     <Field label="Način plaćanja">
       {(id) => (
         <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-          {PAYMENT_METHODS.map((m) => (
+          {(withCompany ? [...PAYMENT_METHODS, COMPANY_ACCOUNT] : PAYMENT_METHODS).map((m) => (
             <option key={m.value} value={m.value}>
               {m.label}
             </option>
@@ -792,7 +813,7 @@ function MethodField({ value, onChange }: { value: string; onChange: (value: str
   );
 }
 
-function PayDialog({ stayId, balanceMinor, ...handlers }: DialogHandlers & { stayId: string; balanceMinor: number }) {
+function PayDialog({ stayId, balanceMinor, hasCompany, ...handlers }: DialogHandlers & { stayId: string; balanceMinor: number; hasCompany: boolean }) {
   const [method, setMethod] = useState('cash');
   // The balance the server computed is the default amount; the person can type any other.
   const [amount, setAmount] = useState(balanceMinor > 0 ? formatAmountInput(balanceMinor) : '');
@@ -818,7 +839,7 @@ function PayDialog({ stayId, balanceMinor, ...handlers }: DialogHandlers & { sta
         };
       }}
     >
-      <MethodField value={method} onChange={setMethod} />
+      <MethodField value={method} onChange={setMethod} withCompany={hasCompany} />
       <Field label="Iznos (RSD)">
         {(id) => (
           <input id={id} value={amount} inputMode="decimal" autoComplete="off" placeholder="0,00" onChange={(e) => setAmount(e.target.value)} />

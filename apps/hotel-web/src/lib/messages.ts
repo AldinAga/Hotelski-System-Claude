@@ -147,6 +147,17 @@ export const MESSAGES: Record<string, string> = {
   message_has_no_recipient: 'Gost nema e-adresu, pa poruka ne može da se pošalje.',
   message_reservation_cancelled: 'Rezervacija je otkazana, pa potvrda ne može da se pošalje.',
 
+  // companies (hotel.b2b)
+  company_not_found: 'Firma ne postoji. Osvežite stranicu.',
+  company_inactive: 'Firma je deaktivirana i ne može se dodeliti rezervaciji.',
+  company_duplicate: 'Firma sa ovim PIB-om već postoji.',
+  no_company: 'Rezervacija nema firmu, pa se plaćanje na račun firme i faktura firmi ne mogu evidentirati. Prvo dodelite firmu rezervaciji.',
+  reservation_not_editable: 'Rezervacija se ne može menjati u ovom stanju.',
+  // company invoice and SEF
+  not_company_invoice: 'Samo faktura firmi može da se pošalje na SEF.',
+  sef_not_enabled: 'Slanje na SEF nije uključeno za ovu firmu.',
+  sef_not_submitted: 'Dokument još nije poslat na SEF.',
+
   // housekeeping and cleaner links
   task_not_found: 'Zadatak ne postoji. Osvežite stranicu.',
   task_not_open: 'Zadatak više nije otvoren. Osvežite stranicu.',
@@ -230,6 +241,13 @@ export const FIELD_LABELS: Record<string, string> = {
   'guest.lastName': 'Prezime',
   'guest.email': 'E-adresa',
   'guest.phone': 'Telefon',
+  // companies (hotel.b2b)
+  pib: 'PIB',
+  registryNo: 'Matični broj',
+  country: 'Država',
+  paymentTermsDays: 'Rok plaćanja',
+  sefEnabled: 'Slanje na SEF',
+  companyId: 'Firma',
   // business settings and the day close (Task 12)
   autoCloseTime: 'Vreme automatskog zatvaranja',
   noShowCharge: 'Kad gost ne dođe',

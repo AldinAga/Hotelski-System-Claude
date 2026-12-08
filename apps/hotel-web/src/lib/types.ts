@@ -168,11 +168,41 @@ export const PAYMENT_METHODS: Array<{ value: PaymentMethod; label: string }> = [
   { value: 'transfer', label: 'Virman' },
 ];
 
+/** Offered only on a reservation that has a company; never refundable (hotel.b2b). */
+export const COMPANY_ACCOUNT = { value: 'company_account', label: 'Na račun firme' } as const;
+
 export function paymentMethodLabel(method: string): string {
-  return PAYMENT_METHODS.find((m) => m.value === method)?.label ?? method;
+  return [...PAYMENT_METHODS, COMPANY_ACCOUNT].find((m) => m.value === method)?.label ?? method;
 }
 
-export type DocumentKind = 'receipt' | 'proforma';
+export type DocumentKind = 'receipt' | 'proforma' | 'company_invoice';
+
+/** GET /companies (companies.service.ts CompanyView). */
+export interface Company {
+  id: string;
+  name: string;
+  pib: string | null;
+  registryNo: string | null;
+  address: string | null;
+  city: string | null;
+  country: string;
+  email: string | null;
+  paymentTermsDays: number;
+  sefEnabled: boolean;
+  note: string | null;
+  active: boolean;
+  createdAt: string;
+}
+
+/** GET /documents/:id/sef (sef.service.ts). */
+export interface SefSubmission {
+  documentId: string;
+  status: 'failed' | 'sent';
+  reason: string | null;
+  externalId: string | null;
+  attempts: number;
+  lastAttemptAt: string | null;
+}
 
 /** The snapshot a document was issued with (documents.service.ts). Seller fields can be null. */
 export interface FolioDocumentContent {
@@ -206,6 +236,18 @@ export interface FolioDocumentContent {
   totalMinor: number;
   paidMinor: number;
   dueMinor: number;
+  /** Customer snapshot of a company invoice (hotel.b2b); absent on receipts and pro formas. */
+  company?: {
+    id: string;
+    name: string;
+    pib: string | null;
+    registryNo: string | null;
+    address: string | null;
+    city: string | null;
+    country: string;
+    paymentTermsDays: number;
+    dueDate: string;
+  };
   /** VAT contained in the prices, per rate; null when the seller is not a VAT payer or a line has no rate. */
   vat: Array<{ rateBp: number; baseMinor: number; vatMinor: number }> | null;
 }
@@ -228,6 +270,7 @@ export interface FolioDocumentItem {
 export const DOCUMENT_KIND_LABELS: Record<DocumentKind, string> = {
   receipt: 'Nefiskalni račun',
   proforma: 'Predračun',
+  company_invoice: 'Faktura',
 };
 
 export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'skipped';
@@ -255,6 +298,8 @@ export interface Reservation {
   channel: string | null;
   externalId: string | null;
   note: string | null;
+  /** The company the reservation is billed to (hotel.b2b), or null. */
+  companyId?: string | null;
   version: number;
   createdAt: string;
   holder: { id: string; firstName: string; lastName: string; email: string | null; phone: string | null; language: string };

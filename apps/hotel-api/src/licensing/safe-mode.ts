@@ -31,4 +31,6 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'hk.view',
   // Phase 2: the maintenance list is read only; maint.manage stays blocked.
   'maint.view',
+  // Phase 2: companies are read only; company.manage stays blocked.
+  'company.view',
 ]);

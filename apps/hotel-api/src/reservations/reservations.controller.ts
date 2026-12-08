@@ -53,6 +53,14 @@ export class ReservationsController {
     return this.reservations.get(id);
   }
 
+  @Post(':id/company')
+  @HttpCode(200)
+  @LicensedAction('hotel.core', 'reservation.update')
+  setCompany(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {
+    const b = asBody(body);
+    return this.reservations.setCompany(id, b.companyId, b.version, actor);
+  }
+
   @Post(':id/cancel')
   @HttpCode(200)
   @LicensedAction('hotel.core', 'reservation.cancel')

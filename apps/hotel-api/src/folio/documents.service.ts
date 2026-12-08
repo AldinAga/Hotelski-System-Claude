@@ -35,9 +35,11 @@ import {
 // raised only after the request key was looked up and the content is known
 // (preflight F5): a replayed key or a refused issue never takes a number.
 
-export type DocumentKind = 'receipt' | 'proforma';
+// company_invoice (Task 9, hotel.b2b): F-{year}-{000001}, issued only through
+// CompanyInvoiceService; it carries a snapshot of the company in `company`.
+export type DocumentKind = 'receipt' | 'proforma' | 'company_invoice';
 const KINDS = ['receipt', 'proforma'] as const;
-const PREFIX: Record<DocumentKind, string> = { receipt: 'N', proforma: 'P' };
+const PREFIX: Record<DocumentKind, string> = { receipt: 'N', proforma: 'P', company_invoice: 'F' };
 export const NOT_FISCAL = 'Ovo nije fiskalni račun.' as const;
 const CURRENCY = 'RSD';
 
@@ -48,6 +50,20 @@ export interface DocumentLine {
   vatRateBp: number | null;
   /** A night the pro forma expects but that is not posted yet. */
   expected: boolean;
+}
+
+/** The company as it was when the invoice was issued; never changed afterwards. */
+export interface CompanySnapshot {
+  id: string;
+  name: string;
+  pib: string | null;
+  registryNo: string | null;
+  address: string | null;
+  city: string | null;
+  country: string;
+  paymentTermsDays: number;
+  /** businessDate + paymentTermsDays. */
+  dueDate: string;
 }
 
 export interface DocumentContent {
@@ -76,6 +92,8 @@ export interface DocumentContent {
   dueMinor: number;
   /** VAT included in the prices, per rate; only when the seller is a VAT payer and every line has a rate. */
   vat: Array<{ rateBp: number; baseMinor: number; vatMinor: number }> | null;
+  /** Only on a company invoice. */
+  company?: CompanySnapshot;
 }
 
 export interface DocumentView {
@@ -136,7 +154,15 @@ export class DocumentsService {
   async issue(stayId: string, raw: unknown, actor: Actor): Promise<Written<DocumentView>> {
     const b = asBody(raw);
     const kind = requireOneOf(b, 'kind', KINDS);
-    const key = parseKey(b);
+    return this.issueKind(stayId, kind, parseKey(b), actor);
+  }
+
+  /**
+   * The shared issuing path of every kind. A company invoice (kind company_invoice)
+   * needs the reservation's company (422 no_company), at least one folio line
+   * (409 document_empty) and takes a snapshot of the company into its content.
+   */
+  async issueKind(stayId: string, kind: DocumentKind, key: string, actor: Actor): Promise<Written<DocumentView>> {
     if (!isUuid(stayId)) throw stayNotFound();
     const propertyId = await this.property.id();
     const hash = requestHash('folio.document', stayId, { kind });
@@ -144,13 +170,15 @@ export class DocumentsService {
     try {
       return await this.db.transaction(async (tx) => {
         const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
+        // Lock order point 1, before the counter (5) and the folio (6): the reservation and its company, FOR SHARE.
+        const company = kind === 'company_invoice' ? await this.lockCompanyOf(tx, propertyId, stayId, businessDate) : null;
         // An unknown stay is 404 from ensureFolio below; the counter row it may have made rolls back.
         const year = Number(businessDate.slice(0, 4));
         // Lock order point 5, before the folio (6): the counter row, locked but not raised yet.
         await tx.execute(sql`
           INSERT INTO document_counter (property_id, kind, year, last) VALUES (${propertyId}, ${kind}, ${year}, 0)
           ON CONFLICT (property_id, kind, year) DO NOTHING`);
-        await tx.execute(sql`
+        const { rows: locked } = await tx.execute<{ last: number }>(sql`
           SELECT last FROM document_counter WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year} FOR UPDATE`);
         const folio = await this.folio.ensureFolio(tx, propertyId, stayId);
 
@@ -159,19 +187,28 @@ export class DocumentsService {
           if (found.source !== 'folio_document' || found.request_hash !== hash) throw keyReused();
           return { created: false, view: await this.byId(tx, propertyId, found.id) };
         }
+        if (kind === 'company_invoice' && company === null) {
+          throw new DomainError('no_company', 'Rezervacija nema firmu, pa se faktura firmi ne može izdati.', 422);
+        }
 
         const issuedAt = this.clock().toISOString();
         const body = await this.contentOf(tx, propertyId, stayId, folio.id, kind);
+        if (kind === 'company_invoice' && (body.lines.length === 0 || body.totalMinor <= 0)) {
+          throw new DomainError('document_empty', 'Folio nema stavku za naplatu (zbir stavki nije veći od nule), pa faktura firmi ne može da se izda.', 409);
+        }
         if (body.lines.length === 0 && body.payments.length === 0) {
           throw new DomainError('document_empty', 'Folio nema nijednu stavku ni plaćanje, pa dokument ne može da se izda.', 409);
         }
 
-        const { rows: counted } = await tx.execute<{ last: number }>(sql`
-          UPDATE document_counter SET last = last + 1
-           WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year}
-          RETURNING last`);
-        const number = `${PREFIX[kind]}-${year}-${String(counted[0].last).padStart(6, '0')}`;
-        const content: DocumentContent = { kind, number, issuedAt, businessDate, notice: NOT_FISCAL, ...body };
+        // The number comes from the row read under its lock; the lock is what keeps two issues from reading the same value.
+        const next = locked[0].last + 1;
+        await tx.execute(sql`
+          UPDATE document_counter SET last = ${next}
+           WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year}`);
+        const number = `${PREFIX[kind]}-${year}-${String(next).padStart(6, '0')}`;
+        const content: DocumentContent = {
+          kind, number, issuedAt, businessDate, notice: NOT_FISCAL, ...body, ...(company ? { company } : {}),
+        };
 
         const { rows } = await tx.execute<{ id: string }>(sql`
           INSERT INTO folio_document (property_id, folio_id, kind, number, business_date, content, idempotency_key,
@@ -228,6 +265,42 @@ export class DocumentsService {
     const r = rows[0];
     if (!r) throw documentNotFound();
     return { id: r.id, kind: r.kind, number: r.number, issuedAt: new Date(r.issued_at).toISOString(), content: r.content };
+  }
+
+  /** The snapshot of the stay's company, read with the reservation and the company FOR SHARE; null without one, 404 for an unknown stay. */
+  private async lockCompanyOf(tx: Tx, propertyId: string, stayId: string, businessDate: string): Promise<CompanySnapshot | null> {
+    const { rows: res } = await tx.execute<{ company_id: string | null }>(sql`
+      SELECT r.company_id FROM reservation r JOIN stay s ON s.reservation_id = r.id AND s.property_id = r.property_id
+       WHERE s.id = ${stayId} AND s.property_id = ${propertyId} FOR SHARE OF r`);
+    if (!res[0]) throw stayNotFound();
+    if (res[0].company_id === null) return null;
+    const { rows } = await tx.execute<{
+      id: string;
+      name: string;
+      pib: string | null;
+      registry_no: string | null;
+      address: string | null;
+      city: string | null;
+      country: string;
+      payment_terms_days: number;
+    }>(sql`
+      SELECT id, name, pib, registry_no, address, city, country, payment_terms_days
+        FROM company WHERE id = ${res[0].company_id} AND property_id = ${propertyId} FOR SHARE`);
+    const c = rows[0];
+    if (!c) throw new DomainError('company_not_found', 'Firma ne postoji.', 404);
+    const due = new Date(`${businessDate}T00:00:00Z`);
+    due.setUTCDate(due.getUTCDate() + c.payment_terms_days);
+    return {
+      id: c.id,
+      name: c.name,
+      pib: c.pib,
+      registryNo: c.registry_no,
+      address: c.address,
+      city: c.city,
+      country: c.country,
+      paymentTermsDays: c.payment_terms_days,
+      dueDate: due.toISOString().slice(0, 10),
+    };
   }
 
   private async stay(tx: Tx, propertyId: string, stayId: string): Promise<{ status: string }> {

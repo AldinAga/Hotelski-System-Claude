@@ -23,6 +23,13 @@ export function PosMenu() {
   return modules.has('hotel.pos_link') && (role === null || SETTINGS_ROLES.has(role)) ? <a href="/podesavanja/pos">POS veza</a> : null;
 }
 
+/** "Firme" needs hotel.b2b and a role that manages companies (owner, manager; @Roles in hotel-api). */
+export function CompaniesMenu() {
+  const modules = useModules();
+  const role = useRole();
+  return modules.has('hotel.b2b') && role !== null && SETTINGS_ROLES.has(role) ? <a href="/firme">Firme</a> : null;
+}
+
 /**
  * Menu entries of the business day and the business settings. Each is hidden
  * only for a role known to lack the right (housekeeping has no business day;

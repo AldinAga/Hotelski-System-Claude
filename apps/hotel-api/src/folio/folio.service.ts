@@ -150,6 +150,8 @@ export const MAX_AMOUNT_MINOR = 10_000_000_000;
 const CURRENCY = 'RSD';
 const CHARGE_KINDS = ['service', 'fee'] as const;
 const PAY_METHODS = ['cash', 'card', 'transfer'] as const;
+// company_account (hotel.b2b) settles the folio to the reservation's company; a payment only, never a refund.
+const PAYMENT_METHODS = [...PAY_METHODS, 'company_account'] as const;
 export const CHARGEABLE: ReadonlySet<string> = new Set(['expected', 'in_house']);
 
 const stayNotFound = () => new DomainError('stay_not_found', 'Boravak ne postoji.', 404);
@@ -480,7 +482,7 @@ export class FolioService {
   /** A payment, on a stay in any status; more than the balance is allowed (the balance goes negative: a credit). */
   async pay(stayId: string, raw: unknown, actor: Actor): Promise<Written<PaymentView>> {
     const b = asBody(raw);
-    const method = requireOneOf(b, 'method', PAY_METHODS);
+    const method = requireOneOf(b, 'method', PAYMENT_METHODS);
     const amountMinor = amountOf(b);
     const reference = optionalText(b, 'reference', 100) ?? null;
     const key = parseKey(b);
@@ -490,10 +492,21 @@ export class FolioService {
 
     return this.write(async (tx) => {
       const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
+      // Lock order point 1: the reservation row (FOR SHARE) before the folio row.
+      let companyId: string | null = null;
+      if (method === 'company_account') {
+        const found = await this.stay(tx, propertyId, stayId);
+        const { rows } = await tx.execute<{ company_id: string | null }>(sql`
+          SELECT company_id FROM reservation WHERE id = ${found.reservation_id} AND property_id = ${propertyId} FOR SHARE`);
+        companyId = rows[0]?.company_id ?? null;
+      }
       const folio = await this.ensureFolio(tx, propertyId, stayId);
       const replayed = await this.replay(tx, propertyId, key, 'payment', hash);
       if (replayed) return { created: false, view: await this.payment(tx, propertyId, replayed) };
       if (folio.status === 'closed') throw folioClosed();
+      if (method === 'company_account' && companyId === null) {
+        throw new DomainError('no_company', 'Rezervacija nema firmu; plaćanje na račun firme nije moguće.', 422);
+      }
       const id = await this.insertPayment(tx, {
         propertyId,
         folioId: folio.id,

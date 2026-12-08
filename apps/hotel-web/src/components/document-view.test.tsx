@@ -43,7 +43,7 @@ const CONTENT: FolioDocumentContent = {
 };
 
 function docOf(over: Partial<FolioDocumentContent> = {}, kind: FolioDocument['kind'] = 'receipt'): FolioDocument {
-  const content = { ...CONTENT, kind, ...over };
+  const content: FolioDocumentContent = { ...CONTENT, kind, ...over };
   return { id: ID, kind, number: content.number, issuedAt: content.issuedAt, content };
 }
 
@@ -253,6 +253,94 @@ describe('DocumentView', () => {
   it('the document heading can take focus (the back-to-top button moves it there)', async () => {
     show(docOf());
     expect(await screen.findByRole('heading', { level: 1, name: 'Nefiskalni račun N-2026-000012' })).toHaveAttribute('tabindex', '-1');
+  });
+});
+
+describe('company invoice', () => {
+  const COMPANY = {
+    id: 'c1',
+    name: 'Alfa d.o.o.',
+    pib: '101134702',
+    registryNo: '20012345',
+    address: 'Knez Mihailova 1',
+    city: 'Beograd',
+    country: 'RS',
+    paymentTermsDays: 15,
+    dueDate: '2026-11-18',
+  };
+  const invoice = () => docOf({ number: 'F-2026-000001', company: COMPANY }, 'company_invoice');
+
+  function showInvoice(routes: Record<string, unknown> = {}, role = 'owner') {
+    return mockFetch({
+      [`GET /api/folio-documents/${ID}`]: { body: invoice() },
+      'GET /api/auth/me': { body: { role } },
+      ...routes,
+    } as Parameters<typeof mockFetch>[0]);
+  }
+
+  it('shows the customer block with name, PIB, address and the due date, and keeps the not-fiscal notice', async () => {
+    showInvoice({ [`GET /api/documents/${ID}/sef`]: apiError(404, 'sef_not_submitted') });
+    render(<DocumentView id={ID} />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Faktura F-2026-000001' })).toBeInTheDocument();
+    const buyer = screen.getByRole('region', { name: 'Kupac' });
+    expect(within(buyer).getByText('Alfa d.o.o.')).toBeInTheDocument();
+    expect(within(buyer).getByText('Knez Mihailova 1, Beograd')).toBeInTheDocument();
+    expect(within(buyer).getByText('PIB 101134702')).toBeInTheDocument();
+    expect(within(buyer).getByText('MB 20012345')).toBeInTheDocument();
+    expect(within(buyer).getByText(/15 dana · do 18\.11\.2026/)).toBeInTheDocument();
+    expect(screen.getByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+  });
+
+  it('a receipt has no customer block and asks nothing about SEF', async () => {
+    const calls = mockFetch({ [`GET /api/folio-documents/${ID}`]: { body: docOf() } });
+    render(<DocumentView id={ID} />);
+    await screen.findByText('Ukupno');
+    expect(screen.queryByRole('region', { name: 'Kupac' })).toBeNull();
+    expect(calls.some((c) => c.url.includes('/sef'))).toBe(false);
+  });
+
+  it('a failed SEF attempt shows the reason, and "Pošalji ponovo" sends a new key each time', async () => {
+    const failed = { documentId: ID, status: 'failed', reason: 'SEF nije konfigurisan.', externalId: null, attempts: 1, lastAttemptAt: null };
+    const calls = showInvoice({
+      [`GET /api/documents/${ID}/sef`]: { body: failed },
+      [`POST /api/documents/${ID}/sef`]: { body: { ...failed, attempts: 2 } },
+    });
+    const user = userEvent.setup();
+    render(<DocumentView id={ID} />);
+    expect(await screen.findByText(/SEF nije konfigurisan\./)).toBeInTheDocument();
+    const again = await screen.findByRole('button', { name: 'Pošalji ponovo' });
+    await user.click(again);
+    expect(await screen.findByText(/Pokušaja: 2/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Pošalji ponovo' }));
+    await vi.waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2));
+    const keys = calls.filter((c) => c.method === 'POST').map((c) => (c.body as { key: string }).key);
+    expect(keys[0]).toMatch(/^[A-Za-z0-9_-]{8,100}$/);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it('a sent invoice shows its state and no resend button', async () => {
+    showInvoice({ [`GET /api/documents/${ID}/sef`]: { body: { documentId: ID, status: 'sent', reason: null, externalId: 'SEF-77', attempts: 1, lastAttemptAt: null } } });
+    render(<DocumentView id={ID} />);
+    expect(await screen.findByText('Poslato na SEF (SEF-77).')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Pošalji/ })).toBeNull();
+  });
+
+  it('a receptionist sees the SEF state but no send button', async () => {
+    showInvoice({ [`GET /api/documents/${ID}/sef`]: apiError(404, 'sef_not_submitted') }, 'receptionist');
+    render(<DocumentView id={ID} />);
+    expect(await screen.findByText('Nije poslato na SEF.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Pošalji/ })).toBeNull();
+  });
+
+  it('a refused submission shows the dictionary message', async () => {
+    showInvoice({
+      [`GET /api/documents/${ID}/sef`]: apiError(404, 'sef_not_submitted'),
+      [`POST /api/documents/${ID}/sef`]: apiError(409, 'sef_not_enabled'),
+    });
+    const user = userEvent.setup();
+    render(<DocumentView id={ID} />);
+    await user.click(await screen.findByRole('button', { name: 'Pošalji na SEF' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Slanje na SEF nije uključeno za ovu firmu.');
   });
 });
 
