@@ -109,6 +109,18 @@ describe('company invoice and SEF (e2e)', () => {
       expect(await counters()).toEqual([]);
     });
 
+    it('lines that net to zero (a charge and its correction) are 409 document_empty and take no number', async () => {
+      const companyId = await makeCompany();
+      const s = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+      await fd.sql('UPDATE reservation SET company_id = $1 WHERE id = $2', [companyId, s.reservationId]);
+      const line = await fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description: 'Mini bar', amountMinor: 40_000, key: key() });
+      expect((await fd.post(`/folio-lines/${line.body.id}/reverse`, { reason: 'Greška', key: key() }, fd.manager)).status).toBe(201);
+      const res = await invoice(s.stayId);
+      expect([res.status, res.body.code]).toEqual([409, 'document_empty']);
+      expect(await counters()).toEqual([]);
+      expect(await fd.sql('SELECT 1 FROM folio_document')).toHaveLength(0);
+    });
+
     it('two issues at once with different keys get consecutive numbers without gaps', async () => {
       const companyId = await makeCompany();
       const a = await stayOf(companyId, 0);

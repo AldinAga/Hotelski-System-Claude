@@ -193,7 +193,10 @@ export class DocumentsService {
 
         const issuedAt = this.clock().toISOString();
         const body = await this.contentOf(tx, propertyId, stayId, folio.id, kind);
-        if (body.lines.length === 0 && (body.payments.length === 0 || kind === 'company_invoice')) {
+        if (kind === 'company_invoice' && (body.lines.length === 0 || body.totalMinor <= 0)) {
+          throw new DomainError('document_empty', 'Folio nema stavku za naplatu (zbir stavki nije veći od nule), pa faktura firmi ne može da se izda.', 409);
+        }
+        if (body.lines.length === 0 && body.payments.length === 0) {
           throw new DomainError('document_empty', 'Folio nema nijednu stavku ni plaćanje, pa dokument ne može da se izda.', 409);
         }
 
@@ -284,6 +287,7 @@ export class DocumentsService {
       SELECT id, name, pib, registry_no, address, city, country, payment_terms_days
         FROM company WHERE id = ${res[0].company_id} AND property_id = ${propertyId} FOR SHARE`);
     const c = rows[0];
+    if (!c) throw new DomainError('company_not_found', 'Firma ne postoji.', 404);
     const due = new Date(`${businessDate}T00:00:00Z`);
     due.setUTCDate(due.getUTCDate() + c.payment_terms_days);
     return {

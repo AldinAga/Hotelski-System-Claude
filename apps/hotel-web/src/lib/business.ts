@@ -263,6 +263,7 @@ export const PAYMENT_METHOD_LABELS: Record<string, string> = {
   ips_qr: 'IPS QR',
   transfer: 'Virman',
   advance: 'Avans',
+  company_account: 'Na račun firme',
 };
 
 /**

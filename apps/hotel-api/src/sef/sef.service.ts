@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../auth/sessions.service';
 import { AuditService } from '../common/audit.service';
@@ -50,6 +50,8 @@ function view(r: SubmissionRow): SefSubmissionView {
 
 @Injectable()
 export class SefService {
+  private readonly logger = new Logger(SefService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(SEF_PROVIDER) private readonly provider: SefProvider,
@@ -91,7 +93,9 @@ export class SefService {
           issuedAt: new Date(doc.issued_at).toISOString(),
           content: doc.content,
         });
-      } catch {
+      } catch (err) {
+        // Only the error's name and message; the document content is never logged.
+        this.logger.error(`SEF provider failed for ${doc.number}: ${err instanceof Error ? `${err.name}: ${err.message}` : 'unknown error'}`);
         result = { ok: false, reason: 'SEF nije dostupan.', retryable: true };
       }
 
