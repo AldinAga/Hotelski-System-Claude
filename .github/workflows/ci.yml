@@ -80,6 +80,12 @@ jobs:
       - name: Test
         run: pnpm test
 
+      # The owner-run scripts (release publish, hosted compose) test themselves with node --test.
+      # Files are found by name, so no script that is not a test (smoke-*.mjs, publish-manifest.mjs)
+      # is ever executed here, and a repository without such files passes.
+      - name: Script tests
+        run: find scripts -name '*.test.mjs' -print0 | xargs -0 -r node --test
+
       - name: Typecheck
         run: pnpm typecheck
 

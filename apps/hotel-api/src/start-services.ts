@@ -4,6 +4,7 @@ import { SetupService } from './auth/setup.service';
 import { NightAuditScheduler } from './business-day/night-audit.scheduler';
 import { migrate } from './db/migrate';
 import { PG_POOL } from './db/tokens';
+import { CrashReporter } from './licensing/crash/crash-reporter';
 import { LicenceService } from './licensing/licence.service';
 import { OutboxDispatcher } from './mail/outbox.dispatcher';
 
@@ -24,4 +25,6 @@ export async function startServices(app: Pick<INestApplication, 'get'>): Promise
   app.get(NightAuditScheduler).start();
   // The e-mail dispatcher: sends what bookIn and cancel queued.
   app.get(OutboxDispatcher).start();
+  // The crash reporter listens to ServerErrors and sends what it queued.
+  app.get(CrashReporter).start();
 }
