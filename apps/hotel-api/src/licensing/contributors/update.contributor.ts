@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import type { HeartbeatBody, HeartbeatContributor } from '../heartbeat-payload';
+import type { HeartbeatAnswer, HeartbeatBody, HeartbeatContributor } from '../heartbeat-payload';
+import { LicenceStore } from '../licence.store';
 
 /**
  * Owns updateResult and the stored update target (installation_licence
@@ -10,7 +11,14 @@ import type { HeartbeatBody, HeartbeatContributor } from '../heartbeat-payload';
 export class UpdateContributor implements HeartbeatContributor {
   readonly name = 'update';
 
+  constructor(private readonly store: LicenceStore) {}
+
   async fields(): Promise<Partial<HeartbeatBody>> {
+    void this.store;
     return {};
   }
+
+  async acknowledged(_answer: HeartbeatAnswer): Promise<void> {}
+
+  async announceRunningVersion(_running?: string): Promise<void> {}
 }
