@@ -8,7 +8,7 @@ import { parseKey } from '../common/idempotency';
 import { asBody, isUuid, requireText, validationFailed, type Body } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db } from '../db/tokens';
-import { FolioService, MAX_AMOUNT_MINOR, type Written } from '../folio/folio.service';
+import { FolioService, MAX_AMOUNT_MINOR, PosChargeNotFound, type Written } from '../folio/folio.service';
 
 export const POS_LINK_MODULE = 'hotel.pos_link';
 
@@ -184,7 +184,13 @@ export class PosLinkService {
   }
 
   /** Cancels a bill that was posted: a reversing line, or the first one when it was cancelled before. */
-  voidCharge(device: PosDevice, key: string): Promise<Written<{ lineId: string }>> {
-    return this.folio.voidFromPos(device.id, parseKey({ key }));
+  async voidCharge(device: PosDevice, key: string): Promise<Written<{ lineId: string }>> {
+    const billId = parseKey({ key });
+    try {
+      return await this.folio.voidFromPos(device.id, billId);
+    } catch (err) {
+      if (err instanceof PosChargeNotFound) throw new DomainError('charge_not_found', 'Račun sa POS-a nije poslat na folio.', 404);
+      throw err;
+    }
   }
 }

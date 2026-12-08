@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { ExecutionContext } from '@nestjs/common';
+import { PosChargeNotFound } from '../folio/folio.service';
 import { SAFE_MODE_ALLOWED } from '../licensing/safe-mode';
 import { PosDeviceGuard } from './pos-device.guard';
 import { PosLinkService } from './pos-link.service';
@@ -128,6 +129,15 @@ describe('PosLinkService.charge', () => {
     expect(voidFromPos).not.toHaveBeenCalled();
     await service.voidCharge(dev, 'racun-000001');
     expect(voidFromPos).toHaveBeenCalledWith(ID, 'racun-000001');
+  });
+
+  it('void of a bill the folio never saw is 404 charge_not_found; other errors pass through', async () => {
+    const { service, voidFromPos } = build([]);
+    voidFromPos.mockRejectedValueOnce(new PosChargeNotFound('racun-000001'));
+    await expect(service.voidCharge(dev, 'racun-000001')).rejects.toMatchObject({ status: 404, code: 'charge_not_found' });
+    const boom = new Error('boom');
+    voidFromPos.mockRejectedValueOnce(boom);
+    await expect(service.voidCharge(dev, 'racun-000001')).rejects.toBe(boom);
   });
 });
 

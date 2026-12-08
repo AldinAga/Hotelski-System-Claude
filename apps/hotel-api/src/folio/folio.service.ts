@@ -133,6 +133,18 @@ export class FolioNotOpen extends Error {
   }
 }
 
+/**
+ * voidFromPos found no POS line for the bill. PosLinkService makes it the 404
+ * charge_not_found of the POS API; it is no DomainError here because the folio
+ * screens (hotel-web messageFor) never receive it.
+ */
+export class PosChargeNotFound extends Error {
+  constructor(readonly key: string) {
+    super(`folio: no POS line for bill ${key}`);
+    this.name = 'PosChargeNotFound';
+  }
+}
+
 /** 100.000.000,00 RSD. */
 export const MAX_AMOUNT_MINOR = 10_000_000_000;
 const CURRENCY = 'RSD';
@@ -681,7 +693,7 @@ export class FolioService {
         SELECT id, folio_id, description, amount_minor::text AS amount_minor, vat_rate_bp
           FROM folio_line WHERE property_id = ${propertyId} AND source_type = 'pos' AND source_id = ${key}`);
       const original = lines[0];
-      if (!original) throw new DomainError('charge_not_found', 'Račun sa POS-a nije poslat na folio.', 404);
+      if (!original) throw new PosChargeNotFound(key);
       const folio = await this.lockFolio(tx, propertyId, original.folio_id);
       const { rows: reversed } = await tx.execute<{ id: string }>(sql`
         SELECT id FROM folio_line WHERE property_id = ${propertyId} AND reverses_line_id = ${original.id}`);
