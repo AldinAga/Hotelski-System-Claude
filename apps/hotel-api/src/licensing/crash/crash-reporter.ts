@@ -133,8 +133,8 @@ export class CrashReporter implements OnModuleDestroy {
     );
     if (Number(queued.rows[0]?.n ?? 0) >= MAX_QUEUED) return;
     await this.db.execute(sql`
-      INSERT INTO crash_report_outbox (report_id, occurred_at, fingerprint, version, message, stack, context)
-      VALUES (${randomUUID()}::uuid, ${at.toISOString()}::timestamptz, ${scrubbed.fingerprint}, ${APP_VERSION},
+      INSERT INTO crash_report_outbox (report_id, occurred_at, next_attempt_at, fingerprint, version, message, stack, context)
+      VALUES (${randomUUID()}::uuid, ${at.toISOString()}::timestamptz, ${at.toISOString()}::timestamptz, ${scrubbed.fingerprint}, ${APP_VERSION},
               ${scrubbed.message}, ${scrubbed.stack}, ${JSON.stringify(context)}::jsonb)`);
   }
 
