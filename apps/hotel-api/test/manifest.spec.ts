@@ -28,11 +28,18 @@ interface KeyedType {
   name: string;
   unit: string;
 }
+interface MetricType {
+  key: string;
+  name: string;
+  type: string;
+  unit?: string;
+  warnAbove?: number;
+}
 interface Manifest {
   version: string;
   modules: ManifestModule[];
   limit_types: KeyedType[];
-  metric_types: KeyedType[];
+  metric_types: MetricType[];
   expiry_modes: string[];
 }
 
@@ -129,12 +136,11 @@ describe('product manifest', () => {
     ]);
   });
 
-  it('has the Admin Panel shape: known fields, x.y.z version 0.1.0, safe_mode expiry, no metrics', () => {
+  it('has the Admin Panel shape: known fields, x.y.z version 0.2.0, safe_mode expiry', () => {
     expect(Object.keys(manifest).sort()).toEqual([...TOP_FIELDS].sort());
     expect(manifest.version).toMatch(SEMVER);
-    expect(manifest.version).toBe('0.1.0');
+    expect(manifest.version).toBe('0.2.0');
     expect(manifest.expiry_modes).toEqual(['safe_mode']);
-    expect(manifest.metric_types).toEqual([]);
     for (const m of manifest.modules) {
       expect(Object.keys(m).filter((f) => !MODULE_FIELDS.includes(f))).toEqual([]);
       expect(m.key).toMatch(KEY);
@@ -201,6 +207,43 @@ describe('product manifest', () => {
       expect(t.name.trim()).not.toBe('');
       expect(t.unit.trim()).not.toBe('');
     }
+  });
+
+  // The centre keeps a heartbeat metric only when its key is declared here with the
+  // type the value has (CA docs/installation-api.md, "Metrics"); the keys below are
+  // what the metrics contributor sends (decision H16), so a rename needs both sides.
+  it('metric_types are the seven fleet metrics of H16, each typed with a unit; warnAbove only on numbers', () => {
+    const KEYS = [
+      'units_active',
+      'users_active',
+      'stays_in_house',
+      'arrivals_today',
+      'business_day_lag_days',
+      'outbox_failed',
+      'licence_state',
+    ];
+    expect(manifest.metric_types.map((m) => m.key)).toEqual(KEYS);
+    for (const m of manifest.metric_types) {
+      expect(Object.keys(m).filter((f) => !['key', 'name', 'type', 'unit', 'warnAbove'].includes(f))).toEqual([]);
+      expect(m.key).toMatch(KEY);
+      expect(m.name.trim()).not.toBe('');
+      expect((m.unit ?? '').trim()).not.toBe('');
+      expect(['number', 'string', 'boolean']).toContain(m.type);
+      if (m.warnAbove !== undefined) {
+        expect([m.key, m.type]).toEqual([m.key, 'number']);
+        expect(Number.isFinite(m.warnAbove)).toBe(true);
+      }
+    }
+    const byKey = Object.fromEntries(manifest.metric_types.map((m) => [m.key, m]));
+    expect(manifest.metric_types.filter((m) => m.type === 'number')).toHaveLength(6);
+    expect(byKey.licence_state.type).toBe('string');
+    expect(byKey.business_day_lag_days.warnAbove).toBe(1);
+    expect(byKey.outbox_failed.warnAbove).toBe(0);
+    // The two warnings are the only ones.
+    expect(manifest.metric_types.filter((m) => m.warnAbove !== undefined).map((m) => m.key)).toEqual([
+      'business_day_lag_days',
+      'outbox_failed',
+    ]);
   });
 
   describe('code uses only modules of the manifest', () => {
