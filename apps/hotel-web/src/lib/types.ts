@@ -475,6 +475,8 @@ export interface LicenceDetails {
   reason: string | null;
   validUntil: string | null;
   graceUntil: string | null;
+  /** safe_mode or hard_lock (null before activation). */
+  expiryMode: string | null;
   modules: string[];
   limits: Array<{ key: string; limit: number | null; used: number | null }>;
   lastContactAt: string | null;

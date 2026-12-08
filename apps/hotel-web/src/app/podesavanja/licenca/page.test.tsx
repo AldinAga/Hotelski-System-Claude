@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
+import { HARD_LOCK_TEXT, SAFE_MODE_TEXT } from '@/components/licence-banner';
 import type { LicenceDetails } from '@/lib/types';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import SettingsLayout from '../layout';
@@ -15,6 +16,7 @@ const DETAILS: LicenceDetails = {
   reason: null,
   validUntil: '2027-01-20T10:00:00Z',
   graceUntil: '2027-02-03T10:00:00Z',
+  expiryMode: 'safe_mode',
   modules: ['hotel.core', 'hotel.folio', 'hotel.future_thing'],
   limits: [
     { key: 'rooms', limit: 20, used: 12 },
@@ -142,13 +144,25 @@ describe('Licenca: the details', () => {
 
 describe('Licenca: the state sentence is the banner sentence', () => {
   it.each([
-    ['GRACE', null, 'Licenca je istekla. Sistem radi bez ograničenja do 3.2.2027. Obnovite licencu na vreme.'],
-    ['EXPIRED', null, 'Licenca je istekla. Sistem radi u sigurnom režimu: pregled je dozvoljen, izmene nisu.'],
-    ['NOT_ACTIVATED', null, 'Instalacija još nije aktivirana. Prvo unesite aktivacioni kod iz Centralnog admina.'],
-    ['INVALID', 'wrong_product', 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.'],
-    ['INVALID', 'something_new', 'Licenca nije ispravna. Obratite se podršci.'],
-  ] as const)('%s / %s', async (state, reason, sentence) => {
-    setup({ body: { ...DETAILS, state, reason } });
+    [
+      'GRACE',
+      null,
+      'safe_mode',
+      'Licenca je istekla. Sistem radi bez ograničenja do 3.2.2027, a zatim prelazi u siguran režim: pregled, odjava, naplata, računi i zatvaranje dana i dalje rade, a nove rezervacije, prijave gostiju i zaduženja ne.',
+    ],
+    [
+      'GRACE',
+      null,
+      'hard_lock',
+      'Licenca je istekla. Sistem radi bez ograničenja do 3.2.2027, a zatim se zaključava: neće raditi ni pregled ni bilo koja radnja.',
+    ],
+    ['EXPIRED', null, 'safe_mode', SAFE_MODE_TEXT],
+    ['EXPIRED', null, 'hard_lock', HARD_LOCK_TEXT],
+    ['NOT_ACTIVATED', null, null, 'Instalacija još nije aktivirana. Prvo unesite aktivacioni kod iz Centralnog admina.'],
+    ['INVALID', 'wrong_product', null, 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.'],
+    ['INVALID', 'something_new', null, 'Licenca nije ispravna. Obratite se podršci.'],
+  ] as const)('%s / %s / %s', async (state, reason, expiryMode, sentence) => {
+    setup({ body: { ...DETAILS, state, reason, expiryMode } });
     await open();
     expect(screen.getByText(sentence)).toBeInTheDocument();
   });
