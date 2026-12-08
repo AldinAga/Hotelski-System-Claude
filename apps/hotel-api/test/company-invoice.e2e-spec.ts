@@ -113,11 +113,13 @@ describe('company invoice and SEF (e2e)', () => {
       const companyId = await makeCompany();
       const a = await stayOf(companyId, 0);
       const b = await stayOf(companyId, 1);
+      // The counter row must exist first: on a missing row the INSERT ... ON CONFLICT alone would already serialise the two.
+      expect((await invoice((await stayOf(companyId, 2)).stayId)).body.number).toBe('F-2026-000001');
       const results = await fd.raceUnderHeldDay(2, () => [invoice(a.stayId), invoice(b.stayId)]);
       expect(results.map((r) => r.status)).toEqual([201, 201]);
-      expect(results.map((r) => r.body.number).sort()).toEqual(['F-2026-000001', 'F-2026-000002']);
-      expect(await counters()).toEqual([{ kind: 'company_invoice', year: 2026, last: 2 }]);
-      expect(await fd.sql('SELECT 1 FROM folio_document')).toHaveLength(2);
+      expect(results.map((r) => r.body.number).sort()).toEqual(['F-2026-000002', 'F-2026-000003']);
+      expect(await counters()).toEqual([{ kind: 'company_invoice', year: 2026, last: 3 }]);
+      expect(await fd.sql('SELECT 1 FROM folio_document')).toHaveLength(3);
     });
 
     it('roles: receptionist issues, housekeeping does not; unknown stay is 404', async () => {
