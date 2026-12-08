@@ -193,6 +193,16 @@ export class LicenceService implements OnApplicationShutdown {
   }
 
   /**
+   * Whether the licence in operation carries `key` and is VALID or in GRACE.
+   * For code that is not a route (the check-out hook): an expired or invalid
+   * licence turns an optional module off without refusing the caller.
+   */
+  isModuleEnabled(key: string): boolean {
+    const { state, modules } = this.snapshot();
+    return (state === 'VALID' || state === 'GRACE') && modules.includes(key);
+  }
+
+  /**
    * Refuses `wanted` units of `key` beyond the licence limit with 403
    * limit_exceeded. A null limit is unlimited; a key the licence does not
    * carry (or no usable licence) is refused: unknown is closed.

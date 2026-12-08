@@ -8,6 +8,7 @@ import { DatabaseModule } from './db/database.module';
 import { FolioModule } from './folio/folio.module';
 import { GuestsModule } from './guests/guests.module';
 import { HealthController } from './health.controller';
+import { HousekeepingModule } from './housekeeping/housekeeping.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { NightAuditModule } from './business-day/night-audit.module';
 import { LegalModule } from './legal/legal.module';
@@ -24,7 +25,7 @@ import { UnitsModule } from './units/units.module';
 // the route (@LicensedAction / @Unlicensed). Keep this order: an anonymous
 // caller must get 401, not a licence answer. test/auth.e2e-spec.ts pins it.
 @Module({
-  imports: [DatabaseModule, LicensingModule, AuthModule, InventoryModule, UnitsModule, RatesModule, ReservationsModule, CalendarModule, GuestsModule, BusinessDayModule, FolioModule, NightAuditModule, StaysModule, LegalModule, MailModule],
+  imports: [DatabaseModule, LicensingModule, AuthModule, InventoryModule, UnitsModule, RatesModule, ReservationsModule, CalendarModule, GuestsModule, BusinessDayModule, FolioModule, NightAuditModule, StaysModule, HousekeepingModule, LegalModule, MailModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

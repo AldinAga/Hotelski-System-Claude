@@ -9,6 +9,7 @@ import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { FolioService } from '../folio/folio.service';
 import { GuestsService } from '../guests/guests.service';
+import { HousekeepingService } from '../housekeeping/housekeeping.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { scopeOfStay, versionConflict, versionOf, type Actor, type StayStatus } from '../reservations/reservations.service';
 
@@ -85,6 +86,7 @@ export class StayLifecycleService {
     private readonly folio: FolioService,
     private readonly guests: GuestsService,
     private readonly inventory: InventoryService,
+    private readonly housekeeping: HousekeepingService,
   ) {}
 
   // ---- check-in ----
@@ -236,6 +238,8 @@ export class StayLifecycleService {
       await tx.execute(sql`
         UPDATE folio SET status = 'closed', closed_at = ${at}::timestamptz
          WHERE id = ${folio.id} AND property_id = ${propertyId}`);
+      // Housekeeping (hotel.housekeeping): the unit turns dirty and gets a task; a no-op without the module.
+      if (s.unit_id) await this.housekeeping.onCheckOut(tx, { propertyId, stayId, unitId: s.unit_id });
       const next = r.version + 1;
       await tx.execute(sql`UPDATE reservation SET version = ${next} WHERE id = ${r.id} AND property_id = ${propertyId}`);
       await this.audit.record(tx, {

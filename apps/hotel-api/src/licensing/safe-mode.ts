@@ -27,4 +27,6 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'settings.view',
   'legal_profile.view',
   'message.view',
+  // Phase 2: the housekeeping board is read only; hk.update stays blocked.
+  'hk.view',
 ]);
