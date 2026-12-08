@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { DomainError } from '../common/domain-error';
 import { installationLicence } from '../db/schema';
 import { DB, type Db } from '../db/tokens';
+import type { PendingUpdateResult, UpdateTarget } from './heartbeat-payload';
 
 export interface LicenceRecord {
   installationId: string;
@@ -20,9 +21,21 @@ export interface LicenceRecord {
   keyChain: SignedKeySet[];
   memory: VerifierMemory;
   updatedAt: Date;
+  /** The last 200 of the Centralni admin to a heartbeat; null before the first. */
+  lastContactAt: Date | null;
 }
 
-export type ActivationRecord = Omit<LicenceRecord, 'updatedAt'>;
+export type ActivationRecord = Omit<LicenceRecord, 'updatedAt' | 'lastContactAt'>;
+
+/** What the update lane keeps between beats and restarts (H7, H20). */
+export interface UpdateState {
+  target: UpdateTarget | null;
+  lastRunVersion: string | null;
+  pendingResult: PendingUpdateResult | null;
+}
+
+/** CA refuses a seq more than 1,000,000 above the last accepted one, so one step may not be larger. */
+const MAX_SEQ_STEP = 999_999;
 
 // The database or a transaction opened from it.
 export type StoreExecutor = Pick<Db, 'insert' | 'select'>;
@@ -52,6 +65,7 @@ export class LicenceStore {
       keyChain: row.keyChain as SignedKeySet[],
       memory: row.memory as VerifierMemory,
       updatedAt: row.updatedAt,
+      lastContactAt: row.lastContactAt,
     };
   }
 
@@ -103,6 +117,55 @@ export class LicenceStore {
 
   async saveMemory(memory: VerifierMemory): Promise<void> {
     await this.db.update(installationLicence).set({ memory, updatedAt: sql`now()` });
+  }
+
+  /**
+   * The next heartbeat seq, taken and stored in one statement (the row lock
+   * serialises concurrent callers, so no two get the same value). It is the
+   * stored value plus one, or `floor` when that is higher: a database restored
+   * from an older dump then still jumps above everything sent before (the
+   * caller passes a clock-based floor). The step is capped at CA's window.
+   */
+  async nextHeartbeatSeq(floor: number): Promise<number> {
+    const seq = installationLicence.heartbeatSeq;
+    const [row] = await this.db
+      .update(installationLicence)
+      .set({ heartbeatSeq: sql`least(greatest(${seq} + 1, ${Math.max(0, Math.floor(floor))}::bigint), ${seq} + ${MAX_SEQ_STEP})` })
+      .returning({ seq });
+    if (!row) throw new Error('nextHeartbeatSeq: the installation is not activated');
+    return row.seq;
+  }
+
+  async setLastContact(at: Date): Promise<void> {
+    await this.db.update(installationLicence).set({ lastContactAt: at });
+  }
+
+  async getUpdateState(): Promise<UpdateState> {
+    const [row] = await this.db
+      .select({
+        target: installationLicence.updateTarget,
+        lastRunVersion: installationLicence.lastRunVersion,
+        pendingResult: installationLicence.pendingUpdateResult,
+      })
+      .from(installationLicence)
+      .limit(1);
+    return {
+      target: (row?.target ?? null) as UpdateTarget | null,
+      lastRunVersion: row?.lastRunVersion ?? null,
+      pendingResult: (row?.pendingResult ?? null) as PendingUpdateResult | null,
+    };
+  }
+
+  async setUpdateTarget(target: UpdateTarget | null): Promise<void> {
+    await this.db.update(installationLicence).set({ updateTarget: target });
+  }
+
+  async setLastRunVersion(version: string | null): Promise<void> {
+    await this.db.update(installationLicence).set({ lastRunVersion: version });
+  }
+
+  async setPendingUpdateResult(result: PendingUpdateResult | null): Promise<void> {
+    await this.db.update(installationLicence).set({ pendingUpdateResult: result });
   }
 }
 

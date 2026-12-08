@@ -60,6 +60,30 @@ export const installationLicence = pgTable('installation_licence', {
   keyChain: jsonb('key_chain').notNull().default([]),
   memory: jsonb('memory').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  // Migration 0014: heartbeat and update state that survives a restart.
+  heartbeatSeq: bigint('heartbeat_seq', { mode: 'number' }).notNull().default(0),
+  lastContactAt: timestamp('last_contact_at', { withTimezone: true }),
+  updateTarget: jsonb('update_target'),
+  lastRunVersion: text('last_run_version'),
+  pendingUpdateResult: jsonb('pending_update_result'),
+});
+
+// Migration 0014: crashes waiting to be sent to the Centralni admin (H21).
+export const crashReportOutbox = pgTable('crash_report_outbox', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  reportId: uuid('report_id').notNull().unique(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  version: text('version').notNull(),
+  message: text('message').notNull(),
+  stack: text('stack'),
+  context: jsonb('context').notNull().default({}),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  refusedAt: timestamp('refused_at', { withTimezone: true }),
+  refusedCode: text('refused_code'),
 });
 
 export const USER_ROLES = ['owner', 'manager', 'receptionist', 'housekeeping'] as const;
