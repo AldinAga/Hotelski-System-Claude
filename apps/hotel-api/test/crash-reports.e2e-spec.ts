@@ -1,0 +1,327 @@
+import { randomBytes } from 'node:crypto';
+import { Controller, Get } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import request from 'supertest';
+import { Public } from '../src/auth/auth.guard';
+import { DB, type Db } from '../src/db/tokens';
+import { ActivationService } from '../src/licensing/activation.service';
+import { CentralAdminClient } from '../src/licensing/central-admin.client';
+import { CrashReporter, MAX_QUEUED, MAX_SENDS_PER_MINUTE } from '../src/licensing/crash/crash-reporter';
+import { Unlicensed } from '../src/licensing/licensed-action';
+import { APP_VERSION, LicenceService } from '../src/licensing/licence.service';
+import { LicenceStore } from '../src/licensing/licence.store';
+import { parseRootKeySet, type LicensingConfig } from '../src/licensing/licensing.config';
+import { SecretBox } from '../src/licensing/secret-box';
+import { ServerErrors } from '../src/licensing/server-errors';
+import { createTestApp, type TestApp } from './app';
+import { ensureProperty, seedUser } from './auth-helpers';
+import { startFakeCentralAdmin, type FakeCentralAdmin } from './fake-central-admin';
+
+// A route that fails with a 500, to see the route template (not the path) reach the report.
+@Controller('boom')
+@Public()
+@Unlicensed()
+class BoomController {
+  @Get(':id')
+  boom(): never {
+    throw new Error('rasuta tabela');
+  }
+}
+
+// The boot (create database, migrate) shares one busy Postgres with other CI runs.
+jest.setTimeout(60_000);
+
+const EMAIL = 'gost.jedinstven@primer.test';
+const MINUTE = 60_000;
+
+type Row = {
+  id: string;
+  report_id: string;
+  message: string;
+  stack: string | null;
+  context: Record<string, unknown>;
+  attempts: number;
+  next_attempt_at: Date;
+  sent_at: Date | null;
+  refused_at: Date | null;
+  refused_code: string | null;
+};
+
+// Review Focus 2 (crash half) and 5: crash reports cannot flood and carry no data.
+describe('crash reports (e2e)', () => {
+  let fake: FakeCentralAdmin;
+  let ta: TestApp;
+  let reporter: CrashReporter;
+  let clock: Date;
+
+  const rows = async (): Promise<Row[]> => (await ta.testDb.pool.query<Row>('SELECT * FROM crash_report_outbox ORDER BY id')).rows;
+  // The fake outlives every test: only what this test's installation did counts.
+  let installationId = '';
+  let requestsBefore = 0;
+  const crashRequests = () => fake.requests.slice(requestsBefore).filter((r) => r.path === '/v1/crash-reports');
+  const reported = () => fake.crashReports().filter((r) => r.installationId === installationId);
+  const crash = (text: string, route: string | null = '/probe') =>
+    ServerErrors.emit({ kind: 'http_5xx', error: new Error(text), route });
+
+  async function activate(): Promise<void> {
+    await ta.app.get(ActivationService).activate(fake.issueCode({ licence: { expiry_mode: 'safe_mode' } }));
+    await ta.app.get(LicenceService).reload();
+  }
+
+  beforeAll(async () => {
+    fake = await startFakeCentralAdmin();
+    clock = new Date();
+    const licensing: LicensingConfig = {
+      client: new CentralAdminClient({ baseUrl: fake.url, allowHttp: true }),
+      rootKeySet: parseRootKeySet(JSON.stringify(fake.rootKeySet)),
+      secretBox: new SecretBox(randomBytes(32)),
+    };
+    ta = await createTestApp({ licensing, controllers: [BoomController], clock: () => clock });
+    reporter = ta.app.get(CrashReporter);
+    reporter.start();
+  });
+  beforeEach(async () => {
+    clock = new Date();
+    fake.setDown(false);
+    fake.setRefusal(null);
+    fake.setHeartbeatMode('phase3');
+    await ta.reset();
+    reporter.forgetRecent();
+    await activate();
+    installationId = (await ta.app.get(LicenceStore).get())!.installationId;
+    requestsBefore = fake.requests.length;
+  });
+  afterAll(async () => {
+    await ta?.app.close();
+    await fake.close();
+  });
+
+  it('100 identical errors in a minute give one report, sent once with scrubbed fields', async () => {
+    for (let i = 0; i < 100; i += 1) crash('isti pad', '/rezervacije/:id');
+    await reporter.idle();
+    expect(await rows()).toHaveLength(1);
+
+    expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
+    const stored = reported();
+    expect(stored).toHaveLength(1);
+    const body = stored[0].body;
+    expect(Object.keys(body).sort()).toEqual(['context', 'message', 'occurredAt', 'product', 'reportId', 'stack', 'version']);
+    expect(body).toMatchObject({
+      product: 'hotel',
+      version: APP_VERSION,
+      message: 'isti pad',
+      context: { kind: 'http_5xx', route: '/rezervacije/:id' },
+    });
+    expect((await rows())[0].sent_at).not.toBeNull();
+  });
+
+  it('the same error is queued again once the 10 minute window has passed', async () => {
+    crash('prozor');
+    await reporter.idle();
+    clock = new Date(clock.getTime() + 9 * MINUTE);
+    crash('prozor');
+    await reporter.idle();
+    expect(await rows()).toHaveLength(1);
+    clock = new Date(clock.getTime() + 2 * MINUTE);
+    crash('prozor');
+    await reporter.idle();
+    expect(await rows()).toHaveLength(2);
+  });
+
+  it('100 distinct errors give at most 20 sends in a minute; the rest wait and go out the next minute', async () => {
+    for (let i = 0; i < 100; i += 1) crash(`razlicit pad ${i}`);
+    await reporter.idle();
+    expect(await rows()).toHaveLength(100);
+
+    expect((await reporter.runOnce()).sent).toBe(MAX_SENDS_PER_MINUTE);
+    expect(crashRequests()).toHaveLength(MAX_SENDS_PER_MINUTE);
+    expect((await reporter.runOnce()).sent).toBe(0);
+    expect(crashRequests()).toHaveLength(MAX_SENDS_PER_MINUTE);
+    expect((await rows()).filter((r) => r.sent_at === null)).toHaveLength(80);
+
+    clock = new Date(clock.getTime() + MINUTE + 1000);
+    // The window is the application clock; the fake centre throttles at 30 a minute in real time,
+    // so it answers 429 after 10 of this batch. What matters here is that sending resumed.
+    const next = await reporter.runOnce();
+    expect(next.sent).toBeGreaterThan(0);
+    expect(crashRequests().length).toBeGreaterThan(MAX_SENDS_PER_MINUTE);
+  });
+
+  it('a resend after a failed delivery carries the same reportId, and the centre stores it once', async () => {
+    crash('ponovljeno slanje');
+    await reporter.idle();
+    const [queued] = await rows();
+
+    fake.setDown(true);
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 1 });
+    const [waiting] = await rows();
+    expect(waiting.attempts).toBe(1);
+    expect(waiting.sent_at).toBeNull();
+    // Backoff of 1 minute for the first failure.
+    const waitMs = waiting.next_attempt_at.getTime() - clock.getTime();
+    expect(waitMs).toBeGreaterThan(MINUTE - 5000);
+    expect(waitMs).toBeLessThan(MINUTE + 5000);
+
+    fake.setDown(false);
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 0 }); // not due yet
+    clock = new Date(clock.getTime() + 2 * MINUTE);
+    expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
+
+    const ids = crashRequests().map((r) => (JSON.parse(r.body) as { reportId: string }).reportId);
+    expect(ids).toEqual([queued.report_id, queued.report_id]);
+    expect(reported()).toHaveLength(1);
+  });
+
+  it('a 422 refusal sets refused_at and the code, never sent_at, and the row is not tried again', async () => {
+    crash('odbijen izvestaj');
+    await reporter.idle();
+    fake.setRefusal({ status: 422, code: 'validation_error' });
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 1, retried: 0 });
+    const [row] = await rows();
+    expect([row.sent_at, row.refused_code]).toEqual([null, 'validation_error']);
+    expect(row.refused_at).not.toBeNull();
+
+    fake.setRefusal(null);
+    clock = new Date(clock.getTime() + 2 * 60 * MINUTE);
+    const before = crashRequests().length;
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 0 });
+    expect(crashRequests()).toHaveLength(before);
+    expect(reported()).toHaveLength(0);
+  });
+
+  it('a 429 is not a refusal: the row waits and is retried', async () => {
+    crash('previse izvestaja');
+    await reporter.idle();
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 1 });
+    const [row] = await rows();
+    expect([row.refused_at, row.sent_at, row.attempts]).toEqual([null, null, 1]);
+  });
+
+  it('a pre-phase-3 centre (no such route, 404) refuses the report for good', async () => {
+    fake.setHeartbeatMode('legacy');
+    crash('stari centar');
+    await reporter.idle();
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 1, retried: 0 });
+    expect((await rows())[0].refused_code).toBe('not_found');
+  });
+
+  it('HOTEL_CRASH_REPORTS=false queues nothing and sends nothing', async () => {
+    crash('uckan pad');
+    await reporter.idle();
+    expect(await rows()).toHaveLength(1);
+
+    process.env.HOTEL_CRASH_REPORTS = 'false';
+    try {
+      crash('novi pad dok je iskljuceno');
+      await reporter.idle();
+      expect(await rows()).toHaveLength(1);
+      expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 0 });
+      expect(crashRequests()).toHaveLength(0);
+    } finally {
+      delete process.env.HOTEL_CRASH_REPORTS;
+    }
+    expect((await reporter.runOnce()).sent).toBe(1);
+  });
+
+  it('keeps waiting while the installation is not activated, and sends nothing', async () => {
+    await ta.reset(); // no installation_licence row any more
+    crash('bez licence');
+    await reporter.idle();
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 0 });
+    expect(crashRequests()).toHaveLength(0);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('a failing route reports its template, never the path that was requested', async () => {
+    const res = await request(ta.app.getHttpServer()).get('/boom/987654?token=geheim');
+    expect(res.status).toBe(500);
+    await reporter.idle();
+    const [row] = await rows();
+    expect(row.context).toEqual({ kind: 'http_5xx', route: '/boom/:id' });
+    expect(row.message).toBe('rasuta tabela');
+    expect(JSON.stringify(row)).not.toContain('987654');
+    expect(JSON.stringify(row)).not.toContain('geheim');
+  });
+
+  describe('a unique violation on a guest e-mail (PostgreSQL error)', () => {
+    async function insertUser(run: (text: string, params: unknown[]) => Promise<unknown>, propertyId: string): Promise<void> {
+      await run(
+        `INSERT INTO app_user (property_id, email, name, role, password_hash, totp_state, active)
+         VALUES ($1, $2, 'Gost', 'receptionist', 'x', 'none', true)`,
+        [propertyId, EMAIL],
+      );
+    }
+
+    async function expectNoEmail(raw: unknown): Promise<void> {
+      // The failure really carried the e-mail (so a clean report is the scrubber's work, not luck).
+      const err = raw as { message?: string; detail?: string; cause?: { detail?: string } };
+      expect(`${err.message}${err.detail}${err.cause?.detail}`).toContain(EMAIL);
+
+      ServerErrors.emit({ kind: 'http_5xx', error: raw, route: '/korisnici' });
+      await reporter.idle();
+      const queued = await rows();
+      expect(queued).toHaveLength(1);
+      expect(queued[0].message).toContain('duplicate key value violates unique constraint');
+      expect(JSON.stringify(queued)).not.toContain(EMAIL);
+
+      expect((await reporter.runOnce()).sent).toBe(1);
+      expect(JSON.stringify(reported())).not.toContain(EMAIL);
+      expect(crashRequests().map((r) => r.body).join('')).not.toContain(EMAIL);
+    }
+
+    it('raw pg error', async () => {
+      const propertyId = await ensureProperty(ta.testDb);
+      await seedUser(ta.testDb, 'receptionist', { email: EMAIL });
+      let thrown: unknown;
+      try {
+        await insertUser((text, params) => ta.testDb.pool.query(text, params as unknown[]), propertyId);
+      } catch (err) {
+        thrown = err;
+      }
+      await expectNoEmail(thrown);
+    });
+
+    it('error wrapped by the query builder (it quotes the query parameters)', async () => {
+      const propertyId = await ensureProperty(ta.testDb);
+      await seedUser(ta.testDb, 'receptionist', { email: EMAIL });
+      const db = ta.app.get<Db>(DB);
+      let thrown: unknown;
+      try {
+        await db.execute(sql`
+          INSERT INTO app_user (property_id, email, name, role, password_hash, totp_state, active)
+          VALUES (${propertyId}, ${EMAIL}, 'Gost', 'receptionist', 'x', 'none', true)`);
+      } catch (err) {
+        thrown = err;
+      }
+      await expectNoEmail(thrown);
+    });
+  });
+
+  it('stops queueing at the cap and accepts one more just below it', async () => {
+    const prefill = (n: number) =>
+      ta.testDb.pool.query(
+        `INSERT INTO crash_report_outbox (report_id, occurred_at, fingerprint, version, message)
+         SELECT gen_random_uuid(), now(), 'fp' || g, '0.2.0', 'm' FROM generate_series(1, $1::int) g`,
+        [n],
+      );
+    await prefill(MAX_QUEUED - 1);
+    crash('jos jedan stane');
+    await reporter.idle();
+    expect(await rows()).toHaveLength(MAX_QUEUED);
+    crash('ovaj ne stane');
+    await reporter.idle();
+    expect(await rows()).toHaveLength(MAX_QUEUED);
+  });
+
+  it('deletes reports older than 7 days, sent or not, and keeps the newer ones', async () => {
+    await ta.testDb.pool.query(
+      `INSERT INTO crash_report_outbox (report_id, occurred_at, fingerprint, version, message, created_at, sent_at) VALUES
+         (gen_random_uuid(), now(), 'a', '0.2.0', 'stari neposlat', now() - interval '8 days', NULL),
+         (gen_random_uuid(), now(), 'b', '0.2.0', 'stari poslat', now() - interval '8 days', now() - interval '8 days'),
+         (gen_random_uuid(), now(), 'c', '0.2.0', 'nov', now() - interval '6 days', NULL)`,
+    );
+    expect(await reporter.cleanup(new Date())).toBe(2);
+    expect((await rows()).map((r) => r.message)).toEqual(['nov']);
+  });
+});
