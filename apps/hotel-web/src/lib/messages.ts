@@ -146,6 +146,14 @@ export const MESSAGES: Record<string, string> = {
   message_already_sent: 'Poruka je već poslata.',
   message_has_no_recipient: 'Gost nema e-adresu, pa poruka ne može da se pošalje.',
   message_reservation_cancelled: 'Rezervacija je otkazana, pa potvrda ne može da se pošalje.',
+
+  // housekeeping and cleaner links
+  task_not_found: 'Zadatak ne postoji. Osvežite stranicu.',
+  task_not_open: 'Zadatak više nije otvoren. Osvežite stranicu.',
+  cleaner_not_found: 'Čistač ne postoji. Osvežite stranicu.',
+  cleaner_inactive: 'Čistač je deaktiviran.',
+  // The cleaner's public page: one answer for every failure.
+  not_found: 'Ovaj link više ne važi.',
 };
 
 /** Field names in validation_failed details, as the forms label them. */

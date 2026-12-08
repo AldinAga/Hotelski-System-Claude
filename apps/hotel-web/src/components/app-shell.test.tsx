@@ -35,6 +35,33 @@ describe('AppShell', () => {
     expect(screen.getByRole('link', { name: 'Nova rezervacija' })).toHaveAttribute('href', '/rezervacije/nova');
   });
 
+  describe('housekeeping menu', () => {
+    const withModules = (modules: string[]) =>
+      mockFetch({ 'GET /api/licence': { body: { activated: true, modules, limits: {}, state: 'VALID' } } });
+
+    it('Čišćenje is in the menu when hotel.housekeeping is licensed', async () => {
+      withModules(['hotel.core', 'hotel.housekeeping']);
+      render(<AppShell>sadržaj</AppShell>);
+      expect(await screen.findByRole('link', { name: 'Čišćenje' })).toHaveAttribute('href', '/ciscenje');
+    });
+
+    it('the entry disappears when hotel.housekeeping is not in the licence', async () => {
+      const calls = withModules(['hotel.core']);
+      render(<AppShell>sadržaj</AppShell>);
+      await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/licence').length).toBeGreaterThanOrEqual(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole('link', { name: 'Čišćenje' })).toBeNull();
+    });
+
+    it('it stays hidden when the licence cannot be read', async () => {
+      const calls = mockFetch({ 'GET /api/licence': apiError(500, 'unknown') });
+      render(<AppShell>sadržaj</AppShell>);
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole('link', { name: 'Čišćenje' })).toBeNull();
+    });
+  });
+
   describe('business menu', () => {
     const menu = (role: string | null) =>
       mockFetch({

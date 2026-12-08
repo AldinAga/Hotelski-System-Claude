@@ -335,6 +335,37 @@ export function typeLabel(t: Pick<UnitType, 'code' | 'name'>): string {
   return `${t.code} – ${t.name.sr}`;
 }
 
+// Housekeeping (hotel-api housekeeping/*.service.ts).
+
+export type Cleanliness = 'clean' | 'dirty' | 'inspected';
+
+export const CLEANLINESS_LABELS: Record<Cleanliness, string> = {
+  clean: 'Čista',
+  dirty: 'Prljava',
+  inspected: 'Pregledana',
+};
+
+export interface BoardRow {
+  unitId: string;
+  name: string;
+  cleanliness: Cleanliness;
+  openTask: { id: string; kind: 'checkout' | 'manual'; note: string | null } | null;
+  stay: { stayId: string; departure: string; departsToday: boolean; guest: string | null } | null;
+}
+
+export interface Cleaner {
+  id: string;
+  name: string;
+  active: boolean;
+  createdAt: string;
+}
+
+/** What a cleaner sees on her link (GET /public/cleaning/:token). */
+export interface CleanerTasks {
+  cleaner: string;
+  tasks: Array<{ id: string; unitName: string; kind: 'checkout' | 'manual'; note: string | null; createdOn: string }>;
+}
+
 /** 1 osoba, 2–4 osobe, 5+ osoba (11–14 osoba). */
 export function persons(n: number): string {
   const ten = n % 10;

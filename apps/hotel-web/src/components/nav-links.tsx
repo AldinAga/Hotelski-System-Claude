@@ -1,7 +1,14 @@
 'use client';
 
+import { useModules } from '@/lib/use-modules';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { BusinessDayBadge } from './business-day-badge';
+
+/** "Čišćenje" is in the menu only when the licence includes hotel.housekeeping. */
+export function HousekeepingMenu() {
+  const modules = useModules();
+  return modules.has('hotel.housekeeping') ? <a href="/ciscenje">Čišćenje</a> : null;
+}
 
 /**
  * Menu entries of the business day and the business settings. Each is hidden

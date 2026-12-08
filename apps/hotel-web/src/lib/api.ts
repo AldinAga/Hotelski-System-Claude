@@ -83,7 +83,20 @@ function errorFrom(status: number, body: unknown): ApiError {
  *   That covers activated: false and hasOwner: false, and also an owner whose
  *   first TOTP code is not confirmed yet: they cannot sign in either.
  */
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return request<T>(path, init, true);
+}
+
+/**
+ * The same call for a page without a session (the cleaner's link): a failure is
+ * only an ApiError for the page to show. It never sends the browser to /prijava
+ * or /aktivacija, since nobody there is meant to sign in.
+ */
+export function publicApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return request<T>(path, init, false);
+}
+
+async function request<T>(path: string, init: RequestInit, session: boolean): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('accept', 'application/json');
   if (init.body !== undefined && !headers.has('content-type')) headers.set('content-type', 'application/json');
@@ -104,10 +117,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const err = errorFrom(res.status, body);
-    if (res.status === 401 && !path.startsWith('/auth/login')) goUnlessThere(SIGN_IN);
+    if (session && res.status === 401 && !path.startsWith('/auth/login')) goUnlessThere(SIGN_IN);
     throw err;
   }
-  if (path === '/setup/status') goUnlessThere(ACTIVATION);
+  if (session && path === '/setup/status') goUnlessThere(ACTIVATION);
   return body as T;
 }
 

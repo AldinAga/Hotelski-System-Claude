@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
-import { api, ApiError, checkSetup, navigation } from './api';
+import { api, ApiError, checkSetup, navigation, publicApi } from './api';
 import { MESSAGES, messageFor } from './messages';
 
 const go = () => navigation.go;
@@ -81,6 +81,21 @@ describe('api', () => {
   });
 });
 
+describe('publicApi (pages without a session)', () => {
+  it('a 401 stays an error for the page: no redirect to /prijava', async () => {
+    window.history.replaceState(null, '', '/ciscenje/x');
+    mockFetch({ 'GET /api/public/cleaning/x': apiError(401, 'session_required') });
+    await expect(publicApi('/public/cleaning/x')).rejects.toMatchObject({ status: 401 });
+    expect(go()).not.toHaveBeenCalled();
+  });
+
+  it('a 404 is an ApiError and nothing navigates', async () => {
+    mockFetch({ 'GET /api/public/cleaning/x': apiError(404, 'not_found') });
+    await expect(publicApi('/public/cleaning/x')).rejects.toMatchObject({ status: 404, code: 'not_found' });
+    expect(go()).not.toHaveBeenCalled();
+  });
+});
+
 describe('messageFor', () => {
   it('uses the dictionary text, not the server message, and fills in details', () => {
     const err = new ApiError(409, 'no_availability', 'server text', { day: '2026-12-24' });
@@ -140,6 +155,9 @@ describe('messageFor', () => {
       // The folio and its documents (Task 11).
       'folio/folio.service.ts',
       'folio/documents.service.ts',
+      // Housekeeping and the cleaners' links (phase 2, Task 3).
+      'housekeeping/housekeeping.service.ts',
+      'housekeeping/cleaners.service.ts',
     ]) {
       for (const c of codesIn(resolve(api, file))) codes.add(c);
     }

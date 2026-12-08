@@ -2018,3 +2018,116 @@ select[aria-invalid='true'] {
     border: 2px solid CanvasText;
   }
 }
+
+/* ------------------------------------------------------------------------
+ * Housekeeping: the staff board (/ciscenje) and the cleaner's page
+ * (/ciscenje/<token>, inside the entry portal, so it follows the portal's
+ * light and dark tokens).
+ * ---------------------------------------------------------------------- */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.housekeeping-board {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+}
+
+.housekeeping-board th,
+.housekeeping-board td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.badge.hk-dirty {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.badge.hk-clean {
+  background: var(--ok-bg);
+  color: var(--text);
+}
+
+.badge.hk-inspected {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.cleaner-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.cleaner-list .card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+.cleaning-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.cleaning-task {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--p-edge-soft);
+  border-radius: 18px;
+  background: var(--p-chip);
+}
+
+.cleaning-unit {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.cleaning-meta,
+.cleaning-note {
+  color: var(--p-text-soft);
+}
+
+.cleaning-done {
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--p-accent);
+  color: var(--p-on-accent);
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.cleaning-done:focus-visible {
+  outline: 3px solid var(--p-focus);
+  outline-offset: 3px;
+}
+
+.cleaning-done:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (forced-colors: active) {
+  .cleaning-task,
+  .cleaning-done {
+    border: 1px solid CanvasText;
+  }
+}
