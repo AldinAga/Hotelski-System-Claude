@@ -237,7 +237,7 @@ export const FIELD_LABELS: Record<string, string> = {
   pib: 'PIB',
   registryNo: 'Matični broj',
   country: 'Država',
-  paymentTermsDays: 'Rok plaćanja (dani)',
+  paymentTermsDays: 'Rok plaćanja',
   sefEnabled: 'Slanje na SEF',
   companyId: 'Firma',
   // business settings and the day close (Task 12)
