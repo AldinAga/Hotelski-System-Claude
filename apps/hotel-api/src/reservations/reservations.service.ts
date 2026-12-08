@@ -319,7 +319,7 @@ export class ReservationsService {
   async book(input: BookInput, actor: Actor): Promise<BookResult> {
     const data = parseBookInput(input);
     // Existing reservations are never touched; only a new company link needs the module.
-    
+    if (data.companyId && !this.licence.isModuleEnabled(B2B_MODULE)) throw moduleNotLicensed();
     const propertyId = await this.property.id();
     try {
       return await this.db.transaction((tx) => this.bookIn(tx, propertyId, data, actor));
