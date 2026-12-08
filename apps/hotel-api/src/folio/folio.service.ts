@@ -647,9 +647,9 @@ export class FolioService {
         SELECT 1 FROM reservation WHERE id = ${found.reservation_id} AND property_id = ${propertyId} FOR SHARE`);
       const { status } = await this.stay(tx, propertyId, stayId);
       const folio = await this.ensureFolio(tx, propertyId, stayId);
-      const replayed = await findKey(tx, propertyId, key);
-      if (replayed) return { created: false, view: { lineId: replayed.id } };
-      void status;
+      const replayed = await this.replay(tx, propertyId, key, 'folio_line', hash);
+      if (replayed) return { created: false, view: { lineId: replayed } };
+      if (folio.status === 'closed' || status !== 'in_house') throw folioClosed();
       if (!(await this.settings.read(tx, propertyId)).vatRatesBp.includes(vatRateBp)) {
         throw validationFailed('vatRateBp', 'PDV stopa nije među stopama u podešavanjima objekta.');
       }
@@ -697,7 +697,8 @@ export class FolioService {
       const folio = await this.lockFolio(tx, propertyId, original.folio_id);
       const { rows: reversed } = await tx.execute<{ id: string }>(sql`
         SELECT id FROM folio_line WHERE property_id = ${propertyId} AND reverses_line_id = ${original.id}`);
-      void reversed;
+      if (reversed[0]) return { created: false, view: { lineId: reversed[0].id } };
+      if (folio.status === 'closed') throw folioClosed();
       const amountMinor = negate(fromMinor(minorFrom(original.amount_minor), CURRENCY)).amount_minor;
       const reason = 'Storno računa sa POS-a';
       const { rows } = await tx.execute<{ id: string }>(sql`

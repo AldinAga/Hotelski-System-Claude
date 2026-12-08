@@ -136,9 +136,7 @@ export class PosLinkService {
     const stored = row ? Buffer.from(row.credential_hash, 'hex') : NO_DEVICE_HASH;
     const given = sha256(credentialOk ? (credential as string) : 'malformed');
     const same = stored.length === given.length && timingSafeEqual(stored, given);
-    void same;
-    void credentialOk;
-    return row ? { id: row.id, name: row.name } : null;
+    return row && same && credentialOk && row.revoked_at === null ? { id: row.id, name: row.name } : null;
   }
 
   /** Guests in the house whose room number or surname starts with `q` (all of them without q), at most 20. */

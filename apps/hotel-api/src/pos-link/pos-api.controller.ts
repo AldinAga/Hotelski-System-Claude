@@ -1,9 +1,9 @@
 import { Body, Controller, Get, Header, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { Public } from '../auth/auth.guard';
-import { Unlicensed } from '../licensing/licensed-action';
+import { LicensedAction } from '../licensing/licensed-action';
 import { CurrentDevice, PosDeviceGuard } from './pos-device.guard';
-import { PosLinkService, type InHouseGuest, type PosDevice } from './pos-link.service';
+import { POS_LINK_MODULE, PosLinkService, type InHouseGuest, type PosDevice } from './pos-link.service';
 
 // What the POS till calls. No session (@Public): PosDeviceGuard checks the
 // device headers, and the module licence is checked by the global guard before
@@ -16,14 +16,14 @@ export class PosApiController {
   constructor(private readonly pos: PosLinkService) {}
 
   @Get('in-house')
-  @Unlicensed()
+  @LicensedAction(POS_LINK_MODULE, 'pos.in_house')
   @Header('Cache-Control', 'no-store')
   inHouse(@Query('q') q: unknown): Promise<InHouseGuest[]> {
     return this.pos.inHouse(q);
   }
 
   @Post('charges')
-  @Unlicensed()
+  @LicensedAction(POS_LINK_MODULE, 'pos.charge')
   @Header('Cache-Control', 'no-store')
   async charge(@CurrentDevice() device: PosDevice, @Body() body: unknown, @Res() res: Response) {
     const written = await this.pos.charge(device, body);
@@ -31,7 +31,7 @@ export class PosApiController {
   }
 
   @Post('charges/:key/void')
-  @Unlicensed()
+  @LicensedAction(POS_LINK_MODULE, 'pos.charge')
   @Header('Cache-Control', 'no-store')
   async voidCharge(@CurrentDevice() device: PosDevice, @Param('key') key: string, @Res() res: Response) {
     const written = await this.pos.voidCharge(device, key);
