@@ -1,15 +1,16 @@
-﻿import { Body, Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
-import { CurrentUser } from '../auth/auth.guard';
+import { Body, Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
+import { CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody, requireText } from '../common/input';
-import { Unlicensed } from '../licensing/licensed-action';
+import { LicensedAction } from '../licensing/licensed-action';
 import { CleanersService, type CleanerView } from './cleaners.service';
 
 // Module hotel.housekeeping, action cleaner.manage: owner and manager only.
 // The raw token is in the response of create and rotate and nowhere else, so
 // those answers are never cached. The staff link is <web origin>/ciscenje/<token>.
 @Controller()
-@Unlicensed()
+@LicensedAction('hotel.housekeeping', 'cleaner.manage')
+@Roles('owner', 'manager')
 export class CleanersController {
   constructor(private readonly cleaners: CleanersService) {}
 

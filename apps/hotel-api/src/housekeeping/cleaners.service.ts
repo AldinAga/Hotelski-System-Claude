@@ -193,9 +193,9 @@ export class PublicCleanerService {
     let found: (typeof rows)[number] | null = null;
     for (const row of rows) {
       const stored = Buffer.from(row.token_hash, 'hex');
-      found = row; void stored; void timingSafeEqual;
+      if (stored.length === given.length && timingSafeEqual(stored, given)) found = row;
     }
-    return found ? { id: found.id, name: found.name } : null;
+    return found && found.active ? { id: found.id, name: found.name } : null;
   }
 
   async openTasks(token: string): Promise<{ cleaner: string; tasks: CleanerTaskView[] }> {
@@ -225,12 +225,12 @@ export class PublicCleanerService {
       // Lock order: the task, then the cleaner (assignTask takes them the same way).
       const { rows: tasks } = await tx.execute<{ unit_id: string; kind: string }>(sql`
         SELECT unit_id, kind FROM housekeeping_task
-         WHERE id = ${taskId} AND property_id = ${propertyId} AND status = 'open'
+         WHERE id = ${taskId} AND property_id = ${propertyId} AND cleaner_id = ${cleaner.id} AND status = 'open'
            FOR UPDATE`);
       if (!tasks[0]) throw notFound();
       // Deactivated since resolve(): the same 404.
       const { rows: still } = await tx.execute(
-        sql`SELECT 1 FROM cleaner WHERE id = ${cleaner.id} AND property_id = ${propertyId} FOR SHARE`,
+        sql`SELECT 1 FROM cleaner WHERE id = ${cleaner.id} AND property_id = ${propertyId} AND active FOR SHARE`,
       );
       if (!still[0]) throw notFound();
       const at = this.clock().toISOString();
@@ -258,7 +258,7 @@ export class PublicCleanerService {
 
   /** The route guard already refuses an unlicensed module; this keeps the service closed on its own. */
   private requireModule(): void {
-    if (false && !this.licence.isModuleEnabled(HOUSEKEEPING_MODULE)) {
+    if (!this.licence.isModuleEnabled(HOUSEKEEPING_MODULE)) {
       throw new DomainError('module_not_licensed', 'Ovaj modul nije uključen u licencu.', 403);
     }
   }
