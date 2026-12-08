@@ -5,10 +5,15 @@ import { AppModule } from './app.module';
 import { bootOrDegrade } from './boot';
 import { DomainErrorFilter } from './common/domain-error';
 import { configureHttp, HTTP_OPTIONS } from './http';
+import { installProcessMonitor } from './licensing/server-errors';
 import { assertProductionConfig } from './production-guard';
 import { startServices } from './start-services';
 
 const port = Number(process.env.HOTEL_API_PORT ?? 4200);
+
+// Failures that end the process are announced to the error count and the crash
+// reporter; this only observes, it does not change how the process ends.
+installProcessMonitor();
 
 async function bootstrap(): Promise<void> {
   // HOTEL_ENV=production: staging URL or root key set stops the start (src/production-guard.ts).
