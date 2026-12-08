@@ -65,8 +65,8 @@ describe('HousekeepingBoard', () => {
   it('"Označi čistim" sends PUT /units/:id/cleanliness and reads the board again', async () => {
     const calls = setup('housekeeping', [[DIRTY, CLEAN], [{ ...DIRTY, cleanliness: 'clean' }, CLEAN]]);
     render(<HousekeepingBoard />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Označi čistim' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Označi čistim' })).toBeNull());
+    await userEvent.click(await screen.findByRole('button', { name: 'Označi čistim: Soba 1' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Označi čistim: Soba 1' })).toBeNull());
     expect(writes(calls)).toEqual([{ method: 'PUT', url: '/api/units/u1/cleanliness', body: { status: 'clean' } }]);
     expect(calls.filter((c) => c.url === '/api/housekeeping/board')).toHaveLength(2);
     expect(await screen.findByRole('status')).toHaveTextContent('Soba 1: označena kao čista.');
@@ -75,11 +75,11 @@ describe('HousekeepingBoard', () => {
   it('housekeeping can finish a task but has no manager controls', async () => {
     const calls = setup('housekeeping');
     render(<HousekeepingBoard />);
-    await screen.findByRole('button', { name: 'Označi čistim' });
+    await screen.findByRole('button', { name: 'Označi čistim: Soba 1' });
     expect(screen.queryByRole('button', { name: 'Novi zadatak' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Označi pregledanim' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Dodeli' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Završi zadatak' }));
+    expect(screen.queryByRole('button', { name: 'Označi pregledanim: Soba 2' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Dodeli: Soba 1' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Završi zadatak: Soba 1' }));
     await waitFor(() => expect(writes(calls)).toEqual([{ method: 'POST', url: '/api/housekeeping/tasks/t1/done', body: undefined }]));
     // housekeeping does not even ask for the cleaners
     expect(calls.some((c) => c.url === '/api/cleaners')).toBe(false);
@@ -89,15 +89,15 @@ describe('HousekeepingBoard', () => {
     setup('receptionist');
     render(<HousekeepingBoard />);
     await screen.findByRole('rowheader', { name: 'Soba 1' });
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Označi čistim' })).toBeNull());
-    expect(screen.queryByRole('button', { name: 'Završi zadatak' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Označi čistim: Soba 1' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Završi zadatak: Soba 1' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Novi zadatak' })).toBeNull();
   });
 
   it('a manager inspects a clean unit', async () => {
     const calls = setup('manager');
     render(<HousekeepingBoard />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Označi pregledanim' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Označi pregledanim: Soba 2' }));
     await waitFor(() => expect(writes(calls)).toEqual([{ method: 'PUT', url: '/api/units/u2/cleanliness', body: { status: 'inspected' } }]));
   });
 
@@ -107,7 +107,7 @@ describe('HousekeepingBoard', () => {
     const pick = await screen.findByLabelText('Čistač za Soba 1');
     await waitFor(() => expect(within(pick).getByRole('option', { name: 'Mira' })).toBeInTheDocument());
     expect(within(pick).queryByRole('option', { name: 'Stara' })).toBeNull();
-    const assign = screen.getByRole('button', { name: 'Dodeli' });
+    const assign = screen.getByRole('button', { name: 'Dodeli: Soba 1' });
     expect(assign).toBeDisabled();
     await userEvent.selectOptions(pick, CLEANER);
     await userEvent.click(assign);
@@ -136,8 +136,8 @@ describe('HousekeepingBoard', () => {
     await screen.findByRole('rowheader', { name: 'Soba 1' });
     // The licence and the role answer separately; wait until both have.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Označi čistim' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Završi zadatak' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Označi čistim: Soba 1' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Završi zadatak: Soba 1' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Novi zadatak' })).toBeDisabled();
     });
     expect(writes(calls)).toEqual([]);

@@ -133,6 +133,7 @@ export function CompanyForm({ id }: { id: string }) {
     try {
       if (isNew) {
         await api<Company>('/companies', send('POST', bodyOf(values)));
+        // Stays busy while the browser leaves the page: a second click must not create a second firm.
         navigation.go('/firme');
         return;
       }
@@ -142,10 +143,9 @@ export function CompanyForm({ id }: { id: string }) {
       setNotice('Firma je sačuvana.');
     } catch (err) {
       setError(messageFor(err));
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
     }
+    inFlight.current = false;
+    setBusy(false);
   }
 
   async function deactivate() {

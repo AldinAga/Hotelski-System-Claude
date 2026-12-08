@@ -16,11 +16,11 @@ export function MaintenanceMenu() {
   return modules.has('hotel.maintenance') ? <a href="/odrzavanje">Održavanje</a> : null;
 }
 
-/** "POS veza" is in the menu only when the licence includes hotel.pos_link (owner and manager). */
+/** "POS veza" needs hotel.pos_link and a known owner or manager; hidden until the role is known, like "Firme". */
 export function PosMenu() {
   const modules = useModules();
   const role = useRole();
-  return modules.has('hotel.pos_link') && (role === null || SETTINGS_ROLES.has(role)) ? <a href="/podesavanja/pos">POS veza</a> : null;
+  return modules.has('hotel.pos_link') && role !== null && SETTINGS_ROLES.has(role) ? <a href="/podesavanja/pos">POS veza</a> : null;
 }
 
 /** "Firme" needs hotel.b2b and a role that manages companies (owner, manager; @Roles in hotel-api). */

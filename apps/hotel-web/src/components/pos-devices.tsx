@@ -20,8 +20,11 @@ type Dialog =
 /** The credential is shown once: the API keeps only a hash of it. */
 function CredentialDialog({ name, credential, onClose }: { name: string; credential: string; onClose: () => void }) {
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
+  const [pressed, setPressed] = useState(false);
 
   async function copy() {
+    // Pressing copy (even when the clipboard refuses and the field is selected instead) unlocks Escape.
+    setPressed(true);
     try {
       await navigator.clipboard.writeText(credential);
       setCopied('yes');
@@ -33,13 +36,14 @@ function CredentialDialog({ name, credential, onClose }: { name: string; credent
   }
 
   return (
-    <Modal title={`Pristupni ključ za POS uređaj: ${name}`} onClose={onClose}>
+    // Until the key is copied only the explicit "Zatvori" closes it: a stray Escape would lose a key shown once.
+    <Modal title={`Pristupni ključ za POS uređaj: ${name}`} onClose={onClose} busy={!pressed}>
       <div className="stack">
         <p className="warn">
           Ovaj ključ se prikazuje samo jednom i ne može se ponovo videti. Kopirajte ga i upišite u POS sada; ako ga izgubite,
           opozovite uređaj i napravite novi.
         </p>
-        <TextField id="pos-credential" label="Pristupni ključ" value={credential} onChange={() => undefined} />
+        <TextField id="pos-credential" label="Pristupni ključ" value={credential} onChange={() => undefined} readOnly selectOnFocus autoComplete="off" />
         <div className="row">
           <button type="button" onClick={() => void copy()}>
             Kopiraj ključ

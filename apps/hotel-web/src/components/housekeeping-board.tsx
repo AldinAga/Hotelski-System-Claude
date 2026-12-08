@@ -190,12 +190,12 @@ export function HousekeepingBoard() {
                   <td>
                     <div className="row">
                       {canWork && row.cleanliness === 'dirty' && (
-                        <button type="button" disabled={off} onClick={() => void setStatus(row, 'clean')}>
+                        <button type="button" aria-label={`Označi čistim: ${row.name}`} disabled={off} onClick={() => void setStatus(row, 'clean')}>
                           Označi čistim
                         </button>
                       )}
                       {isManager && row.cleanliness === 'clean' && (
-                        <button type="button" className="secondary" disabled={off} onClick={() => void setStatus(row, 'inspected')}>
+                        <button type="button" className="secondary" aria-label={`Označi pregledanim: ${row.name}`} disabled={off} onClick={() => void setStatus(row, 'inspected')}>
                           Označi pregledanim
                         </button>
                       )}
@@ -203,6 +203,7 @@ export function HousekeepingBoard() {
                         <button
                           type="button"
                           className="secondary"
+                          aria-label={`Završi zadatak: ${row.name}`}
                           disabled={off}
                           onClick={() => void change(() => api(`/housekeeping/tasks/${row.openTask?.id}/done`, send('POST')), `${row.name}: zadatak je završen.`)}
                         >
@@ -226,6 +227,7 @@ export function HousekeepingBoard() {
                           <button
                             type="button"
                             className="secondary"
+                            aria-label={`Dodeli: ${row.name}`}
                             disabled={off || !picked[row.openTask.id]}
                             onClick={() =>
                               void change(

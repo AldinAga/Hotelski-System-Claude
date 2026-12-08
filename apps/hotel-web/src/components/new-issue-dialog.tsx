@@ -2,9 +2,11 @@
 
 import { useState, type FormEvent } from 'react';
 import { ApiError, api, send } from '@/lib/api';
+import { today } from '@/lib/format';
 import { useIdempotencyKey } from '@/lib/idempotency';
 import { messageFor } from '@/lib/messages';
 import { SEVERITIES, type Severity, type Unit } from '@/lib/types';
+import { useReadOnly } from '@/lib/use-read-only';
 import { SelectField, TextField } from './form-fields';
 import { Modal } from './modal';
 
@@ -17,6 +19,7 @@ interface Props {
 /** Report an issue; with "Van funkcije" the unit is blocked from today until the chosen day. */
 export function NewIssueDialog({ units, onClose, onCreated }: Props) {
   const idem = useIdempotencyKey();
+  const readOnly = useReadOnly();
   const [unitId, setUnitId] = useState(units[0]?.id ?? '');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -87,14 +90,14 @@ export function NewIssueDialog({ units, onClose, onCreated }: Props) {
         {outOfOrder && (
           <div className="field">
             <label htmlFor="issue-until">Van funkcije do</label>
-            <input id="issue-until" name="issue-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} aria-describedby="issue-until-help" />
+            <input id="issue-until" name="issue-until" type="date" min={today()} value={until} onChange={(e) => setUntil(e.target.value)} aria-describedby="issue-until-help" />
             <p id="issue-until-help" className="help">
               Jedinica se blokira od današnjeg poslovnog dana. Izabrani dan je prvi dan kad je ponovo slobodna.
             </p>
           </div>
         )}
         <div className="row">
-          <button type="submit" disabled={busy || !unitId}>
+          <button type="submit" disabled={busy || readOnly || !unitId}>
             Prijavi kvar
           </button>
           <button type="button" className="secondary" disabled={busy} onClick={onClose}>

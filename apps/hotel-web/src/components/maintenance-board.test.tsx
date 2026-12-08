@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { today } from '@/lib/format';
 import type { Issue } from '@/lib/types';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
 import { MaintenanceBoard } from './maintenance-board';
@@ -62,7 +63,10 @@ afterEach(() => {
 });
 
 async function openDialog() {
-  await userEvent.click(await screen.findByRole('button', { name: 'Prijavi kvar' }));
+  const report = await screen.findByRole('button', { name: 'Prijavi kvar' });
+  // The button is there from the start and turns on once the units are read.
+  await waitFor(() => expect(report).toBeEnabled());
+  await userEvent.click(report);
   return screen.findByRole('dialog', { name: 'Prijava kvara' });
 }
 
@@ -75,14 +79,14 @@ describe('MaintenanceBoard', () => {
     expect(within(open).getByText('Visoka')).toBeInTheDocument();
     const working = screen.getByRole('region', { name: 'U toku' });
     expect(within(working).getByText('Klima ne hladi')).toBeInTheDocument();
-    expect(within(working).getByText('do 12.12.2026')).toBeInTheDocument();
+    expect(within(working).getByText('slobodna od 12.12.2026')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Rešeni' })).getByText('Slomljena brava')).toBeInTheDocument();
   });
 
   it('a manager starts work, and the board reads the list again', async () => {
     const calls = setup('manager', [[OPEN], [{ ...OPEN, status: 'in_progress' }]]);
     render(<MaintenanceBoard />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Počni rad' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Počni rad: Curi slavina' }));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'U toku' })).getByText('Curi slavina')).toBeInTheDocument());
     expect(writes(calls)).toEqual([{ method: 'POST', url: '/api/maintenance/issues/i1/status', body: { status: 'in_progress' } }]);
     expect(await screen.findByRole('status')).toHaveTextContent('Soba 1: rad je počeo.');
@@ -93,7 +97,10 @@ describe('MaintenanceBoard', () => {
     render(<MaintenanceBoard />);
     const done = (await screen.findByRole('region', { name: 'Rešeni' })) as HTMLElement;
     expect(within(done).queryByRole('button')).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Reši' })).toHaveLength(2);
+    // Each row's button names its issue, so a screen reader can tell them apart.
+    expect(screen.getByRole('button', { name: 'Reši: Curi slavina' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reši: Klima ne hladi' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Vrati na otvoren: Klima ne hladi' })).toBeInTheDocument();
   });
 
   it('a receptionist can report but not change a status; housekeeping the same', async () => {
@@ -101,9 +108,9 @@ describe('MaintenanceBoard', () => {
       setup(role);
       const { unmount } = render(<MaintenanceBoard />);
       await screen.findByRole('region', { name: 'Otvoreni' });
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Reši' })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('button', { name: /^Reši/ })).toBeNull());
       expect(screen.queryByRole('columnheader', { name: 'Radnje' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Prijavi kvar' })).toBeEnabled();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Prijavi kvar' })).toBeEnabled());
       unmount();
     }
   });
@@ -147,19 +154,19 @@ describe('MaintenanceBoard', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Prijavi kvar' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Izaberite dan');
     expect(writes(calls)).toEqual([]);
-    await userEvent.type(within(dialog).getByLabelText('Van funkcije do'), '2026-12-20');
+    await userEvent.type(within(dialog).getByLabelText('Van funkcije do'), '2099-12-20');
     await userEvent.click(box);
     await userEvent.click(box);
-    expect(within(dialog).getByLabelText('Van funkcije do')).toHaveValue('2026-12-20');
+    expect(within(dialog).getByLabelText('Van funkcije do')).toHaveValue('2099-12-20');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Prijavi kvar' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(writes(calls)[0].body).toMatchObject({ unitId: 'u1', title: 'Klima', severity: 'normal', outOfOrderUntil: '2026-12-20' });
+    expect(writes(calls)[0].body).toMatchObject({ unitId: 'u1', title: 'Klima', severity: 'normal', outOfOrderUntil: '2099-12-20' });
 
     // The same dialog opened again, checked and then unchecked: no date goes out.
     const again = await openDialog();
     await userEvent.type(within(again).getByLabelText('Naslov'), 'Brava');
     await userEvent.click(within(again).getByRole('checkbox', { name: 'Van funkcije' }));
-    await userEvent.type(within(again).getByLabelText('Van funkcije do'), '2026-12-21');
+    await userEvent.type(within(again).getByLabelText('Van funkcije do'), '2099-12-21');
     await userEvent.click(within(again).getByRole('checkbox', { name: 'Van funkcije' }));
     await userEvent.click(within(again).getByRole('button', { name: 'Prijavi kvar' }));
     await waitFor(() => expect(writes(calls)).toHaveLength(2));
@@ -172,7 +179,7 @@ describe('MaintenanceBoard', () => {
     const dialog = await openDialog();
     await userEvent.type(within(dialog).getByLabelText('Naslov'), 'Klima');
     await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Van funkcije' }));
-    await userEvent.type(within(dialog).getByLabelText('Van funkcije do'), '2026-12-20');
+    await userEvent.type(within(dialog).getByLabelText('Van funkcije do'), '2099-12-20');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Prijavi kvar' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Jedinica je u tom periodu već blokirana.');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -182,7 +189,7 @@ describe('MaintenanceBoard', () => {
   it('a refused status change shows the text of messages.ts', async () => {
     setup('manager', [[OPEN]], 'VALID', { 'POST /api/maintenance/issues/i1/status': apiError(409, 'issue_resolved') });
     render(<MaintenanceBoard />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Reši' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reši: Curi slavina' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Kvar je već rešen i ne može da se menja.');
   });
 
@@ -227,7 +234,7 @@ describe('MaintenanceBoard', () => {
     render(<MaintenanceBoard />);
     await screen.findByRole('region', { name: 'Otvoreni' });
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Reši' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Reši: Curi slavina' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Prijavi kvar' })).toBeDisabled();
     });
     expect(writes(calls)).toEqual([]);
@@ -242,6 +249,22 @@ describe('MaintenanceBoard', () => {
     });
     render(<MaintenanceBoard />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Ovaj modul nije uključen u licencu.');
+  });
+
+  it('when the units cannot be read, "Prijavi kvar" stays but is off, with a hint', async () => {
+    setup('manager', [[OPEN]], 'VALID', { 'GET /api/units': apiError(500, 'unknown', '') });
+    render(<MaintenanceBoard />);
+    await screen.findByRole('region', { name: 'Otvoreni' });
+    expect(screen.getByRole('button', { name: 'Prijavi kvar' })).toBeDisabled();
+    expect(screen.getByText(/Kvar se ne može prijaviti dok nema aktivne jedinice/)).toBeInTheDocument();
+  });
+
+  it('the date of "Van funkcije do" cannot be picked before today', async () => {
+    setup('manager', [[]]);
+    render(<MaintenanceBoard />);
+    const dialog = await openDialog();
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Van funkcije' }));
+    expect(within(dialog).getByLabelText('Van funkcije do')).toHaveAttribute('min', today());
   });
 
   it('the dialog has no focus trap of its own: it renders the shared Modal', () => {

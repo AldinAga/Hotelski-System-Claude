@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
+import { useRole } from '@/lib/use-role';
 import { CleanersPanel } from './cleaners-panel';
 
 const TOKEN = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ'; // 43 characters, as the API makes them
@@ -21,6 +22,11 @@ function setup(role = 'manager', extra: Parameters<typeof mockFetch>[0] = {}) {
 }
 
 const writes = (calls: Call[]) => calls.filter((c) => c.method !== 'GET');
+
+function RoleProbe() {
+  const role = useRole();
+  return role ? <p data-testid="role-probe">{role}</p> : null;
+}
 
 function setClipboard(writeText: (text: string) => Promise<void>) {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -45,9 +51,16 @@ describe('CleanersPanel', () => {
   it('is not shown to housekeeping or a receptionist and does not ask for the list', async () => {
     for (const role of ['housekeeping', 'receptionist']) {
       const calls = setup(role);
-      const { container, unmount } = render(<CleanersPanel />);
-      await waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
-      await waitFor(() => expect(container).toBeEmptyDOMElement());
+      // The panel is empty both before and after the role resolves, so a probe with its own useRole shows when it has.
+      const { unmount } = render(
+        <>
+          <CleanersPanel />
+          <RoleProbe />
+        </>,
+      );
+      expect(await screen.findByTestId('role-probe')).toHaveTextContent(role);
+      expect(screen.queryByText('Čistači i njihovi linkovi')).toBeNull();
+      expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true);
       expect(calls.some((c) => c.url === '/api/cleaners')).toBe(false);
       unmount();
     }

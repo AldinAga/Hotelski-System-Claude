@@ -39,6 +39,10 @@ interface TextProps extends FieldFrame {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  /** Shown and copyable, not editable (a one-time credential). */
+  readOnly?: boolean;
+  /** Focus selects the whole value, so one Ctrl+C copies it. */
+  selectOnFocus?: boolean;
   inputMode?: 'text' | 'numeric' | 'decimal' | 'email' | 'tel';
   maxLength?: number;
   placeholder?: string;
@@ -50,7 +54,7 @@ interface TextProps extends FieldFrame {
 }
 
 /** A labelled text input whose error and help are tied to it. */
-export function TextField({ value, onChange, disabled, inputMode, maxLength, placeholder, autoComplete, required, onEnter, ...frame }: TextProps) {
+export function TextField({ value, onChange, disabled, readOnly, selectOnFocus, inputMode, maxLength, placeholder, autoComplete, required, onEnter, ...frame }: TextProps) {
   return (
     <Frame {...frame}>
       <input
@@ -66,7 +70,9 @@ export function TextField({ value, onChange, disabled, inputMode, maxLength, pla
             onEnter();
           })
         }
+        onFocus={selectOnFocus ? (e) => e.currentTarget.select() : undefined}
         disabled={disabled}
+        readOnly={readOnly}
         inputMode={inputMode}
         maxLength={maxLength}
         placeholder={placeholder}

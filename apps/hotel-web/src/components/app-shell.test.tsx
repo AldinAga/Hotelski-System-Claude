@@ -106,6 +106,20 @@ describe('AppShell', () => {
     });
   });
 
+  describe('menus of owner and manager only while the role is unknown', () => {
+    it('POS veza and Firme stay hidden until the role is known', async () => {
+      const calls = mockFetch({
+        'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.pos_link', 'hotel.b2b'], limits: {}, state: 'VALID' } },
+        'GET /api/auth/me': apiError(500, 'unknown'),
+      });
+      render(<AppShell>sadržaj</AppShell>);
+      await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole('link', { name: 'POS veza' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Firme' })).toBeNull();
+    });
+  });
+
   describe('business menu', () => {
     const menu = (role: string | null) =>
       mockFetch({

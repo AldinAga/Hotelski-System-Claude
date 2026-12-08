@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Company, Folio, Reservation } from '@/lib/types';
-import { mockFetch } from '@/test/fetch-mock';
+import { apiError, mockFetch } from '@/test/fetch-mock';
 import { CompaniesMenu } from './nav-links';
 import { ReservationCompany } from './reservation-company';
 
@@ -98,6 +98,24 @@ describe('ReservationCompany', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('company_account_in_use shows its text and puts the select back on the current firm', async () => {
+    mockFetch({
+      ...LICENCE,
+      ...LIST,
+      'GET /api/stays/s1/folio': { body: { payments: [] } as unknown as Folio },
+      'POST /api/reservations/r1/company': apiError(409, 'company_account_in_use'),
+    });
+    const user = userEvent.setup();
+    render(<ReservationCompany reservation={RES} readOnly={false} onChanged={async () => undefined} />);
+    await screen.findByRole('option', { name: 'Nova' });
+    await user.selectOptions(screen.getByLabelText('Firma'), 'c-new');
+    await user.click(screen.getByRole('button', { name: 'Sačuvaj firmu' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Firma se ne može menjati dok na rezervaciji postoji plaćanje na račun firme.',
+    );
+    expect(screen.getByLabelText('Firma')).toHaveValue('c-old');
   });
 
   it('shows nothing without the b2b module', async () => {

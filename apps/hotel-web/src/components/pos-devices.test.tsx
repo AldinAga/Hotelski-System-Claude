@@ -79,6 +79,33 @@ describe('PosDevices', () => {
     }
   });
 
+  it('the credential field is read-only and selects itself, and Escape keeps the dialog until the key is copied', async () => {
+    setup('manager', { 'POST /api/pos/devices': { status: 201, body: { id: 'd3', credential: CREDENTIAL } } });
+    render(<PosDevices />);
+    const dialog = await createDevice();
+    const field = within(dialog).getByLabelText('Pristupni ključ') as HTMLInputElement;
+    expect(field).toHaveAttribute('readonly');
+    expect(field).toHaveAttribute('autocomplete', 'off');
+    field.focus();
+    expect(field.selectionStart).toBe(0);
+    expect(field.selectionEnd).toBe(CREDENTIAL.length);
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Kopiraj ključ' }));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('the explicit "Zatvori" closes the credential dialog even before copying', async () => {
+    setup('manager', { 'POST /api/pos/devices': { status: 201, body: { id: 'd3', credential: CREDENTIAL } } });
+    render(<PosDevices />);
+    const dialog = await createDevice();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Zatvori' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('never writes the credential to localStorage or sessionStorage while it is shown', async () => {
     setup('owner', { 'POST /api/pos/devices': { status: 201, body: { id: 'd3', credential: CREDENTIAL } } });
     const setItem = vi.spyOn(Storage.prototype, 'setItem');

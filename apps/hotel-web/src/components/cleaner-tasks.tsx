@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, publicApi, send } from '@/lib/api';
 import { formatDay } from '@/lib/format';
-import { useIdempotencyKey } from '@/lib/idempotency';
 import { MESSAGES, messageFor } from '@/lib/messages';
 import type { CleanerTasks } from '@/lib/types';
 import { EntryPortal } from './entry-portal';
@@ -12,21 +11,21 @@ type Task = CleanerTasks['tasks'][number];
 
 /** Every failure of the public routes is the same 404, so any 404 reads as a dead link. */
 const isGone = (err: unknown) => err instanceof ApiError && err.status === 404;
-const messageOf = (err: unknown) => (isGone(err) ? MESSAGES.not_found : messageFor(err));
+const DONE_NOTICE = 'Zadatak je označen kao završen.';
+const CHECK_FAILED = 'Nismo uspeli da proverimo zadatak. Proverite vezu i pokušajte ponovo.';
+const messageOf =(err: unknown) => (isGone(err) ? MESSAGES.not_found : messageFor(err));
 
 function TaskCard({
   token,
   task,
   onDone,
-  onRefresh,
+  onGone,
 }: {
   token: string;
   task: Task;
   onDone: (id: string) => void;
-  onRefresh: () => Promise<void>;
+  onGone: (id: string) => Promise<string | null>;
 }) {
-  // One key per task: a second tap or a retry after a lost connection is the same request.
-  const idem = useIdempotencyKey();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,14 +34,17 @@ function TaskCard({
     setBusy(true);
     setError(null);
     try {
-      await publicApi(`/public/cleaning/${encodeURIComponent(token)}/tasks/${task.id}/done`, send('POST', { key: idem.key() }));
-      idem.renew();
+      // The public route takes no body and no key: "done" on a finished task is a plain 404, handled below.
+      await publicApi(`/public/cleaning/${encodeURIComponent(token)}/tasks/${task.id}/done`, send('POST'));
       onDone(task.id);
     } catch (err) {
-      setError(messageOf(err));
       setBusy(false);
-      // 404: the task is no longer hers (done elsewhere, given to someone else) or the link is dead. Read the list again.
-      if (isGone(err)) await onRefresh();
+      if (isGone(err)) {
+        // 404 can be a lost response of an earlier tap (already done), a task given to someone else, or a dead link: read the list again.
+        setError(await onGone(task.id));
+      } else {
+        setError(messageOf(err));
+      }
     }
   }
 
@@ -93,8 +95,27 @@ export function CleanerTasksPage({ token }: { token: string }) {
   }, [load]);
 
   function onDone(id: string) {
-    setNotice('Zadatak je označen kao završen.');
+    setNotice(DONE_NOTICE);
     setData((d) => (d ? { ...d, tasks: d.tasks.filter((t) => t.id !== id) } : d));
+  }
+
+  /** "Done" answered 404: returns the card's error, or null when the page itself already says what happened. */
+  async function onGone(id: string): Promise<string | null> {
+    try {
+      const fresh = await publicApi<CleanerTasks>(`/public/cleaning/${encodeURIComponent(token)}`);
+      setData(fresh);
+      setError(null);
+      setDead(false);
+      if (fresh.tasks.some((t) => t.id === id)) return CHECK_FAILED;
+      setNotice(DONE_NOTICE);
+      return null;
+    } catch (err) {
+      if (!isGone(err)) return CHECK_FAILED;
+      setData(null);
+      setDead(true);
+      setError(MESSAGES.not_found);
+      return null;
+    }
   }
 
   return (
@@ -119,7 +140,7 @@ export function CleanerTasksPage({ token }: { token: string }) {
       {data && data.tasks.length > 0 && (
         <ul className="cleaning-list">
           {data.tasks.map((t) => (
-            <TaskCard key={t.id} token={token} task={t} onDone={onDone} onRefresh={load} />
+            <TaskCard key={t.id} token={token} task={t} onDone={onDone} onGone={onGone} />
           ))}
         </ul>
       )}

@@ -151,6 +151,7 @@ export const MESSAGES: Record<string, string> = {
   company_not_found: 'Firma ne postoji. Osvežite stranicu.',
   company_inactive: 'Firma je deaktivirana i ne može se dodeliti rezervaciji.',
   company_duplicate: 'Firma sa ovim PIB-om već postoji.',
+  company_account_in_use: 'Firma se ne može menjati dok na rezervaciji postoji plaćanje na račun firme.',
   no_company: 'Rezervacija nema firmu, pa se plaćanje na račun firme i faktura firmi ne mogu evidentirati. Prvo dodelite firmu rezervaciji.',
   reservation_not_editable: 'Rezervacija se ne može menjati u ovom stanju.',
   // company invoice and SEF

@@ -67,12 +67,11 @@ export function MaintenanceBoard() {
     <section aria-labelledby="maintenance-title">
       <div className="head-row">
         <h2 id="maintenance-title">Kvarovi</h2>
-        {units.length > 0 && (
-          <button type="button" ref={addRef} disabled={off} onClick={() => setDialog(true)}>
-            Prijavi kvar
-          </button>
-        )}
+        <button type="button" ref={addRef} disabled={off || units.length === 0} onClick={() => setDialog(true)}>
+          Prijavi kvar
+        </button>
       </div>
+      {units.length === 0 && <p className="muted">Kvar se ne može prijaviti dok nema aktivne jedinice ili se spisak jedinica ne učita.</p>}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -116,22 +115,22 @@ export function MaintenanceBoard() {
                         <td>
                           <span className={`badge sev-${issue.severity}`}>{SEVERITY_LABEL[issue.severity]}</span>
                         </td>
-                        <td>{issue.block ? `do ${formatDay(issue.block.to)}` : <span className="muted">Ne</span>}</td>
+                        <td>{issue.block ? `slobodna od ${formatDay(issue.block.to)}` : <span className="muted">Ne</span>}</td>
                         {canChange && (
                           <td>
                             <div className="row">
                               {issue.status === 'open' && (
-                                <button type="button" className="secondary" disabled={off} onClick={() => void setStatus(issue, 'in_progress', 'rad je počeo.')}>
+                                <button type="button" className="secondary" aria-label={`Počni rad: ${issue.title}`} disabled={off} onClick={() => void setStatus(issue, 'in_progress', 'rad je počeo.')}>
                                   Počni rad
                                 </button>
                               )}
                               {issue.status === 'in_progress' && (
-                                <button type="button" className="secondary" disabled={off} onClick={() => void setStatus(issue, 'open', 'kvar je vraćen na otvorene.')}>
+                                <button type="button" className="secondary" aria-label={`Vrati na otvoren: ${issue.title}`} disabled={off} onClick={() => void setStatus(issue, 'open', 'kvar je vraćen na otvorene.')}>
                                   Vrati na otvoren
                                 </button>
                               )}
                               {issue.status !== 'resolved' && (
-                                <button type="button" disabled={off} onClick={() => void setStatus(issue, 'resolved', 'kvar je rešen.')}>
+                                <button type="button" aria-label={`Reši: ${issue.title}`} disabled={off} onClick={() => void setStatus(issue, 'resolved', 'kvar je rešen.')}>
                                   Reši
                                 </button>
                               )}

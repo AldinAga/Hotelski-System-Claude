@@ -63,8 +63,7 @@ describe('CleanerTasksPage', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('"done" sends the key of useIdempotencyKey as JSON and removes the task', async () => {
-    const key = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('11111111-2222-4333-8444-555555555555');
+  it('"done" posts without a body (the public route reads none) and removes the task', async () => {
     const calls = mockFetch({
       [`GET ${PATH}`]: { body: TASKS },
       [`POST ${PATH}/tasks/t1/done`]: { body: { id: 't1', status: 'done' } },
@@ -72,15 +71,12 @@ describe('CleanerTasksPage', () => {
     render(<CleanerTasksPage token={TOKEN} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
     await waitFor(() => expect(screen.queryByText('Soba 1')).toBeNull());
-    expect(posts(calls)).toEqual([
-      { method: 'POST', url: `${PATH}/tasks/t1/done`, body: { key: '11111111-2222-4333-8444-555555555555' } },
-    ]);
-    expect(key).toHaveBeenCalledTimes(1);
+    expect(posts(calls)).toEqual([{ method: 'POST', url: `${PATH}/tasks/t1/done`, body: undefined }]);
     expect(screen.getByRole('status')).toHaveTextContent('Zadatak je označen kao završen.');
     expect(screen.getByText('Soba 2')).toBeInTheDocument();
   });
 
-  it('a retry after a lost connection repeats the same key', async () => {
+  it('a failed "done" leaves the button to tap again', async () => {
     let n = 0;
     const calls = mockFetch({
       [`GET ${PATH}`]: { body: TASKS },
@@ -90,12 +86,10 @@ describe('CleanerTasksPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
     await waitFor(() => expect(screen.queryByText('Soba 1')).toBeNull());
-    const sent = posts(calls);
-    expect(sent).toHaveLength(2);
-    expect(sent[0].body).toEqual(sent[1].body);
+    expect(posts(calls)).toHaveLength(2);
   });
 
-  it('a 404 on "done" reads the list again instead of leaving a dead button', async () => {
+  it('a lost response and a retry: the 404 on "done" with the task gone from the list reads as done', async () => {
     let list = 0;
     mockFetch({
       [`GET ${PATH}`]: () => ({ body: list++ === 0 ? TASKS : { cleaner: 'Mira', tasks: [TASKS.tasks[1]] } }),
@@ -104,8 +98,34 @@ describe('CleanerTasksPage', () => {
     render(<CleanerTasksPage token={TOKEN} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
     await waitFor(() => expect(screen.queryByText('Soba 1')).toBeNull());
+    expect(screen.getByRole('status')).toHaveTextContent('Zadatak je označen kao završen.');
+    expect(screen.queryByText('Ovaj link više ne važi.')).toBeNull();
     expect(screen.getByText('Soba 2')).toBeInTheDocument();
     expect(navigation.go).not.toHaveBeenCalled();
+  });
+
+  it('a 404 on "done" and a failed refresh says to try again, not that the link is dead', async () => {
+    let list = 0;
+    mockFetch({
+      [`GET ${PATH}`]: () => (list++ === 0 ? { body: TASKS } : apiError(500, 'unknown', '')),
+      [`POST ${PATH}/tasks/t1/done`]: apiError(404, 'not_found'),
+    });
+    render(<CleanerTasksPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Proverite vezu i pokušajte ponovo.');
+    expect(screen.queryByText('Ovaj link više ne važi.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Završeno: Soba 1' })).toBeEnabled();
+  });
+
+  it('a 404 on "done" and a 404 on the list means the link is dead', async () => {
+    let list = 0;
+    mockFetch({
+      [`GET ${PATH}`]: () => (list++ === 0 ? { body: TASKS } : apiError(404, 'not_found')),
+      [`POST ${PATH}/tasks/t1/done`]: apiError(404, 'not_found'),
+    });
+    render(<CleanerTasksPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ovaj link više ne važi.');
   });
 
   it('with no tasks it says so', async () => {

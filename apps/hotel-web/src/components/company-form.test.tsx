@@ -64,6 +64,22 @@ describe('CompanyForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Firma sa ovim PIB-om već postoji.');
   });
 
+  it('after a created firm the form stays busy while the page leaves, so a second click cannot create it twice', async () => {
+    const calls = mockFetch({ ...BASE, 'POST /api/companies': { body: COMPANY } });
+    const user = userEvent.setup();
+    render(<CompanyForm id="nova" />);
+    await user.type(screen.getByLabelText('Naziv'), 'Gamma GmbH');
+    await user.clear(screen.getByLabelText('Država'));
+    await user.type(screen.getByLabelText('Država'), 'DE');
+    const add = screen.getByRole('button', { name: 'Dodaj firmu' });
+    await waitFor(() => expect(add).toBeEnabled());
+    await user.click(add);
+    await waitFor(() => expect(navigation.go).toHaveBeenCalledWith('/firme'));
+    expect(add).toBeDisabled();
+    await user.click(add);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
   it('hints that a PIB is 9 digits for a foreign firm too, and checks it before sending', async () => {
     const calls = mockFetch({ ...BASE });
     const user = userEvent.setup();

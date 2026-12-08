@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { api, send } from '@/lib/api';
+import { ApiError, api, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import type { Company, Folio, Reservation } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
@@ -71,6 +71,8 @@ export function ReservationCompany({ reservation, readOnly, onChanged }: { reser
     } catch (err) {
       setWarning(null);
       setError(messageFor(err));
+      // The API keeps the firm: the select goes back to what the reservation really has.
+      if (err instanceof ApiError && err.code === 'company_account_in_use') setChoice(current);
     } finally {
       inFlight.current = false;
       setBusy(false);
