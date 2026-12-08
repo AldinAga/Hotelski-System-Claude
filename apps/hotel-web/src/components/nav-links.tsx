@@ -10,6 +10,12 @@ export function HousekeepingMenu() {
   return modules.has('hotel.housekeeping') ? <a href="/ciscenje">Čišćenje</a> : null;
 }
 
+/** "Održavanje" is in the menu only when the licence includes hotel.maintenance. */
+export function MaintenanceMenu() {
+  const modules = useModules();
+  return modules.has('hotel.maintenance') ? <a href="/odrzavanje">Održavanje</a> : null;
+}
+
 /**
  * Menu entries of the business day and the business settings. Each is hidden
  * only for a role known to lack the right (housekeeping has no business day;

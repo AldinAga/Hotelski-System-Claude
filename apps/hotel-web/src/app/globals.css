@@ -2028,18 +2028,32 @@ select[aria-invalid='true'] {
   overflow-x: auto;
 }
 
-.housekeeping-board {
+.housekeeping-board,
+.maintenance-board {
   width: 100%;
   border-collapse: collapse;
   background: var(--surface);
 }
 
 .housekeeping-board th,
-.housekeeping-board td {
+.housekeeping-board td,
+.maintenance-board th,
+.maintenance-board td {
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+}
+
+.badge.sev-high {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.badge.sev-normal,
+.badge.sev-low {
+  background: var(--selected);
+  color: var(--text);
 }
 
 .badge.hk-dirty {

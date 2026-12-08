@@ -366,6 +366,39 @@ export interface CleanerTasks {
   tasks: Array<{ id: string; unitName: string; kind: 'checkout' | 'manual'; note: string | null; createdOn: string }>;
 }
 
+// Maintenance (hotel-api maintenance/maintenance.service.ts, IssueView).
+
+export type Severity = 'low' | 'normal' | 'high';
+export type IssueStatus = 'open' | 'in_progress' | 'resolved';
+
+export const SEVERITIES: Array<{ value: Severity; label: string }> = [
+  { value: 'low', label: 'Niska' },
+  { value: 'normal', label: 'Obična' },
+  { value: 'high', label: 'Visoka' },
+];
+
+export const ISSUE_STATUSES: Array<{ value: IssueStatus; label: string }> = [
+  { value: 'open', label: 'Otvoreni' },
+  { value: 'in_progress', label: 'U toku' },
+  { value: 'resolved', label: 'Rešeni' },
+];
+
+export interface Issue {
+  id: string;
+  unitId: string;
+  unitName: string;
+  title: string;
+  description: string | null;
+  severity: Severity;
+  status: IssueStatus;
+  blockId: string | null;
+  /** [from, to): `to` is the first night the unit is free again. */
+  block: { from: string; to: string } | null;
+  reportedBy: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 /** 1 osoba, 2–4 osobe, 5+ osoba (11–14 osoba). */
 export function persons(n: number): string {
   const ten = n % 10;

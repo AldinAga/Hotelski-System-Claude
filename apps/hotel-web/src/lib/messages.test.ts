@@ -43,6 +43,7 @@ const NOT_A_FORM_LABEL: Record<string, string> = {
   guestId: 'chosen from a list',
   key: 'made by the screen',
   day: 'the open day, never typed',
+  outOfOrderUntil: 'a date input with a plain <label> beside it, which the label walk does not read',
   'holder.language': 'chosen from a list on the new reservation',
 };
 

@@ -152,6 +152,9 @@ export const MESSAGES: Record<string, string> = {
   task_not_open: 'Zadatak više nije otvoren. Osvežite stranicu.',
   cleaner_not_found: 'Čistač ne postoji. Osvežite stranicu.',
   cleaner_inactive: 'Čistač je deaktiviran.',
+  // maintenance
+  issue_not_found: 'Kvar ne postoji. Osvežite stranicu.',
+  issue_resolved: 'Kvar je već rešen i ne može da se menja.',
   // The cleaner's public page: one answer for every failure.
   not_found: 'Ovaj link više ne važi.',
 };
@@ -228,6 +231,10 @@ export const FIELD_LABELS: Record<string, string> = {
   accommodationVatBp: 'PDV stopa smeštaja',
   vatRatesBp: 'Dozvoljene stope za zaduženja',
   day: 'Poslovni dan',
+  // maintenance
+  title: 'Naslov',
+  severity: 'Ozbiljnost',
+  outOfOrderUntil: 'Van funkcije do',
 };
 
 /** "stays[0].adults" → "adults": the forms show one stay at a time. */

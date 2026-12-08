@@ -62,6 +62,25 @@ describe('AppShell', () => {
     });
   });
 
+  describe('maintenance menu', () => {
+    const withModules = (modules: string[]) =>
+      mockFetch({ 'GET /api/licence': { body: { activated: true, modules, limits: {}, state: 'VALID' } } });
+
+    it('Održavanje is in the menu when hotel.maintenance is licensed', async () => {
+      withModules(['hotel.core', 'hotel.maintenance']);
+      render(<AppShell>sadržaj</AppShell>);
+      expect(await screen.findByRole('link', { name: 'Održavanje' })).toHaveAttribute('href', '/odrzavanje');
+    });
+
+    it('the entry is not there without the module', async () => {
+      const calls = withModules(['hotel.core', 'hotel.housekeeping']);
+      render(<AppShell>sadržaj</AppShell>);
+      await screen.findByRole('link', { name: 'Čišćenje' });
+      expect(calls.filter((c) => c.url === '/api/licence').length).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByRole('link', { name: 'Održavanje' })).toBeNull();
+    });
+  });
+
   describe('business menu', () => {
     const menu = (role: string | null) =>
       mockFetch({
