@@ -14,6 +14,7 @@ import {
 } from '@/lib/types';
 import { useLicenceMode } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
+import { ReservationCompany } from './reservation-company';
 import { ReservationMessages } from './reservation-messages';
 import { StayActions } from './stay-actions';
 import { StayGuests } from './stay-guests';
@@ -150,6 +151,8 @@ export function ReservationDetail({ id }: { id: string }) {
             {r.note && <div>{r.note}</div>}
             <div className="muted">{`Napravljena ${formatDate(r.createdAt)}`}</div>
           </div>
+
+          <ReservationCompany reservation={r} readOnly={readOnly} onChanged={changed} />
 
           <h2>Boravci</h2>
           <ul className="list">

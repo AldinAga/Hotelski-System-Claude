@@ -233,6 +233,13 @@ export const FIELD_LABELS: Record<string, string> = {
   'guest.lastName': 'Prezime',
   'guest.email': 'E-adresa',
   'guest.phone': 'Telefon',
+  // companies (hotel.b2b)
+  pib: 'PIB',
+  registryNo: 'Matični broj',
+  country: 'Država',
+  paymentTermsDays: 'Rok plaćanja (dani)',
+  sefEnabled: 'Slanje na SEF',
+  companyId: 'Firma',
   // business settings and the day close (Task 12)
   autoCloseTime: 'Vreme automatskog zatvaranja',
   noShowCharge: 'Kad gost ne dođe',
