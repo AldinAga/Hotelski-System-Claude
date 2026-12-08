@@ -148,6 +148,51 @@ export const MESSAGES: Record<string, string> = {
   message_reservation_cancelled: 'Rezervacija je otkazana, pa potvrda ne može da se pošalje.',
 };
 
+/**
+ * Why an INVALID licence is invalid, by the reason GET /licence reports. A reason
+ * not listed here (or none) falls back to MESSAGES.invalid_license.
+ */
+export const INVALID_LICENCE_REASONS: Record<string, string> = {
+  unknown_key: 'Licenca nije ispravna: ključ kojim je potpisana nije poznat ovoj instalaciji. Obratite se podršci.',
+  wrong_product: 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.',
+  clock_rollback: 'Licenca nije ispravna: sat na serveru je pomeren unazad. Proverite vreme na serveru.',
+  licensing_not_configured: MESSAGES.licensing_not_configured,
+};
+
+/** Manifest names of the hotel modules (product/manifest.json); a key not listed is shown as it is. */
+export const MODULE_NAMES: Record<string, string> = {
+  'hotel.core': 'Jezgro',
+  'hotel.folio': 'Folio i plaćanja',
+  'hotel.eturista': 'e-Turista',
+  'hotel.fiscal_rs': 'Fiskalizacija',
+  'hotel.card_payments': 'Plaćanje karticom',
+  'hotel.rates_advanced': 'Napredne cene',
+  'hotel.housekeeping': 'Domaćinstvo',
+  'hotel.maintenance': 'Održavanje',
+  'hotel.b2b': 'Firme i agencije',
+  'hotel.booking_engine': 'Online rezervacije',
+  'hotel.website': 'Sajt',
+  'hotel.guest_portal': 'Portal za goste',
+  'hotel.messaging': 'Poruke gostima',
+  'hotel.channels': 'Channel manager',
+  'hotel.pos_link': 'Veza sa POS-om',
+  'hotel.door_locks': 'Brave i pristup',
+  'hotel.rentals': 'Stan na dan',
+  'hotel.owners': 'Vlasnici jedinica',
+};
+
+/** Limit names (manifest `limit_types`), as the licence screen lists them. */
+export const LIMIT_NAMES: Record<string, string> = {
+  rooms: 'Jedinice (sobe ili stanovi)',
+  users: 'Korisnici',
+  devices: 'Uređaji',
+  lock_encoders: 'Enkoderi kartica',
+  website_languages: 'Jezici sajta',
+  gallery_storage_gb: 'Prostor za galeriju',
+  owners: 'Vlasnici jedinica',
+  installations: 'Instalacije',
+};
+
 /** Field names in validation_failed details, as the forms label them. */
 export const FIELD_LABELS: Record<string, string> = {
   code: 'Oznaka',

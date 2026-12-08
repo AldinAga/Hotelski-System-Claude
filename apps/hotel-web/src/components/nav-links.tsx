@@ -25,6 +25,7 @@ export function BusinessMenu() {
         <>
           <a href="/podesavanja/poslovanje">Poslovanje</a>
           <a href="/podesavanja/pravni-profil">Pravni profil</a>
+          <a href="/podesavanja/licenca">Licenca</a>
         </>
       )}
     </>
