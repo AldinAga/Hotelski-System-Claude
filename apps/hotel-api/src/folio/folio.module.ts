@@ -14,6 +14,6 @@ import { FolioService } from './folio.service';
   imports: [BusinessDayModule, LegalModule],
   controllers: [FolioController],
   providers: [FolioService, DocumentsService],
-  exports: [FolioService],
+  exports: [FolioService, DocumentsService],
 })
 export class FolioModule {}

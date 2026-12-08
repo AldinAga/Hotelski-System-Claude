@@ -171,7 +171,7 @@ describe('LicenceGuard', () => {
       ],
     );
     // Changes that are not legal or operational necessities stay out (plan Task 3).
-    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'company.manage']) {
+    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'company.manage', 'invoice.issue', 'sef.submit']) {
       expect(SAFE_MODE_ALLOWED.has(action)).toBe(false);
     }
   });
