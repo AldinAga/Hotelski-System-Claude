@@ -8,6 +8,6 @@ import { UnitBlocksService } from './unit-blocks.service';
 @Module({
   controllers: [UnitBlocksController],
   providers: [InventoryService, UnitBlocksService],
-  exports: [InventoryService],
+  exports: [InventoryService, UnitBlocksService],
 })
 export class InventoryModule {}

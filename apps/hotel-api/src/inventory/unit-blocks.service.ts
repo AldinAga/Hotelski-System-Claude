@@ -75,9 +75,23 @@ export class UnitBlocksService {
     const reason = requireOneOf(b, 'reason', BLOCK_REASONS);
     const note = optionalText(b, 'note', 500) ?? null;
     const propertyId = await this.property.id();
+    return this.db.transaction((tx) => this.createInTx(tx, actor, propertyId, unitId, { from, to, reason, note }));
+  }
 
+  /**
+   * create() inside the caller's transaction (maintenance issues take a block
+   * in the same transaction as the issue). The input is already validated:
+   * from < to, at most MAX_BLOCK_NIGHTS nights.
+   */
+  async createInTx(
+    tx: Tx,
+    actor: AuthUser,
+    propertyId: string,
+    unitId: string,
+    { from, to, reason, note }: { from: string; to: string; reason: BlockReason; note: string | null },
+  ): Promise<UnitBlockView> {
     try {
-      return await this.db.transaction(async (tx) => {
+      return await (async () => {
         const u = await this.lockUnit(tx, propertyId, unitId);
         if (!u.active) throw new DomainError('unit_inactive', 'Jedinica je isključena.', 409);
         // A block never reaches back before today: past nights may belong to
@@ -113,7 +127,7 @@ export class UnitBlocksService {
           after: block,
         });
         return block;
-      });
+      })();
     } catch (err) {
       if (isExclusionViolation(err)) {
         throw new DomainError('block_overlap', 'Jedinica je već blokirana u tom periodu.', 409);
@@ -126,33 +140,35 @@ export class UnitBlocksService {
     if (!isUuid(unitId)) throw unitNotFound();
     if (!isUuid(blockId)) throw blockNotFound();
     const propertyId = await this.property.id();
+    await this.db.transaction((tx) => this.removeInTx(tx, actor, propertyId, unitId, blockId));
+  }
 
-    await this.db.transaction(async (tx) => {
-      await this.lockUnit(tx, propertyId, unitId);
-      const { rows } = await tx.execute<BlockRow>(sql`
-        SELECT id, unit_id, lower(period)::text AS "from", upper(period)::text AS "to", reason, note
-          FROM unit_block
-         WHERE id = ${blockId} AND unit_id = ${unitId} AND property_id = ${propertyId}`);
-      if (!rows[0]) throw blockNotFound();
-      const block = view(rows[0]);
-      // An ended block's nights may sit in a scope the unit has since left.
-      const today = await this.inventory.today(tx, propertyId);
-      if (block.to <= today) {
-        throw new DomainError('block_ended', 'Blokada je završena i ne može se ukloniti.', 409);
-      }
-      await tx.execute(sql`DELETE FROM unit_block WHERE id = ${blockId} AND property_id = ${propertyId}`);
-      const scope = await this.inventory.scopeOfUnit(tx, propertyId, unitId);
-      // Only nights from today on are given back; the ledger before today is history.
-      const releaseFrom = block.from < today ? today : block.from;
-      await this.inventory.take(tx, propertyId, scope, releaseFrom, block.to, 'blocked', -1);
-      await this.audit.record(tx, {
-        propertyId,
-        actorUserId: actor.id,
-        action: 'unit_block.delete',
-        entity: 'unit_block',
-        entityId: blockId,
-        before: block,
-      });
+  /** remove() inside the caller's transaction; blockId is already a uuid. */
+  async removeInTx(tx: Tx, actor: AuthUser, propertyId: string, unitId: string, blockId: string): Promise<void> {
+    await this.lockUnit(tx, propertyId, unitId);
+    const { rows } = await tx.execute<BlockRow>(sql`
+      SELECT id, unit_id, lower(period)::text AS "from", upper(period)::text AS "to", reason, note
+        FROM unit_block
+       WHERE id = ${blockId} AND unit_id = ${unitId} AND property_id = ${propertyId}`);
+    if (!rows[0]) throw blockNotFound();
+    const block = view(rows[0]);
+    // An ended block's nights may sit in a scope the unit has since left.
+    const today = await this.inventory.today(tx, propertyId);
+    if (block.to <= today) {
+      throw new DomainError('block_ended', 'Blokada je završena i ne može se ukloniti.', 409);
+    }
+    await tx.execute(sql`DELETE FROM unit_block WHERE id = ${blockId} AND property_id = ${propertyId}`);
+    const scope = await this.inventory.scopeOfUnit(tx, propertyId, unitId);
+    // Only nights from today on are given back; the ledger before today is history.
+    const releaseFrom = block.from < today ? today : block.from;
+    await this.inventory.take(tx, propertyId, scope, releaseFrom, block.to, 'blocked', -1);
+    await this.audit.record(tx, {
+      propertyId,
+      actorUserId: actor.id,
+      action: 'unit_block.delete',
+      entity: 'unit_block',
+      entityId: blockId,
+      before: block,
     });
   }
 

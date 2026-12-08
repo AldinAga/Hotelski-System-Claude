@@ -148,7 +148,7 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions and hk.view', () => {
+  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view and maint.view', () => {
     expect([...SAFE_MODE_ALLOWED].sort()).toEqual(
       [
         'business_day.close',
@@ -160,6 +160,7 @@ describe('LicenceGuard', () => {
         'guest.view',
         'hk.view',
         'legal_profile.view',
+        'maint.view',
         'message.view',
         'rate.view',
         'reservation.view',
@@ -170,7 +171,7 @@ describe('LicenceGuard', () => {
       ],
     );
     // Changes that are not legal or operational necessities stay out (plan Task 3).
-    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update']) {
+    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'maint.manage']) {
       expect(SAFE_MODE_ALLOWED.has(action)).toBe(false);
     }
   });
