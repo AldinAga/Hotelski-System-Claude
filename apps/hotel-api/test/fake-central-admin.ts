@@ -69,11 +69,138 @@ export interface FakeCentralAdmin {
   rotateKeys(): string;
   /** The serverTime heartbeats report; null (default) is the real clock. */
   setServerTime(at: Date | null): void;
+  /**
+   * 'phase3' (default) is the centre of CA phase 3 (docs/installation-api.md at 7e26c6b):
+   * the extended heartbeat with its field rules and the seq rules, and /v1/crash-reports.
+   * 'legacy' is a centre from before phase 3: only {version} is accepted, any other
+   * field is 422 unknown_field, the answer has no releaseChannel and no target, and
+   * /v1/crash-reports does not exist (404).
+   */
+  setHeartbeatMode(mode: HeartbeatMode): void;
+  /** Keys merged over the phase 3 heartbeat answer; a key set to undefined is left out of the JSON (an old centre). null clears. */
+  setHeartbeatAnswer(extra: Record<string, unknown> | null): void;
+  /** While set, every authenticated heartbeat or crash report is refused with this status and code (403 installation_revoked, 429 rate_limited). null clears. */
+  setRefusal(refusal: { status: number; code: string } | null): void;
+  /** The heartbeats that were answered 200, oldest first; `applied` is false for a repeated seq (answered 200, values not applied). */
+  heartbeats(): HeartbeatRecord[];
+  /** The highest seq the centre accepted for this installation, or null before the first counted beat. */
+  highestSeq(installationId: string): number | null;
+  /** The crash reports stored (a repeated reportId is stored once), oldest first. */
+  crashReports(): Array<{ id: string; installationId: string; body: Record<string, unknown> }>;
   requests: RecordedRequest[];
   close(): Promise<void>;
 }
 
+export type HeartbeatMode = 'phase3' | 'legacy';
+
+export interface HeartbeatRecord {
+  installationId: string;
+  body: Record<string, unknown>;
+  applied: boolean;
+}
+
 export type KeySetChoice = 'rotated' | 'rotated-twice' | 'root' | 'foreign';
+
+const HEARTBEAT_FIELDS = new Set([
+  'version',
+  'protocolVersion',
+  'uptimeSec',
+  'services',
+  'lastBackupAt',
+  'errorCount',
+  'seq',
+  'updateResult',
+  'metrics',
+]);
+const CRASH_FIELDS = new Set(['product', 'version', 'occurredAt', 'message', 'stack', 'context', 'reportId']);
+const SERVICE_KEY = /^[a-z][a-zA-Z0-9_.-]{0,63}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+/** CA: "A seq more than 1,000,000 above the stored value (or above 1,000,000 on the first counted beat) is 422 seq_out_of_range". */
+const SEQ_WINDOW = 1_000_000;
+const CRASH_PER_MINUTE = 30;
+
+type Problem = { code: string; message: string };
+
+function isPlain(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+function isInt(v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+}
+function textOk(v: unknown, min: number, max: number): v is string {
+  return typeof v === 'string' && v.length >= min && v.length <= max && !v.includes('\u0000');
+}
+/** null when `v` is an ISO 8601 time with an offset at most 5 minutes ahead. */
+function timestampProblem(v: unknown): Problem | null {
+  if (typeof v !== 'string' || !ISO_WITH_OFFSET.test(v) || Number.isNaN(Date.parse(v))) {
+    return { code: 'invalid_timestamp', message: 'Vreme mora biti ISO 8601 sa pomakom.' };
+  }
+  if (Date.parse(v) > Date.now() + 5 * 60_000) return { code: 'invalid_timestamp', message: 'Vreme je u budućnosti.' };
+  return null;
+}
+
+/** The phase 3 field rules of POST /v1/heartbeat, without the seq window (that needs state). */
+function heartbeatProblem(body: Record<string, unknown>): Problem | null {
+  for (const key of Object.keys(body)) {
+    if (!HEARTBEAT_FIELDS.has(key)) return { code: 'unknown_field', message: `Nepoznato polje ${key}.` };
+  }
+  if (!textOk(body.version, 1, 64)) return { code: 'validation_error', message: 'version je obavezan.' };
+  if (body.protocolVersion !== undefined && !isInt(body.protocolVersion, 1, 1_000_000)) {
+    return { code: 'validation_error', message: 'protocolVersion.' };
+  }
+  if (body.uptimeSec !== undefined && !isInt(body.uptimeSec, 0, 315_360_000)) {
+    return { code: 'validation_error', message: 'uptimeSec.' };
+  }
+  if (body.errorCount !== undefined && !isInt(body.errorCount, 0)) return { code: 'validation_error', message: 'errorCount.' };
+  if (body.seq !== undefined && !isInt(body.seq, 0)) return { code: 'validation_error', message: 'seq.' };
+  if (body.services !== undefined) {
+    const s = body.services;
+    if (!isPlain(s) || Object.keys(s).length > 20) return { code: 'validation_error', message: 'services.' };
+    for (const [k, v] of Object.entries(s)) {
+      if (!SERVICE_KEY.test(k) || !['ok', 'degraded', 'down'].includes(v as string)) {
+        return { code: 'validation_error', message: 'services.' };
+      }
+    }
+  }
+  if (body.metrics !== undefined && !isPlain(body.metrics)) return { code: 'validation_error', message: 'metrics.' };
+  if (body.lastBackupAt !== undefined) {
+    const p = timestampProblem(body.lastBackupAt);
+    if (p) return p;
+  }
+  if (body.updateResult !== undefined) {
+    const u = body.updateResult;
+    if (!isPlain(u)) return { code: 'validation_error', message: 'updateResult.' };
+    for (const key of Object.keys(u)) {
+      if (!['status', 'at', 'version', 'reason'].includes(key)) return { code: 'unknown_field', message: `updateResult.${key}.` };
+    }
+    if (!['succeeded', 'failed', 'rolled_back', 'skipped'].includes(u.status as string)) {
+      return { code: 'validation_error', message: 'updateResult.status.' };
+    }
+    const p = timestampProblem(u.at);
+    if (p) return p;
+  }
+  return null;
+}
+
+/** The rules of POST /v1/crash-reports (docs/installation-api.md), for the product `hotel`. */
+function crashProblem(body: Record<string, unknown>): Problem | null {
+  for (const key of Object.keys(body)) {
+    if (!CRASH_FIELDS.has(key)) return { code: 'unknown_field', message: `Nepoznato polje ${key}.` };
+  }
+  if (!textOk(body.product, 1, 64) || !textOk(body.version, 1, 64) || !textOk(body.message, 1, 2000)) {
+    return { code: 'validation_error', message: 'product, version i message su obavezni.' };
+  }
+  if (body.stack !== undefined && !textOk(body.stack, 0, 32_000)) return { code: 'validation_error', message: 'stack.' };
+  if (body.context !== undefined && !isPlain(body.context)) return { code: 'validation_error', message: 'context.' };
+  if (body.reportId !== undefined && !(typeof body.reportId === 'string' && UUID.test(body.reportId))) {
+    return { code: 'validation_error', message: 'reportId.' };
+  }
+  const p = timestampProblem(body.occurredAt);
+  if (p) return p;
+  if (body.product !== 'hotel') return { code: 'product_mismatch', message: 'product nije proizvod instalacije.' };
+  return null;
+}
 
 interface Installation {
   id: string;
@@ -163,6 +290,13 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   let down = false;
   let redirectTo: string | null = null;
   let latencyMs = 0;
+  let heartbeatMode: HeartbeatMode = 'phase3';
+  let answerExtra: Record<string, unknown> | null = null;
+  let forcedRefusal: { status: number; code: string } | null = null;
+  const accepted: HeartbeatRecord[] = [];
+  const highestSeqOf = new Map<string, number>();
+  const stored: Array<{ id: string; installationId: string; body: Record<string, unknown> }> = [];
+  const crashTimes = new Map<string, number[]>();
 
   function issue(inst: Omit<Installation, 'envelope'>): LicenseEnvelope {
     const issued = Date.now();
@@ -268,7 +402,11 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       return send(res, 200, { keySets: published.filter((s) => Date.parse(s.payload.issued_at) > at) });
     }
 
-    if (url.pathname === '/v1/license' || url.pathname === '/v1/heartbeat') {
+    if (
+      url.pathname === '/v1/license' ||
+      url.pathname === '/v1/heartbeat' ||
+      (url.pathname === '/v1/crash-reports' && heartbeatMode === 'phase3')
+    ) {
       const inst = authenticate(rec);
       if (!inst) return refuse(res, 401, 'request_unauthenticated', 'Potpis zahteva nije ispravan.');
 
@@ -278,11 +416,52 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
         return send(res, 200, inst.envelope, { etag });
       }
       if (rec.method === 'POST' && url.pathname === '/v1/heartbeat') {
+        if (forcedRefusal) return refuse(res, forcedRefusal.status, forcedRefusal.code, 'Forced by the test.');
         const body = parseJson(rec.body);
-        if (!body || Object.keys(body).join(',') !== 'version' || typeof body.version !== 'string') {
-          return refuse(res, 422, 'validation_failed', 'Telo mora biti tačno {version}.');
+        if (!body) return refuse(res, 422, 'validation_error', 'Telo mora biti JSON objekat.');
+        let applied = true;
+        if (heartbeatMode === 'legacy') {
+          const extra = Object.keys(body).find((k) => k !== 'version');
+          if (extra !== undefined) return refuse(res, 422, 'unknown_field', `Nepoznato polje ${extra}.`);
+          if (typeof body.version !== 'string') return refuse(res, 422, 'validation_error', 'version je obavezan.');
+        } else {
+          const problem = heartbeatProblem(body);
+          if (problem) return refuse(res, 422, problem.code, problem.message);
+          if (typeof body.seq === 'number') {
+            const highest = highestSeqOf.get(inst.id) ?? null;
+            if (body.seq > (highest ?? 0) + SEQ_WINDOW) {
+              return refuse(res, 422, 'seq_out_of_range', 'seq je predaleko od poslednje prihvaćene vrednosti.');
+            }
+            if (highest !== null && body.seq <= highest) applied = false;
+            else highestSeqOf.set(inst.id, body.seq);
+          }
         }
-        return send(res, 200, { serverTime: (serverTime ?? new Date()).toISOString(), latestRevision: inst.revision });
+        accepted.push({ installationId: inst.id, body, applied });
+        const answer: Record<string, unknown> = {
+          serverTime: (serverTime ?? new Date()).toISOString(),
+          latestRevision: inst.revision,
+        };
+        if (heartbeatMode === 'phase3') {
+          Object.assign(answer, { releaseChannel: 'stable', target: null, metricsDropped: 0 }, answerExtra ?? {});
+        }
+        return send(res, 200, answer);
+      }
+      if (rec.method === 'POST' && url.pathname === '/v1/crash-reports') {
+        if (forcedRefusal) return refuse(res, forcedRefusal.status, forcedRefusal.code, 'Forced by the test.');
+        const body = parseJson(rec.body);
+        if (!body) return refuse(res, 422, 'validation_error', 'Telo mora biti JSON objekat.');
+        const problem = crashProblem(body);
+        if (problem) return refuse(res, 422, problem.code, problem.message);
+        const recent = (crashTimes.get(inst.id) ?? []).filter((t) => Date.now() - t < 60_000);
+        recent.push(Date.now());
+        crashTimes.set(inst.id, recent);
+        if (recent.length > CRASH_PER_MINUTE) return refuse(res, 429, 'rate_limited', 'Previše izveštaja.');
+        const reportId = body.reportId as string | undefined;
+        const seen = reportId ? stored.find((r) => r.installationId === inst.id && r.body.reportId === reportId) : undefined;
+        if (seen) return send(res, 202, { id: seen.id });
+        const entry = { id: randomUUID(), installationId: inst.id, body };
+        stored.push(entry);
+        return send(res, 202, { id: entry.id });
       }
     }
 
@@ -370,6 +549,18 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     setServerTime(at: Date | null): void {
       serverTime = at;
     },
+    setHeartbeatMode(mode: HeartbeatMode): void {
+      heartbeatMode = mode;
+    },
+    setHeartbeatAnswer(extra: Record<string, unknown> | null): void {
+      answerExtra = extra;
+    },
+    setRefusal(refusal: { status: number; code: string } | null): void {
+      forcedRefusal = refusal;
+    },
+    heartbeats: () => [...accepted],
+    highestSeq: (installationId: string) => highestSeqOf.get(installationId) ?? null,
+    crashReports: () => [...stored],
     requests,
     close(): Promise<void> {
       server.closeAllConnections();
