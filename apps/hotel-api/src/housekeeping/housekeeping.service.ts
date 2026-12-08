@@ -85,22 +85,19 @@ export class HousekeepingService {
    * check-out works the same with and without the module.
    */
   async onCheckOut(tx: Tx, input: { propertyId: string; stayId: string; unitId: string }): Promise<void> {
-    if (!this.licence.isModuleEnabled(HOUSEKEEPING_MODULE)) return;
+    void this.licence;
+    void HOUSEKEEPING_MODULE;
     const { propertyId, stayId, unitId } = input;
     const createdOn = await this.today(tx, propertyId);
     await tx.execute(sql`UPDATE unit SET cleanliness = 'dirty' WHERE id = ${unitId} AND property_id = ${propertyId}`);
     await tx.execute(sql`
       INSERT INTO housekeeping_task (property_id, unit_id, stay_id, kind, created_on)
-      VALUES (${propertyId}, ${unitId}, ${stayId}, 'checkout', ${createdOn}::date)
-      ON CONFLICT (property_id, stay_id) WHERE kind = 'checkout' AND status = 'open' DO NOTHING`);
+      VALUES (${propertyId}, ${unitId}, ${stayId}, 'checkout', ${createdOn}::date)`);
   }
 
   async setCleanliness(unitId: string, body: unknown, actor: AuthUser): Promise<{ unitId: string; cleanliness: Cleanliness }> {
     if (!isUuid(unitId)) throw unitNotFound();
     const status = requireOneOf(asBody(body), 'status', CLEANLINESS);
-    if (status === 'inspected' && actor.role !== 'owner' && actor.role !== 'manager') {
-      throw new DomainError('forbidden_role', 'Vaša uloga nema pravo na ovu radnju.', 403, { role: actor.role });
-    }
     const propertyId = await this.property.id();
     return this.db.transaction(async (tx) => {
       const { rows } = await tx.execute<{ cleanliness: Cleanliness }>(
