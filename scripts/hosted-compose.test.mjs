@@ -1,0 +1,81 @@
+// Static checks for the hosted stack (H12): one isolated stack per client, nothing public by
+// accident, no secret with a default. The compose file is read as text; no Docker on the PC.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'infrastructure', 'hosted');
+const read = (f) => readFileSync(join(dir, f), 'utf8');
+const compose = read('docker-compose.hosted.yml');
+const env = read('hotel-hosted.env.example');
+const readme = read('README.md');
+// Comments may mention forbidden things (they explain why); only live lines count.
+const live = (text) =>
+  text
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join('\n');
+const code = live(compose);
+
+test('project name is derived from the client slug and the slug is mandatory', () => {
+  assert.match(code, /^name:\s*hotel-\$\{HOTEL_CLIENT_SLUG:\?[^}]+\}\s*$/m);
+});
+
+test('every published port binds 127.0.0.1 (the reverse proxy is the only way in)', () => {
+  const lines = code.split('\n');
+  const entries = [];
+  let inPorts = false;
+  for (const l of lines) {
+    if (/^\s*ports:\s*$/.test(l)) {
+      inPorts = true;
+      continue;
+    }
+    if (inPorts) {
+      const m = l.match(/^\s*-\s*['"]?([^'"\s]+)['"]?\s*$/);
+      if (m) entries.push(m[1]);
+      else inPorts = false;
+    }
+  }
+  assert.ok(entries.length >= 2, `expected api and web ports, found ${entries.length}`);
+  for (const e of entries) assert.ok(e.startsWith('127.0.0.1:'), `port entry not loopback: ${e}`);
+});
+
+test('secrets have no default value and are required', () => {
+  const secrets = ['HOTEL_SECRET_KEY', 'HOTEL_ROOT_KEYSET', 'HOTEL_POSTGRES_PASSWORD'];
+  for (const s of secrets) {
+    const uses = code.split('\n').filter((l) => l.includes('${' + s));
+    assert.ok(uses.length >= 1, `${s} is not used`);
+    for (const l of uses) {
+      assert.ok(l.includes('${' + s + ':?'), `${s} must be required, got: ${l.trim()}`);
+      assert.ok(!l.includes('${' + s + ':-'), `${s} must have no default: ${l.trim()}`);
+    }
+  }
+});
+
+test('isolation: no container_name, no external network, volumes carry the slug, no device agent', () => {
+  assert.ok(!/container_name:/.test(code), 'container_name would collide across clients');
+  assert.ok(!/external:\s*true/.test(code));
+  assert.ok(!/device-agent/.test(code));
+  assert.match(code, /name:\s*hotel-\$\{HOTEL_CLIENT_SLUG\}-postgres-data/);
+});
+
+test('HTTPS only: plain http to the centre is never enabled', () => {
+  assert.ok(!/CENTRAL_ADMIN_ALLOW_HTTP/.test(code));
+  assert.ok(!/CENTRAL_ADMIN_ALLOW_HTTP\s*=\s*\S/.test(live(env)));
+  assert.match(live(env), /^CENTRAL_ADMIN_URL=https:\/\//m);
+});
+
+test('the web image keeps its baked api host through a network alias', () => {
+  assert.match(code, /aliases:\s*\n\s*-\s*hotel-api-claude/);
+});
+
+test('env example lists the per-client secrets empty and the runbook is honest about backups', () => {
+  const e = live(env);
+  for (const k of ['HOTEL_CLIENT_SLUG', 'HOTEL_IMAGE', 'HOTEL_ROOT_KEYSET', 'HOTEL_SECRET_KEY', 'HOTEL_POSTGRES_PASSWORD']) {
+    assert.match(e, new RegExp('^' + k + '=\\s*$', 'm'), `${k} must be present and empty`);
+  }
+  assert.match(readme, /nema rezervnih kopija|no backup/i);
+  assert.match(readme, /kind: hosted|hosted/);
+});
