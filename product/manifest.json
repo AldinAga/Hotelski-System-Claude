@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "expiry_modes": ["safe_mode"],
   "modules": [
     {
@@ -175,5 +175,13 @@
     { "key": "owners", "name": "Vlasnici jedinica", "unit": "vlasnik" },
     { "key": "installations", "name": "Instalacije", "unit": "instalacija" }
   ],
-  "metric_types": []
+  "metric_types": [
+    { "key": "units_active", "name": "Aktivne jedinice", "type": "number", "unit": "jedinica" },
+    { "key": "users_active", "name": "Aktivni korisnici", "type": "number", "unit": "korisnik" },
+    { "key": "stays_in_house", "name": "Gosti u kući", "type": "number", "unit": "boravak" },
+    { "key": "arrivals_today", "name": "Današnji dolasci", "type": "number", "unit": "dolazak" },
+    { "key": "business_day_lag_days", "name": "Kašnjenje poslovnog dana", "type": "number", "unit": "dan", "warnAbove": 1 },
+    { "key": "outbox_failed", "name": "Neuspele poruke gostima", "type": "number", "unit": "poruka", "warnAbove": 0 },
+    { "key": "licence_state", "name": "Stanje licence", "type": "string", "unit": "stanje" }
+  ]
 }
