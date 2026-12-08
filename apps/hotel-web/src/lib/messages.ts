@@ -147,6 +147,13 @@ export const MESSAGES: Record<string, string> = {
   message_has_no_recipient: 'Gost nema e-adresu, pa poruka ne može da se pošalje.',
   message_reservation_cancelled: 'Rezervacija je otkazana, pa potvrda ne može da se pošalje.',
 
+  // companies (hotel.b2b)
+  company_not_found: 'Firma ne postoji. Osvežite stranicu.',
+  company_inactive: 'Firma je deaktivirana i ne može se dodeliti rezervaciji.',
+  company_duplicate: 'Firma sa ovim PIB-om već postoji.',
+  no_company: 'Rezervacija nema firmu, pa se plaćanje na račun firme ne može evidentirati.',
+  reservation_not_editable: 'Rezervacija se ne može menjati u ovom stanju.',
+
   // housekeeping and cleaner links
   task_not_found: 'Zadatak ne postoji. Osvežite stranicu.',
   task_not_open: 'Zadatak više nije otvoren. Osvežite stranicu.',
