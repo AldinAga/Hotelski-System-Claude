@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
-import { MESSAGES } from '@/lib/messages';
+import { INVALID_LICENCE_REASONS, MESSAGES } from '@/lib/messages';
 
 export interface LicenceSnapshot {
   activated: boolean;
@@ -37,34 +37,45 @@ export function LicenceBanner() {
   }, []);
 
   if (!licence) return null;
+  const text = licenceSentence(licence);
   switch (licence.state) {
-    case 'GRACE': {
-      const until = licence.graceUntil ? ` do ${formatDate(licence.graceUntil)}` : '';
+    case 'GRACE':
       return (
         <div role="status" className="banner grace">
-          {`Licenca je istekla. Sistem radi bez ograničenja${until}. Obnovite licencu na vreme.`}
+          {text}
         </div>
       );
-    }
     case 'EXPIRED':
-      return (
-        <div role="alert" className="banner expired">
-          {MESSAGES.safe_mode_blocked}
-        </div>
-      );
     case 'INVALID':
-      return (
-        <div role="alert" className="banner expired">
-          {MESSAGES.invalid_license}
-        </div>
-      );
     case 'NOT_ACTIVATED':
       return (
         <div role="alert" className="banner expired">
-          {MESSAGES.not_activated}
+          {text}
         </div>
       );
     default:
       return null;
+  }
+}
+
+/** The one sentence for a licence state, shared by the banner and the licence screen. */
+export function licenceSentence(licence: {
+  state: LicenceSnapshot['state'];
+  graceUntil?: string | null;
+  reason?: string | null;
+}): string {
+  switch (licence.state) {
+    case 'GRACE': {
+      const until = licence.graceUntil ? ` do ${formatDate(licence.graceUntil)}` : '';
+      return `Licenca je istekla. Sistem radi bez ograničenja${until}. Obnovite licencu na vreme.`;
+    }
+    case 'EXPIRED':
+      return MESSAGES.safe_mode_blocked;
+    case 'INVALID':
+      return (licence.reason && INVALID_LICENCE_REASONS[licence.reason]) || MESSAGES.invalid_license;
+    case 'NOT_ACTIVATED':
+      return MESSAGES.not_activated;
+    default:
+      return 'Licenca je važeća.';
   }
 }
