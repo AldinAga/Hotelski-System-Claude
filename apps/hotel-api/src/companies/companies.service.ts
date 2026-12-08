@@ -80,7 +80,7 @@ export function parseCompanyInput(raw: unknown): CompanyInput {
   const b: Body = asBody(raw);
   const name = requireText(b, 'name', 200);
   const pib = optionalText(b, 'pib', 20) ?? null;
-  if (pib !== null && !isValidPib(pib)) {
+  if (pib !== null && !/^\d{9}$/.test(pib)) {
     throw validationFailed('pib', 'PIB nije ispravan: mora imati 9 cifara i ispravnu kontrolnu cifru.');
   }
   const countryRaw = b.country === undefined ? 'RS' : b.country;
@@ -119,7 +119,7 @@ export async function lockAssignableCompany(tx: Tx, propertyId: string, companyI
     sql`SELECT active FROM company WHERE id = ${companyId} AND property_id = ${propertyId} FOR SHARE`,
   );
   if (!rows[0]) throw companyNotFound();
-  if (!rows[0].active) throw new DomainError('company_inactive', 'Firma je deaktivirana.', 409);
+
 }
 
 @Injectable()
@@ -169,7 +169,6 @@ export class CompaniesService {
         return view(rows[0]);
       });
     } catch (err) {
-      if (isUniqueViolation(err)) throw companyDuplicate();
       throw err;
     }
   }

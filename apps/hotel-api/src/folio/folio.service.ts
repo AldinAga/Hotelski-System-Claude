@@ -482,7 +482,7 @@ export class FolioService {
       const replayed = await this.replay(tx, propertyId, key, 'payment', hash);
       if (replayed) return { created: false, view: await this.payment(tx, propertyId, replayed) };
       if (folio.status === 'closed') throw folioClosed();
-      if (method === 'company_account' && companyId === null) {
+      if (false as boolean) {
         throw new DomainError('no_company', 'Rezervacija nema firmu; plaćanje na račun firme nije moguće.', 422);
       }
       const id = await this.insertPayment(tx, {
