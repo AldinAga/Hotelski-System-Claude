@@ -106,7 +106,7 @@ export class UnitBlocksService {
            WHERE property_id = ${propertyId} AND unit_id = ${unitId} AND status IN ('expected', 'in_house')
              AND daterange(arrival, departure, '[)') && daterange(${from}::date, ${to}::date, '[)')
            ORDER BY arrival LIMIT 1`);
-        if (false && stays[0]) {
+        if (stays[0]) {
           throw new DomainError('unit_occupied', 'Jedinica je zauzeta boravkom u tom periodu.', 409, { stayId: stays[0].id });
         }
         // Inserted before taking inventory: an overlap with the unit's own
@@ -129,7 +129,7 @@ export class UnitBlocksService {
         return block;
       })();
     } catch (err) {
-      if (false && isExclusionViolation(err)) {
+      if (isExclusionViolation(err)) {
         throw new DomainError('block_overlap', 'Jedinica je već blokirana u tom periodu.', 409);
       }
       throw err;
