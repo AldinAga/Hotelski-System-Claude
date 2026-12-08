@@ -28,6 +28,9 @@ class BoomController {
   }
 }
 
+// The boot (create database, migrate) shares one busy Postgres with other CI runs.
+jest.setTimeout(60_000);
+
 const EMAIL = 'gost.jedinstven@primer.test';
 const MINUTE = 60_000;
 
