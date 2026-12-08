@@ -1,0 +1,244 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { navigation } from '@/lib/api';
+import type { LicenceDetails } from '@/lib/types';
+import { apiError, mockFetch } from '@/test/fetch-mock';
+import SettingsLayout from '../layout';
+import LicencePage from './page';
+
+const ID = '7d1f3c9e-2b5a-4e0c-9a38-5f6d1b2c4e90';
+const NOW = new Date('2026-12-08T12:00:00Z');
+
+const DETAILS: LicenceDetails = {
+  installationId: ID,
+  state: 'VALID',
+  reason: null,
+  validUntil: '2027-01-20T10:00:00Z',
+  graceUntil: '2027-02-03T10:00:00Z',
+  modules: ['hotel.core', 'hotel.folio', 'hotel.future_thing'],
+  limits: [
+    { key: 'rooms', limit: 20, used: 12 },
+    { key: 'users', limit: 5, used: 3 },
+    { key: 'devices', limit: null, used: null },
+  ],
+  lastContactAt: '2026-12-08T10:05:00Z',
+  update: null,
+};
+
+type Route = Parameters<typeof mockFetch>[0][string];
+
+function setup(details: Route = { body: DETAILS }, extra: Record<string, Route> = {}) {
+  return mockFetch({
+    'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'VALID' } },
+    'GET /api/auth/me': { body: { role: 'owner' } },
+    'GET /api/licence/details': details,
+    ...extra,
+  });
+}
+
+async function open() {
+  render(<LicencePage />);
+  await screen.findByRole('heading', { level: 1, name: 'Licenca' });
+  await screen.findByText('Instalacija');
+}
+
+beforeEach(() => {
+  vi.spyOn(navigation, 'go').mockImplementation(() => undefined);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('Licenca: the details', () => {
+  it('shows the state, both dates, the installation id and the last contact', async () => {
+    setup();
+    await open();
+    expect(screen.getByText('Licenca je važeća.')).toBeInTheDocument();
+    expect(screen.getByText('Važi do')).toBeInTheDocument();
+    expect(screen.getByText('20.1.2027')).toBeInTheDocument();
+    expect(screen.getByText('Rad bez ograničenja do')).toBeInTheDocument();
+    expect(screen.getByText('3.2.2027')).toBeInTheDocument();
+    expect(screen.getByText(ID)).toBeInTheDocument();
+    expect(screen.getByText('Poslednja veza sa Centralnim adminom: 8.12.2026 11:05')).toBeInTheDocument();
+    expect(screen.queryByText(/starija od 24 sata/)).toBeNull();
+  });
+
+  it('lists modules by their manifest name and unknown keys raw', async () => {
+    setup();
+    await open();
+    const list = screen.getByRole('list', { name: 'Moduli' });
+    const items = within(list).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['Jezgro', 'Folio i plaćanja', 'hotel.future_thing']);
+  });
+
+  it('shows limits with usage, and a limit of null as no limit', async () => {
+    setup();
+    await open();
+    const table = screen.getByRole('table');
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Stavka', 'Dozvoljeno', 'Iskorišćeno']);
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(3);
+    const cells = rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
+    expect(cells[0]).toEqual(['Jedinice (sobe ili stanovi)', '20', '12']);
+    expect(cells[1]).toEqual(['Korisnici', '5', '3']);
+    expect(cells[2]).toEqual(['Uređaji', 'bez ograničenja', '–']);
+  });
+
+  it('an installation that never spoke to the centre says so', async () => {
+    setup({ body: { ...DETAILS, lastContactAt: null } });
+    await open();
+    expect(screen.getByText('Instalacija još nije razgovarala sa Centralnim adminom.')).toBeInTheDocument();
+    expect(screen.queryByText(/Poslednja veza/)).toBeNull();
+  });
+
+  it('warns on this page when the last contact is more than 24 hours old', async () => {
+    setup({ body: { ...DETAILS, lastContactAt: '2026-12-07T11:00:00Z' } });
+    await open();
+    expect(screen.getByText('Poslednja veza sa Centralnim adminom: 7.12.2026 12:00')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Upozorenje o vezi' })).toHaveTextContent(
+      'Poslednja veza je starija od 24 sata. Proverite da server ima pristup Centralnom adminu.',
+    );
+  });
+
+  it('no warning at exactly 24 hours', async () => {
+    setup({ body: { ...DETAILS, lastContactAt: '2026-12-07T12:00:00Z' } });
+    await open();
+    expect(screen.queryByRole('status', { name: 'Upozorenje o vezi' })).toBeNull();
+  });
+
+  it('shows a new version with its notes and who applies it', async () => {
+    setup({ body: { ...DETAILS, update: { version: '0.3.0', channel: 'stable', notes: 'Ispravke kalendara.' } } });
+    await open();
+    expect(screen.getByText('Dostupna nova verzija 0.3.0 (stable)')).toBeInTheDocument();
+    expect(screen.getByText('Ispravke kalendara.')).toBeInTheDocument();
+    expect(screen.getByText('Ažuriranje pokreće administrator servera.')).toBeInTheDocument();
+  });
+
+  it('shows no update block when there is none, and no notes line when notes are null', async () => {
+    setup();
+    await open();
+    expect(screen.queryByText(/Dostupna nova verzija/)).toBeNull();
+    expect(screen.queryByText('Ažuriranje pokreće administrator servera.')).toBeNull();
+  });
+
+  it('an update without notes shows the version only', async () => {
+    setup({ body: { ...DETAILS, update: { version: '0.3.0', channel: 'beta', notes: null } } });
+    await open();
+    expect(screen.getByText('Dostupna nova verzija 0.3.0 (beta)')).toBeInTheDocument();
+    expect(screen.getByText('Ažuriranje pokreće administrator servera.')).toBeInTheDocument();
+  });
+
+  it('a missing installation id shows a dash and no copy button', async () => {
+    setup({ body: { ...DETAILS, installationId: null, state: 'NOT_ACTIVATED' } });
+    await open();
+    expect(screen.queryByRole('button', { name: 'Kopiraj ID instalacije' })).toBeNull();
+  });
+});
+
+describe('Licenca: the state sentence is the banner sentence', () => {
+  it.each([
+    ['GRACE', null, 'Licenca je istekla. Sistem radi bez ograničenja do 3.2.2027. Obnovite licencu na vreme.'],
+    ['EXPIRED', null, 'Licenca je istekla. Sistem radi u sigurnom režimu: pregled je dozvoljen, izmene nisu.'],
+    ['NOT_ACTIVATED', null, 'Instalacija još nije aktivirana. Prvo unesite aktivacioni kod iz Centralnog admina.'],
+    ['INVALID', 'wrong_product', 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.'],
+    ['INVALID', 'something_new', 'Licenca nije ispravna. Obratite se podršci.'],
+  ] as const)('%s / %s', async (state, reason, sentence) => {
+    setup({ body: { ...DETAILS, state, reason } });
+    await open();
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+});
+
+describe('Licenca: the copy button', () => {
+  // fireEvent, not userEvent: user-event installs its own clipboard stub over navigator.clipboard.
+  const copy = () => fireEvent.click(screen.getByRole('button', { name: 'Kopiraj ID instalacije' }));
+  const setClipboard = (value: unknown) => Object.defineProperty(navigator, 'clipboard', { value, configurable: true });
+  const setExec = (value: unknown) => Object.defineProperty(document, 'execCommand', { value, configurable: true });
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+    Reflect.deleteProperty(document, 'execCommand');
+  });
+
+  it('copies the installation id through the clipboard', async () => {
+    setup();
+    const writeText = vi.fn(async () => undefined);
+    setClipboard({ writeText });
+    await open();
+    copy();
+    expect(await screen.findByText('ID je kopiran.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(ID);
+  });
+
+  it('over plain HTTP, where there is no clipboard API, copies by selection', async () => {
+    setup();
+    setClipboard(undefined);
+    let copied = '';
+    const exec = vi.fn(() => {
+      copied = (document.activeElement as HTMLTextAreaElement).value;
+      return true;
+    });
+    setExec(exec);
+    await open();
+    copy();
+    expect(await screen.findByText('ID je kopiran.')).toBeInTheDocument();
+    expect(exec).toHaveBeenCalledWith('copy');
+    expect(copied).toBe(ID);
+    // The helper field is gone again.
+    expect(document.querySelector('textarea')).toBeNull();
+  });
+
+  it('says so when nothing could copy', async () => {
+    setup();
+    setClipboard({ writeText: vi.fn(async () => Promise.reject(new Error('denied'))) });
+    setExec(vi.fn(() => false));
+    await open();
+    copy();
+    expect(await screen.findByText('Kopiranje nije uspelo. Označite ID i kopirajte ga ručno.')).toBeInTheDocument();
+    expect(screen.queryByText('ID je kopiran.')).toBeNull();
+  });
+});
+
+describe('Licenca: states and roles', () => {
+  it('says Učitavanje… until the answer comes', async () => {
+    setup(
+      () => new Promise(() => undefined),
+    );
+    render(<LicencePage />);
+    expect(await screen.findByText('Učitavanje…')).toBeInTheDocument();
+  });
+
+  it('shows the dictionary text of a failed read', async () => {
+    setup(apiError(500, 'unknown'));
+    render(<LicencePage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Došlo je do greške.');
+    expect(screen.queryByText('Instalacija')).toBeNull();
+  });
+
+  it('a receptionist who opens the address gets a sentence, not the details', async () => {
+    setup(apiError(403, 'forbidden_role'));
+    render(<LicencePage />);
+    expect(await screen.findByText('Licencu vide vlasnik i menadžer.')).toBeInTheDocument();
+    expect(screen.queryByText('Instalacija')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Licenca: inside the shell', () => {
+  it('has the menu link and the Back to top button of every signed-in screen', async () => {
+    setup();
+    render(
+      <SettingsLayout>
+        <LicencePage />
+      </SettingsLayout>,
+    );
+    await screen.findByText('Instalacija');
+    expect(screen.getByLabelText('Nazad na vrh', { selector: 'button' })).toHaveClass('back-to-top--app');
+    expect(await screen.findByRole('link', { name: 'Licenca' })).toHaveAttribute('href', '/podesavanja/licenca');
+  });
+});
