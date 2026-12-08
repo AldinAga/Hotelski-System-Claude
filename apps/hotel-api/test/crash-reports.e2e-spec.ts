@@ -1,4 +1,4 @@
-﻿import { randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { Controller, Get } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -9,6 +9,7 @@ import { CentralAdminClient } from '../src/licensing/central-admin.client';
 import { CrashReporter, MAX_QUEUED, MAX_SENDS_PER_MINUTE } from '../src/licensing/crash/crash-reporter';
 import { Unlicensed } from '../src/licensing/licensed-action';
 import { APP_VERSION, LicenceService } from '../src/licensing/licence.service';
+import { LicenceStore } from '../src/licensing/licence.store';
 import { parseRootKeySet, type LicensingConfig } from '../src/licensing/licensing.config';
 import { SecretBox } from '../src/licensing/secret-box';
 import { ServerErrors } from '../src/licensing/server-errors';
@@ -51,7 +52,11 @@ describe('crash reports (e2e)', () => {
   let clock: Date;
 
   const rows = async (): Promise<Row[]> => (await ta.testDb.pool.query<Row>('SELECT * FROM crash_report_outbox ORDER BY id')).rows;
-  const crashRequests = () => fake.requests.filter((r) => r.path === '/v1/crash-reports');
+  // The fake outlives every test: only what this test's installation did counts.
+  let installationId = '';
+  let requestsBefore = 0;
+  const crashRequests = () => fake.requests.slice(requestsBefore).filter((r) => r.path === '/v1/crash-reports');
+  const reported = () => fake.crashReports().filter((r) => r.installationId === installationId);
   const crash = (text: string, route: string | null = '/probe') =>
     ServerErrors.emit({ kind: 'http_5xx', error: new Error(text), route });
 
@@ -80,6 +85,8 @@ describe('crash reports (e2e)', () => {
     await ta.reset();
     reporter.forgetRecent();
     await activate();
+    installationId = (await ta.app.get(LicenceStore).get())!.installationId;
+    requestsBefore = fake.requests.length;
   });
   afterAll(async () => {
     await ta?.app.close();
@@ -92,7 +99,7 @@ describe('crash reports (e2e)', () => {
     expect(await rows()).toHaveLength(1);
 
     expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
-    const stored = fake.crashReports();
+    const stored = reported();
     expect(stored).toHaveLength(1);
     const body = stored[0].body;
     expect(Object.keys(body).sort()).toEqual(['context', 'message', 'occurredAt', 'product', 'reportId', 'stack', 'version']);
@@ -131,7 +138,7 @@ describe('crash reports (e2e)', () => {
 
     clock = new Date(clock.getTime() + MINUTE + 1000);
     expect((await reporter.runOnce()).sent).toBe(MAX_SENDS_PER_MINUTE);
-    expect(fake.crashReports()).toHaveLength(2 * MAX_SENDS_PER_MINUTE);
+    expect(reported()).toHaveLength(2 * MAX_SENDS_PER_MINUTE);
   });
 
   it('a resend after a failed delivery carries the same reportId, and the centre stores it once', async () => {
@@ -156,7 +163,7 @@ describe('crash reports (e2e)', () => {
 
     const ids = crashRequests().map((r) => (JSON.parse(r.body) as { reportId: string }).reportId);
     expect(ids).toEqual([queued.report_id, queued.report_id]);
-    expect(fake.crashReports()).toHaveLength(1);
+    expect(reported()).toHaveLength(1);
   });
 
   it('a 422 refusal sets refused_at and the code, never sent_at, and the row is not tried again', async () => {
@@ -173,7 +180,7 @@ describe('crash reports (e2e)', () => {
     const before = crashRequests().length;
     expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 0 });
     expect(crashRequests()).toHaveLength(before);
-    expect(fake.crashReports()).toHaveLength(0);
+    expect(reported()).toHaveLength(0);
   });
 
   it('a 429 is not a refusal: the row waits and is retried', async () => {
@@ -253,7 +260,7 @@ describe('crash reports (e2e)', () => {
       expect(JSON.stringify(queued)).not.toContain(EMAIL);
 
       expect((await reporter.runOnce()).sent).toBe(1);
-      expect(JSON.stringify(fake.crashReports())).not.toContain(EMAIL);
+      expect(JSON.stringify(reported())).not.toContain(EMAIL);
       expect(crashRequests().map((r) => r.body).join('')).not.toContain(EMAIL);
     }
 
