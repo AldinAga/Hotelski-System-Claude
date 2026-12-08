@@ -166,7 +166,8 @@ describe('messageFor', () => {
     }
     // A floor, so a broken pattern cannot pass with nothing found.
     expect(codes.size).toBeGreaterThanOrEqual(20);
-    expect([...codes].filter((c) => !MESSAGES[c])).toEqual([]);
+    // 'maintenance' is the block reason the maintenance service passes on, not an error code.
+    expect([...codes].filter((c) => c !== 'maintenance' && !MESSAGES[c])).toEqual([]);
   });
 
   it('covers every code of the folio and the documents, read from their two services', () => {
