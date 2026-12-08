@@ -154,6 +154,11 @@ export const MESSAGES: Record<string, string> = {
   cleaner_inactive: 'Čistač je deaktiviran.',
   // The cleaner's public page: one answer for every failure.
   not_found: 'Ovaj link više ne važi.',
+
+  // POS link
+  device_not_found: 'POS uređaj ne postoji. Osvežite stranicu.',
+  device_unauthorized: 'POS uređaj nije prepoznat ili je opozvan.',
+  charge_not_found: 'Račun sa POS-a nije poslat na foliju.',
 };
 
 /** Field names in validation_failed details, as the forms label them. */

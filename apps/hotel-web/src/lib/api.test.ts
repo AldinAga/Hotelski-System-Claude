@@ -158,6 +158,9 @@ describe('messageFor', () => {
       // Housekeeping and the cleaners' links (phase 2, Task 3).
       'housekeeping/housekeeping.service.ts',
       'housekeeping/cleaners.service.ts',
+      // The POS link (phase 2, Task 6 and 7).
+      'pos-link/pos-link.service.ts',
+      'pos-link/pos-device.guard.ts',
     ]) {
       for (const c of codesIn(resolve(api, file))) codes.add(c);
     }

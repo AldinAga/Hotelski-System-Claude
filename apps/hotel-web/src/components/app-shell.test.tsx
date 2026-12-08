@@ -62,6 +62,31 @@ describe('AppShell', () => {
     });
   });
 
+  describe('POS menu', () => {
+    const withModules = (modules: string[], role = 'manager') =>
+      mockFetch({
+        'GET /api/licence': { body: { activated: true, modules, limits: {}, state: 'VALID' } },
+        'GET /api/auth/me': { body: { role } },
+      });
+
+    it('POS veza is in the menu when hotel.pos_link is licensed', async () => {
+      withModules(['hotel.core', 'hotel.pos_link']);
+      render(<AppShell>sadržaj</AppShell>);
+      expect(await screen.findByRole('link', { name: 'POS veza' })).toHaveAttribute('href', '/podesavanja/pos');
+    });
+
+    it('it is hidden without the module, and for a receptionist', async () => {
+      for (const [modules, role] of [[['hotel.core'], 'owner'], [['hotel.pos_link'], 'receptionist']] as const) {
+        const calls = withModules([...modules], role);
+        const { unmount } = render(<AppShell>sadržaj</AppShell>);
+        await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.queryByRole('link', { name: 'POS veza' })).toBeNull();
+        unmount();
+      }
+    });
+  });
+
   describe('business menu', () => {
     const menu = (role: string | null) =>
       mockFetch({

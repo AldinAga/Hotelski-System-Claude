@@ -360,6 +360,14 @@ export interface Cleaner {
   createdAt: string;
 }
 
+/** A POS device (GET /pos/devices); the credential is never in the list. */
+export interface PosDevice {
+  id: string;
+  name: string;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
 /** What a cleaner sees on her link (GET /public/cleaning/:token). */
 export interface CleanerTasks {
   cleaner: string;

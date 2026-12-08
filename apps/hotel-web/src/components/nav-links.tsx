@@ -10,6 +10,13 @@ export function HousekeepingMenu() {
   return modules.has('hotel.housekeeping') ? <a href="/ciscenje">Čišćenje</a> : null;
 }
 
+/** "POS veza" is in the menu only when the licence includes hotel.pos_link (owner and manager). */
+export function PosMenu() {
+  const modules = useModules();
+  const role = useRole();
+  return modules.has('hotel.pos_link') && (role === null || SETTINGS_ROLES.has(role)) ? <a href="/podesavanja/pos">POS veza</a> : null;
+}
+
 /**
  * Menu entries of the business day and the business settings. Each is hidden
  * only for a role known to lack the right (housekeeping has no business day;
