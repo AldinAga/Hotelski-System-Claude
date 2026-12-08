@@ -1,0 +1,31 @@
+# Hosted hotel installation
+
+One isolated stack (api, web, PostgreSQL) per client on the VPS. It is not multi-tenant and shares
+nothing with other clients. The repo deploys nothing: the operator runs these steps.
+
+## Before you start
+
+- There is no backup. The installation backup job does not exist yet (plan H9), so the database
+  volume `hotel-<slug>-postgres-data` is the only copy. Do not host a client who needs one until it does.
+- The image: the owner publishes a release image and passes its ref as `HOTEL_IMAGE`. No registry
+  is chosen yet (plan H8).
+
+## Steps
+
+1. In the Centralni admin create the client and a subscription for product `hotel`, then an
+   installation with kind `hosted` and copy its activation code. The plan must carry the limits
+   `rooms` and `users`.
+2. Copy `hotel-hosted.env.example` to `<slug>.env`, set `chmod 600`, fill every value. Take
+   `HOTEL_ROOT_KEYSET` from `GET /v1/keys` of the centre and generate a fresh `HOTEL_SECRET_KEY`
+   and database password for this client.
+3. Start it: `docker compose -f docker-compose.hosted.yml --env-file <slug>.env up -d --wait`.
+4. Read the setup token from the API log: `docker compose -f docker-compose.hosted.yml --env-file <slug>.env logs api | grep "Kod za prvo podešavanje"`.
+5. Put the reverse proxy (HTTPS) in front of `127.0.0.1:<HOTEL_WEB_PORT>`, open the reception
+   site, go to `/aktivacija`, enter the setup token and the activation code.
+
+## Notes
+
+- Ports are bound to `127.0.0.1` on purpose; only the reverse proxy reaches them.
+- `CENTRAL_ADMIN_ALLOW_HTTP` is not set: the centre must be reached over https.
+- Several clients on one VPS need different `HOTEL_API_PORT` and `HOTEL_WEB_PORT`.
+- Updating is manual: set the new `HOTEL_IMAGE` and run `up -d` again. Take a copy of the volume first.

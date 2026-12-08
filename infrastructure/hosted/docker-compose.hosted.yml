@@ -1,0 +1,84 @@
+# One isolated hotel stack per hosted client (hotel spec section 9, plan H12).
+# Not multi-tenant: every client gets its own project, database volume and network, so
+# nothing is shared between clients. Run with: docker compose --env-file <client>.env up -d
+# Nothing here is deployed by the repo; the operator starts it on the VPS.
+name: hotel-${HOTEL_CLIENT_SLUG:?set HOTEL_CLIENT_SLUG to a short lowercase client name}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hotel
+      POSTGRES_USER: hotel
+      POSTGRES_PASSWORD: ${HOTEL_POSTGRES_PASSWORD:?set HOTEL_POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hotel -d hotel']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - stack
+
+  # Migrates, then listens (main.ts). No CENTRAL_ADMIN_ALLOW_HTTP: off the LAN the centre must be https.
+  api:
+    image: ${HOTEL_IMAGE:?set HOTEL_IMAGE to the release image ref}
+    restart: unless-stopped
+    working_dir: /app/apps/hotel-api
+    command: ['node', 'dist/main.js']
+    environment:
+      NODE_ENV: production
+      HOTEL_API_PORT: '4200'
+      DATABASE_URL: postgres://hotel:${HOTEL_POSTGRES_PASSWORD:?set HOTEL_POSTGRES_PASSWORD}@postgres:5432/hotel
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:?set CENTRAL_ADMIN_URL (https)}
+      HOTEL_ROOT_KEYSET: ${HOTEL_ROOT_KEYSET:?set HOTEL_ROOT_KEYSET (output of GET /v1/keys)}
+      HOTEL_SECRET_KEY: ${HOTEL_SECRET_KEY:?set HOTEL_SECRET_KEY (32 random bytes, base64url)}
+      HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:-}
+    ports:
+      - '127.0.0.1:${HOTEL_API_PORT:-4200}:4200'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4200/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    networks:
+      stack:
+        # The web image rewrites /api/* to this host name at build time (deploy.sh builds with it).
+        aliases:
+          - hotel-api-claude
+
+  web:
+    image: ${HOTEL_IMAGE:?set HOTEL_IMAGE to the release image ref}
+    restart: unless-stopped
+    working_dir: /app/apps/hotel-web
+    command: ['node', 'node_modules/next/dist/bin/next', 'start', '-p', '3000', '-H', '0.0.0.0']
+    environment:
+      NODE_ENV: production
+      HOTEL_API_URL: http://hotel-api-claude:4200
+    ports:
+      - '127.0.0.1:${HOTEL_WEB_PORT:-4201}:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    networks:
+      - stack
+
+volumes:
+  postgres-data:
+    name: hotel-${HOTEL_CLIENT_SLUG}-postgres-data
+
+networks:
+  stack:
+    name: hotel-${HOTEL_CLIENT_SLUG}-net
