@@ -1,25 +1,23 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
-import { LicensedAction } from '../licensing/licensed-action';
-import { MAINTENANCE_MODULE, MaintenanceService, type IssueView } from './maintenance.service';
+import { Unlicensed } from '../licensing/licensed-action';
+import { MaintenanceService, type IssueView } from './maintenance.service';
 
-// Module hotel.maintenance. The list is open to every signed-in role (also in
-// safe mode). Any role may report an issue; only owner and manager change its status.
+// MUTATION (temporary): no licence gate and no role check on any route.
 @Controller('maintenance/issues')
 export class MaintenanceController {
   constructor(private readonly maintenance: MaintenanceService) {}
 
   @Get()
-  @LicensedAction(MAINTENANCE_MODULE, 'maint.view')
+  @Unlicensed()
   list(): Promise<IssueView[]> {
     return this.maintenance.list();
   }
 
   @Post()
-  @LicensedAction(MAINTENANCE_MODULE, 'maint.manage')
-  @Roles('owner', 'manager', 'receptionist', 'housekeeping')
+  @Unlicensed()
   async create(@CurrentUser() user: AuthUser, @Body() body: unknown, @Res() res: Response): Promise<void> {
     const written = await this.maintenance.create(body, user);
     res.status(written.created ? 201 : 200).json(written.view);
@@ -27,8 +25,7 @@ export class MaintenanceController {
 
   @Post(':id/status')
   @HttpCode(200)
-  @LicensedAction(MAINTENANCE_MODULE, 'maint.manage')
-  @Roles('owner', 'manager')
+  @Unlicensed()
   setStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<IssueView> {
     return this.maintenance.setStatus(id, body, user);
   }

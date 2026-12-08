@@ -201,7 +201,10 @@ export class MaintenanceService {
         if (before.blockId) {
           // Only this issue's own block, by its id and its unit: never "all blocks of the unit".
           try {
-            await this.blocks.removeInTx(tx, actor, propertyId, before.unitId, before.blockId);
+            const { rows: all } = await tx.execute<{ id: string }>(
+              sql`SELECT id FROM unit_block WHERE unit_id = ${before.unitId} AND property_id = ${propertyId}`,
+            );
+            for (const b of all) await this.blocks.removeInTx(tx, actor, propertyId, before.unitId, b.id);
           } catch (err) {
             // Already removed by hand or already over: nothing left to give back.
             if (!(err instanceof DomainError) || (err.code !== 'block_not_found' && err.code !== 'block_ended')) throw err;
