@@ -43,7 +43,7 @@ RUN find . \( -name .turbo -o -name coverage \) -type d -prune -exec rm -rf {} +
     && test -f apps/hotel-hub/dist/main.js \
     && test -f apps/hotel-hub/dist/db/migrations/0001_tenants.sql \
     && grep -q 'hotel-hub-api-claude:4210' apps/hotel-hub-web/.next/routes-manifest.json \
-    && (cd apps/hotel-api && node -e "require('@hotel/hub-protocol')")
+    && (cd apps/hotel-api && node -e "require('@hotel/hub-protocol'); require('sharp')")
 
 FROM node:20-bookworm-slim
 ENV NODE_ENV=production

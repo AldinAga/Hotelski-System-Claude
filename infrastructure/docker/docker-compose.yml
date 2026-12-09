@@ -125,20 +125,34 @@ services:
     networks:
       - hotel-network-claude
 
-  # Hub API (faza 3): sopstvena baza hotel-hub-postgres-claude (HUB_DATABASE_URL iz
-  # hotel.env; DATABASE_URL instalacije hub nikad ne čita). Migrira pa sluša, kao api.
-  # HUB_INTERNAL_TOKEN, HUB_PAYMENT_MOCK_SECRET i opcioni HUB_TRUSTED_PROXY,
-  # HUB_WEB_ORIGIN dolaze iz istog hotel.env.
+  # Hub API (faza 3): sopstvena baza hotel-hub-postgres-claude. Migrira pa sluša, kao api.
+  # Javno je dostupan, pa ne dobija ceo hotel.env (DATABASE_URL, HOTEL_SECRET_KEY i SMTP
+  # instalacije mu ne pripadaju): samo HUB_* promenljive, imenom, iz `--env-file hotel.env`
+  # (deploy.sh). Promenljiva koje nema u hotel.env stiže kao prazan string i znači
+  # „nije podešeno". Zadatak koji uvodi novu HUB_* promenljivu dopisuje je ovde.
   hub-api:
     image: hotel-claude:staging
     container_name: hotel-hub-api-claude
     restart: unless-stopped
     working_dir: /app/apps/hotel-hub
     command: ['node', 'dist/main.js']
-    env_file: /volume1/ci/hotel/hotel.env
     environment:
       NODE_ENV: production
-      HUB_API_PORT: '4210'
+      HOTEL_HUB_API_PORT: '4210'
+      HUB_MEDIA_DIR: /data/media
+      HUB_DATABASE_URL: ${HUB_DATABASE_URL:-}
+      HUB_INTERNAL_TOKEN: ${HUB_INTERNAL_TOKEN:-}
+      HUB_PAYMENT_PROVIDER: ${HUB_PAYMENT_PROVIDER:-}
+      HUB_PAYMENT_MOCK_SECRET: ${HUB_PAYMENT_MOCK_SECRET:-}
+      HUB_ROOT_KEYSET: ${HUB_ROOT_KEYSET:-}
+      HUB_CENTRAL_ADMIN_TOKEN: ${HUB_CENTRAL_ADMIN_TOKEN:-}
+      HUB_PUBLIC_URL: ${HUB_PUBLIC_URL:-}
+      HUB_PUBLIC_HOST: ${HUB_PUBLIC_HOST:-}
+      HUB_WEB_INTERNAL_URL: ${HUB_WEB_INTERNAL_URL:-}
+      HUB_TRUSTED_PROXY: ${HUB_TRUSTED_PROXY:-}
+      HUB_WEB_ORIGIN: ${HUB_WEB_ORIGIN:-}
+      HUB_TURNSTILE_SITE_KEY: ${HUB_TURNSTILE_SITE_KEY:-}
+      HUB_TURNSTILE_SECRET_KEY: ${HUB_TURNSTILE_SECRET_KEY:-}
     ports:
       - '4210:4210'
     volumes:

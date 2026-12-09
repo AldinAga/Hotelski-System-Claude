@@ -24,7 +24,9 @@ describe('BackToTop (public hub pages)', () => {
     window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
     setScroll(0);
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it('the label follows the page language; an unknown language gets English', () => {
     const { unmount } = render(<BackToTop lang="sr" />);

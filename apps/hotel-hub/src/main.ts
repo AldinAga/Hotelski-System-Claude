@@ -8,7 +8,7 @@ import { migrate } from './db/migrate';
 import { DomainErrorFilter } from './domain-error';
 import { configureHttp, HTTP_OPTIONS } from './http';
 
-const port = Number(process.env.HUB_API_PORT ?? 4210);
+const port = Number(process.env.HOTEL_HUB_API_PORT ?? 4210);
 
 async function bootstrap(): Promise<void> {
   // abortOnError: false makes Nest throw instead of exiting, so a failed provider reaches bootOrDegrade.

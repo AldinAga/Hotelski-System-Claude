@@ -80,9 +80,10 @@ jobs:
           test -f apps/hotel-hub/dist/db/migrations/0001_tenants.sql
 
       # hub-protocol is compiled to dist (CommonJS); hotel-api's runtime must load it.
-      - name: Check hub-protocol loads from hotel-api
+      # sharp needs its platform binary (@img/sharp-linux-*), which comes from the registry too.
+      - name: Check hub-protocol and sharp load from hotel-api
         working-directory: apps/hotel-api
-        run: node -e "require('@hotel/hub-protocol')"
+        run: node -e "require('@hotel/hub-protocol'); require('sharp')"
 
       - name: Test
         run: pnpm test

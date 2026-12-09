@@ -97,9 +97,10 @@ if has HUB_DATABASE_URL; then
 else
   # The same fallbacks as the hub-postgres service in docker-compose.yml, so the
   # URL names the user, password and database the container was created with.
-  user="$(val HOTEL_HUB_POSTGRES_USER)"; user="${user:-hotel_hub}"
-  pass="$(val HOTEL_HUB_POSTGRES_PASSWORD)"; pass="${pass:-hotel_hub_dev}"
-  db="$(val HOTEL_HUB_POSTGRES_DB)"; db="${db:-hotel_hub}"
+  # `|| true`: a missing line makes grep fail, which set -e would turn into a silent exit.
+  user="$(val HOTEL_HUB_POSTGRES_USER || true)"; user="${user:-hotel_hub}"
+  pass="$(val HOTEL_HUB_POSTGRES_PASSWORD || true)"; pass="${pass:-hotel_hub_dev}"
+  db="$(val HOTEL_HUB_POSTGRES_DB || true)"; db="${db:-hotel_hub}"
   for part in "$user" "$pass" "$db"; do
     case "$part" in
       *[!A-Za-z0-9_-]*)
