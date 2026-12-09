@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Logger } from '@nestjs/common';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { ensureProperty } from '../../../test/auth-helpers';
 import { createTestDb, type TestDb } from '../../../test/db';
@@ -113,7 +114,11 @@ describe('MetricsContributor', () => {
     await t.pool.query(`INSERT INTO business_day (property_id, day, status) VALUES ($1, ${TODAY}, 'open')`, [propertyId]);
     expect((await metrics()).business_day_lag_days).toBe(0);
     await t.pool.query(`DELETE FROM business_day`);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const got = await metrics();
+    // L-4: a missing value is not a failure, so nothing is logged every five minutes.
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
     expect(got).not.toHaveProperty('business_day_lag_days');
     expect(Object.keys(got).length).toBeGreaterThanOrEqual(6);
   });

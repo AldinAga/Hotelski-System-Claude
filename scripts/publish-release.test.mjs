@@ -15,7 +15,7 @@ const TOKEN = 'pk_test_secret_token_value_123';
 const DIGEST = `sha256:${'ab12'.repeat(16)}`;
 
 const dir = mkdtempSync(join(tmpdir(), 'publish-release-'));
-const fixtureManifest = { version: '9.9.9', modules: [{ key: 'hotel.core' }], limit_types: [], metric_types: [], expiry_modes: ['hard_lock'] };
+const fixtureManifest = { version: '1.2.3', modules: [{ key: 'hotel.core' }], limit_types: [], metric_types: [], expiry_modes: ['hard_lock'] };
 const manifestPath = join(dir, 'manifest.json');
 const packagePath = join(dir, 'package.json');
 const zeroPackagePath = join(dir, 'package-zero.json');
@@ -206,6 +206,32 @@ describe('publish-release', () => {
     const ok = await run(goodArgs);
     assert.ok(ok.stdout.length > 0);
     assert.ok(!ok.stdout.includes(TOKEN) && !ok.stderr.includes(TOKEN), 'token leaked on success');
+  });
+
+  it('refuses a plain-http centre off loopback unless --allow-http is given (L-1)', async () => {
+    reset();
+    const lan = { CENTRAL_ADMIN_URL: 'http://192.0.2.1:4100' };
+    const refused = await run(goodArgs, { env: lan });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /https/);
+    assert.ok(!refused.stderr.includes(TOKEN));
+
+    // Past the guard the run only fails because nothing listens there (closed loopback port).
+    const closed = { CENTRAL_ADMIN_URL: 'http://127.0.0.2:9' };
+    const allowed = await run([...goodArgs, '--allow-http'], { env: closed });
+    assert.equal(allowed.code, 1);
+    assert.match(allowed.stderr, /nije dostupan/);
+    assert.equal(requests.length, 0);
+  });
+
+  it('refuses a manifest whose version differs from the release version (L-2)', async () => {
+    reset();
+    const stale = join(dir, 'manifest-stale.json');
+    writeFileSync(stale, JSON.stringify({ ...fixtureManifest, version: '1.2.2' }));
+    const r = await run(goodArgs.map((a) => (a === manifestPath ? stale : a)));
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /verzija manifesta/);
+    assert.equal(requests.length, 0);
   });
 
   it('refuses a redirect instead of following it with the token', async () => {

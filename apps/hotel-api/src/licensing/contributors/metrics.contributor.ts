@@ -42,8 +42,9 @@ export class MetricsContributor implements HeartbeatContributor {
     const keys = Object.keys(COUNTS);
     const settled = await Promise.allSettled(keys.map((key) => this.count(COUNTS[key])));
     settled.forEach((result, i) => {
-      if (result.status === 'fulfilled') metrics[keys[i]] = result.value;
-      else this.logger.warn(`Metric ${keys[i]} left out: ${(result.reason as Error)?.message}`);
+      if (result.status === 'fulfilled') {
+        if (result.value !== null) metrics[keys[i]] = result.value;
+      } else this.logger.warn(`Metric ${keys[i]} left out: ${(result.reason as Error)?.message}`);
     });
     try {
       metrics.licence_state = this.moduleRef.get(LicenceService, { strict: false }).snapshot().state;
@@ -53,12 +54,13 @@ export class MetricsContributor implements HeartbeatContributor {
     return Object.keys(metrics).length > 0 ? { metrics } : {};
   }
 
-  private count(query: SQL): Promise<number> {
+  private count(query: SQL): Promise<number | null> {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SET TRANSACTION READ ONLY`);
       await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${METRIC_STATEMENT_TIMEOUT_MS}`));
       const res = await tx.execute(query);
       const n = (res.rows[0] as { n?: unknown } | undefined)?.n;
+      if (n === null || n === undefined) return null; // NULL aggregate: no value, nothing to warn about
       if (typeof n !== 'number' || !Number.isFinite(n)) throw new Error('no count');
       return n;
     });

@@ -4,10 +4,12 @@
 //   Authorization: Bearer {HOTEL_PUBLISHER_TOKEN}   (a product_publisher service token)
 //
 //   CENTRAL_ADMIN_URL=http://192.168.1.199:4100 HOTEL_PUBLISHER_TOKEN=... \
-//     node scripts/publish-release.mjs --channel stable --ref <image ref> --digest sha256:<64 hex> [--notes-file notes.md]
+//     node scripts/publish-release.mjs --allow-http --channel stable --ref <image ref> --digest sha256:<64 hex> [--notes-file notes.md]
 //
 // Options: --channel stable|beta (required), --ref, --digest (required), --name (artifact name,
-// default hotel), --notes-file, --protocol-min (default: the build's protocol version).
+// default hotel), --notes-file, --protocol-min (default: the build's protocol version),
+// --allow-http (a non-loopback http:// centre, e.g. the LAN one; https and loopback need no flag).
+// The manifest version must equal the release version.
 // Test overrides: --package, --manifest, --protocol-file.
 //
 // The version comes from apps/hotel-api/package.json and 0.0.0 is refused. The manifest is sent
@@ -43,6 +45,18 @@ const baseUrl = (process.env.CENTRAL_ADMIN_URL ?? '').trim().replace(/\/+$/, '')
 const token = (process.env.HOTEL_PUBLISHER_TOKEN ?? '').trim();
 if (!baseUrl) fail('CENTRAL_ADMIN_URL nije postavljen.');
 if (!token) fail('HOTEL_PUBLISHER_TOKEN nije postavljen (servisni token product_publisher iz Centralnog admina).');
+
+// The bearer token must not cross a network in clear text (the hotel client has the same rule).
+let centre;
+try {
+  centre = new URL(baseUrl);
+} catch {
+  fail('CENTRAL_ADMIN_URL nije ispravan URL.');
+}
+const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(centre.hostname);
+if (centre.protocol !== 'https:' && !loopback && !process.argv.includes('--allow-http')) {
+  fail('CENTRAL_ADMIN_URL mora biti https; za LAN bez TLS-a dodaj --allow-http.');
+}
 
 const channel = argValue('--channel');
 if (channel !== 'stable' && channel !== 'beta') fail('--channel mora biti stable ili beta.');
@@ -85,6 +99,12 @@ try {
   manifest = JSON.parse(readText(manifestPath, 'manifest'));
 } catch (err) {
   fail(`manifest ${manifestPath} nije ispravan JSON (${err.message}).`);
+}
+
+// The manifest keeps its own version, so a forgotten bump would publish a manifest that
+// describes another release than the one named in the body.
+if (manifest?.version !== version) {
+  fail(`verzija manifesta (${manifest?.version}) nije ista kao verzija izdanja (${version}); uskladi product/manifest.json.`);
 }
 
 const notesFile = argValue('--notes-file');
