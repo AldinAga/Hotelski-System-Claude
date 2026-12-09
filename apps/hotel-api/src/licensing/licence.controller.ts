@@ -42,6 +42,7 @@ export class LicenceController {
       installationId: record?.installationId ?? null,
       lastContactAt: record?.lastContactAt ?? null,
       target: update.target,
+      telemetryRefusal: this.licence.telemetryRefusal(),
       // The same counts assertLimit is checked against (units.service, users.service).
       used: { rooms: rooms[0].n, users: users[0].n },
     });

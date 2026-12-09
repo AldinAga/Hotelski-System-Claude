@@ -36,6 +36,11 @@ services:
       HOTEL_ROOT_KEYSET: ${HOTEL_ROOT_KEYSET:?set HOTEL_ROOT_KEYSET (output of GET /v1/keys)}
       HOTEL_SECRET_KEY: ${HOTEL_SECRET_KEY:?set HOTEL_SECRET_KEY (32 random bytes, base64url)}
       HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:-}
+      # A crash that ends the process is written here and reported at the next start; the volume keeps it
+      # when `docker compose up -d` recreates the container after an image update.
+      HOTEL_CRASH_SPOOL_DIR: /var/lib/hotel-spool
+    volumes:
+      - hotel-spool:/var/lib/hotel-spool
     ports:
       - '127.0.0.1:${HOTEL_API_PORT:-4200}:4200'
     depends_on:
@@ -78,6 +83,8 @@ services:
 volumes:
   postgres-data:
     name: hotel-${HOTEL_CLIENT_SLUG}-postgres-data
+  hotel-spool:
+    name: hotel-${HOTEL_CLIENT_SLUG}-spool
 
 networks:
   stack:

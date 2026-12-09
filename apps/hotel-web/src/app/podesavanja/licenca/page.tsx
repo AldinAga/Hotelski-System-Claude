@@ -135,6 +135,11 @@ export default function LicencePage() {
                 Poslednja veza je starija od 24 sata. Proverite da server ima pristup Centralnom adminu.
               </p>
             )}
+            {details.telemetryRefusal && (
+              <p role="status" aria-label="Upozorenje o izveštajima" className="warn">
+                {`Centralni admin odbija izveštaje o radu ove instalacije (kod ${details.telemetryRefusal.code}, od ${formatDateTime(details.telemetryRefusal.since)}). Licenca se i dalje obnavlja, ali podaci o radu ne stižu. Javite se administratoru servera.`}
+              </p>
+            )}
           </section>
 
           {details.update && (
