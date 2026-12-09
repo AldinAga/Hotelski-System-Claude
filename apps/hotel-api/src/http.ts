@@ -130,8 +130,7 @@ function refuse(res: Response, status: number, code: string, message: string): v
 export function requestGuard(allowed: string[] | null) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!UNSAFE.has(req.method)) return next();
-    // MUTATION: no Origin check on the binary upload route
-    if (!isPhotoUpload(req) && crossOriginReason(req, allowed) !== null) {
+    if (crossOriginReason(req, allowed) !== null) {
       return refuse(
         res,
         403,

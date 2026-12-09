@@ -53,8 +53,7 @@ export class ImagePipeline {
       let data: Buffer;
       try {
         // rotate() without an angle applies the EXIF orientation; no keepMetadata(), so the output carries none.
-        // MUTATION: metadata kept
-        data = await sharp(input).rotate().resize({ width: size }).webp({ quality: 80 }).withMetadata().toBuffer();
+        data = await sharp(input).rotate().resize({ width: size }).webp({ quality: 80 }).toBuffer();
       } catch {
         // A header that reads but pixels that do not (a cut-off file).
         throw notAnImage();
