@@ -30,7 +30,10 @@ describe('hub migrations', () => {
   it('0001 applies on an empty database, and a second run does nothing', async () => {
     const pool = await createScratchPool('migrate');
     try {
-      expect(await migrate(pool)).toEqual(['0001_tenants.sql']);
+      // Later tasks add 0002+; this spec pins 0001 first and the order by name.
+      const applied = await migrate(pool);
+      expect(applied[0]).toBe('0001_tenants.sql');
+      expect(applied).toEqual([...applied].sort());
       expect(await migrate(pool)).toEqual([]);
       const { rows } = await pool.query<{ column_name: string }>(
         `SELECT column_name FROM information_schema.columns WHERE table_name = 'tenant' ORDER BY ordinal_position`,
