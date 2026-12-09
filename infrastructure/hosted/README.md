@@ -29,3 +29,5 @@ nothing with other clients. The repo deploys nothing: the operator runs these st
 - `CENTRAL_ADMIN_ALLOW_HTTP` is not set: the centre must be reached over https.
 - Several clients on one VPS need different `HOTEL_API_PORT` and `HOTEL_WEB_PORT`.
 - Updating is manual: set the new `HOTEL_IMAGE` and run `up -d` again. Take a copy of the volume first.
+  The volume `hotel-<slug>-spool` holds crash reports written while the process was dying; it survives the
+  recreated container, so a crash of the old version is still reported by the new one.

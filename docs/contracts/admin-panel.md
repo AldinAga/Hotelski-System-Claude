@@ -23,6 +23,7 @@ ponovo proveravano i označeno je sa „nije proverano“. Sve o strani hotela j
 | `HOTEL_ROOT_KEYSET` | Izlaz `GET /v1/keys` (JSON ili base64), zakucan pri instalaciji: sidro poverenja. Ne čita se iz baze. |
 | `HOTEL_SECRET_KEY` | 32 bajta, base64url; šifruje privatni ključ instalacije u bazi. Bez njega (ili neispravan) nema potpisanih zahteva; API to jednom loguje pri pokretanju. |
 | `HOTEL_PUBLISHER_TOKEN` | Servisni token `product_publisher`, samo u okruženju pri objavi manifesta i izdanja; nikad u repou. |
+| `HOTEL_CRASH_SPOOL_DIR` | Direktorijum za spool pada procesa; mora da bude privatan i da preživi ponovno pravljenje kontejnera (hosted compose ga montira kao volume). Bez nje: privremeni direktorijum sistema, samo za razvoj. |
 | `HOTEL_CRASH_REPORTS` | `false` isključuje izveštaje o padu (i slušanje i slanje, bez restarta). Svaka druga vrednost, ili bez nje, znači uključeno. |
 
 Svi pozivi hotela idu sa `redirect: 'error'` (3xx ne prenosi aktivacioni kod ni potpise na drugu adresu),
@@ -96,8 +97,11 @@ proverano). Zbog poda baza vraćena iz starijeg dump-a ipak šalje `seq` iznad s
 
 **Povratak na `{ version }` (H14).** Ako Admin Panel odbije pun oblik sa bilo kojim 422 (stariji centar kaže
 `unknown_field`; greška contributora bi dala `validation_error` ili `invalid_timestamp`), hotel istog trena
-šalje isti beat kao `{ "version": "<verzija>" }`, loguje kod odbijanja i narednih 6 h šalje samo
-`{ version }` (u memoriji; restart pokušava pun oblik odmah). Ostala odbijanja (403 opozvano, 429) rade kao
+šalje isti beat kao `{ "version": "<verzija>" }`, loguje kod odbijanja (jednom, dok traje) i narednih 6 h šalje
+samo `{ version }`. Ako i sledeći pun oblik bude odbijen, pauza je 24 h, pa tako svaki dan dok ga centar ne
+primi (u memoriji; restart pokušava pun oblik odmah). Dok traje odbijanje, `GET /licence/details` vraća
+`telemetryRefusal: { code, since }`, a ekran Licenca upozorava vlasnika i menadžera da podaci o radu ne
+stižu; posle prihvaćenog punog oblika polje je `null`. Ostala odbijanja (403 opozvano, 429) rade kao
 ranije. Ako telo ne može da se napravi (npr. `seq` ne može da se uzme), ide `{ version }`. Zato licenca
 nastavlja da se obnavlja i uz centar iz faze pre 3. Beat sa `{ version }` ne poziva `acknowledged`, pa se
 `errorCount` ne gubi.
@@ -114,7 +118,8 @@ vlasniku i menadžeru; ništa ne primenjuje. Ažuriranje i dalje pokreće vlasni
 `updateResult` je uvek samo `succeeded`: pri prvom beatu posle starta hotel poredi pokrenutu verziju sa
 `last_run_version`; ako se razlikuju **i** jednaka je verziji sačuvanog cilja, u red stavlja jedan rezultat, koji
 se briše tek posle 200 na telo koje ga je nosilo. Prvo pokretanje samo upisuje verziju (instalacija je
-aktivirana, nije ažurirana). `failed` i `rolled_back` se ne šalju nikad, jer nema ažuriranja koje bi moglo da
+aktivirana, nije ažurirana). Posledica: ažuriranje koje je donelo fazu 6 (pre nje nema `last_run_version` ni
+sačuvanog cilja) se nikad ne javlja kao `succeeded`. `failed` i `rolled_back` se ne šalju nikad, jer nema ažuriranja koje bi moglo da
 pukne.
 
 **Šta napušta hotel.** Samo brojevi i stanja iz tabele iznad. Ime gosta, e-mail, telefon, stavke folija i podaci
@@ -127,18 +132,28 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
   `unhandled_rejection` ili `uncaught_exception`, `route` je šablon rute (`/rezervacije/:id`), nikad putanja sa
   id-jevima ni query. Odgovor 202 sa `{ id }`; isti `reportId` na ponovljeno slanje daje isti `id` (nije
   proverano).
-- Šta se uklanja (`crash/scrub.ts`): Drizzle „Failed query: … params: …“ se menja porukom uzroka, e-mail
-  adrese i `Key (…)=(…)` iz PostgreSQL poruka se brišu, `detail` PostgreSQL greške se ne čita, bačena
-  vrednost koja nije greška javlja se samo kao tip, a stack se gradi iz očišćenog zaglavlja i samih frejmova.
-  Poruka greške koju je kod sam sastavio i dalje može da navede neku vrednost; zato postoji
-  `HOTEL_CRASH_REPORTS=false`.
+- Šta izlazi (`crash/scrub.ts`, „sve se skriva osim dozvoljenog“): ime klase greške, kod koji imenuje kvar
+  (`ECONNREFUSED`, ili SQLSTATE sa imenom ograničenja za PostgreSQL grešku) i, samo za PostgreSQL grešku, tekst
+  poruke do prvog navodnika, dvotačke, zagrade ili novog reda (to piše server, vrednosti dolaze posle), i to
+  samo ako je jedna od poznatih fraza servera (spisak u `scrub.ts`); druga fraza ide kao `database error`. Tekst
+  koji je napisao kod ili biblioteka ne izlazi nikad, pa ni imena, adrese, hostovi i IP brojevi iz njega.
+  Drizzle „Failed query: … params: …“ se menja svojim PostgreSQL uzrokom, `detail` se ne čita, bačena vrednost
+  koja nije greška javlja se samo kao tip. Frejmovi stack-a ostaju kao `at funkcija (fajl.js:red:kolona)`, bez
+  direktorijuma (nema korisničkog imena ni putanje instalacije). Cena: obična greška stiže kao ime klase i
+  mesto bacanja, bez teksta.
+- Spool za pad procesa (`HOTEL_CRASH_SPOOL_DIR`, podrazumevano privremeni direktorijum sistema, samo za razvoj):
+  fajl se pravi sa 0600 i nikad kroz symlink. U hosted compose-u to je imenovani volume
+  (`/var/lib/hotel-spool`), pa ostaje posle ponovnog pravljenja kontejnera. Linija koja nije izveštaj
+  (loš `reportId`, `at`, NUL bajt, pola linije) se odbacuje uz jedan `warn`, a ostale linije se uvek uvoze;
+  ispravna linija koju baza nije primila ostaje u fajlu za sledeći krug.
 - Obim: iste greške (sha256 poruke i prvog frejma) se spajaju 10 min, najviše 20 slanja u minutu (Admin Panel
   dozvoljava 30, nije proverano), red čeka najviše 1000 neposlatih, a redovi stariji od 7 dana se brišu bez
   obzira na status.
 - Red `crash_report_outbox`: slanje na svakih 30 s; ponovni pokušaj posle 1, 5 i 30 min, zatim na sat
-  (mreža, 5xx i 429). Odbijanje 4xx osim 429 upisuje `refused_at` i `refused_code` i više se ne šalje. Posledica:
-  centar iz faze pre 3 (nema rutu; odgovor 404 `not_found` nije proveren) trajno gasi te izveštaje; oni se
-  ne ponavljaju i ne šalju kasnije.
+  (mreža, 5xx i 429; 401, 403 i 408 takođe čekaju). Odgovor 404 (centar iz faze pre 3 još nema rutu; `not_found`
+  nije proveren) znači „centar još nije ažuriran“: izveštaj čeka i proba se na 6 h, do brisanja posle 7 dana, uz
+  jedan `warn`. Samo 400, 413 i 422 upisuju `refused_at` i `refused_code` i više se ne šalju.
+  Kad je red pun, izveštaj se odbacuje uz `warn`.
 - Potpisuje se isto kao heartbeat (`LicenceService.auth()`); bez aktivacije, `CENTRAL_ADMIN_URL` ili
   `HOTEL_SECRET_KEY` ništa ne ide.
 

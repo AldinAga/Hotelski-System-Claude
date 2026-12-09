@@ -34,6 +34,8 @@ export const KEY_REFRESH_INTERVAL_MS = 24 * 60 * 60_000;
 export const SNAPSHOT_TTL_MS = 60_000;
 /** After the centre refused the full heartbeat body with a 422, only {version} is sent for this long (H14). */
 export const VERSION_ONLY_FALLBACK_MS = 6 * 60 * 60_000;
+/** A full body refused again and again is tried once a day, not every 6 h for ever. */
+export const REPEATED_REFUSAL_FALLBACK_MS = 24 * 60 * 60_000;
 /** The seq floor counts minutes from here; see heartbeatSeqFloor. */
 const SEQ_EPOCH_MS = Date.UTC(2026, 0, 1);
 
@@ -139,6 +141,14 @@ export class LicenceService implements OnApplicationShutdown {
   private keysRun: Promise<void> | null = null;
   /** In memory on purpose (H14): a restart tries the full body again at once. */
   private versionOnlyUntil = 0;
+  /** The 422 the centre last refused the full body with, and since when; null while it takes the body. For the licence screen. */
+  private bodyRefusal: { code: string; since: Date } | null = null;
+  private bodyRefusalStreak = 0;
+
+  /** Set while the centre refuses the full heartbeat body (usage data does not arrive), null otherwise. */
+  telemetryRefusal(): { code: string; since: string } | null {
+    return this.bodyRefusal ? { code: this.bodyRefusal.code, since: this.bodyRefusal.since.toISOString() } : null;
+  }
 
   constructor(
     private readonly store: LicenceStore,
@@ -412,8 +422,16 @@ export class LicenceService implements OnApplicationShutdown {
       delivered = full !== null;
     } catch (err) {
       if (full && err instanceof ParentRefusal && err.status === 422) {
-        this.versionOnlyUntil = now.getTime() + VERSION_ONLY_FALLBACK_MS;
-        this.logger.warn(`Heartbeat body refused (${err.code}); sending {version} only for 6 h`);
+        // A body refused again is retried less often: 6 h the first time, then daily. It is said once (log and licence screen).
+        this.bodyRefusalStreak += 1;
+        const waitMs = this.bodyRefusalStreak === 1 ? VERSION_ONLY_FALLBACK_MS : REPEATED_REFUSAL_FALLBACK_MS;
+        this.versionOnlyUntil = now.getTime() + waitMs;
+        if (!this.bodyRefusal || this.bodyRefusal.code !== err.code) {
+          this.bodyRefusal = { code: err.code, since: this.bodyRefusal?.since ?? now };
+          this.logger.warn(
+            `Heartbeat body refused (${err.code}); sending {version} only, the full body is tried again every ${waitMs / 3_600_000} h or more. Usage data does not reach the centre.`,
+          );
+        }
         try {
           answer = await client.heartbeat(auth, { version: APP_VERSION });
           delivered = false;
@@ -429,6 +447,9 @@ export class LicenceService implements OnApplicationShutdown {
     // Only a body that carried the contributors' fields counts for them: an error count
     // reset by a {version} beat would be lost.
     if (delivered && full) {
+      if (this.bodyRefusal) this.logger.log('Heartbeat body accepted again; usage data reaches the centre');
+      this.bodyRefusal = null;
+      this.bodyRefusalStreak = 0;
       const included = contributedBy(full);
       await acknowledgeAll(this.contributors.filter((c) => included.has(c.name)), answer, this.logger);
     }

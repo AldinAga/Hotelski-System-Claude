@@ -346,6 +346,8 @@ export interface LicenceDetails {
   limits: Array<{ key: string; limit: number | null; used: number | null }>;
   lastContactAt: string | null;
   update: { version: string; channel: string; notes: string | null } | null;
+  /** Centralni admin odbija puno telo heartbeat-a (422): licenca se obnavlja, podaci o radu ne stižu. */
+  telemetryRefusal: { code: string; since: string } | null;
 }
 
 /** 1 osoba, 2–4 osobe, 5+ osoba (11–14 osoba). */

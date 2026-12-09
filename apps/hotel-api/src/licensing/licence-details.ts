@@ -16,6 +16,8 @@ export interface LicenceDetails {
   lastContactAt: string | null;
   /** The target the centre announced; artifacts stay out, the screen has no use for them (H7: report only). */
   update: { version: string; channel: string; notes: string | null } | null;
+  /** The centre refuses the full heartbeat body (422): the licence renews, usage data does not arrive. null while it is taken. */
+  telemetryRefusal: { code: string; since: string } | null;
 }
 
 export function buildLicenceDetails(input: {
@@ -24,6 +26,7 @@ export function buildLicenceDetails(input: {
   lastContactAt: Date | null;
   target: UpdateTarget | null;
   used: Record<MeasuredLimit, number>;
+  telemetryRefusal: { code: string; since: string } | null;
 }): LicenceDetails {
   const { snapshot, target } = input;
   return {
@@ -40,5 +43,6 @@ export function buildLicenceDetails(input: {
     })),
     lastContactAt: input.lastContactAt ? input.lastContactAt.toISOString() : null,
     update: target ? { version: target.version, channel: target.channel, notes: target.notes } : null,
+    telemetryRefusal: input.telemetryRefusal,
   };
 }

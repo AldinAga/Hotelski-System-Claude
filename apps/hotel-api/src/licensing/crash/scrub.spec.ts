@@ -94,6 +94,23 @@ describe('scrubError', () => {
       expect(other.fingerprint).toBe(out.fingerprint);
     });
 
+    it('a lower-case value that stands first, or text from a RAISE EXCEPTION, is not on the list of the server wording and goes out as "database error"', () => {
+      for (const text of ['petar petrovic is not a valid value', 'soba 12 je zauzeta za gosta petar']) {
+        const out = scrubError(pgError(text, 'P0001'));
+        expect(out.message).toBe('database error [P0001]');
+        expect(out.message + out.stack).not.toContain('petar');
+      }
+    });
+
+    it('keeps the server wording of a timeout and a serialization failure', () => {
+      expect(scrubError(pgError('canceling statement due to statement timeout', '57014')).message).toBe(
+        'canceling statement due to statement timeout [57014]',
+      );
+      expect(scrubError(pgError('value too long for type character varying(50)', '22001')).message).toBe(
+        'value too long for type character varying [22001]',
+      );
+    });
+
     it('replaces a Drizzle "Failed query ... params" message by what its PostgreSQL cause allows, never the params', () => {
       const cause = pgError('duplicate key value violates unique constraint "app_user_email_key"', '23505', {
         constraint: 'app_user_email_key',
