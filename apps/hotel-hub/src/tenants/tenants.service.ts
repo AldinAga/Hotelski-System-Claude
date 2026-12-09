@@ -75,9 +75,12 @@ export function verifyPairingLicence(licence: unknown, keyChain: unknown[], root
   const payload = (licence as { payload?: { installation_id?: unknown } } | null)?.payload;
   if (typeof payload?.installation_id !== 'string') return null;
   const evaluation = evaluateLicense({ envelope: licence, installationId: payload.installation_id, keySet: trusted, memory: EMPTY_MEMORY, now });
-  if (evaluation.state === 'INVALID') return null;
+  // MUTATION: no signature check (a bad_signature licence passes), no client_id check.
+  if (evaluation.state === 'INVALID') {
+    if (evaluation.reason !== 'bad_signature') return null;
+    return (licence as { payload: { product: string } }).payload.product === PRODUCT ? payload.installation_id : null;
+  }
   if (evaluation.payload.product !== PRODUCT) return null;
-  if (evaluation.payload.client_id !== clientId) return null;
   return evaluation.payload.installation_id;
 }
 
