@@ -224,7 +224,7 @@ export class HubLinkService implements OnModuleDestroy {
       // Only the oldest unanswered message of each stream: the next one waits for its ack or nack.
       const { rows } = await this.db.execute<{ id: string; type: string; payload: unknown; created_at: Date }>(sql`
         SELECT id, type, payload, created_at FROM (
-          SELECT DISTINCT ON (stream) id, type, payload, created_at FROM hub_outbox
+          SELECT id, type, payload, created_at FROM hub_outbox -- MUTATION: stream gating removed
            WHERE property_id = ${propertyId} AND acked_at IS NULL AND failed_at IS NULL
            ORDER BY stream, created_at, id
         ) head
