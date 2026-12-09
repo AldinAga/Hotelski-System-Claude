@@ -107,6 +107,14 @@ Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel
   (bez tajni) je u `docker logs hotel-api-claude`, a do popravke i restarta kontejner je `Up (unhealthy)`
   i `/health` vraća 503.
 - **Staging adrese:** API `http://192.168.1.199:4200` (`/health`), recepcija `http://192.168.1.199:4201`.
+  **Privremeno (od 2026-12-09):** recepcija radi na `http://192.168.1.199:4202`, jer Docker daemon na NAS-u
+  posle deploy-a faze 2 odbija bind na 4201 (`port is already allocated`) iako ništa ne sluša; zaostali
+  `docker-proxy` starog `hotel-web-claude` je uklonjen, ali stanje daemona nije. Web je podignut iz
+  `/volume1/ci/hotel/deploy/infrastructure/docker/docker-compose.4202.yml` (kopija compose fajla sa `4202:3000`,
+  `docker compose -f docker-compose.4202.yml --env-file /volume1/ci/hotel/hotel.env up -d --no-deps --wait web`).
+  Do povratka `deploy.sh` ne dovršava web korak. Povratak na 4201: vlasnik restartuje Container Manager (obara
+  sve kontejnere na NAS-u, zato u dogovoreno vreme), pa `bash infrastructure/nas/deploy.sh`; tada se briše
+  `docker-compose.4202.yml` i ovaj pasus. Linkovi čistačica (`/ciscenje/<token>`) važe na portu na kom radi web.
   Kod za prvo podešavanje: `docker logs hotel-api-claude 2>&1 | grep "Kod za prvo podešavanje"`.
   Smoke (koraci 4–6 plana, sa vlasnikom): `HOTEL_SMOKE_PASSWORD=… node scripts/smoke-1a.mjs --api http://192.168.1.199:4200
   --email <pravi email vlasnika> --property-name "<pravo ime objekta>" --setup-token … --code … --totp-out ~/owner-totp.txt`.
