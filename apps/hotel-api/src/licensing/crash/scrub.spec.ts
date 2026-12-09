@@ -3,58 +3,139 @@ import { MAX_MESSAGE, MAX_STACK, scrubError } from './scrub';
 
 const EMAIL = 'gost.jedinstven@primer.test';
 
+/** What node-postgres throws: a message plus SQLSTATE, severity and (for constraints) the constraint name. */
+function pgError(message: string, code: string, extra: Record<string, unknown> = {}): Error {
+  return Object.assign(new Error(message), { name: 'error', code, severity: 'ERROR', ...extra });
+}
+
+// Redact by default (H10): a message is sent only for shapes whose text the server wrote
+// (PostgreSQL), and never what the application or a library wrote around a value.
 describe('scrubError', () => {
-  it('keeps the message and the frames, and rebuilds the stack header from the scrubbed message', () => {
-    const err = new Error('Rezervacija nije pronadjena');
-    const out = scrubError(err);
-    expect(out.message).toBe('Rezervacija nije pronadjena');
+  it('keeps the error class and the frames, and rebuilds the stack header from the scrubbed message', () => {
+    const out = scrubError(new TypeError('Rezervacija nije pronadjena'));
+    expect(out.message).toBe('TypeError');
     const lines = out.stack.split('\n');
-    expect(lines[0]).toBe('Error: Rezervacija nije pronadjena');
-    // Frame lines are the real ones: a floor, not just "no email".
+    expect(lines[0]).toBe('TypeError');
+    // Frame lines are real ones: a floor, not just "no secret".
     expect(lines.length).toBeGreaterThanOrEqual(3);
     expect(lines.slice(1).every((l) => /^\s+at /.test(l))).toBe(true);
   });
 
-  it('removes an e-mail from the message and from the stack header', () => {
-    const out = scrubError(new Error(`Mail za ${EMAIL} nije poslat`));
-    expect(out.message).toBe('Mail za [email] nije poslat');
-    expect(out.message + out.stack).not.toContain(EMAIL);
+  it('keeps a code that names the failure (a system error code), never the text around it', () => {
+    const err = Object.assign(new Error('connect ECONNREFUSED 10.20.30.40:5432'), { code: 'ECONNREFUSED', address: '10.20.30.40', port: 5432 });
+    const out = scrubError(err);
+    expect(out.message).toBe('Error [ECONNREFUSED]');
+    expect(out.message + out.stack).not.toContain('10.20.30.40');
   });
 
-  it('drops the row a PostgreSQL message quotes ("Key (email)=(...)")', () => {
-    const out = scrubError(new Error(`duplicate key value violates unique constraint "app_user_email_key" Key (email)=(${EMAIL}) already exists.`));
-    expect(out.message + out.stack).not.toContain(EMAIL);
-    expect(out.message).toContain('duplicate key value violates unique constraint "app_user_email_key"');
+  it('drops a host name from a DNS failure', () => {
+    const err = Object.assign(new Error('getaddrinfo ENOTFOUND db.interni-hotel.example'), { code: 'ENOTFOUND', hostname: 'db.interni-hotel.example' });
+    const out = scrubError(err);
+    expect(out.message).toBe('Error [ENOTFOUND]');
+    expect(out.message + out.stack).not.toContain('interni-hotel');
   });
 
-  it('replaces a Drizzle "Failed query ... params" message by the cause message, never the params', () => {
-    const cause = Object.assign(new Error('duplicate key value violates unique constraint "app_user_email_key"'), {
-      detail: `Key (email)=(${EMAIL}) already exists.`,
-    });
-    const wrapped = new Error(`Failed query: insert into "app_user" values ($1)\nparams: ${EMAIL}`, { cause });
-    const out = scrubError(wrapped);
-    expect(out.message).toBe('duplicate key value violates unique constraint "app_user_email_key"');
-    expect(out.message + out.stack).not.toContain(EMAIL);
-    expect(out.stack).not.toContain('params');
+  it('sends nothing of free text in an ordinary error: not an e-mail, not a name, not an id', () => {
+    const out = scrubError(new Error(`Gost Petar Petrovic (${EMAIL}) ima rezervaciju 4711 u sobi 12`));
+    expect(out.message).toBe('Error');
+    for (const secret of ['Petar', EMAIL, '4711', 'sobi']) expect(out.message + out.stack).not.toContain(secret);
   });
 
-  it.each([
-    ['uuid', 'invalid input syntax for type uuid: "Petar Petrovic"'],
-    ['enum', 'invalid input value for enum guest_kind: "Petar Petrovic"'],
-    ['date', "date/time field value out of range: 'Petar Petrovic'"],
-    ['range', 'value "Petar Petrovic" is out of range for type integer'],
-  ])('removes the value a PostgreSQL %s error quotes, from message, stack and fingerprint', (_name, text) => {
-    const make = (t: string) => new Error(t); // one throw site: the first frame is part of the fingerprint
-    const out = scrubError(make(text));
-    expect(out.message + out.stack).not.toContain('Petar');
-    const other = scrubError(make(text.replace('Petar Petrovic', 'Marija Jovic')));
-    expect(other.fingerprint).toBe(out.fingerprint);
-    expect(out.message).toContain('[removed]');
+  it('does not take the class name from a property that holds text', () => {
+    const err = Object.assign(new Error('x'), { name: 'Petar Petrovic (Beograd)' });
+    expect(scrubError(err).message).toBe('Error');
   });
 
-  it('removes a JWT from the message', () => {
+  it('a JWT in a message goes nowhere', () => {
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJl';
     expect(scrubError(new Error(`bad token ${jwt}`)).message).not.toContain('eyJ');
+  });
+
+  describe('PostgreSQL errors', () => {
+    it('unique violation: the text up to the first quote, the code and the constraint name', () => {
+      const out = scrubError(
+        pgError('duplicate key value violates unique constraint "app_user_email_key"', '23505', { constraint: 'app_user_email_key', detail: `Key (email)=(${EMAIL}) already exists.` }),
+      );
+      expect(out.message).toBe('duplicate key value violates unique constraint [23505, app_user_email_key]');
+    });
+
+    // The review's leak 1: a value with parentheses ended the old Key (...)=(...) pattern early.
+    it('a message that carries "Key (name)=(ACME (Beograd) Tajna Firma d.o.o.)" leaks no part of the value', () => {
+      const text = 'duplicate key value violates unique constraint "company_name_key" Key (name)=(ACME (Beograd) Tajna Firma d.o.o.) already exists.';
+      const out = scrubError(pgError(text, '23505', { constraint: 'company_name_key' }));
+      for (const part of ['ACME', 'Beograd', 'Tajna', 'Firma', 'd.o.o', 'already exists']) expect(out.message + out.stack).not.toContain(part);
+      expect(out.message).toContain('duplicate key value violates unique constraint');
+    });
+
+    it('the same text without any PostgreSQL shape (a library message) is not trusted at all', () => {
+      const out = scrubError(new Error('duplicate key value violates unique constraint "company_name_key" Key (name)=(ACME (Beograd) Tajna Firma d.o.o.) already exists.'));
+      expect(out.message).toBe('Error');
+    });
+
+    // The review's leak 2: "." did not match a newline, so a quoted value with a line break went out whole.
+    it('a quoted value with a line break leaks nothing', () => {
+      const out = scrubError(pgError('invalid input syntax for type uuid: "Petar\nPetrovic"', '22P02'));
+      expect(out.message + out.stack).not.toMatch(/Petar|Petrovic/);
+      expect(out.message).toBe('invalid input syntax for type uuid [22P02]');
+    });
+
+    it.each([
+      ['uuid', 'invalid input syntax for type uuid: "Petar Petrovic"', '22P02'],
+      ['enum', 'invalid input value for enum guest_kind: "Petar Petrovic"', '22P02'],
+      ['date', "date/time field value out of range: 'Petar Petrovic'", '22008'],
+      ['range', 'value "Petar Petrovic" is out of range for type integer', '22003'],
+      ['value first', 'Petar Petrovic is not a valid value', '22000'],
+      ['value in parentheses', 'bad (Petar Petrovic) here', '22000'],
+    ])('removes the value a PostgreSQL %s error quotes, from message, stack and fingerprint', (_name, text, code) => {
+      const make = (t: string) => pgError(t, code); // one throw site: the first frame is part of the fingerprint
+      const out = scrubError(make(text));
+      expect(out.message + out.stack).not.toContain('Petar');
+      const other = scrubError(make(text.replace('Petar Petrovic', 'Marija Jovic')));
+      expect(other.fingerprint).toBe(out.fingerprint);
+    });
+
+    it('replaces a Drizzle "Failed query ... params" message by what its PostgreSQL cause allows, never the params', () => {
+      const cause = pgError('duplicate key value violates unique constraint "app_user_email_key"', '23505', {
+        constraint: 'app_user_email_key',
+        detail: `Key (email)=(${EMAIL}) already exists.`,
+      });
+      const wrapped = new Error(`Failed query: insert into "app_user" values ($1)\nparams: ${EMAIL}`, { cause });
+      const out = scrubError(wrapped);
+      expect(out.message).toBe('duplicate key value violates unique constraint [23505, app_user_email_key]');
+      expect(out.message + out.stack).not.toContain(EMAIL);
+      expect(out.stack).not.toContain('params');
+    });
+
+    it('a Failed query without a usable cause is only "Failed query"', () => {
+      expect(scrubError(new Error(`Failed query: select 1 params: ${EMAIL}`)).message).toBe('Failed query');
+    });
+  });
+
+  describe('stack frames', () => {
+    it('keep the function and the file name, never the directory (user name, install path)', () => {
+      const err = new Error('x');
+      err.stack = [
+        'Error: x',
+        '    at Object.handle (/home/ugo/hotel/apps/hotel-api/dist/reservations/reservations.service.js:120:15)',
+        '    at async Promise.all (index 0)',
+        '    at C:\\Users\\Ugo Gost\\hotel\\main.js:3:9',
+        '    at node:internal/process/task_queues:95:5',
+      ].join('\n');
+      const out = scrubError(err);
+      expect(out.stack.split('\n').slice(1)).toEqual([
+        '    at Object.handle (reservations.service.js:120:15)',
+        '    at <unparsed>',
+        '    at main.js:3:9',
+        '    at node:internal/process/task_queues:95:5',
+      ]);
+      expect(out.stack).not.toMatch(/ugo|Ugo|home|Users/);
+    });
+
+    it('a frame with a file name that is not a plain name loses it', () => {
+      const err = new Error('x');
+      err.stack = 'Error: x\n    at f (/srv/Petar Petrovic (Beograd).js:1:1)';
+      expect(scrubError(err).stack).not.toContain('Petar');
+    });
   });
 
   it('reports only the type of a thrown value that is not an error', () => {
@@ -64,16 +145,19 @@ describe('scrubError', () => {
   });
 
   it('cuts message and stack to the limits of the centre', () => {
-    const out = scrubError(new Error('x'.repeat(MAX_MESSAGE * 3)));
-    expect(out.message.length).toBe(MAX_MESSAGE);
+    const out = scrubError(Object.assign(new Error('x'), { name: 'E'.repeat(MAX_MESSAGE * 3) }));
+    expect(out.message.length).toBeLessThanOrEqual(MAX_MESSAGE);
     expect(out.stack.length).toBeLessThanOrEqual(MAX_STACK);
+    const long = new Error('x');
+    long.stack = `Error: x\n${'    at f (a.js:1:1)\n'.repeat(5000)}`;
+    expect(scrubError(long).stack.length).toBeLessThanOrEqual(MAX_STACK);
   });
 
-  it('gives the same fingerprint to the same error at the same place, and another to another message', () => {
-    const make = (text: string) => new Error(text);
-    const a = [1, 2].map(() => scrubError(make('isto')).fingerprint);
+  it('gives the same fingerprint to the same error at the same place, and another to another class', () => {
+    const make = (name: string) => Object.assign(new Error('isto'), { name });
+    const a = [1, 2].map(() => scrubError(make('PadA')).fingerprint);
     expect(a[0]).toBe(a[1]);
-    expect(scrubError(make('drugo')).fingerprint).not.toBe(a[0]);
+    expect(scrubError(make('PadB')).fingerprint).not.toBe(a[0]);
     expect(a[0]).toMatch(/^[0-9a-f]{64}$/);
   });
 });
