@@ -363,20 +363,20 @@ export class HubLinkService implements OnModuleDestroy {
 
     const handler = this.registry.get(msg.type);
     if (!handler) return; // no module handles it yet: no answer, so the hub keeps it
-    this.reply(ws, { type: 'ack', id: msg.id }); // MUTATION: ack before commit
     try {
       await this.db.transaction(async (tx) => {
         const { rows } = await tx.execute(sql`
           INSERT INTO hub_inbound (property_id, message_id, type) VALUES (${propertyId}, ${msg.id}, ${msg.type})
           ON CONFLICT DO NOTHING
           RETURNING message_id`);
-        if (rows.length >= 0) await handler(tx, propertyId, msg); // MUTATION: dedup removed
+        if (rows.length > 0) await handler(tx, propertyId, msg);
       });
     } catch (err) {
       // No ack: the hub sends the message again and it is handled then.
       this.log.warn(`hub message ${msg.id} (${msg.type}) not handled: ${err instanceof Error ? err.name : 'error'}`);
       return;
     }
+    this.reply(ws, { type: 'ack', id: msg.id });
   }
 
   private async settle(propertyId: string, reply: Ack | Nack): Promise<void> {

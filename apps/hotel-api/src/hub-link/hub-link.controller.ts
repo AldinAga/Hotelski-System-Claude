@@ -14,7 +14,7 @@ export class HubLinkController {
   constructor(private readonly hub: HubLinkService) {}
 
   @Post('pair')
-  @Roles('owner', 'manager', 'receptionist', 'housekeeping') // MUTATION: role check removed
+  @Roles('owner')
   pair(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<{ tenantSlug: string }> {
     const b = asBody(body);
     return this.hub.pair(requireText(b, 'hubUrl', 500), requireText(b, 'code', 100), user);
