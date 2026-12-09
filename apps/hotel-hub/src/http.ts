@@ -34,9 +34,9 @@ export const BLOB_LIMIT = '5mb';
 export const CALLBACK_LIMIT = '64kb';
 export const BLOB_TYPES = ['image/webp', 'image/jpeg', 'image/png'];
 
-const PUBLIC = /^\/v1\/public(\/|$)/;
+const PUBLIC = /^\/v1\/public/;
 const BLOB = /^\/v1\/sync\/blobs\/[0-9a-f]{64}$/;
-const CALLBACK = /^\/v1\/payments\/callback\/[a-z0-9_-]{1,40}$/;
+const CALLBACK = /^\/v1\/payments\//;
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -44,7 +44,7 @@ const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export function exceptionOf(req: Pick<Request, 'method' | 'path'>): 'public' | 'blob' | 'callback' | null {
   if (PUBLIC.test(req.path)) return 'public';
   if (req.method === 'PUT' && BLOB.test(req.path)) return 'blob';
-  if (req.method === 'POST' && CALLBACK.test(req.path)) return 'callback';
+  if (CALLBACK.test(req.path)) return 'callback';
   return null;
 }
 

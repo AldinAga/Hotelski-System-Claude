@@ -107,6 +107,17 @@ describe('hub HTTP rules (src/http.ts)', () => {
     await request(server).post('/v1/payments/callback/mock').set('Content-Type', 'text/plain').send('x'.repeat(64 * 1024 + 1)).expect(413);
   });
 
+  // The exceptions are exact: a longer path, another method or a lookalike prefix keeps the Origin rule.
+  it.each([
+    ['post', '/v1/payments/callback/mock/x'],
+    ['put', '/v1/payments/callback/mock'],
+    ['post', '/v1/publicx'],
+  ] as const)('%s %s from another origin is 403 origin_refused', async (method, path) => {
+    const server = await start();
+    const res = await request(server)[method](path).set('Origin', FOREIGN).send({ a: 1 });
+    expect([res.status, res.body.code]).toEqual([403, 'origin_refused']);
+  });
+
   it('X-Forwarded-For is ignored unless the peer is HUB_TRUSTED_PROXY', async () => {
     let server = await start();
     const direct = await request(server).get('/v1/ip').set('X-Forwarded-For', '203.0.113.9').expect(200);

@@ -36,6 +36,10 @@ export function requestNewPayload(p: Obj): RequestNew['payload'] {
   const arrival = day(p.arrival, 'payload.arrival');
   const departure = day(p.departure, 'payload.departure');
   if (departure <= arrival) fail('payload.departure', 'payload.departure must be after payload.arrival');
+  // Like AriDay.scope: the request names a unit type or one unit without a type, never both or neither.
+  if ((p.unitTypeId === undefined) === (p.unitId === undefined)) {
+    fail('payload.unitTypeId', 'payload must name exactly one of unitTypeId, unitId');
+  }
   return {
     requestId: uuid(p.requestId, 'payload.requestId'),
     source: oneOf(p.source, 'payload.source', ['website', 'widget', 'api'] as const),

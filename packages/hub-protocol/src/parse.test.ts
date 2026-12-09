@@ -126,6 +126,21 @@ describe('hub protocol parsers', () => {
     expect(protocolError(() => parseHotelToHub(ari)).field).toBe('payload.days.0.scope');
   });
 
+  it('a booking request names exactly one of unit type and unit', () => {
+    const base = valid.find((f) => f.message.type === 'request.new')!.message;
+    const unitId = '1c7a6d2b-3e4f-4a61-9b72-8c9d0e1f2a03';
+    const both = clone(base);
+    both.payload.unitId = unitId;
+    expect(protocolError(() => parseHubToHotel(both)).field).toBe('payload.unitTypeId');
+    const neither = clone(base);
+    delete neither.payload.unitTypeId;
+    expect(protocolError(() => parseHubToHotel(neither)).field).toBe('payload.unitTypeId');
+    const unitOnly = clone(base);
+    delete unitOnly.payload.unitTypeId;
+    unitOnly.payload.unitId = unitId;
+    expect(parseHubToHotel(clone(unitOnly))).toEqual(unitOnly);
+  });
+
   it('a site package may not name a photo it does not carry, and a size outside 480/960/1600/2400', () => {
     const pub = clone(valid.find((f) => f.message.type === 'site.publish')!.message);
     const pkg = pub.payload.package as { brand: { logo?: string }; photos: Record<string, { sizes: Record<string, string> }> };
