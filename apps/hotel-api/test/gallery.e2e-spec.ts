@@ -176,7 +176,9 @@ describe('gallery (e2e)', () => {
       const { typeId, unitIds } = await fd.pricedType('DBL', 1);
       const room = await edit(id, { caption: { sr: 'Dvokrevetna' }, unitTypeId: typeId, unitId: unitIds[0] });
       expect(room.body).toMatchObject({ unitTypeId: typeId, unitId: unitIds[0] });
-      expect((await upload(PHOTO, { category: ZERO_UUID })).body.details).toEqual({ field: 'categoryId' });
+      // A new file (the same one again would answer with its photo before the category is read).
+      const elsewhere = await upload(await png(1000, 700), { type: 'image/png', category: ZERO_UUID });
+      expect([elsewhere.status, elsewhere.body.details]).toEqual([422, { field: 'categoryId' }]);
     });
 
     it('PUT /gallery/order sets the order; a list made before an upload is 422', async () => {
