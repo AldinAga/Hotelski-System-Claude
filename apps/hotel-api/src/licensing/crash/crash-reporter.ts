@@ -58,7 +58,10 @@ function parseSpoolLine(line: string): Spooled | null {
   }
   if (typeof r !== 'object' || r === null || Array.isArray(r)) return null;
   const { reportId, at, kind, message, stack, fingerprint } = r as Record<string, unknown>;
-  if (typeof reportId !== 'string' || typeof at !== 'string') return null; // MUTANT C: no UUID, date or year check
+  if (typeof reportId !== 'string' || !UUID.test(reportId)) return null;
+  if (typeof at !== 'string' || Number.isNaN(Date.parse(at))) return null;
+  const year = new Date(at).getUTCFullYear();
+  if (year < 2000 || year > 2200) return null;
   if (typeof kind !== 'string' || !SPOOL_KIND.test(kind)) return null;
   for (const text of [message, stack, fingerprint]) if (typeof text !== 'string' || text.includes('\u0000')) return null;
   if ((message as string).length > MAX_MESSAGE || (stack as string).length > MAX_STACK) return null;
@@ -252,7 +255,8 @@ export class CrashReporter implements OnModuleDestroy {
       try {
         if (!(await this.enqueue(r, { kind: r.kind }, new Date(r.at), r.reportId))) full += 1;
       } catch (err) {
-        throw err; // MUTANT C: one failing line stops the import and the file stays
+        keep.push(line);
+        failure = err;
       }
     }
     // Keep what was appended while this ran.
