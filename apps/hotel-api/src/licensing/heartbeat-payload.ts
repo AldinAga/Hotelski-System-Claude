@@ -121,6 +121,13 @@ async function collect(
   return fields;
 }
 
+const contributed = new WeakMap<HeartbeatBody, Set<string>>();
+
+/** Names of the contributors whose fields are in the body: only they may be told the centre's answer. */
+export function contributedBy(body: HeartbeatBody): ReadonlySet<string> {
+  return contributed.get(body) ?? new Set();
+}
+
 /**
  * version, protocolVersion and seq always; every contributor's fields on top.
  * A contributor that throws, hangs past `timeoutMs` or returns a field it does
@@ -136,8 +143,11 @@ export async function buildHeartbeatBody(input: {
   const timeoutMs = input.timeoutMs ?? CONTRIBUTOR_TIMEOUT_MS;
   const collected = await Promise.all(input.contributors.map((c) => collect(c, timeoutMs, input.logger)));
   const body: HeartbeatBody = { version: input.version, protocolVersion: HOTEL_PROTOCOL_VERSION, seq: input.seq };
-  for (const fields of collected) {
+  const included = new Set<string>();
+  contributed.set(body, included);
+  for (const [i, fields] of collected.entries()) {
     if (!fields) continue;
+    included.add(input.contributors[i].name);
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined) (body as unknown as Record<string, unknown>)[key] = value;
     }

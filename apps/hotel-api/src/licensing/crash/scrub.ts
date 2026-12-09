@@ -11,7 +11,13 @@ export const MAX_STACK = 32_000;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // PostgreSQL "Key (email)=(a@b.c) already exists." quoted into a message.
 const KEY_VALUE = /Key \([^)]*\)=\([^)]*\)/g;
-const FRAME = /^\s+at\s/;
+// PostgreSQL quotes the offending input: `invalid input syntax for type uuid: "..."`,
+// `date/time field value out of range: '...'`, `value "..." is out of range`. Constraint names
+// ("app_user_email_key") are quoted without a colon in front and stay.
+const QUOTED_AFTER_COLON = /: (["']).*\1/g;
+const QUOTED_VALUE = /\bvalue (["']).*?\1/g;
+const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/g;
+const FRAME =/^\s+at\s/;
 
 export interface ScrubbedError {
   message: string;
@@ -36,7 +42,13 @@ function rawMessage(error: unknown): { name: string; message: string } {
 
 export function scrubError(error: unknown): ScrubbedError {
   const { name, message: raw } = rawMessage(error);
-  const message = (raw.replace(EMAIL, '[email]').replace(KEY_VALUE, 'Key [removed]').slice(0, MAX_MESSAGE) || name).trim() || name;
+  const cleaned = raw
+    .replace(EMAIL, '[email]')
+    .replace(KEY_VALUE, 'Key [removed]')
+    .replace(JWT, '[token]')
+    .replace(QUOTED_AFTER_COLON, ': [removed]')
+    .replace(QUOTED_VALUE, 'value [removed]');
+  const message = (cleaned.slice(0, MAX_MESSAGE) || name).trim() || name;
   const frames =
     typeof error === 'object' && error !== null && typeof (error as { stack?: unknown }).stack === 'string'
       ? (error as { stack: string }).stack.split('\n').filter((line) => FRAME.test(line))
