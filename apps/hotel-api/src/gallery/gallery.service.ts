@@ -21,11 +21,12 @@ const CAPTION_MAX = 500;
 
 const GIB = 2 ** 30;
 
-export interface CategoryView {
+// A type alias, not an interface: rows read straight into it must fit Record<string, unknown>.
+export type CategoryView = {
   id: string;
   name: Partial<LocalizedText>;
   position: number;
-}
+};
 
 export interface PhotoView {
   id: string;

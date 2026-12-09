@@ -9,7 +9,9 @@ import { ImagePipeline, sha256 } from './image-pipeline';
 const GPS_PHOTO = readFileSync(join(__dirname, '../../test/fixtures/photo-with-gps.jpg'));
 
 const plain = (width: number, height: number, format: 'png' | 'jpeg' | 'webp' = 'png') =>
-  sharp({ create: { width, height, channels: 3, background: { r: 120, g: 140, b: 160 } } })[format]().toBuffer();
+  sharp({ create: { width, height, channels: 3, background: { r: 120, g: 140, b: 160 } } })
+    .toFormat(format)
+    .toBuffer();
 
 async function refusal(input: Buffer): Promise<DomainError> {
   try {
