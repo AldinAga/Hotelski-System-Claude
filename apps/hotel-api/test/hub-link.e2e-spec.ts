@@ -240,6 +240,30 @@ describe('hub link (e2e)', () => {
       expect(sentCount(msg.id)).toBe(2);
     });
 
+    it('a stream sends its next message only after the previous one is acked or nacked; other streams do not wait', async () => {
+      hub.autoAck = false;
+      await connected();
+      const first = message('settings.public');
+      const second = message('settings.public');
+      const third = message('settings.public');
+      const other = message('portal.revoke');
+      for (const m of [first, second, third, other]) await enqueueCommitted(m);
+
+      await link.flush();
+      await waitFor('the head of each stream', () => sentCount(first.id) === 1 && sentCount(other.id) === 1);
+      await link.flush();
+      await sleep(300);
+      expect([sentCount(second.id), sentCount(third.id)]).toEqual([0, 0]);
+
+      hub.ack(first.id);
+      await waitFor('the second after the ack of the first', () => sentCount(second.id) === 1);
+      expect(sentCount(third.id)).toBe(0);
+
+      hub.nack(second.id, 'public_key_taken', 'payload.publicKey');
+      await waitFor('the third after the nack of the second', () => sentCount(third.id) === 1);
+      expect(hub.received.map((m) => m.id)).toEqual([first.id, other.id, second.id, third.id]);
+    });
+
     it('a nack ends the resending and shows as failed', async () => {
       hub.autoAck = false;
       await connected();

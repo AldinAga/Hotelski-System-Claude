@@ -1,4 +1,6 @@
+import type { HotelToHub } from '@hotel/hub-protocol';
 import { HubInboundRegistry } from './hub-inbound.registry';
+import { streamOf } from './hub-outbox.service';
 import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, hubOrigin, nextBackoff, syncUrl } from './hub-link.service';
 
 describe('hub link helpers', () => {
@@ -20,6 +22,18 @@ describe('hub link helpers', () => {
   it('syncUrl is the same origin with ws(s) and /v1/sync', () => {
     expect(syncUrl('http://192.168.1.199:4210')).toBe('ws://192.168.1.199:4210/v1/sync');
     expect(syncUrl('https://hub.example.com')).toBe('wss://hub.example.com/v1/sync');
+  });
+
+  it('streamOf: one stream each for ARI, settings and the site; one per request, payment link and portal', () => {
+    const m = (type: string, payload: object) => ({ id: 'x', type, at: 'x', payload }) as unknown as HotelToHub;
+    expect(streamOf(m('ari.delta', {}))).toBe('ari');
+    expect(streamOf(m('settings.public', {}))).toBe('settings');
+    expect(streamOf(m('site.publish', {}))).toBe('site');
+    expect(streamOf(m('site.rollback', {}))).toBe('site');
+    expect(streamOf(m('request.outcome', { requestId: 'r1' }))).toBe('request:r1');
+    expect(streamOf(m('card_link.create', { linkId: 'l1' }))).toBe('card_link:l1');
+    expect(streamOf(m('portal.invite', { portalId: 'p1' }))).toBe('portal:p1');
+    expect(streamOf(m('portal.revoke', { portalId: 'p1' }))).toBe('portal:p1');
   });
 
   it('the inbound registry refuses a second handler for the same type', () => {

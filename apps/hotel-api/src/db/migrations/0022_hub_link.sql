@@ -24,10 +24,13 @@ CREATE TABLE hub_link (
 -- keep their order) and again after every reconnect until the hub answers:
 -- ack sets acked_at, nack (refused for content or ownership) sets failed_at and
 -- last_error and ends the resending. The id is the message id the hub dedupes on.
+-- stream (hub-outbox.service.ts, streamOf): only the oldest unanswered message of
+-- a stream is out at a time, so an older site.publish never lands after a newer one.
 CREATE TABLE hub_outbox (
   id uuid PRIMARY KEY,
   property_id uuid NOT NULL REFERENCES property (id),
   type text NOT NULL,
+  stream text NOT NULL,
   payload jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   acked_at timestamptz,
@@ -35,7 +38,7 @@ CREATE TABLE hub_outbox (
   last_error text,
   UNIQUE (property_id, id)
 );
-CREATE INDEX hub_outbox_pending ON hub_outbox (property_id, created_at) WHERE acked_at IS NULL AND failed_at IS NULL;
+CREATE INDEX hub_outbox_pending ON hub_outbox (property_id, stream, created_at) WHERE acked_at IS NULL AND failed_at IS NULL;
 
 -- Messages from the hub already handled: a message delivered twice is handled once.
 -- The row is written in the same transaction as the handler, so a handler that

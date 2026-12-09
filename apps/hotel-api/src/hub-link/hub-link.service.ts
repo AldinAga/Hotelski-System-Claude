@@ -221,9 +221,13 @@ export class HubLinkService implements OnModuleDestroy {
     if (!this.open || !ws || !propertyId || this.flushing) return;
     this.flushing = true;
     try {
+      // Only the oldest unanswered message of each stream: the next one waits for its ack or nack.
       const { rows } = await this.db.execute<{ id: string; type: string; payload: unknown; created_at: Date }>(sql`
-        SELECT id, type, payload, created_at FROM hub_outbox
-         WHERE property_id = ${propertyId} AND acked_at IS NULL AND failed_at IS NULL
+        SELECT id, type, payload, created_at FROM (
+          SELECT DISTINCT ON (stream) id, type, payload, created_at FROM hub_outbox
+           WHERE property_id = ${propertyId} AND acked_at IS NULL AND failed_at IS NULL
+           ORDER BY stream, created_at, id
+        ) head
          ORDER BY created_at, id
          LIMIT ${BATCH}`);
       const now = Date.now();
@@ -271,9 +275,12 @@ export class HubLinkService implements OnModuleDestroy {
     }
     if (!link || !this.started || gen !== this.generation) return;
 
+    // No HOTEL_SECRET_KEY: licensing itself reports that (licensing_not_configured); the stored credential is not at fault.
+    const box = this.config.secretBox;
+    if (!box) return;
     let credential: string;
     try {
-      credential = this.config.secretBox!.open(link.credential_enc);
+      credential = box.open(link.credential_enc);
     } catch {
       // Retrying cannot help: it takes the right HOTEL_SECRET_KEY or a new pairing.
       await this.recordError(link.property_id, 'credential_unreadable');
@@ -301,10 +308,14 @@ export class HubLinkService implements OnModuleDestroy {
       if (!current()) return;
       this.inbound = this.inbound.then(() => this.receive(ws, propertyId, String(data))).catch(() => undefined);
     });
-    // Always listened to: an unhandled 'error' would end the process. The message never holds the credential.
-    ws.on('error', (err) => {
-      if (/Unexpected server response: 40[13]\b/.test(err.message)) reason = 'hub_refused';
+    // The upgrade was answered with a plain HTTP response: 401/403 means the hub refuses this credential.
+    // With this listener ws leaves the request to us; terminate() ends it and still emits 'error' and 'close'.
+    ws.on('unexpected-response', (_req, res) => {
+      reason = res.statusCode === 401 || res.statusCode === 403 ? 'hub_refused' : 'hub_unreachable';
+      ws.terminate();
     });
+    // Always listened to: an unhandled 'error' would end the process.
+    ws.on('error', () => undefined);
     ws.on('close', () => {
       if (!current()) return;
       this.open = false;
@@ -344,6 +355,8 @@ export class HubLinkService implements OnModuleDestroy {
     if (kind === 'ack' || kind === 'nack') {
       try {
         await this.settle(propertyId, parseReply(raw));
+        // The next message of that stream may go now, not at the next tick.
+        void this.flush();
       } catch {
         // A malformed reply or a database failure: the message stays pending and is sent again.
       }
