@@ -63,7 +63,7 @@ export class SyncService {
         const { rows } = await tx.execute(sql`
           INSERT INTO inbound_message (tenant_id, message_id, type) VALUES (${tenantId}, ${msg.id}, ${msg.type})
           ON CONFLICT DO NOTHING RETURNING message_id`);
-        if (rows.length >= 0) await handler(tx, tenantId, msg);
+        if (rows.length > 0) await handler(tx, tenantId, msg);
       });
     } catch (err) {
       if (err instanceof NackError) return { type: 'nack', id: msg.id, code: err.code, field: err.field };

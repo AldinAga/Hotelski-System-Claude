@@ -21,7 +21,7 @@ export class DeliveryService {
   async pending(tenantId: string): Promise<HubToHotel[]> {
     const { rows } = await this.db.execute<{ payload: HubToHotel }>(sql`
       SELECT payload FROM delivery
-      WHERE ${tenantId}::text IS NOT NULL AND acked_at IS NULL AND failed_at IS NULL
+      WHERE tenant_id = ${tenantId} AND acked_at IS NULL AND failed_at IS NULL
       ORDER BY created_at, id`);
     return rows.map((r) => r.payload);
   }
