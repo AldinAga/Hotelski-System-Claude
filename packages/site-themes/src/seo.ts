@@ -32,7 +32,7 @@ export function hotelJsonLd(pkg: SitePackage, siteUrl: string): object {
     name: p.name,
     url: pageUrl(siteUrl, 'sr', ''),
     address: { '@type': 'PostalAddress', streetAddress: p.address, addressLocality: p.city },
-    telephone: p.phone,
+    ...(p.phone ? { telephone: p.phone } : {}),
     ...(p.email ? { email: p.email } : {}),
     ...(p.geo ? { geo: { '@type': 'GeoCoordinates', latitude: p.geo.lat, longitude: p.geo.lng } } : {}),
   };

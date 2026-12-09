@@ -99,7 +99,7 @@ function Header({ ctx, page }: { ctx: Ctx; page: Page }) {
 
 function Site({ ctx, page, theme, head }: { ctx: Ctx; page: Page; theme: SiteTheme; head: SiteHead }) {
   const { pkg, lang } = ctx;
-  const blocks = page.blocks;
+  const blocks = page.blocks.filter((b) => !b.hidden);
   const primary = colour(pkg.brand.colors.primary, '#1f2933');
   const accent = colour(pkg.brand.colors.accent, '#b08d57');
   const style = {

@@ -42,7 +42,7 @@ export function videoEmbedUrl(link: string): string | null {
  * @hotel/hub-protocol; adding one is a protocol change (Task 1 owner).
  */
 export function VideoConsent({ url, lang, title }: { url: string; lang: string; title: string }) {
-  const [agreed, setAgreed] = useState(true);
+  const [agreed, setAgreed] = useState(false);
   const src = videoEmbedUrl(url);
   const t = ui(lang);
 
