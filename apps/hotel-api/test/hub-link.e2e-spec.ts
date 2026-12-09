@@ -23,8 +23,8 @@ async function waitFor(what: string, check: () => boolean | Promise<boolean>, ms
 }
 
 /** A valid fixture message with a fresh id (each test sends its own). */
-function message(type: string): HotelToHub & Record<string, unknown> {
-  return { ...fixture('valid', type).message, id: randomUUID() } as HotelToHub & Record<string, unknown>;
+function message(type: string): HotelToHub {
+  return { ...fixture('valid', type).message, id: randomUUID() } as unknown as HotelToHub;
 }
 
 describe('hub link (e2e)', () => {
