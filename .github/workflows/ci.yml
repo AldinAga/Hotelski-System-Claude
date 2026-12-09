@@ -75,7 +75,14 @@ jobs:
         run: pnpm build
 
       - name: Check migrations are built
-        run: test -f apps/hotel-api/dist/db/migrations/0001_foundation.sql
+        run: |
+          test -f apps/hotel-api/dist/db/migrations/0001_foundation.sql
+          test -f apps/hotel-hub/dist/db/migrations/0001_tenants.sql
+
+      # hub-protocol is compiled to dist (CommonJS); hotel-api's runtime must load it.
+      - name: Check hub-protocol loads from hotel-api
+        working-directory: apps/hotel-api
+        run: node -e "require('@hotel/hub-protocol')"
 
       - name: Test
         run: pnpm test

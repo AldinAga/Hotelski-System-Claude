@@ -1,0 +1,16 @@
+{
+  "direction": "hotel_to_hub",
+  "field": "payload.days.1.date",
+  "message": {
+    "id": "6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e01",
+    "type": "ari.delta",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "revision": 42,
+      "days": [
+        { "scope": { "unitTypeId": "0b6f5c1a-2d3e-4f50-8a61-7b8c9d0e1f02" }, "date": "2026-12-24", "available": 3, "priceMinor": 1200000, "minStay": 2, "closed": false, "cta": false, "ctd": true },
+        { "scope": { "unitTypeId": "0b6f5c1a-2d3e-4f50-8a61-7b8c9d0e1f02" }, "date": "2026-02-30", "available": 3, "priceMinor": 1200000, "minStay": 2, "closed": false, "cta": false, "ctd": false }
+      ]
+    }
+  }
+}

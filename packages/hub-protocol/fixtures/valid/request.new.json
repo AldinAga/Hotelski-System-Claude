@@ -1,0 +1,21 @@
+{
+  "direction": "hub_to_hotel",
+  "message": {
+    "id": "7a0d1b2c-3d4e-4f50-8a61-2b3c4d5e6f09",
+    "type": "request.new",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "requestId": "2d8b7e3c-4f50-4b72-8c83-9d0e1f2a3b04",
+      "source": "website",
+      "guest": { "firstName": "Ana", "lastName": "Anić", "email": "ana@example.com", "phone": "+381 64 123 4567", "language": "sr" },
+      "unitTypeId": "0b6f5c1a-2d3e-4f50-8a61-7b8c9d0e1f02",
+      "arrival": "2026-12-24",
+      "departure": "2026-12-27",
+      "adults": 2,
+      "children": 1,
+      "note": "Dolazimo kasno uveče.",
+      "quotedTotalMinor": 3600000,
+      "receivedAt": "2026-12-09T09:59:58.120Z"
+    }
+  }
+}

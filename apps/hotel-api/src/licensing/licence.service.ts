@@ -50,7 +50,8 @@ export interface LicenceSnapshot {
   reason?: string;
 }
 
-export type LimitKey = 'rooms' | 'users';
+// Phase 3: gallery_storage_gb is counted in GiB (Task 7 passes Math.ceil(bytes / 2 ** 30)); website_languages in languages.
+export type LimitKey = 'rooms' | 'users' | 'gallery_storage_gb' | 'website_languages';
 
 interface Held {
   record: LicenceRecord;

@@ -1,0 +1,33 @@
+{
+  "direction": "hotel_to_hub",
+  "field": "payload.package.pages.0.blocks.0.photo",
+  "message": {
+    "id": "6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e04",
+    "type": "site.publish",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "version": 4,
+      "package": {
+        "theme": "grand",
+        "brand": {
+          "colors": { "primary": "#1F2933", "accent": "#B08D57" },
+          "fonts": { "heading": "Playfair Display", "body": "Inter" }
+        },
+        "languages": ["sr"],
+        "defaultLanguage": "sr",
+        "pages": [
+          {
+            "slug": "",
+            "title": { "sr": "Početna" },
+            "blocks": [
+              { "id": "b1", "kind": "hero", "hidden": false, "title": { "sr": "Dobro došli" }, "photo": "not-uploaded" }
+            ]
+          }
+        ],
+        "property": { "name": "Demo Hotel", "address": "Kej oslobođenja 1", "city": "Novi Sad" },
+        "rooms": [],
+        "photos": {}
+      }
+    }
+  }
+}

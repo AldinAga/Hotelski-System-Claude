@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SetupService } from '../src/auth/setup.service';
 import { NightAuditScheduler } from '../src/business-day/night-audit.scheduler';
+import { BookingRequestDeadlines } from '../src/booking-requests/booking-request-deadlines';
+import { HubLinkService } from '../src/hub-link/hub-link.service';
 import * as migrateModule from '../src/db/migrate';
 import { LicenceService } from '../src/licensing/licence.service';
 import { OutboxDispatcher } from '../src/mail/outbox.dispatcher';
@@ -50,6 +52,13 @@ describe('startServices', () => {
       calls.push('dispatcher');
       OutboxDispatcher.prototype.start.call(dispatcher);
     });
+    // Phase 3 hooks (empty until Tasks 3 and 6): called after the licence, like the other jobs.
+    jest.spyOn(ta.app.get(HubLinkService), 'start').mockImplementation(() => {
+      calls.push('hub-link');
+    });
+    jest.spyOn(ta.app.get(BookingRequestDeadlines), 'start').mockImplementation(() => {
+      calls.push('request-deadlines');
+    });
 
     try {
       expect(timerOf(scheduler)).toBeNull();
@@ -57,7 +66,7 @@ describe('startServices', () => {
 
       await startServices(ta.app);
 
-      expect(calls).toEqual(['migrate', 'setup', 'licence', 'scheduler', 'dispatcher']);
+      expect(calls).toEqual(['migrate', 'setup', 'licence', 'scheduler', 'dispatcher', 'hub-link', 'request-deadlines']);
       expect(timerOf(scheduler)).not.toBeNull();
       expect(timerOf(dispatcher)).not.toBeNull();
 

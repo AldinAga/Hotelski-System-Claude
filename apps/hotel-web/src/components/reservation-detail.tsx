@@ -14,6 +14,9 @@ import {
 } from '@/lib/types';
 import { useLicenceMode } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
+import { CardLinkButton } from './card-link-button';
+import { IpsQr } from './ips-qr';
+import { OnlineCheckinPanel } from './online-checkin-panel';
 import { ReservationCompany } from './reservation-company';
 import { ReservationMessages } from './reservation-messages';
 import { StayActions } from './stay-actions';
@@ -208,6 +211,11 @@ export function ReservationDetail({ id }: { id: string }) {
           <p>
             <strong>{`Ukupno: ${formatRsd(r.totalMinor)}`}</strong>
           </p>
+
+          {/* Phase 3 shells; Tasks 13-15 fill them and never touch this file (preflight N27). */}
+          <IpsQr reservationId={r.id} reservation={r} />
+          <CardLinkButton reservationId={r.id} reservation={r} />
+          <OnlineCheckinPanel reservationId={r.id} reservation={r} />
 
           <ReservationMessages reservationId={r.id} readOnly={readOnly} />
 

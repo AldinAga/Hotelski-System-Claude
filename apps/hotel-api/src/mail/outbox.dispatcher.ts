@@ -4,7 +4,7 @@ import { CLOCK, type Clock } from '../common/clock';
 import { DB, type Db } from '../db/tokens';
 import { MAIL_FROM, MAIL_TRANSPORT, MailError, type MailTransport } from './mail-transport';
 import { RESERVATION_CANCELLED_REASON } from './outbox.service';
-import { render, type ReservationPayload, type Template } from './templates';
+import { render, type MailPayload, type Template } from './templates';
 
 // Sends what the outbox holds (hotel-api process, started by main.ts after the
 // migrations and the licence; tests call runOnce). A message is claimed in a
@@ -30,7 +30,7 @@ type Claimed = {
   property_id: string;
   template: Template;
   recipient: string;
-  payload: ReservationPayload;
+  payload: MailPayload;
   attempts: number;
 };
 

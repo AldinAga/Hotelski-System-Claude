@@ -85,6 +85,9 @@ services:
       CENTRAL_ADMIN_ALLOW_HTTP: 'true'
     ports:
       - '4200:4200'
+    # Gallery originals and their sizes (Task 7).
+    volumes:
+      - hotel-media-claude:/data/media
     depends_on:
       postgres:
         condition: service_healthy
@@ -122,6 +125,61 @@ services:
     networks:
       - hotel-network-claude
 
+  # Hub API (faza 3): sopstvena baza hotel-hub-postgres-claude (HUB_DATABASE_URL iz
+  # hotel.env; DATABASE_URL instalacije hub nikad ne čita). Migrira pa sluša, kao api.
+  # HUB_INTERNAL_TOKEN, HUB_PAYMENT_MOCK_SECRET i opcioni HUB_TRUSTED_PROXY,
+  # HUB_WEB_ORIGIN dolaze iz istog hotel.env.
+  hub-api:
+    image: hotel-claude:staging
+    container_name: hotel-hub-api-claude
+    restart: unless-stopped
+    working_dir: /app/apps/hotel-hub
+    command: ['node', 'dist/main.js']
+    env_file: /volume1/ci/hotel/hotel.env
+    environment:
+      NODE_ENV: production
+      HUB_API_PORT: '4210'
+    ports:
+      - '4210:4210'
+    volumes:
+      - hotel-hub-media-claude:/data/media
+    depends_on:
+      hub-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4210/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    networks:
+      - hotel-network-claude
+
+  # Javne stranice huba (sajtovi, booking, plaćanje, portal). /api/hub/* prosleđuje na
+  # hotel-hub-api-claude; upisano pri `next build` (HUB_API_URL u Dockerfile-u).
+  hub-web:
+    image: hotel-claude:staging
+    container_name: hotel-hub-web-claude
+    restart: unless-stopped
+    working_dir: /app/apps/hotel-hub-web
+    command: ['node', 'node_modules/next/dist/bin/next', 'start', '-p', '3000', '-H', '0.0.0.0']
+    environment:
+      NODE_ENV: production
+      HUB_API_URL: http://hotel-hub-api-claude:4210
+    ports:
+      - '4211:3000'
+    depends_on:
+      hub-api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    networks:
+      - hotel-network-claude
+
   adminer:
     image: adminer:4
     container_name: hotel-adminer-claude
@@ -140,6 +198,10 @@ volumes:
     name: hotel-hub-postgres-data-claude
   hotel-redis-data-claude:
     name: hotel-redis-data-claude
+  hotel-media-claude:
+    name: hotel-media-claude
+  hotel-hub-media-claude:
+    name: hotel-hub-media-claude
 
 networks:
   hotel-network-claude:

@@ -1,0 +1,83 @@
+# Ugovor instalacija ↔ hotel-hub
+
+Kod ugovora je paket `@hotel/hub-protocol` (`packages/hub-protocol`): tipovi, parseri i fiksture.
+Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, a dokument se ispravlja.
+
+## Uparivanje
+
+1. Vlasnik huba pravi tenanta (`tenant-cli create`, Zadatak 2) i dobija jednokratni kod.
+2. Recepcija (`/podesavanja/hub`) šalje `POST /v1/pair` sa `PairRequest`:
+   `{ code, licence, keyChain }`. `licence` je potpisana licenca instalacije, `keyChain` potpisani
+   skupovi ključeva od korena do tekućeg ključa. Hub proverava potpis i da `client_id` iz licence
+   odgovara tenantu.
+3. Odgovor je `PairResponse`: `{ credential, tenantSlug, publicBaseUrl }`. `credential` se čuva
+   šifrovan u bazi instalacije i vidi se samo jednom. `publicBaseUrl` je origin `hotel-hub-web`, za
+   linkove u mejlovima gostima.
+4. Kod važi jednom i do `pairing_expires_at`. Hub čuva samo njegov sha256.
+
+## Kanal
+
+- Instalacija otvara WebSocket `/v1/sync` sa zaglavljem `Authorization: Bearer <credential>` pri
+  upgrade-u. Kredencijal nikad ne ide u URL.
+- Hub nikad ne zove instalaciju. Veza uvek ide iznutra ka hubu, pa instalacija iza NAT-a radi bez
+  otvorenih portova.
+- Slike (galerija, sajt) idu van kanala: `PUT /v1/sync/blobs/<sha256>`, telo je sama slika
+  (`image/webp`, `image/jpeg` ili `image/png`, do 5 MB), isti Bearer kredencijal. Hub odbija telo
+  čiji sha256 nije ime u putanji.
+
+## Poruka
+
+Svaka poruka je JSON objekat `{ id, type, at, payload }`:
+
+| Polje | Značenje |
+|---|---|
+| `id` | UUID koji pošiljalac bira jednom i ne menja pri ponovnom slanju; ključ idempotentnosti |
+| `type` | tip poruke (tabela ispod) |
+| `at` | trenutak nastanka, ISO 8601 sa zonom |
+| `payload` | sadržaj po tipu |
+
+Parser odbacuje nepoznata polja i vraća samo poznata. Greška u poruci je `ProtocolError` sa imenom
+prvog pogrešnog polja (npr. `payload.days.0.date`).
+
+| Smer | `type` | Sadržaj |
+|---|---|---|
+| instalacija → hub | `ari.delta` | raspoloživost, cena i ograničenja po danu (`revision` raste) |
+| instalacija → hub | `settings.public` | javni ključ, dozvoljeni origin-i, jezici, domen, tipovi jedinica |
+| instalacija → hub | `request.outcome` | ishod zahteva za rezervaciju (`confirmed` nosi broj rezervacije) |
+| instalacija → hub | `site.publish` | verzija sajta i ceo paket (`SitePackage`) |
+| instalacija → hub | `site.rollback` | povratak na raniju objavljenu verziju |
+| instalacija → hub | `card_link.create` | link za plaćanje karticom (hub dobija samo sha256 tokena) |
+| instalacija → hub | `portal.invite` | portal gosta za rezervaciju (hub dobija samo sha256 tokena) |
+| instalacija → hub | `portal.revoke` | gašenje portala |
+| hub → instalacija | `request.new` | novi zahtev gosta sa sajta ili widgeta |
+| hub → instalacija | `payment.result` | ishod plaćanja karticom |
+| hub → instalacija | `portal.checkin` | podaci gostiju i vreme dolaska iz online prijave |
+
+Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana su `YYYY-MM-DD`.
+
+## ACK, NACK i ponovno slanje
+
+- Primalac na svaku poruku odgovara `{ "type": "ack", "id" }` kad je poruku trajno upisao, ili
+  `{ "type": "nack", "id", "code", "field" }` kad je odbija zbog sadržaja ili vlasništva (npr.
+  `ProtocolError`: `code` `invalid_message`, `field` iz greške). Prolazna greška primaoca (baza
+  ne odgovara) ne dobija odgovor, pa pošiljalac poruku šalje ponovo.
+- Pošiljalac čuva poruku u svom izlaznom sandučetu dok ne dobije ACK ili NACK za njen `id`. Bez
+  odgovora (prekid veze, istek) šalje istu poruku, isti `id`, posle ponovnog povezivanja.
+- Primalac pamti obrađene `id`-eve. Ponovljena poruka dobija ACK bez ponovne obrade.
+- NACK je konačan: poruka se ne šalje ponovo, a pošiljalac je beleži kao grešku koju vidi recepcija.
+
+## Redosled
+
+- Pošiljalac šalje poruke redom nastanka i ne šalje sledeću poruku istog toka dok prethodna nema
+  ACK ili NACK. Tok je: ARI (`ari.delta`), podešavanja, sajt, i po jedan tok za svaki zahtev,
+  link za plaćanje i portal.
+- `ari.delta` nosi `revision`. Hub odbacuje reviziju manju ili jednaku poslednjoj primenjenoj (ACK
+  bez promene), pa zakasneli duplikat ne vraća staro stanje.
+- `site.publish` i `site.rollback` nose `version`; važi poslednja primljena.
+
+## Granice
+
+- Hub nikad ne čita bazu instalacije, a instalacija bazu huba. Sve ide kroz ovaj kanal.
+- Tokeni gostiju (plaćanje, portal) nastaju u instalaciji. Hub čuva samo njihov sha256 i
+  upoređuje heš tokena iz linka.
+- Jedan tenant nikad ne vidi podatke drugog: kredencijal određuje tenanta, nikad polje iz poruke.

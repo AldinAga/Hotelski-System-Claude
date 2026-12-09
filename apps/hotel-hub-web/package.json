@@ -1,0 +1,32 @@
+{
+  "name": "hotel-hub-web",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Public pages of hotel-hub: hotel websites, the booking page, card payment and the guest portal.",
+  "author": "Ald1n <https://ald1n.com>",
+  "scripts": {
+    "dev": "next dev -p 4211",
+    "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hotel/hub-protocol": "workspace:*",
+    "@hotel/site-themes": "workspace:*",
+    "next": "^15.5.24",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.4.0",
+    "@testing-library/react": "^16.0.0",
+    "@types/node": "^20.14.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "jsdom": "^24.0.0",
+    "typescript": "^5.5.3",
+    "vitest": "^1.6.0"
+  }
+}

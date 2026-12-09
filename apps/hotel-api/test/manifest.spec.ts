@@ -249,6 +249,33 @@ describe('product manifest', () => {
       }
     });
 
+    // Phase 3 (preflight N03): its routes arrive in Tasks 3-15, so this only pins the
+    // module of the actions that exist; that every one of them exists is Task 16's check.
+    const PHASE_3: Array<[RegExp, string]> = [
+      [/^hub\./, 'hotel.core'],
+      [/^(request|widget)\./, 'hotel.booking_engine'],
+      [/^(gallery|site)\./, 'hotel.website'],
+      [/^ips\./, 'hotel.folio'],
+      [/^card_link\./, 'hotel.card_payments'],
+      [/^portal\./, 'hotel.guest_portal'],
+    ];
+
+    /** Phase 3 actions whose module is not the one of their prefix. */
+    const phase3Mismatches = (actions: Array<LicensedActionMeta & { where: string }>): string[] =>
+      actions.flatMap((a) => {
+        const entry = PHASE_3.find(([prefix]) => prefix.test(a.action));
+        return entry && entry[1] !== a.module ? [`${a.where}: ${a.action} on ${a.module}`] : [];
+      });
+
+    it('the phase 3 action prefixes sit only on their modules, and those modules are in the manifest', () => {
+      for (const [, module] of PHASE_3) expect([module, manifest.modules.some((m) => m.key === module)]).toEqual([module, true]);
+      expect(phase3Mismatches(licensedActions(ta.app))).toEqual([]);
+      // Positive control: the check reports an action on the wrong module.
+      expect(phase3Mismatches([{ module: 'hotel.core', action: 'site.view', where: 'Probe.x' }])).toEqual([
+        'Probe.x: site.view on hotel.core',
+      ]);
+    });
+
     it('the scan reports a route on a module outside the manifest', () => {
       expect(unknownModules(licensedActions(probe.app))).toEqual([
         'ProbeController.probe: hotel.not_in_manifest',
@@ -264,12 +291,17 @@ describe('product manifest', () => {
     const RESERVED_SAFE_ACTIONS = [
       'user.view',
     ];
+    // Phase 3 (preflight N02): their routes arrive in Tasks 6, 7, 8, 13 and 15, which do
+    // not edit this file; Task 16 deletes this list and the check is exact again.
+    const PHASE_3_PENDING_SAFE = ['request.view', 'gallery.view', 'site.view', 'ips.view', 'portal.view'];
 
     it('SAFE_MODE_ALLOWED actions are served only on manifest modules; unused entries are known', () => {
       const actions = licensedActions(ta.app).filter((a) => SAFE_MODE_ALLOWED.has(a.action));
       expect(unknownModules(actions)).toEqual([]);
       const served = new Set(actions.map((a) => a.action));
-      expect([...SAFE_MODE_ALLOWED].filter((action) => !served.has(action))).toEqual(RESERVED_SAFE_ACTIONS);
+      const unused = [...SAFE_MODE_ALLOWED].filter((action) => !served.has(action));
+      expect(unused.filter((a) => !PHASE_3_PENDING_SAFE.includes(a))).toEqual(RESERVED_SAFE_ACTIONS);
+      for (const a of PHASE_3_PENDING_SAFE) expect([a, SAFE_MODE_ALLOWED.has(a)]).toEqual([a, true]);
       expect(served.size).toBeGreaterThanOrEqual(4);
     });
   });

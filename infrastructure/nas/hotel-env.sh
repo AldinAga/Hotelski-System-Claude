@@ -9,6 +9,10 @@
 #                      pinned once
 #   DATABASE_URL       postgres://<user>:<password>@hotel-postgres-claude:5432/<db>,
 #                      built from the HOTEL_POSTGRES_* lines already in the file
+#   HUB_DATABASE_URL   postgres://...@hotel-hub-postgres-claude:5432/<db>, from the
+#                      HOTEL_HUB_POSTGRES_* lines (compose defaults when absent)
+#   HUB_INTERNAL_TOKEN, HUB_PAYMENT_MOCK_SECRET
+#                      32 random bytes each, base64url; made once
 #
 # A key that is already present is never rewritten; a key whose line has an
 # empty value stops the script (see has/blank below). No value is ever printed:
@@ -37,7 +41,7 @@ has() { grep -q "^$1=[^[:space:]]" "$F"; }
 blank() { grep -q "^$1=[[:space:]]*$" "$F"; }
 val() { grep -m1 "^$1=" "$F" | cut -d= -f2-; }
 
-for k in HOTEL_SECRET_KEY HOTEL_ROOT_KEYSET DATABASE_URL; do
+for k in HOTEL_SECRET_KEY HOTEL_ROOT_KEYSET DATABASE_URL HUB_DATABASE_URL; do
   if ! has "$k" && blank "$k"; then
     echo "   $k is in $F with an empty value; remove that line by hand and deploy again" >&2
     exit 1
@@ -86,6 +90,49 @@ else
   unset user pass db
   echo "   DATABASE_URL added"
 fi
+
+# hotel-hub (phase 3). Its own database, never DATABASE_URL above.
+if has HUB_DATABASE_URL; then
+  echo "   HUB_DATABASE_URL present, kept"
+else
+  # The same fallbacks as the hub-postgres service in docker-compose.yml, so the
+  # URL names the user, password and database the container was created with.
+  user="$(val HOTEL_HUB_POSTGRES_USER)"; user="${user:-hotel_hub}"
+  pass="$(val HOTEL_HUB_POSTGRES_PASSWORD)"; pass="${pass:-hotel_hub_dev}"
+  db="$(val HOTEL_HUB_POSTGRES_DB)"; db="${db:-hotel_hub}"
+  for part in "$user" "$pass" "$db"; do
+    case "$part" in
+      *[!A-Za-z0-9_-]*)
+        echo "   HOTEL_HUB_POSTGRES_USER/PASSWORD/DB not URL-safe; HUB_DATABASE_URL not written" >&2
+        exit 1
+        ;;
+    esac
+  done
+  if ! has HOTEL_HUB_POSTGRES_PASSWORD; then
+    echo "   note: HOTEL_HUB_POSTGRES_PASSWORD is not in $F; HUB_DATABASE_URL uses the compose default"
+  fi
+  printf 'HUB_DATABASE_URL=postgres://%s:%s@hotel-hub-postgres-claude:5432/%s\n' "$user" "$pass" "$db" >> "$F"
+  unset user pass db
+  echo "   HUB_DATABASE_URL added"
+fi
+
+# Random secrets of the hub: the token hotel-api and the hub share for internal
+# calls, and the signing secret of the mock payment provider (Task 14).
+for k in HUB_INTERNAL_TOKEN HUB_PAYMENT_MOCK_SECRET; do
+  if ! has "$k" && blank "$k"; then
+    echo "   $k is in $F with an empty value; remove that line by hand and deploy again" >&2
+    exit 1
+  fi
+  if has "$k"; then
+    echo "   $k present, kept"
+    continue
+  fi
+  key="$(head -c 32 /dev/urandom | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+  if [ "${#key}" -ne 43 ]; then echo "   could not generate $k" >&2; exit 1; fi
+  printf '%s=%s\n' "$k" "$key" >> "$F"
+  unset key
+  echo "   $k added"
+done
 
 chmod 600 "$F"
 echo "   hotel.env keys: $(grep -v '^#' "$F" | grep '=' | cut -d= -f1 | tr '\n' ' ')"

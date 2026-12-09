@@ -33,4 +33,12 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'maint.view',
   // Phase 2: companies are read only; company.manage stays blocked.
   'company.view',
+  // Phase 3: reading only. Requests from the hub are still received and kept
+  // (they arrive by message, not by route), but request.decide stays blocked,
+  // as do every *.manage, site.edit, site.publish and card_link.create.
+  'request.view',
+  'gallery.view',
+  'site.view',
+  'ips.view',
+  'portal.view',
 ]);

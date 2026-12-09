@@ -1,0 +1,18 @@
+{
+  "direction": "hotel_to_hub",
+  "field": "payload.amountMinor",
+  "message": {
+    "id": "6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e06",
+    "type": "card_link.create",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "linkId": "3e9c8f4d-5a61-4c83-9d94-0e1f2a3b4c05",
+      "tokenHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "reservationNumber": "R-2026-000123",
+      "amountMinor": 12500.5,
+      "currency": "RSD",
+      "expiresAt": "2026-12-11T10:00:00+01:00",
+      "language": "sr"
+    }
+  }
+}

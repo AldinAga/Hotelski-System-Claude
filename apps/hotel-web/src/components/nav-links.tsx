@@ -3,6 +3,33 @@
 import { useModules } from '@/lib/use-modules';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { BusinessDayBadge } from './business-day-badge';
+import { RequestsMenu } from './requests-menu';
+
+/**
+ * Phase 3 entries. "Zahtevi" (hotel.booking_engine), "Sajt" and "Galerija"
+ * (hotel.website) follow the licence only. The settings ("Hub", "Online
+ * rezervacije", "Vodič za goste") also need a known owner or manager, like
+ * "POS veza".
+ */
+export function OnlineMenu() {
+  const modules = useModules();
+  const role = useRole();
+  const settings = role !== null && SETTINGS_ROLES.has(role);
+  return (
+    <>
+      <RequestsMenu />
+      {modules.has('hotel.website') && (
+        <>
+          <a href="/sajt">Sajt</a>
+          <a href="/sajt/galerija">Galerija</a>
+        </>
+      )}
+      {settings && modules.has('hotel.core') && <a href="/podesavanja/hub">Hub</a>}
+      {settings && modules.has('hotel.booking_engine') && <a href="/podesavanja/online">Online rezervacije</a>}
+      {settings && modules.has('hotel.guest_portal') && <a href="/podesavanja/vodic">Vodič za goste</a>}
+    </>
+  );
+}
 
 /** "Čišćenje" is in the menu only when the licence includes hotel.housekeeping. */
 export function HousekeepingMenu() {

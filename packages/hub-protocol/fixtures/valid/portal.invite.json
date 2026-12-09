@@ -1,0 +1,19 @@
+{
+  "direction": "hotel_to_hub",
+  "message": {
+    "id": "6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e07",
+    "type": "portal.invite",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "portalId": "4fad9a5e-6b72-4d94-8ea5-1f2a3b4c5d06",
+      "tokenHash": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+      "reservationNumber": "R-2026-000123",
+      "arrival": "2026-12-24",
+      "departure": "2026-12-27",
+      "guestCount": 2,
+      "guide": { "sr": "Doručak služimo od 7 do 10.", "en": "We serve breakfast from 7 to 10." },
+      "houseRules": { "sr": "Mir od 22 do 7.", "en": "Quiet hours from 22 to 7." },
+      "expiresAt": "2026-12-27T12:00:00+01:00"
+    }
+  }
+}

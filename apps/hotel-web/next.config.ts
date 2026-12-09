@@ -40,6 +40,8 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Type errors fail `next build`; there is no ESLint setup in this repo.
   eslint: { ignoreDuringBuilds: true },
+  // The site editor's preview renders the themes, which ship as TypeScript sources (preflight N09).
+  transpilePackages: ['@hotel/site-themes'],
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${apiUrl}/:path*` }];
   },

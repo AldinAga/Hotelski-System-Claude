@@ -29,7 +29,7 @@
 #      --build-check.
 #   7. only then tag hotel-claude:staging.
 #   8. postgres, hub-postgres and redis: started only if missing or stopped,
-#      never recreated (--no-recreate); then api and web alone
+#      never recreated (--no-recreate); then api, web, hub-api and hub-web alone
 #      (--no-deps --remove-orphans --wait).
 #   9. keep the 3 newest hotel-claude:<sha> tags; nothing else is touched.
 #
@@ -52,6 +52,7 @@ ROOT=/volume1/ci/hotel
 DEPLOY=$ROOT/deploy
 DOCKER=/usr/local/bin/docker
 API_URL_FOR_WEB=http://hotel-api-claude:4200
+HUB_URL_FOR_WEB=http://hotel-hub-api-claude:4210
 GH_REPO="${GH_REPO:-AldinAga/Hotelski-System-Claude}"
 
 cd "$(git rev-parse --show-toplevel)"
@@ -73,7 +74,7 @@ if [ -z "$GREEN_URL" ]; then
 fi
 echo "   green: $GREEN_URL"
 if [ "$MODE" = dry-run ]; then
-  echo "==> dry run: stopping before the NAS is touched (would: archive to $DEPLOY, hotel.env, buildx build hotel-claude:$SHA, guard, tag, up api web)"
+  echo "==> dry run: stopping before the NAS is touched (would: archive to $DEPLOY, hotel.env, buildx build hotel-claude:$SHA, guard, tag, up api web hub-api hub-web)"
   exit 0
 fi
 
@@ -105,7 +106,7 @@ fi
 echo "==> building image $TAG (buildx, BuildKit secret npmrc)"
 nas "cp $DEPLOY/infrastructure/docker/.dockerignore $DEPLOY/.dockerignore && \
   $DOCKER buildx build --load --progress=plain --secret id=npmrc,src=/volume1/ci/.npmrc \
-  --build-arg HOTEL_API_URL=$API_URL_FOR_WEB \
+  --build-arg HOTEL_API_URL=$API_URL_FOR_WEB --build-arg HUB_API_URL=$HUB_URL_FOR_WEB \
   -f $DEPLOY/infrastructure/docker/Dockerfile -t $TAG $DEPLOY"
 if [ "$MODE" = build-check ]; then
   echo "==> build check done: $TAG built from $DEPLOY; nothing deployed, :staging untouched."
@@ -150,10 +151,10 @@ nas "$DOCKER tag hotel-claude:$SHA hotel-claude:staging"
 echo "==> postgres, hub-postgres, redis (started only if missing, never recreated)"
 nas "$COMPOSE up -d --no-recreate --wait postgres hub-postgres redis"
 
-# hotel-api-claude migrates before it listens; a failed start leaves it Up
+# hotel-api-claude and hotel-hub-api-claude migrate before they listen; a failed start leaves it Up
 # (unhealthy) with /health 503, so --wait fails the deploy without a crash loop.
-echo "==> starting api and web"
-nas "$COMPOSE up -d --no-deps --remove-orphans --wait api web"
+echo "==> starting api, web, hub-api and hub-web"
+nas "$COMPOSE up -d --no-deps --remove-orphans --wait api web hub-api hub-web"
 
 # Keep the newest 3 commit tags: the one just deployed (excluded explicitly, so
 # a cached rebuild of an older commit never untags what runs) plus the two
@@ -168,4 +169,4 @@ nas "$DOCKER images hotel-claude --format '{{.Tag}}' \
 
 # compose v2.20 on the NAS rejects Go templates in `compose ps --format`.
 nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-hotel --format '{{.Names}} {{.Status}} {{.Image}}'"
-echo "==> staging $SHA: API http://192.168.1.199:4200, web http://192.168.1.199:4201"
+echo "==> staging $SHA: API http://192.168.1.199:4200, web http://192.168.1.199:4201, hub http://192.168.1.199:4210, hub web http://192.168.1.199:4211"

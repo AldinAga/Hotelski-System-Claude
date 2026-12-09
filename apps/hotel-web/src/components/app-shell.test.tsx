@@ -106,6 +106,58 @@ describe('AppShell', () => {
     });
   });
 
+  describe('online menu (phase 3)', () => {
+    const PHASE_3 = ['hotel.core', 'hotel.booking_engine', 'hotel.website', 'hotel.guest_portal'];
+    const withModules = (modules: string[], role = 'manager') =>
+      mockFetch({
+        'GET /api/licence': { body: { activated: true, modules, limits: {}, state: 'VALID' } },
+        'GET /api/auth/me': { body: { role } },
+      });
+    const ENTRIES: Array<[string, string]> = [
+      ['Zahtevi', '/zahtevi'],
+      ['Sajt', '/sajt'],
+      ['Galerija', '/sajt/galerija'],
+      ['Hub', '/podesavanja/hub'],
+      ['Online rezervacije', '/podesavanja/online'],
+      ['Vodič za goste', '/podesavanja/vodic'],
+    ];
+
+    it('a manager with every phase 3 module sees the six entries', async () => {
+      withModules(PHASE_3);
+      render(<AppShell>sadržaj</AppShell>);
+      await screen.findByRole('link', { name: 'Vodič za goste' });
+      for (const [name, href] of ENTRIES) expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+    });
+
+    it('each entry follows its own module', async () => {
+      const hidden: Record<string, string[]> = {
+        'hotel.booking_engine': ['Zahtevi', 'Online rezervacije'],
+        'hotel.website': ['Sajt', 'Galerija'],
+        'hotel.guest_portal': ['Vodič za goste'],
+      };
+      for (const [missing, names] of Object.entries(hidden)) {
+        withModules(PHASE_3.filter((m) => m !== missing));
+        const { unmount } = render(<AppShell>sadržaj</AppShell>);
+        await screen.findByRole('link', { name: 'Hub' });
+        for (const [name] of ENTRIES) {
+          if (names.includes(name)) expect([missing, screen.queryByRole('link', { name })]).toEqual([missing, null]);
+          else expect(screen.getByRole('link', { name })).toBeInTheDocument();
+        }
+        unmount();
+      }
+    });
+
+    it('a receptionist sees Zahtevi, Sajt and Galerija, not the settings', async () => {
+      const calls = withModules(PHASE_3, 'receptionist');
+      render(<AppShell>sadržaj</AppShell>);
+      await screen.findByRole('link', { name: 'Zahtevi' });
+      await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.getByRole('link', { name: 'Sajt' })).toBeInTheDocument();
+      for (const name of ['Hub', 'Online rezervacije', 'Vodič za goste']) expect(screen.queryByRole('link', { name })).toBeNull();
+    });
+  });
+
   describe('menus of owner and manager only while the role is unknown', () => {
     it('POS veza and Firme stay hidden until the role is known', async () => {
       const calls = mockFetch({
