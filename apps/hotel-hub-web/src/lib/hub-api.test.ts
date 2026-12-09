@@ -6,7 +6,9 @@ function answer(status: number, body: unknown) {
 }
 
 describe('hubFetch', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   it('in the browser calls the /api/hub rewrite and sends JSON', async () => {
     const fetchMock = answer(200, { ok: true });
