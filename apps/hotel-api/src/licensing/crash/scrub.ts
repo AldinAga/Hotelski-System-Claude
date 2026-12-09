@@ -75,12 +75,11 @@ function describeError(error: unknown): { name: string; message: string } {
     const constraint = typeof e.constraint === 'string' && IDENT.test(e.constraint) ? `, ${e.constraint}` : '';
     return { name, message: `${PG_TEXT.test(text) ? text : 'database error'} [${code}${constraint}]` };
   }
-  return { name, message: typeof e.message === 'string' ? e.message : name }; // MUTANT A
+  return { name, message: CODE.test(code) ? `${name} [${code}]` : name };
 }
 
 /** One stack frame as "at function (file:line:column)": no directory, so no user name or install path. */
 function plainFrame(line: string): string {
-  if (line.length > 0) return line; // MUTANT B
   const m = FRAME_PARTS.exec(line);
   if (!m) return '    at <unparsed>';
   const [, fn, path, row, col] = m;
