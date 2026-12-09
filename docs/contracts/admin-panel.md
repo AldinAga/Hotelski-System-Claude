@@ -134,3 +134,17 @@ sledećim heartbeat-om (do 5 min). Ako Admin Panel ne dozvoljava dodavanje, to j
 
 Otvoren zahtev (POS i Admin Panel repo, zasebni zadaci, unazad kompatibilni, samo uz odobrenje korisnika): modul
 `pos.hotel_link` u POS manifestu i u Admin Panelu. Hotel ga ne proverava i ne zavisi od njega.
+
+### Faza 3: hotel-hub pita za module tenanta
+
+Hub (`apps/hotel-hub`, `src/licensing/`) koristi postojeću rutu Admin Panela, bez izmene koda tamo:
+
+- `POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check`, `Authorization: Bearer <token>`, telo tačno `{ "clientId": "<uuid>" }`.
+  `clientId` je `client_id` iz licence koju je instalacija poslala pri uparivanju.
+- Odgovor `active` daje module; `expired` i `suspended` hub tretira kao suspendovan tenant; `none` kao bez pretplate;
+  `error`, ne-200 i istek (5 s) kao „ne odgovara": važi poslednji odgovor do 24 h, posle toga `none`. Odgovor se
+  čuva 5 min po tenantu.
+
+**Traži od vlasnika (UI Admin Panela, bez izmene koda):** servisni token uloge **`hosted_service`** za proizvod
+`hotel`. Vlasnik ga dopisuje u `/volume1/ci/hotel/hotel.env` kao `HUB_CENTRAL_ADMIN_TOKEN` (vrednost se ne ispisuje i
+ne ide u repo), uz `HUB_CENTRAL_ADMIN_URL=http://192.168.1.199:4100`. Bez njih je svaki tenant `none`.
