@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import QRCode from 'qrcode';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -51,8 +51,9 @@ describe('IpsQr', () => {
   it('without hotel.folio nothing is shown', async () => {
     const calls = mockFetch(licence(['hotel.core']));
     const { container } = render(<IpsQr reservationId="r1" reservation={RES} />);
-    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/licence')).toBe(true));
-    await new Promise((r) => setTimeout(r, 0));
+    // The licence answer lands inside act, so the state update is flushed before the assertion.
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(calls.some((c) => c.url === '/api/licence')).toBe(true);
     expect(container).toBeEmptyDOMElement();
   });
 });
