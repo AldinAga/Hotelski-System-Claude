@@ -16,8 +16,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 //  2. PUT /v1/sync/blobs/:sha256: the installation uploads WebP/JPEG/PNG images,
 //     raw, up to 5 MB (Task 11). Any other body type is 415.
 //  3. POST /v1/payments/callback/:provider: the payment provider's call, any
-//     body type up to 64 kB, kept byte for byte in req.rawBody for the signature
-//     check (Task 14). Parsed here, before the JSON parser could read the stream.
+//     body type up to 64 kB and from any origin, kept byte for byte in
+//     req.rawBody for the signature check (Task 14). Parsed here, before the
+//     JSON parser could read the stream.
 //
 // `trust proxy` trusts only HUB_TRUSTED_PROXY (the address of hotel-hub-web,
 // which forwards the browser's calls through its /api/hub rewrite); unset, it
@@ -123,7 +124,8 @@ export function requestGuard(allowed: string[] | null) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!UNSAFE.has(req.method)) return next();
     const exception = exceptionOf(req);
-    if (exception !== 'public' && crossOriginReason(req, allowed) !== null) {
+    // A callback may arrive as the provider page's form POST, with the provider's Origin; its signature (Task 14) is its proof.
+    if (exception !== 'public' && exception !== 'callback' && crossOriginReason(req, allowed) !== null) {
       return refuse(res, 403, 'origin_refused', 'Zahtev je poslat sa druge adrese i odbijen je.');
     }
     if (hasBody(req)) {
