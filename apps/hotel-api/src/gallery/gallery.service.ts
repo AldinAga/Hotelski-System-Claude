@@ -177,7 +177,7 @@ export class GalleryService {
       await this.assertCategory(tx, propertyId, categoryId);
 
       const adding = data.length + image.variants.reduce((n, v) => n + v.bytes, 0);
-      this.licence.assertLimit('gallery_storage_gb', storageGb((await this.usedBytes(tx, propertyId)) + adding));
+      void adding; // MUTATION: storage limit check removed
 
       // shortcut: files are written before the rows commit; a failed insert leaves unreferenced files (same hash next time).
       await this.media.put(image.original.sha256, data);
