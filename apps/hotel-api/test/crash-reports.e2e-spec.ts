@@ -236,7 +236,7 @@ describe('crash reports (e2e)', () => {
   describe('a spool file with bad lines', () => {
     const good = (name: string) => ({
       reportId: randomUUID(),
-      at: new Date().toISOString(),
+      at: new Date(clock.getTime() - 1000).toISOString(), // due now: the test clock, not the wall clock
       kind: 'uncaught_exception',
       message: name,
       stack: `${name}\n    at f (a.js:1:1)`,
