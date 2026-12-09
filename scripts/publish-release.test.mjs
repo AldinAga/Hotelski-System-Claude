@@ -171,6 +171,24 @@ describe('publish-release', () => {
     assert.equal(requests.length, 1);
   });
 
+  it('on 409 release_exists says the digest was not compared when the centre does not return it', async () => {
+    reset(() => ({ status: 409, body: { code: 'release_exists', message: 'Izdanje postoji.' } }));
+    const r = await run(goodArgs);
+    assert.match(r.stdout, /digest nije proveren/);
+  });
+
+  it('on 409 release_exists exits 1 when the published digest is another one, 0 when it is the same', async () => {
+    const other = `sha256:${'cd34'.repeat(16)}`;
+    reset(() => ({ status: 409, body: { code: 'release_exists', artifacts: [{ digest: other }] } }));
+    const differs = await run(goodArgs);
+    assert.equal(differs.code, 1);
+    assert.match(differs.stderr, /drugi digest/);
+
+    reset(() => ({ status: 409, body: { code: 'release_exists', artifacts: [{ digest: DIGEST }] } }));
+    const same = await run(goodArgs);
+    assert.equal(same.code, 0, same.stderr);
+  });
+
   it('exits 1 and prints the refusal on other errors, and never prints the token', async () => {
     reset(() => ({ status: 422, body: { code: 'validation_error', message: `digest nije ispravan za ${TOKEN}` } }));
     const refused = await run(goodArgs);

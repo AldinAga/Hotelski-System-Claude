@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Controller, Get } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -196,6 +199,36 @@ describe('crash reports (e2e)', () => {
     expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 1 });
     const [row] = await rows();
     expect([row.refused_at, row.sent_at, row.attempts]).toEqual([null, null, 1]);
+  });
+
+  it.each([401, 403])('a %i is not final (clock skew, pending installation, revoked then restored): the row waits and is retried', async (status) => {
+    crash(`prolazno ${status}`);
+    await reporter.idle();
+    fake.setRefusal({ status, code: status === 401 ? 'request_unauthenticated' : 'installation_revoked' });
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 1 });
+    const [row] = await rows();
+    expect([row.refused_at, row.sent_at, row.attempts]).toEqual([null, null, 1]);
+    fake.setRefusal(null);
+    clock = new Date(clock.getTime() + 2 * MINUTE);
+    expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
+  });
+
+  it('a crash that ends the process is spooled to a file and queued by the next run', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hotel-spool-'));
+    process.env.HOTEL_CRASH_SPOOL_DIR = dir;
+    try {
+      ServerErrors.emit({ kind: 'uncaught_exception', error: new Error('pad procesa'), route: null });
+      expect(existsSync(join(dir, 'hotel-crash-spool.jsonl'))).toBe(true);
+      await reporter.idle();
+      expect(await rows()).toHaveLength(0);
+      expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
+      expect(reported()[0].body).toMatchObject({ message: 'pad procesa', context: { kind: 'uncaught_exception' } });
+      expect(existsSync(join(dir, 'hotel-crash-spool.jsonl'))).toBe(false);
+      expect(await rows()).toHaveLength(1);
+    } finally {
+      delete process.env.HOTEL_CRASH_SPOOL_DIR;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('a pre-phase-3 centre (no such route, 404) refuses the report for good', async () => {

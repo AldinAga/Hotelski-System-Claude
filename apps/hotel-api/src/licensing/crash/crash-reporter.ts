@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { sql } from 'drizzle-orm';
@@ -24,6 +27,9 @@ const CLEANUP_EVERY_MS = 24 * 60 * 60_000;
 const BACKOFF_MINUTES = [1, 5, 30] as const;
 const HOURLY_MINUTES = 60;
 const SEEN_SOFT_LIMIT = 1000;
+// 401 (clock skew, installation still pending, repeated nonce), 403 (revoked, may be restored) and 408 pass; other 4xx are final.
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+const SPOOL_MAX_BYTES = 256 * 1024;
 
 /** Minutes to wait after the nth failed attempt: 1, 5, 30, then hourly. */
 export function backoffMinutes(attempts: number): number {
@@ -108,15 +114,26 @@ export class CrashReporter implements OnModuleDestroy {
     if (!this.enabled()) return;
     const now = this.clock().getTime();
     const scrubbed = scrubError(event.error);
-    const last = this.seen.get(scrubbed.fingerprint);
+    if (event.kind !== 'http_5xx') {
+      // The process is about to end: a database write would never finish. Spool to a file now, queue it at the next start.
+      this.spool(scrubbed, event.kind, new Date(now));
+      return;
+    }
+    const last =this.seen.get(scrubbed.fingerprint);
     if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return;
     this.seen.set(scrubbed.fingerprint, now);
     if (this.seen.size > SEEN_SOFT_LIMIT) {
       for (const [fingerprint, at] of this.seen) if (now - at >= DEDUPE_WINDOW_MS) this.seen.delete(fingerprint);
+      // Still over the limit (a flood of distinct errors): drop the oldest, so the map stays bounded.
+      if (this.seen.size > SEEN_SOFT_LIMIT) this.seen.delete(this.seen.keys().next().value as string);
     }
     const context = { kind: event.kind, ...(event.route ? { route: event.route } : {}) };
     const task: Promise<void> = this.enqueue(scrubbed, context, new Date(now))
-      .catch((err: unknown) => this.log.warn(`crash report not queued: ${err instanceof Error ? err.name : 'error'}`))
+      .catch((err: unknown) => {
+        // Not queued (database down): the same error must be tried again, not folded away for 10 minutes.
+        this.seen.delete(scrubbed.fingerprint);
+        this.log.warn(`crash report not queued: ${err instanceof Error ? err.name : 'error'}`);
+      })
       .finally(() => {
         this.pending.delete(task);
       });
@@ -127,6 +144,7 @@ export class CrashReporter implements OnModuleDestroy {
     scrubbed: { message: string; stack: string; fingerprint: string },
     context: Record<string, unknown>,
     at: Date,
+    reportId: string = randomUUID(),
   ): Promise<void> {
     const queued = await this.db.execute<{ n: string }>(
       sql`SELECT count(*)::text AS n FROM crash_report_outbox WHERE sent_at IS NULL AND refused_at IS NULL`,
@@ -134,8 +152,45 @@ export class CrashReporter implements OnModuleDestroy {
     if (Number(queued.rows[0]?.n ?? 0) >= MAX_QUEUED) return;
     await this.db.execute(sql`
       INSERT INTO crash_report_outbox (report_id, occurred_at, next_attempt_at, fingerprint, version, message, stack, context)
-      VALUES (${randomUUID()}::uuid, ${at.toISOString()}::timestamptz, ${at.toISOString()}::timestamptz, ${scrubbed.fingerprint}, ${APP_VERSION},
-              ${scrubbed.message}, ${scrubbed.stack}, ${JSON.stringify(context)}::jsonb)`);
+      VALUES (${reportId}::uuid, ${at.toISOString()}::timestamptz, ${at.toISOString()}::timestamptz, ${scrubbed.fingerprint}, ${APP_VERSION},
+              ${scrubbed.message}, ${scrubbed.stack}, ${JSON.stringify(context)}::jsonb)
+      ON CONFLICT (report_id) DO NOTHING`);
+  }
+
+  private spoolFile(): string {
+    return join(process.env.HOTEL_CRASH_SPOOL_DIR ?? tmpdir(), 'hotel-crash-spool.jsonl');
+  }
+
+  /** Synchronous on purpose, best effort: it runs while the process is dying. Capped so a crash loop cannot fill the disk. */
+  private spool(scrubbed: { message: string; stack: string; fingerprint: string }, kind: string, at: Date): void {
+    try {
+      const file = this.spoolFile();
+      if (existsSync(file) && statSync(file).size > SPOOL_MAX_BYTES) return;
+      appendFileSync(file, `${JSON.stringify({ reportId: randomUUID(), at: at.toISOString(), kind, ...scrubbed })}\n`);
+    } catch {
+      // Nothing else can be done while the process is ending.
+    }
+  }
+
+  /** Queues what an earlier process spooled before it died. Idempotent: the report id is kept, a repeat is ignored. */
+  private async importSpool(): Promise<void> {
+    const file = this.spoolFile();
+    if (!existsSync(file)) return;
+    const taken = readFileSync(file);
+    for (const line of taken.toString('utf8').split('\n')) {
+      if (!line) continue;
+      let r: { reportId: string; at: string; kind: string; message: string; stack: string; fingerprint: string };
+      try {
+        r = JSON.parse(line);
+      } catch {
+        continue; // a half-written last line
+      }
+      await this.enqueue(r, { kind: r.kind }, new Date(r.at), r.reportId);
+    }
+    // Keep what was appended while this ran.
+    const rest = readFileSync(file).subarray(taken.length);
+    if (rest.length > 0) writeFileSync(file, rest);
+    else rmSync(file, { force: true });
   }
 
   /** Sends the due reports, within the per-minute cap. A run in progress is joined, not doubled. */
@@ -164,6 +219,7 @@ export class CrashReporter implements OnModuleDestroy {
       this.lastCleanup = now.getTime();
       await this.cleanup(now);
     }
+    await this.importSpool().catch((err: unknown) => this.log.warn(`crash spool not imported: ${err instanceof Error ? err.name : 'error'}`));
     const signed = this.moduleRef.get(LicenceService, { strict: false }).auth();
     if (!signed) return result;
     this.sendTimes = this.sendTimes.filter((t) => now.getTime() - t < 60_000);
@@ -191,8 +247,8 @@ export class CrashReporter implements OnModuleDestroy {
         await this.db.execute(sql`UPDATE crash_report_outbox SET sent_at = ${now.toISOString()}::timestamptz, attempts = attempts + 1 WHERE id = ${row.id}::bigint`);
         result.sent += 1;
       } catch (err) {
-        if (err instanceof ParentRefusal && err.status !== 429) {
-          // The centre will never take this report: terminal, never resent, never counted as sent.
+        if (err instanceof ParentRefusal && !RETRYABLE_STATUSES.has(err.status)) {
+          // The centre will never take this report (400, 404 from a pre-phase-3 centre, 413, 422): terminal, never resent, never counted as sent.
           await this.db.execute(sql`
             UPDATE crash_report_outbox SET refused_at = ${now.toISOString()}::timestamptz, refused_code = ${err.code.slice(0, 100)}, attempts = attempts + 1
              WHERE id = ${row.id}::bigint`);

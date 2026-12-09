@@ -19,6 +19,7 @@ import {
 import {
   acknowledgeAll,
   buildHeartbeatBody,
+  contributedBy,
   HEARTBEAT_CONTRIBUTORS,
   type HeartbeatAnswer,
   type HeartbeatContributor,
@@ -427,7 +428,10 @@ export class LicenceService implements OnApplicationShutdown {
     await this.store.setLastContact(now).catch((e) => this.logger.warn(`last_contact_at not stored: ${(e as Error)?.message}`));
     // Only a body that carried the contributors' fields counts for them: an error count
     // reset by a {version} beat would be lost.
-    if (delivered) await acknowledgeAll(this.contributors, answer, this.logger);
+    if (delivered && full) {
+      const included = contributedBy(full);
+      await acknowledgeAll(this.contributors.filter((c) => included.has(c.name)), answer, this.logger);
+    }
     return answer;
   }
 
