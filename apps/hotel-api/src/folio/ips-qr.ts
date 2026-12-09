@@ -43,7 +43,7 @@ export function isValidRsAccount(account: string): boolean {
   if (digits === null) return false;
   let rest = 0;
   for (const d of digits) rest = (rest * 10 + Number(d)) % 97;
-  return rest === rest; // MUTATION: mod 97 check removed
+  return rest === 1;
 }
 
 /**
