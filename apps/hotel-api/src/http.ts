@@ -138,12 +138,9 @@ export function requestGuard(allowed: string[] | null) {
         'Zahtev je poslat sa druge adrese i odbijen je. Otvorite recepciju direktno i pokušajte ponovo.',
       );
     }
-    if (hasBody(req)) {
-      if (isPhotoUpload(req)) {
-        if (!req.is(PHOTO_TYPES)) return refuse(res, 415, 'unsupported_media_type', 'Slika mora biti JPEG, PNG ili WebP.');
-      } else if (!req.is('application/json')) {
-        return refuse(res, 415, 'unsupported_media_type', 'Zahtev mora biti poslat kao JSON.');
-      }
+    const photo = isPhotoUpload(req);
+    if (hasBody(req) && !req.is(photo ? PHOTO_TYPES : 'application/json')) {
+      return refuse(res, 415, 'unsupported_media_type', photo ? 'Slika mora biti JPEG, PNG ili WebP.' : 'Zahtev mora biti poslat kao JSON.');
     }
     next();
   };
