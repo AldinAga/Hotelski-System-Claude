@@ -121,7 +121,15 @@ if (res.ok) {
 }
 
 if (res.status === 409 && answer.code === 'release_exists') {
-  console.log(`Izdanje ${version} je već objavljeno; ništa nije promenjeno.`);
+  const published = answer.artifacts?.[0]?.digest ?? answer.digest;
+  if (published !== undefined && published !== digest) {
+    console.error(`Izdanje ${version} već postoji sa drugi digest (${published}); podignite verziju da bi hoteli dobili novu sliku.`);
+    process.exit(1);
+  }
+  console.log(
+    `Izdanje ${version} je već objavljeno; ništa nije promenjeno.` +
+      (published === undefined ? ' Centar ne vraća digest: digest nije proveren, a ako je slika menjana, podignite verziju.' : ''),
+  );
   process.exit(0);
 }
 

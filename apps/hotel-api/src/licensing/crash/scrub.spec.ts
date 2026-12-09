@@ -38,6 +38,25 @@ describe('scrubError', () => {
     expect(out.stack).not.toContain('params');
   });
 
+  it.each([
+    ['uuid', 'invalid input syntax for type uuid: "Petar Petrovic"'],
+    ['enum', 'invalid input value for enum guest_kind: "Petar Petrovic"'],
+    ['date', "date/time field value out of range: 'Petar Petrovic'"],
+    ['range', 'value "Petar Petrovic" is out of range for type integer'],
+  ])('removes the value a PostgreSQL %s error quotes, from message, stack and fingerprint', (_name, text) => {
+    const make = (t: string) => new Error(t); // one throw site: the first frame is part of the fingerprint
+    const out = scrubError(make(text));
+    expect(out.message + out.stack).not.toContain('Petar');
+    const other = scrubError(make(text.replace('Petar Petrovic', 'Marija Jovic')));
+    expect(other.fingerprint).toBe(out.fingerprint);
+    expect(out.message).toContain('[removed]');
+  });
+
+  it('removes a JWT from the message', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJl';
+    expect(scrubError(new Error(`bad token ${jwt}`)).message).not.toContain('eyJ');
+  });
+
   it('reports only the type of a thrown value that is not an error', () => {
     const out = scrubError(`token=${EMAIL}`);
     expect(out.message).toBe('Non-error value thrown (string)');

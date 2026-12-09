@@ -3,6 +3,7 @@ import {
   assertOwnership,
   buildHeartbeatBody,
   CONTRIBUTOR_TIMEOUT_MS,
+  contributedBy,
   FIELD_OWNER,
   HEARTBEAT_CONTRIBUTORS,
   type HeartbeatAnswer,
@@ -106,6 +107,14 @@ describe('heartbeat body', () => {
       expect(body.updateResult).toBeDefined();
       expect(log.warn).toHaveBeenCalledTimes(1);
       expect(String(log.warn.mock.calls[0][0])).toContain('telemetry');
+    });
+
+    it('knows which contributors made it into the body, so only they get the answer', async () => {
+      const boom = contributor('telemetry', async () => {
+        throw new Error('db down');
+      });
+      const body = await buildHeartbeatBody({ version: '0.2.0', seq: 1, contributors: [boom, metrics], logger: logger() });
+      expect([...contributedBy(body)]).toEqual(['metrics']);
     });
 
     describe('with fake timers', () => {
