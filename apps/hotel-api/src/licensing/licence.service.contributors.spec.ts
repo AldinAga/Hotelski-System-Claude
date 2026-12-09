@@ -176,7 +176,7 @@ describe('LicenceService with heartbeat contributors', () => {
     });
   });
 
-  describe('LicenceStore accessors for the platform state (migration 0014)', () => {
+  describe('LicenceStore accessors for the platform state (migration 0020)', () => {
     it('nextHeartbeatSeq returns max(stored + 1, floor), capped 999,999 above the stored value, and persists it', async () => {
       expect(await store.nextHeartbeatSeq(0)).toBe(1);
       expect(await store.nextHeartbeatSeq(0)).toBe(2);
@@ -229,7 +229,7 @@ describe('LicenceService with heartbeat contributors', () => {
     });
   });
 
-  describe('crash_report_outbox (migration 0014)', () => {
+  describe('crash_report_outbox (migration 0020)', () => {
     const insert = (extra: string, values: unknown[] = []) =>
       t.pool.query(
         `INSERT INTO crash_report_outbox (report_id, occurred_at, fingerprint, version, message ${extra ? ', ' + extra.split('|')[0] : ''})
