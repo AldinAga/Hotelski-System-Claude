@@ -137,7 +137,18 @@ Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel
   Ugovor i odluke: `docs/contracts/turnstile.md`.
 - **Manifest proizvoda:** `product/manifest.json`; objava `CENTRAL_ADMIN_URL=http://192.168.1.199:4100
   HOTEL_PUBLISHER_TOKEN=… node scripts/publish-manifest.mjs` (servisni token `product_publisher`,
-  samo uz odobrenje korisnika; svaka izmena manifesta traži veću `version`).
+  samo uz odobrenje korisnika; svaka izmena manifesta traži veću `version`). Manifest `0.2.0` (tipizirane metrike)
+  ide tek na Admin Panel koji radi fazu 3; stariji ga odbija, a verzija se ne objavljuje dvaput.
+- **Licenciranje, faza 6:** heartbeat je pun (`version`, `protocolVersion`, `seq`, `uptimeSec`, `services`,
+  `errorCount`, `updateResult`, `metrics`), a pri 422 vraća se na `{ version }` na 6 h, da se licenca obnavlja i uz
+  stariji Admin Panel. Hotel ne šalje podatke o gostima ni `lastBackupAt`. Verzija proizvoda je u
+  `apps/hotel-api/package.json` i `apps/hotel-web/package.json` (moraju biti iste; podiže se ručno u commit-u
+  izdanja), `HOTEL_PROTOCOL_VERSION` je u `licensing/protocol.ts`. Izveštaji o padu idu na Admin Panel osim sa
+  `HOTEL_CRASH_REPORTS=false` u `hotel.env`. Ažuriranje je samo izveštaj: cilj se prikazuje na `/podesavanja/licenca`,
+  a primenjuje ga vlasnik kroz `deploy.sh`. Izdanje objavljuje samo vlasnik, uz odobrenje:
+  `HOTEL_PUBLISHER_TOKEN=… node scripts/publish-release.mjs --channel stable|beta --ref … --digest sha256:…`.
+  Hosted instalacija: `infrastructure/hosted/` (compose i uputstvo, bez backup-a; ništa nije postavljeno).
+  Svi detalji: `docs/contracts/admin-panel.md`.
 - **E-mail (SMTP), faza 1b:** potvrde i otkazi rezervacija idu kroz izlazno sanduče. Vlasnik sam dopisuje
   `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` i `MAIL_FROM` u
   `/volume1/ci/hotel/hotel.env` (imena su u `.env.example`; vrednosti se ne ispisuju i ne idu u repo), pa
