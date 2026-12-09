@@ -60,7 +60,7 @@ export const installationLicence = pgTable('installation_licence', {
   keyChain: jsonb('key_chain').notNull().default([]),
   memory: jsonb('memory').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  // Migration 0014: heartbeat and update state that survives a restart.
+  // Migration 0020: heartbeat and update state that survives a restart.
   heartbeatSeq: bigint('heartbeat_seq', { mode: 'number' }).notNull().default(0),
   lastContactAt: timestamp('last_contact_at', { withTimezone: true }),
   updateTarget: jsonb('update_target'),
@@ -68,7 +68,7 @@ export const installationLicence = pgTable('installation_licence', {
   pendingUpdateResult: jsonb('pending_update_result'),
 });
 
-// Migration 0014: crashes waiting to be sent to the Centralni admin (H21).
+// Migration 0020: crashes waiting to be sent to the Centralni admin (H21).
 export const crashReportOutbox = pgTable('crash_report_outbox', {
   id: bigserial('id', { mode: 'number' }).primaryKey(),
   reportId: uuid('report_id').notNull().unique(),
