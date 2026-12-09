@@ -494,6 +494,58 @@ describe('LicenceService', () => {
       expect(fake.heartbeats().at(-1)!.body).toEqual(sent[4]);
     });
 
+    // M3: a body the centre keeps refusing is not retried every 6 h for ever, and it is said once.
+    it('a full body that is refused again waits 24 h before the next try, and the refusal is logged once', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        fake.setHeartbeatMode('legacy'); // answers 422 unknown_field to every full body
+        const start = clock.getTime();
+        await service.heartbeat(); // full (422) + {version}
+        clock = new Date(start + 6 * HOUR_MS + 1_000);
+        await service.heartbeat(); // 6 h over: full (422) + {version}
+        expect(bodies()).toHaveLength(4);
+
+        clock = new Date(start + 6 * HOUR_MS + 1_000 + 23 * HOUR_MS);
+        await service.heartbeat();
+        expect(bodies()).toHaveLength(5);
+        expect(bodies()[4]).toEqual({ version: APP_VERSION });
+
+        clock = new Date(start + 6 * HOUR_MS + 1_000 + 24 * HOUR_MS + 1_000);
+        await service.heartbeat(); // the third try: full (422) + {version}
+        expect(bodies()).toHaveLength(7);
+        expect(bodies()[5]).toMatchObject({ protocolVersion: 1 });
+
+        const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => /Heartbeat body refused/.test(l));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain('unknown_field');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('a body the centre takes again clears the refusal, and a later refusal is logged again', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        fake.setHeartbeatMode('legacy');
+        const start = clock.getTime();
+        await service.heartbeat();
+        fake.setHeartbeatMode('phase3');
+        clock = new Date(start + 6 * HOUR_MS + 1_000);
+        await service.heartbeat(); // accepted: full body again
+        expect(bodies()[2]).toMatchObject({ protocolVersion: 1 });
+
+        fake.setHeartbeatMode('legacy');
+        clock = new Date(start + 7 * HOUR_MS);
+        await service.heartbeat(); // refused again, as a new first refusal: 6 h, not 24 h
+        clock = new Date(start + 7 * HOUR_MS + 6 * HOUR_MS + 1_000);
+        await service.heartbeat();
+        expect(bodies().at(-2)).toMatchObject({ protocolVersion: 1 });
+        expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => /Heartbeat body refused/.test(l))).toHaveLength(2);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it.each(['unknown_field', 'validation_error', 'invalid_timestamp'])(
       'a 422 %s on the full body falls back to {version} at once',
       async (code) => {

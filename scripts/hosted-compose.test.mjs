@@ -61,6 +61,17 @@ test('isolation: no container_name, no external network, volumes carry the slug,
   assert.match(code, /name:\s*hotel-\$\{HOTEL_CLIENT_SLUG\}-postgres-data/);
 });
 
+test('the crash spool lives on a named volume of the api, so recreating the container keeps it', () => {
+  const spool = code.match(/^\s*HOTEL_CRASH_SPOOL_DIR:\s*['"]?([^'"\s]+)['"]?\s*$/m);
+  assert.ok(spool, 'api needs HOTEL_CRASH_SPOOL_DIR');
+  const dir = spool[1];
+  assert.ok(dir.startsWith('/') && !dir.startsWith('/tmp'), `spool dir must be a persistent absolute path, got ${dir}`);
+  const mount = code.match(new RegExp('^\\s*-\\s*([A-Za-z0-9_-]+):' + dir.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\s*$', 'm'));
+  assert.ok(mount, `a named volume must be mounted at ${dir}`);
+  // Declared at the end of the file, with the client slug in its name like the database volume.
+  assert.match(code, new RegExp('^volumes:[\\s\\S]*^\\s+' + mount[1] + ':\\s*\\n\\s+name:\\s*hotel-\\$\\{HOTEL_CLIENT_SLUG\\}-', 'm'));
+});
+
 test('HTTPS only: plain http to the centre is never enabled', () => {
   assert.ok(!/CENTRAL_ADMIN_ALLOW_HTTP/.test(code));
   assert.ok(!/CENTRAL_ADMIN_ALLOW_HTTP\s*=\s*\S/.test(live(env)));

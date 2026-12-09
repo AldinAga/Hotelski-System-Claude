@@ -23,6 +23,7 @@ const DETAILS: LicenceDetails = {
   ],
   lastContactAt: '2026-12-08T10:05:00Z',
   update: null,
+  telemetryRefusal: null,
 };
 
 type Route = Parameters<typeof mockFetch>[0][string];
@@ -109,6 +110,20 @@ describe('Licenca: the details', () => {
     setup({ body: { ...DETAILS, lastContactAt: '2026-12-07T12:00:00Z' } });
     await open();
     expect(screen.queryByRole('status', { name: 'Upozorenje o vezi' })).toBeNull();
+  });
+
+  it('says on this page that the centre refuses the usage report, with the code, and that the licence is unaffected', async () => {
+    setup({ body: { ...DETAILS, telemetryRefusal: { code: 'unknown_field', since: '2026-12-08T09:00:00Z' } } });
+    await open();
+    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    expect(warning).toHaveTextContent('unknown_field');
+    expect(warning).toHaveTextContent('Licenca se i dalje obnavlja');
+  });
+
+  it('no such warning while the centre takes the report', async () => {
+    setup();
+    await open();
+    expect(screen.queryByRole('status', { name: 'Upozorenje o izveštajima' })).toBeNull();
   });
 
   it('shows a new version with its notes and who applies it', async () => {

@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Controller, Get } from '@nestjs/common';
@@ -63,8 +63,9 @@ describe('crash reports (e2e)', () => {
   let requestsBefore = 0;
   const crashRequests = () => fake.requests.slice(requestsBefore).filter((r) => r.path === '/v1/crash-reports');
   const reported = () => fake.crashReports().filter((r) => r.installationId === installationId);
+  // Only the class name of an ordinary error leaves the hotel (H10), so a distinct error needs a distinct class name.
   const crash = (text: string, route: string | null = '/probe') =>
-    ServerErrors.emit({ kind: 'http_5xx', error: new Error(text), route });
+    ServerErrors.emit({ kind: 'http_5xx', error: Object.assign(new Error(text), { name: text.replace(/[^A-Za-z0-9_]/g, '_') }), route });
 
   async function activate(): Promise<void> {
     await ta.app.get(ActivationService).activate(fake.issueCode({ licence: { expiry_mode: 'safe_mode' } }));
@@ -112,7 +113,7 @@ describe('crash reports (e2e)', () => {
     expect(body).toMatchObject({
       product: 'hotel',
       version: APP_VERSION,
-      message: 'isti pad',
+      message: 'isti_pad',
       context: { kind: 'http_5xx', route: '/rezervacije/:id' },
     });
     expect((await rows())[0].sent_at).not.toBeNull();
@@ -175,10 +176,10 @@ describe('crash reports (e2e)', () => {
     expect(reported()).toHaveLength(1);
   });
 
-  it('a 422 refusal sets refused_at and the code, never sent_at, and the row is not tried again', async () => {
-    crash('odbijen izvestaj');
+  it.each([400, 413, 422])('a %i refusal sets refused_at and the code, never sent_at, and the row is not tried again', async (status) => {
+    crash(`odbijen izvestaj ${status}`);
     await reporter.idle();
-    fake.setRefusal({ status: 422, code: 'validation_error' });
+    fake.setRefusal({ status, code: 'validation_error' });
     expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 1, retried: 0 });
     const [row] = await rows();
     expect([row.sent_at, row.refused_code]).toEqual([null, 'validation_error']);
@@ -222,7 +223,7 @@ describe('crash reports (e2e)', () => {
       await reporter.idle();
       expect(await rows()).toHaveLength(0);
       expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
-      expect(reported()[0].body).toMatchObject({ message: 'pad procesa', context: { kind: 'uncaught_exception' } });
+      expect(reported()[0].body).toMatchObject({ message: 'Error', context: { kind: 'uncaught_exception' } });
       expect(existsSync(join(dir, 'hotel-crash-spool.jsonl'))).toBe(false);
       expect(await rows()).toHaveLength(1);
     } finally {
@@ -231,12 +232,91 @@ describe('crash reports (e2e)', () => {
     }
   });
 
-  it('a pre-phase-3 centre (no such route, 404) refuses the report for good', async () => {
+  // M1: one bad line must not hold back the good ones behind it, tick after tick.
+  describe('a spool file with bad lines', () => {
+    const good = (name: string) => ({
+      reportId: randomUUID(),
+      at: new Date().toISOString(),
+      kind: 'uncaught_exception',
+      message: name,
+      stack: `${name}\n    at f (a.js:1:1)`,
+      fingerprint: `fp-${name}`,
+    });
+
+    it('skips and drops them, queues every good line before and after, and removes the file', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'hotel-spool-'));
+      process.env.HOTEL_CRASH_SPOOL_DIR = dir;
+      const file = join(dir, 'hotel-crash-spool.jsonl');
+      try {
+        const [first, last] = [good('prva'), good('poslednja')];
+        const lines = [
+          JSON.stringify(first),
+          JSON.stringify({ ...good('x'), reportId: 'nije-uuid' }),
+          JSON.stringify({ ...good('y'), at: 'nije datum' }),
+          JSON.stringify({ ...good('z'), message: 'nul\u0000bajt' }),
+          JSON.stringify({ ...good('w'), kind: 5 }),
+          '[1,2]',
+          JSON.stringify(last),
+          '{"reportId":"pola',
+        ];
+        writeFileSync(file, `${lines.join('\n')}\n`);
+
+        expect(await reporter.runOnce()).toEqual({ sent: 2, refused: 0, retried: 0 });
+        expect((await rows()).map((r) => r.report_id).sort()).toEqual([first.reportId, last.reportId].sort());
+        expect(existsSync(file)).toBe(false);
+      } finally {
+        delete process.env.HOTEL_CRASH_SPOOL_DIR;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('a good line that could not be queued (database down) stays for the next run, and the bad ones are gone', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'hotel-spool-'));
+      process.env.HOTEL_CRASH_SPOOL_DIR = dir;
+      const file = join(dir, 'hotel-crash-spool.jsonl');
+      try {
+        const keep = good('ostaje');
+        writeFileSync(file, `${JSON.stringify({ ...good('x'), reportId: 'nije-uuid' })}\n${JSON.stringify(keep)}\n`);
+        const db = ta.app.get<Db>(DB);
+        const original = db.execute.bind(db);
+        // Only the insert fails, as when the database drops out between two statements.
+        const execute = jest.spyOn(db, 'execute').mockImplementation(((query: { queryChunks?: unknown }) =>
+          /INSERT INTO crash_report_outbox/.test(JSON.stringify(query.queryChunks ?? ''))
+            ? Promise.reject(new Error('baza je pala'))
+            : original(query as never)) as never);
+        try {
+          await reporter.runOnce().catch(() => undefined);
+        } finally {
+          execute.mockRestore();
+        }
+        expect(readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).reportId)).toEqual([keep.reportId]);
+
+        expect((await reporter.runOnce()).sent).toBe(1);
+        expect((await rows()).map((r) => r.report_id)).toEqual([keep.reportId]);
+        expect(existsSync(file)).toBe(false);
+      } finally {
+        delete process.env.HOTEL_CRASH_SPOOL_DIR;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  // M2: a centre that is merely behind (no such route, 404) must not cost the hotel its report.
+  it('a pre-phase-3 centre (no such route, 404): the report waits with a long backoff and goes once the centre is upgraded', async () => {
     fake.setHeartbeatMode('legacy');
     crash('stari centar');
     await reporter.idle();
-    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 1, retried: 0 });
-    expect((await rows())[0].refused_code).toBe('not_found');
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 1 });
+    const [waiting] = await rows();
+    expect([waiting.refused_at, waiting.sent_at, waiting.attempts]).toEqual([null, null, 1]);
+    expect(waiting.next_attempt_at.getTime() - clock.getTime()).toBeGreaterThanOrEqual(5 * 60 * MINUTE);
+
+    fake.setHeartbeatMode('phase3'); // the centre was upgraded
+    clock = new Date(clock.getTime() + 2 * 60 * MINUTE);
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 0 }); // not due yet: no hammering
+    clock = new Date(clock.getTime() + 5 * 60 * MINUTE);
+    expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
+    expect(reported()).toHaveLength(1);
   });
 
   it('HOTEL_CRASH_REPORTS=false queues nothing and sends nothing', async () => {
@@ -272,9 +352,50 @@ describe('crash reports (e2e)', () => {
     await reporter.idle();
     const [row] = await rows();
     expect(row.context).toEqual({ kind: 'http_5xx', route: '/boom/:id' });
-    expect(row.message).toBe('rasuta tabela');
+    expect(row.message).toBe('Error'); // the text of an ordinary error stays in the hotel
     expect(JSON.stringify(row)).not.toContain('987654');
     expect(JSON.stringify(row)).not.toContain('geheim');
+    expect(JSON.stringify(row)).not.toContain('rasuta');
+  });
+
+  // H1, the crash twin of heartbeat-privacy: whatever the error carries, the body that leaves holds none of it.
+  it('a crash body carries no guest value, host name, address or install path, whatever shape the error has', async () => {
+    const SECRET = ['Petar', 'Petrovic', 'Tajna Firma', 'Beograd', 'db.interni-hotel.example', '10.20.30.40', 'rasuta'];
+    let realUuidError: unknown;
+    try {
+      await ta.testDb.pool.query(`SELECT $1::uuid`, ['Petar\nPetrovic']); // a real pg error, the value has a line break
+    } catch (err) {
+      realUuidError = err;
+    }
+    expect(String((realUuidError as Error).message)).toContain('Petar'); // the control: the error did carry it
+
+    const errors: unknown[] = [
+      realUuidError,
+      new Error('Gost Petar Petrovic (Tajna Firma, Beograd) nema sobu'),
+      Object.assign(new Error('duplicate key value violates unique constraint "company_name_key" Key (name)=(ACME (Beograd) Tajna Firma d.o.o.) already exists.'), { name: 'error', code: '23505', severity: 'ERROR', constraint: 'company_name_key' }),
+      Object.assign(new Error('getaddrinfo ENOTFOUND db.interni-hotel.example'), { code: 'ENOTFOUND', hostname: 'db.interni-hotel.example' }),
+      Object.assign(new Error('connect ECONNREFUSED 10.20.30.40:5432'), { code: 'ECONNREFUSED' }),
+      new Error('rasuta tabela'),
+    ];
+    for (const error of errors) ServerErrors.emit({ kind: 'http_5xx', error, route: '/gosti/:id' });
+    // The same errors again as a process death: the spool route must be as clean.
+    const dir = mkdtempSync(join(tmpdir(), 'hotel-spool-'));
+    process.env.HOTEL_CRASH_SPOOL_DIR = dir;
+    try {
+      for (const error of errors) ServerErrors.emit({ kind: 'uncaught_exception', error, route: null });
+      await reporter.idle();
+      expect((await reporter.runOnce()).sent).toBeGreaterThan(0);
+    } finally {
+      delete process.env.HOTEL_CRASH_SPOOL_DIR;
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const wire = crashRequests().map((r) => r.body).join('\n');
+    expect(wire.length).toBeGreaterThan(0);
+    for (const secret of SECRET) expect(wire).not.toContain(secret);
+    // No absolute path of this checkout (the user name and install path of a real hotel server).
+    expect(wire).not.toContain(process.cwd());
+    expect(wire).not.toContain(__dirname);
+    expect(JSON.stringify(await rows())).not.toContain('Petar');
   });
 
   describe('a unique violation on a guest e-mail (PostgreSQL error)', () => {

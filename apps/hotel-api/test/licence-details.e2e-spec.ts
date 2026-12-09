@@ -121,6 +121,7 @@ describe('GET /licence/details (e2e)', () => {
       ],
       lastContactAt: null,
       update: null,
+      telemetryRefusal: null,
     });
     // The same for a manager.
     expect((await details('manager', cookies)).body).toEqual(res.body);
@@ -170,6 +171,31 @@ describe('GET /licence/details (e2e)', () => {
     expect(res.body.update).toEqual({ version: '0.3.0', channel: 'beta', notes: 'Nova verzija.' });
   });
 
+  // M3: a centre that refuses the full heartbeat body must not look healthy on the hotel's own screen.
+  it('telemetryRefusal names the code the centre refused the full heartbeat with, since when, and clears once it takes the body again', async () => {
+    await activate();
+    const cookies = await signedIn();
+    const service = ta.app.get(LicenceService);
+    try {
+      fake.setHeartbeatMode('legacy'); // 422 unknown_field to every full body
+      const refusedAt = clock;
+      await service.heartbeat();
+      const res = await details('owner', cookies);
+      expect(res.body.telemetryRefusal).toEqual({ code: 'unknown_field', since: refusedAt.toISOString() });
+      // The licence itself is fine and still renews through the short body.
+      expect(res.body).toMatchObject({ state: 'VALID', lastContactAt: refusedAt.toISOString() });
+      // Only owner and manager see it.
+      expect((await details('receptionist', cookies)).status).toBe(403);
+
+      fake.setHeartbeatMode('phase3');
+      clock = new Date(clock.getTime() + 7 * 3_600_000);
+      await service.heartbeat();
+      expect((await details('owner', cookies)).body.telemetryRefusal).toBeNull();
+    } finally {
+      fake.setHeartbeatMode('phase3');
+    }
+  });
+
   it('NOT_ACTIVATED: the owner still gets an answer, with nothing in it', async () => {
     await ta.app.get(LicenceService).reload();
     const cookies = await signedIn();
@@ -185,6 +211,7 @@ describe('GET /licence/details (e2e)', () => {
       limits: [],
       lastContactAt: null,
       update: null,
+      telemetryRefusal: null,
     });
     // The control: a receptionist is still refused in this state.
     expect((await details('receptionist', cookies)).status).toBe(403);
