@@ -218,6 +218,8 @@ describe('crash reports (e2e)', () => {
     process.env.HOTEL_CRASH_SPOOL_DIR = dir;
     try {
       ServerErrors.emit({ kind: 'uncaught_exception', error: new Error('pad procesa'), route: null });
+      expect(existsSync(join(dir, 'hotel-crash-spool.jsonl'))).toBe(true);
+      await reporter.idle();
       expect(await rows()).toHaveLength(0);
       expect(await reporter.runOnce()).toEqual({ sent: 1, refused: 0, retried: 0 });
       expect(reported()[0].body).toMatchObject({ message: 'pad procesa', context: { kind: 'uncaught_exception' } });
