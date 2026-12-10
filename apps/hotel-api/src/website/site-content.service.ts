@@ -247,6 +247,7 @@ export class SiteContentService {
     try {
       return await this.db.transaction(async (tx) => {
         await this.ensure(tx, propertyId);
+        await this.page(tx, propertyId, pageId);
         const blocks = parseBlocks(b.blocks, await this.photoIds(tx, propertyId, b.blocks));
         // One conditional update: of two edits from the same version only the first raises it.
         // The settings row is locked before the page, as in change(): the reverse order deadlocks with it.
