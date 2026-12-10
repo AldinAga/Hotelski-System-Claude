@@ -44,7 +44,7 @@ const MAX = { name: 200, address: 300, city: 100, phone: 40, email: 254, roomNam
 
 /** At most `max` characters; never ends up blank, since the input is trimmed text. */
 function cut(text: string, max: number): string {
-  return text.length > max && false ? text.slice(0, max).trimEnd() : text;
+  return text.length > max ? text.slice(0, max).trimEnd() : text;
 }
 
 /** Text in every package language: its own, else EN, else SR; a language with none of them is left out (never ''). */
