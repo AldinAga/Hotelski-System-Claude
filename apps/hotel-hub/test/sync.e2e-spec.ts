@@ -1,0 +1,251 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import type { INestApplication } from '@nestjs/common';
+import type { HubToHotel } from '@hotel/hub-protocol';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import WebSocket from 'ws';
+import { DeliveryService } from '../src/sync/delivery.service';
+import { SyncHandlers } from '../src/sync/handlers';
+import { TenantsService } from '../src/tenants/tenants.service';
+import { createTestApp } from './app';
+import type { TestDb } from './db';
+import { type FakeCentralAdmin, startFakeCentralAdmin } from './fake-central-admin';
+
+// The channel at its boundary: a real WebSocket to /v1/sync, the tenant decided
+// by the credential alone.
+
+interface Client {
+  ws: WebSocket;
+  /** The next frame the hub sends (parsed JSON). */
+  next(): Promise<Record<string, unknown>>;
+  send(frame: unknown): void;
+  close(): Promise<void>;
+}
+
+// Messages from the protocol's own fixtures, each with a fresh id.
+const fixture = (kind: 'valid' | 'invalid', type: string) =>
+  JSON.parse(readFileSync(join(__dirname, '../../../packages/hub-protocol/fixtures', kind, `${type}.json`), 'utf8')) as {
+    field?: string;
+    message: Record<string, unknown>;
+  };
+const ARI = () => ({ ...fixture('valid', 'ari.delta').message, id: randomUUID() });
+const requestNew = (): HubToHotel => ({ ...fixture('valid', 'request.new').message, id: randomUUID() }) as unknown as HubToHotel;
+
+describe('WebSocket /v1/sync', () => {
+  let app: INestApplication;
+  let db: TestDb;
+  let fake: FakeCentralAdmin;
+  let url: string;
+  let handled: Array<{ tenantId: string; id: string }>;
+  const clients: Client[] = [];
+
+  beforeAll(async () => {
+    fake = await startFakeCentralAdmin();
+    process.env.HUB_ROOT_KEYSET = JSON.stringify(fake.rootKeySet);
+    const t = await createTestApp();
+    app = t.app;
+    db = t.testDb!;
+    app.get(SyncHandlers).register('ari.delta', async (tx, tenantId, msg) => {
+      // Runs inside the receiving transaction: what it writes commits with the message id.
+      await tx.execute(sql`SELECT 1`);
+      handled.push({ tenantId, id: msg.id });
+    });
+    await app.listen(0, '127.0.0.1');
+    url = `ws://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/v1/sync`;
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await fake.close();
+    delete process.env.HUB_ROOT_KEYSET;
+  });
+
+  beforeEach(async () => {
+    handled = [];
+    await db.truncate();
+  });
+
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((c) => c.close()));
+  });
+
+  /** A tenant paired through the real pairing; returns its id and credential. */
+  async function pairedTenant(slug: string): Promise<{ tenantId: string; credential: string }> {
+    const clientId = randomUUID();
+    const tenants = app.get(TenantsService);
+    const { tenantId, code } = await tenants.create(clientId, slug);
+    const { credential } = await tenants.pair({ code, licence: fake.licence({ client_id: clientId }), keyChain: fake.keyChain });
+    return { tenantId, credential };
+  }
+
+  function connect(credential: string): Promise<Client> {
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${credential}` } });
+    const frames: Array<Record<string, unknown>> = [];
+    const waiting: Array<(f: Record<string, unknown>) => void> = [];
+    ws.on('message', (data) => {
+      const frame = JSON.parse(data.toString());
+      const w = waiting.shift();
+      if (w) w(frame);
+      else frames.push(frame);
+    });
+    const client: Client = {
+      ws,
+      next: () =>
+        new Promise((resolve, reject) => {
+          const f = frames.shift();
+          if (f) return resolve(f);
+          const timer = setTimeout(() => reject(new Error('no frame from the hub within 5 s')), 5_000);
+          waiting.push((frame) => {
+            clearTimeout(timer);
+            resolve(frame);
+          });
+        }),
+      send: (frame) => ws.send(JSON.stringify(frame)),
+      close: () =>
+        new Promise((resolve) => {
+          if (ws.readyState === ws.CLOSED) return resolve();
+          ws.once('close', () => resolve());
+          ws.terminate();
+        }),
+    };
+    return new Promise((resolve, reject) => {
+      ws.once('open', () => {
+        clients.push(client);
+        resolve(client);
+      });
+      ws.once('error', reject);
+    });
+  }
+
+  /** The HTTP status of a refused upgrade. */
+  function refusedStatus(headers: Record<string, string>): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, { headers });
+      ws.once('open', () => {
+        ws.terminate();
+        reject(new Error('the upgrade was accepted'));
+      });
+      ws.once('unexpected-response', (_req, res) => {
+        resolve(res.statusCode ?? 0);
+        ws.terminate();
+      });
+      ws.once('error', () => undefined);
+    });
+  }
+
+  it('refuses the upgrade with 401 without a credential, with an unknown one and with a revoked one; a live one opens', async () => {
+    const { credential } = await pairedTenant('demo-hotel');
+    expect(await refusedStatus({})).toBe(401);
+    expect(await refusedStatus({ authorization: `Bearer ${'x'.repeat(43)}` })).toBe(401);
+
+    const live = await connect(credential);
+    expect(live.ws.readyState).toBe(WebSocket.OPEN);
+    await live.close();
+
+    await app.get(TenantsService).revokeInstallation('demo-hotel');
+    expect(await refusedStatus({ authorization: `Bearer ${credential}` })).toBe(401);
+  });
+
+  it('the same message twice: handled once, acked both times', async () => {
+    const { tenantId, credential } = await pairedTenant('demo-hotel');
+    const c = await connect(credential);
+    const msg = ARI();
+    c.send(msg);
+    expect(await c.next()).toEqual({ type: 'ack', id: msg.id });
+    c.send(msg);
+    expect(await c.next()).toEqual({ type: 'ack', id: msg.id });
+    expect(handled).toEqual([{ tenantId, id: msg.id }]);
+    const { rows } = await db.pool.query('SELECT tenant_id, message_id, type FROM inbound_message');
+    expect(rows).toEqual([{ tenant_id: tenantId, message_id: msg.id, type: 'ari.delta' }]);
+  });
+
+  it('a wrong message: nack with the field and no ack; the connection stays and the next message is acked', async () => {
+    const { credential } = await pairedTenant('demo-hotel');
+    const c = await connect(credential);
+    const invalid = fixture('invalid', 'ari.delta');
+    const bad = { ...invalid.message, id: randomUUID() };
+    c.send(bad);
+    expect(await c.next()).toEqual({ type: 'nack', id: bad.id, code: 'invalid_message', field: 'payload.days.1.date' });
+    expect(invalid.field).toBe('payload.days.1.date');
+    const good = ARI();
+    c.send(good);
+    // The frame right after the nack is the ack of the next message: the bad one got no ack.
+    expect(await c.next()).toEqual({ type: 'ack', id: good.id });
+    expect(handled.map((h) => h.id)).toEqual([good.id]);
+  });
+
+  it("deliveries of tenant A never reach tenant B's connection, and A cannot ack B's", async () => {
+    const a = await pairedTenant('hotel-a');
+    const b = await pairedTenant('hotel-b');
+    const deliveries = app.get(DeliveryService);
+    const forA = requestNew();
+    const forB = requestNew();
+    const tx = drizzle(db.pool);
+    await tx.transaction(async (t) => {
+      await deliveries.enqueue(t, a.tenantId, forA);
+      await deliveries.enqueue(t, b.tenantId, forB);
+    });
+
+    const ca = await connect(a.credential);
+    const cb = await connect(b.credential);
+    expect(await ca.next()).toEqual(forA);
+    expect(await cb.next()).toEqual(forB);
+    // A acks B's id (and its own); B's stays pending.
+    ca.send({ type: 'ack', id: forB.id });
+    ca.send({ type: 'ack', id: forA.id });
+    const ari = ARI();
+    ca.send(ari);
+    // Frames are handled in order, so when the ARI is acked the two acks before it are processed.
+    expect(await ca.next()).toEqual({ type: 'ack', id: ari.id });
+    expect(await deliveries.pending(a.tenantId)).toEqual([]);
+    expect(await deliveries.pending(b.tenantId)).toEqual([forB]);
+    // Nothing else reached A: the next frame A gets is the answer to its next message.
+    const probe = ARI();
+    ca.send(probe);
+    expect(await ca.next()).toEqual({ type: 'ack', id: probe.id });
+  });
+
+  it('an unacked delivery is sent again after a new connection; once acked it is not; a nack is final', async () => {
+    const { tenantId, credential } = await pairedTenant('demo-hotel');
+    const deliveries = app.get(DeliveryService);
+    const first = requestNew();
+    const second = requestNew();
+    // Two transactions: two created_at values, so the order is first, second.
+    await drizzle(db.pool).transaction((t) => deliveries.enqueue(t, tenantId, first));
+    await drizzle(db.pool).transaction((t) => deliveries.enqueue(t, tenantId, second));
+
+    let c = await connect(credential);
+    expect(await c.next()).toEqual(first);
+    expect(await c.next()).toEqual(second);
+    await c.close();
+
+    c = await connect(credential);
+    expect(await c.next()).toEqual(first);
+    expect(await c.next()).toEqual(second);
+    c.send({ type: 'ack', id: first.id });
+    c.send({ type: 'nack', id: second.id, code: 'unknown_request', field: 'payload.requestId' });
+    const probe = ARI();
+    c.send(probe);
+    expect(await c.next()).toEqual({ type: 'ack', id: probe.id });
+    await c.close();
+
+    const third = requestNew();
+    await drizzle(db.pool).transaction((t) => deliveries.enqueue(t, tenantId, third));
+    c = await connect(credential);
+    expect(await c.next()).toEqual(third);
+    const { rows } = await db.pool.query('SELECT id, acked_at IS NOT NULL AS acked, last_error FROM delivery ORDER BY created_at, id');
+    expect(rows).toEqual([
+      { id: first.id, acked: true, last_error: null },
+      { id: second.id, acked: false, last_error: 'unknown_request: payload.requestId' },
+      { id: third.id, acked: false, last_error: null },
+    ]);
+    // An answered message can be emptied; a pending one cannot.
+    await drizzle(db.pool).transaction(async (t) => {
+      expect(await deliveries.purge(t, tenantId, first.id)).toBe(true);
+      expect(await deliveries.purge(t, tenantId, third.id)).toBe(false);
+    });
+  });
+});

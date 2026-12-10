@@ -13,12 +13,18 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
 3. Odgovor je `PairResponse`: `{ credential, tenantSlug, publicBaseUrl }`. `credential` se čuva
    šifrovan u bazi instalacije i vidi se samo jednom. `publicBaseUrl` je origin `hotel-hub-web`, za
    linkove u mejlovima gostima.
-4. Kod važi jednom i do `pairing_expires_at`. Hub čuva samo njegov sha256.
+4. Kod važi jednom i do `pairing_expires_at` (24 h). Hub čuva samo njegov sha256. Svaki neuspeh (kod nepoznat,
+   istekao ili potrošen, licenca drugog klijenta ili proizvoda, loš potpis, ključ bez lanca) je isti
+   `401 pairing_failed`.
+5. Novo uparivanje istog tenanta (`tenant-cli rotate-code`, pa `POST /v1/pair`) opoziva prethodni kredencijal;
+   `tenant-cli revoke-installation` ga opoziva bez novog.
 
 ## Kanal
 
 - Instalacija otvara WebSocket `/v1/sync` sa zaglavljem `Authorization: Bearer <credential>` pri
-  upgrade-u. Kredencijal nikad ne ide u URL.
+  upgrade-u. Kredencijal nikad ne ide u URL. Bez kredencijala, sa nepoznatim ili opozvanim upgrade je
+  `401`, pre ijedne poruke. Kredencijal opozvan dok je veza otvorena zatvara vezu kodom `4401` (najkasnije 30 s).
+- Hub šalje poruke koje čekaju ACK pri svakom povezivanju i svakih 30 s, redom nastanka.
 - Hub nikad ne zove instalaciju. Veza uvek ide iznutra ka hubu, pa instalacija iza NAT-a radi bez
   otvorenih portova.
 - Slike (galerija, sajt) idu van kanala: `PUT /v1/sync/blobs/<sha256>`, telo je sama slika
