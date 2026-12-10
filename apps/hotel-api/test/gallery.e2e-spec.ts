@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { Logger } from '@nestjs/common';
 import sharp from 'sharp';
 import request from 'supertest';
+import { MediaStore } from '../src/gallery/media-store';
 import { startFrontDesk, type FrontDesk } from './front-desk';
 
 // The gallery (phase 3, Task 7): uploads through the raw-body exception of
@@ -206,6 +208,38 @@ describe('gallery (e2e)', () => {
       expect(files()).toEqual(sizes.sort());
       expect((await fd.get(`/media/${photo.variants[0].sha256}`)).status).toBe(404);
       expect((await fd.del(`/gallery/photos/${photo.id}`, fd.owner)).body.code).toBe('photo_not_found');
+    });
+
+    it('DELETE keeps an original that is also a size of another photo (a WebP size downloaded and uploaded again)', async () => {
+      const a = (await upload(PHOTO)).body;
+      const size480 = (a.variants as Array<{ size: number; sha256: string }>).find((v) => v.size === 480)!.sha256;
+      const again = await upload(readFileSync(join(MEDIA, at(size480))), { type: 'image/webp' });
+      expect([again.status, again.body.originalSha256]).toEqual([201, size480]);
+      expect((await fd.del(`/gallery/photos/${again.body.id}`, fd.owner)).status).toBe(204);
+      expect(files()).toContain(at(size480));
+      const served = await fd.get(`/media/${size480}`);
+      expect([served.status, sha(served.body as Buffer)]).toEqual([200, size480]);
+    });
+
+    it('a failed file delete after the row is gone: still 204, the photo is gone, the log names the file', async () => {
+      const photo = (await upload(PHOTO)).body;
+      const remove = jest
+        .spyOn(fd.app.get(MediaStore), 'remove')
+        .mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        const res = await fd.del(`/gallery/photos/${photo.id}`, fd.owner);
+        expect(res.status).toBe(204);
+        expect(remove).toHaveBeenCalledWith(sha(PHOTO));
+        expect(await photoRows()).toEqual([]);
+        expect(files()).toContain(at(sha(PHOTO)));
+        expect(logged).toHaveBeenCalledWith(
+          `Original file ${sha(PHOTO)} of deleted photo ${photo.id} was not deleted (EACCES); delete it by hand`,
+        );
+      } finally {
+        remove.mockRestore();
+        logged.mockRestore();
+      }
     });
 
     it('DELETE keeps the original file while another row (another property) names the same file', async () => {

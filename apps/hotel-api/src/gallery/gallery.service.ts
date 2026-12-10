@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../auth/sessions.service';
 import { AuditService } from '../common/audit.service';
@@ -144,6 +144,8 @@ export function storageGb(bytes: number): number {
  */
 @Injectable()
 export class GalleryService {
+  private readonly logger = new Logger(GalleryService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly audit: AuditService,
@@ -260,21 +262,31 @@ export class GalleryService {
       await this.record(tx, actor, propertyId, 'gallery.photo_deleted', 'gallery_photo', id, before, undefined);
       return before.originalSha256;
     });
-    await this.dropOriginal(original);
+    try {
+      await this.dropOriginal(original);
+    } catch (err) {
+      // The photo is gone (committed): the answer stays 204, and the file left behind is named for a manual delete.
+      const code = (err as NodeJS.ErrnoException).code ?? (err as Error).name;
+      this.logger.error(`Original file ${original} of deleted photo ${id} was not deleted (${code}); delete it by hand`);
+    }
   }
 
   /**
    * The original keeps the camera's EXIF (GPS position), so its file goes once no
-   * photo names it. The WebP sizes carry no metadata and stay: a published site
-   * version may still name them (MediaStore).
+   * row names that file: no photo as its original and no size (a WebP size
+   * downloaded and uploaded again is another photo's original with the same hash).
+   * The WebP sizes carry no metadata and stay: a published site version may still
+   * name them (MediaStore).
    */
   private async dropOriginal(sha: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       // The upload lock: an upload of the same file cannot write it back between the check and the unlink.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${GALLERY_LOCK_KEY})`);
-      if (!(await this.exists(tx, sql`SELECT 1 FROM gallery_photo WHERE original_sha256 = ${sha}`))) {
-        await this.media.remove(sha);
-      }
+      const named = await this.exists(
+        tx,
+        sql`SELECT 1 FROM gallery_photo WHERE original_sha256 = ${sha} UNION ALL SELECT 1 FROM gallery_variant WHERE sha256 = ${sha}`,
+      );
+      if (!named) await this.media.remove(sha);
     });
   }
 
