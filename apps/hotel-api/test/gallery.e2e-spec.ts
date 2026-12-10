@@ -52,12 +52,9 @@ describe('gallery (e2e)', () => {
   });
 
   async function setUp(licence: Parameters<FrontDesk['reset']>[0] = WEBSITE): Promise<void> {
-    const t0 = Date.now(); // DIAG
     await fd.reset(licence);
-    const t1 = Date.now(); // DIAG
     for (const name of readdirSync(MEDIA)) rmSync(join(MEDIA, name), { recursive: true, force: true });
     const cat = await fd.post('/gallery/categories', { name: { sr: 'Sobe', en: 'Rooms' } }, fd.manager);
-    process.stderr.write(`DIAG setUp reset=${t1 - t0}ms category=${Date.now() - t1}ms status=${cat.status}\n`); // DIAG
     expect(cat.status).toBe(201);
     categoryId = cat.body.id;
   }
@@ -74,10 +71,8 @@ describe('gallery (e2e)', () => {
     fd.put(`/gallery/photos/${id}`, { categoryId, caption: {}, ...body }, cookie);
 
   describe('with hotel.website', () => {
-    beforeEach(() => setUp(), 60_000); // DIAG
-    let tStart = 0; // DIAG
-    beforeEach(() => void (tStart = Date.now())); // DIAG
-    afterEach(() => void process.stderr.write(`DIAG test ${Date.now() - tStart}ms ${expect.getState().currentTestName}\n`)); // DIAG
+    // setUp measured up to 3.9 s on the CI runner (run 48559769764; emptying media + the category POST up to 3.4 s), and twice went past jest's 5 s.
+    beforeEach(() => setUp(), 20_000);
 
     it('a JPEG with GPS: 201, a draft with two WebP sizes on disk; /media serves a size, never the original', async () => {
       const res = await upload(PHOTO);
