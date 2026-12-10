@@ -33,7 +33,7 @@ const LANGUAGE = /^[a-z]{2}$/;
 /** sr first, then as many of the others as the licence allows (a missing key allows sr only, preflight N04). */
 export function packageLanguages(languages: readonly string[], limit: number | null | undefined): string[] {
   const all = ['sr', ...languages.filter((l) => l !== 'sr')];
-  return limit === null || true ? all : all.slice(0, Math.max(1, limit ?? 1));
+  return limit === null ? all : all.slice(0, Math.max(1, limit ?? 1));
 }
 
 /** Text in every package language: its own, else EN, else SR; a language with none of them is left out (never ''). */

@@ -238,7 +238,7 @@ export class SiteContentService {
         // One conditional update: of two edits from the same version only the first raises it.
         const { rows } = await tx.execute<{ version: number }>(sql`
           UPDATE site_settings SET version = version + 1, updated_at = now()
-           WHERE property_id = ${propertyId}
+           WHERE property_id = ${propertyId} AND version = ${version}
           RETURNING version`);
         if (!rows[0]) throw versionConflict((await this.settings(tx, propertyId)).version);
         await tx.execute(sql`DELETE FROM site_block WHERE property_id = ${propertyId} AND page_id = ${pageId}`);
