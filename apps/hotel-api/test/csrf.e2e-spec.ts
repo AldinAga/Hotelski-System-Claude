@@ -124,6 +124,30 @@ describe('cross-site request forgery (e2e)', () => {
       expect(urlencoded.body.body).not.toEqual({ role: 'owner' });
     });
 
+    it('an image body is taken on POST /gallery/photos only: any other route (and that path with PUT or a slash) is 415', async () => {
+      const cookie = await ownerCookie();
+      const image = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+      for (const [method, path, type] of [
+        ['post', '/users', 'image/jpeg'],
+        ['post', '/gallery/categories', 'image/png'],
+        ['put', `/gallery/photos/${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`, 'image/webp'],
+        ['put', '/gallery/photos', 'image/jpeg'],
+        ['post', '/gallery/photos/', 'image/jpeg'],
+      ] as const) {
+        const res = await request(server())[method](path).set('Cookie', cookie).set('Content-Type', type).send(image);
+        expect([method, path, res.status, res.body.code]).toEqual([method, path, 415, 'unsupported_media_type']);
+      }
+      expect(await receptionists()).toBe(0);
+    });
+
+    it('POST /gallery/photos takes images only: JSON, a form or text there is 415', async () => {
+      const cookie = await ownerCookie();
+      for (const type of ['application/json', 'application/x-www-form-urlencoded', 'text/plain', 'image/gif']) {
+        const res = await request(server()).post('/gallery/photos').set('Cookie', cookie).set('Content-Type', type).send('{"a":1}');
+        expect([type, res.status, res.body.message]).toEqual([type, 415, 'Slika mora biti JPEG, PNG ili WebP.']);
+      }
+    });
+
     it('an unsafe request without a body (sign out) still works', async () => {
       const cookie = await ownerCookie();
       const res = await request(server())
