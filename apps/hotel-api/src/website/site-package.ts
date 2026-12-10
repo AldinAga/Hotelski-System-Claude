@@ -36,12 +36,23 @@ export function packageLanguages(languages: readonly string[], limit: number | n
   return limit === null ? all : all.slice(0, Math.max(1, limit ?? 1));
 }
 
+/**
+ * The hub protocol's length limits (packages/hub-protocol site.ts) for text that other modules
+ * store with wider limits (unit type names, category names, phone): the package cuts it, so it always parses.
+ */
+const MAX = { name: 200, address: 300, city: 100, phone: 40, email: 254, roomName: 200, roomText: 5000, caption: 500, category: 100, pageTitle: 300 };
+
+/** At most `max` characters; never ends up blank, since the input is trimmed text. */
+function cut(text: string, max: number): string {
+  return text.length > max ? text.slice(0, max).trimEnd() : text;
+}
+
 /** Text in every package language: its own, else EN, else SR; a language with none of them is left out (never ''). */
-function pick(text: Localized | null | undefined, languages: readonly string[]): Localized {
+function pick(text: Localized | null | undefined, languages: readonly string[], max = Infinity): Localized {
   const out: Localized = {};
   for (const l of languages) {
     const t = text?.[l] ?? text?.en ?? text?.sr;
-    if (t) out[l] = t;
+    if (t) out[l] = cut(t, max);
   }
   return out;
 }
@@ -81,9 +92,9 @@ export function buildSitePackage(input: SiteSource): SitePackage {
   for (const p of input.photos) {
     if (!p.caption.sr) continue;
     photos[p.id] = {
-      caption: pick(p.caption, languages),
+      caption: pick(p.caption, languages, MAX.caption),
       sizes: Object.fromEntries(p.variants.map((v) => [String(v.size), v.sha256])) as SitePhoto['sizes'],
-      category: p.category,
+      category: cut(p.category, MAX.category),
       width: p.width,
       height: p.height,
     };
@@ -102,21 +113,21 @@ export function buildSitePackage(input: SiteSource): SitePackage {
     defaultLanguage: 'sr',
     pages: input.pages.map((page) => ({
       slug: page.slug,
-      title: pick(page.title, languages),
+      title: pick(page.title, languages, MAX.pageTitle),
       blocks: page.blocks.filter((b) => !b.hidden).map((b) => block(b, languages, has)),
     })),
     // shortcut: a legal profile without address or city gives '' here, which the hub refuses; publishing (Task 11) must ask for them first.
     property: {
-      name: property.name,
-      address: property.address ?? '',
-      city: property.city ?? '',
-      ...(property.phone ? { phone: property.phone } : {}),
-      ...(property.email ? { email: property.email } : {}),
+      name: cut(property.name, MAX.name),
+      address: cut(property.address ?? '', MAX.address),
+      city: cut(property.city ?? '', MAX.city),
+      ...(property.phone ? { phone: cut(property.phone, MAX.phone) } : {}),
+      ...(property.email ? { email: cut(property.email, MAX.email) } : {}),
     },
     rooms: input.unitTypes.map((t) => ({
       unitTypeId: t.id,
-      name: pick(t.name, languages),
-      description: pick(t.description, languages),
+      name: pick(t.name, languages, MAX.roomName),
+      description: pick(t.description, languages, MAX.roomText),
       capacity: t.capacity,
       photos: input.photos.filter((p) => p.unitTypeId === t.id && has(p.id)).map((p) => p.id),
     })),

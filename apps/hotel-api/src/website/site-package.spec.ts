@@ -115,6 +115,27 @@ describe('buildSitePackage', () => {
     expect(after.pages).toEqual(before.pages);
   });
 
+  it('text other modules allow to be longer than the protocol is cut, so the package still parses', () => {
+    const long = (n: number) => 'x'.repeat(n);
+    const src = source({
+      property: { name: long(2000), address: long(2000), city: long(2000), phone: long(50), email: `${long(300)}@a.rs` },
+      pages: [{ slug: '', title: { sr: long(2000) }, blocks: [] }],
+    });
+    src.unitTypes[0].name = { sr: long(2000), en: long(2000) };
+    src.unitTypes[0].description = { sr: long(6000) };
+    src.photos[0].caption = { sr: long(2000) };
+    src.photos[0].category = long(2000);
+    const pkg = buildSitePackage(src);
+    expect(parseSitePackage(pkg, 'package')).toEqual(pkg);
+    expect([pkg.property.name.length, pkg.property.address.length, pkg.property.city.length, pkg.property.phone?.length]).toEqual([200, 300, 100, 40]);
+    expect([pkg.rooms[0].name.sr.length, pkg.rooms[0].description.en.length, pkg.photos[COVER].caption.sr.length, pkg.photos[COVER].category.length]).toEqual([
+      200, 5000, 500, 100,
+    ]);
+    expect(pkg.pages[0].title.sr).toHaveLength(300);
+    // Text within the limits is left as it is.
+    expect(buildSitePackage(source()).property.name).toBe('Hotel Dunav');
+  });
+
   it('a block whose text has neither EN nor SR keeps an empty text, never an empty string', () => {
     const empty = source({
       pages: [{ slug: '', title: {}, blocks: [{ id: 'b1', kind: 'story', hidden: false, title: {}, text: {} }] }],

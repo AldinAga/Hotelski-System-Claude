@@ -17,6 +17,11 @@ const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // Path segments the sites already use: a language prefix and the hub's own routes (booking, media, payment, portal).
 const RESERVED_SLUGS = new Set(['sr', 'en', 'b', 'media', 'api', 'internal', 'placanje', 'portal']);
 const COLOR = /^#[0-9a-f]{6}$/;
+// A font family name ends up in the themes' CSS: letters, digits, spaces and hyphens only.
+const FONT = /^[A-Za-z0-9 -]{1,100}$/;
+// The hub protocol's limits on pages (packages/hub-protocol site.ts).
+const PAGE_TITLE_MAX = 300;
+const PAGES_MAX = 50;
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
@@ -102,6 +107,13 @@ function slugOf(b: Body): string {
   return slug;
 }
 
+/** {sr, en?} of at most PAGE_TITLE_MAX characters each (the hub protocol's limit). */
+function pageTitle(b: Body): Localized {
+  const title = localized(b.title, 'title', true);
+  if (Object.values(title).some((t) => t.length > PAGE_TITLE_MAX)) throw validationFailed('title');
+  return title;
+}
+
 function parseSettings(body: unknown): Omit<SiteView, 'version' | 'pages'> {
   const b = asBody(body);
   if (typeof b.theme !== 'string' || !(SITE_THEMES as readonly string[]).includes(b.theme)) throw validationFailed('theme');
@@ -113,9 +125,9 @@ function parseSettings(body: unknown): Omit<SiteView, 'version' | 'pages'> {
     return v.toLowerCase();
   };
   const font = (k: 'heading' | 'body') => {
-    const v = fonts[k];
-    if (typeof v !== 'string' || v.trim() === '' || v.length > 100) throw validationFailed(`fonts.${k}`);
-    return v.trim();
+    const v = typeof fonts[k] === 'string' ? (fonts[k] as string).trim() : '';
+    if (!FONT.test(v)) throw validationFailed(`fonts.${k}`);
+    return v;
   };
   const logo = b.logoPhotoId;
   if (logo !== null && (typeof logo !== 'string' || !isUuid(logo))) throw validationFailed('logoPhotoId');
@@ -183,10 +195,12 @@ export class SiteContentService {
   async createPage(body: unknown, actor: AuthUser): Promise<SiteView> {
     const b = asBody(body);
     const slug = slugOf(b);
-    const title = localized(b.title, 'title', true);
+    const title = pageTitle(b);
     const propertyId = await this.property.id();
     const id = randomUUID();
     return this.change(propertyId, actor, 'site.page_created', 'site_page', id, async (tx) => {
+      const { rows } = await tx.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM site_page WHERE property_id = ${propertyId}`);
+      if (rows[0].n >= PAGES_MAX) throw new DomainError('too_many_pages', `Sajt može imati najviše ${PAGES_MAX} stranica.`, 409);
       await tx.execute(sql`
         INSERT INTO site_page (id, property_id, slug, title, position)
         VALUES (${id}, ${propertyId}, ${slug}, ${JSON.stringify(title)}::jsonb,
@@ -199,7 +213,7 @@ export class SiteContentService {
   async updatePage(id: string, body: unknown, actor: AuthUser): Promise<SiteView> {
     if (!isUuid(id)) throw pageNotFound();
     const b = asBody(body);
-    const title = localized(b.title, 'title', true);
+    const title = pageTitle(b);
     const propertyId = await this.property.id();
     return this.change(propertyId, actor, 'site.page_updated', 'site_page', id, async (tx) => {
       const page = await this.page(tx, propertyId, id);
@@ -233,14 +247,15 @@ export class SiteContentService {
     try {
       return await this.db.transaction(async (tx) => {
         await this.ensure(tx, propertyId);
-        await this.page(tx, propertyId, pageId);
         const blocks = parseBlocks(b.blocks, await this.photoIds(tx, propertyId, b.blocks));
         // One conditional update: of two edits from the same version only the first raises it.
+        // The settings row is locked before the page, as in change(): the reverse order deadlocks with it.
         const { rows } = await tx.execute<{ version: number }>(sql`
           UPDATE site_settings SET version = version + 1, updated_at = now()
            WHERE property_id = ${propertyId} AND version = ${version}
           RETURNING version`);
         if (!rows[0]) throw versionConflict((await this.settings(tx, propertyId)).version);
+        await this.page(tx, propertyId, pageId);
         await tx.execute(sql`DELETE FROM site_block WHERE property_id = ${propertyId} AND page_id = ${pageId}`);
         for (const [position, block] of blocks.entries()) {
           const { id, kind, hidden, ...content } = block;
@@ -306,7 +321,10 @@ export class SiteContentService {
     }
   }
 
-  /** A change other than blocks: under the settings row lock, raises the version, audited, answers with the site. */
+  /**
+   * A change other than blocks: under the settings row lock, raises the version, audited, answers with the site.
+   * Lock order everywhere: the settings row first, then a page (replaceBlocks too).
+   */
   private async change(
     propertyId: string,
     actor: AuthUser,

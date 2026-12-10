@@ -1,3 +1,4 @@
+import type request from 'supertest';
 import { startFrontDesk, type FrontDesk } from './front-desk';
 
 // Website content (phase 3, Task 8): settings, pages and blocks behind
@@ -37,6 +38,40 @@ describe('site content (e2e)', () => {
     languages: ['sr', 'en'],
     domain: null,
   };
+
+  /**
+   * Holds the site_settings row FOR UPDATE, starts each request only after all earlier ones wait on a
+   * lock (so they queue on it in this order), then releases the row and returns the answers.
+   */
+  async function inOrderOnHeldSettings(fire: Array<() => PromiseLike<request.Response>>): Promise<request.Response[]> {
+    await site(); // the settings row exists, committed
+    const holder = await fd.ta.testDb.pool.connect();
+    const started: Array<PromiseLike<request.Response>> = [];
+    try {
+      await holder.query('BEGIN');
+      const { rows } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await holder.query('SELECT 1 FROM site_settings FOR UPDATE');
+      for (const [i, f] of fire.entries()) {
+        // A supertest request is sent only once something calls then().
+        started.push(Promise.resolve(f()));
+        const deadline = Date.now() + 5_000;
+        for (;;) {
+          const [{ waiting }] = await fd.sql<{ waiting: number }>(
+            `SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1`,
+            [rows[0].pid],
+          );
+          if (waiting >= i + 1) break;
+          if (Date.now() > deadline) throw new Error(`barrier: only ${waiting} of ${i + 1} requests wait on a lock`);
+          await new Promise<void>((r) => setTimeout(r, 20));
+        }
+      }
+    } finally {
+      await holder.query('COMMIT');
+      holder.release();
+    }
+    return Promise.all(started);
+  }
 
   /** A captioned photo with one WebP size, written straight to the gallery tables. */
   async function photo(caption: object): Promise<string> {
@@ -86,6 +121,35 @@ describe('site content (e2e)', () => {
       expect((await home()).blocks).toEqual([{ ...after.blocks[0], hidden: true }]);
     });
 
+    it('a block save and a page delete waiting on the same site: no deadlock, the delete wins and the save is 409', async () => {
+      const created = await fd.post('/site/pages', { slug: 'kontakt', title: { sr: 'Kontakt' } }, fd.manager);
+      const pageId = created.body.pages[1].id as string;
+      const version = created.body.version as number;
+      // The delete queues on the held settings row first; the block save comes second. Saving with the page
+      // locked before the settings row (the old order) deadlocks here every time: the delete, once it holds
+      // the settings row, waits for the page the save holds, and the save waits for the settings row.
+      const [del, save] = await inOrderOnHeldSettings([
+        () => fd.del(`/site/pages/${pageId}`, fd.manager),
+        () => putBlocks(pageId, { version, blocks: [{ kind: 'text', hidden: false, text: { sr: 'Tekst' } }] }, fd.owner),
+      ]);
+      expect([del.status, save.status, save.body.code]).toEqual([200, 409, 'version_conflict']);
+      expect((await site()).pages.map((p) => p.slug)).toEqual(['']);
+    });
+
+    it('page limits of the hub protocol: a title over 300 characters 422, a 51st page 409 too_many_pages', async () => {
+      const long = await fd.post('/site/pages', { slug: 'dugo', title: { sr: 'x'.repeat(301) } }, fd.manager);
+      expect([long.status, long.body.details]).toEqual([422, { field: 'title' }]);
+      expect((await fd.post('/site/pages', { slug: 'dugo', title: { sr: 'x'.repeat(300) } }, fd.manager)).status).toBe(201);
+      const [{ id: propertyId }] = await fd.sql<{ id: string }>(`SELECT id FROM property`);
+      // 50 pages in all: the home page, "dugo" and 48 more.
+      await fd.sql(
+        `INSERT INTO site_page (property_id, slug, position) SELECT $1, 'p-' || n, n + 10 FROM generate_series(1, 48) AS n`,
+        [propertyId],
+      );
+      const over = await fd.post('/site/pages', { slug: 'jos-jedna', title: { sr: 'Još jedna' } }, fd.manager);
+      expect([over.status, over.body.code]).toEqual([409, 'too_many_pages']);
+    });
+
     it('a block of an unknown kind or with a bad field: 422 naming it, nothing saved', async () => {
       const page = await home();
       const { version } = await site();
@@ -128,6 +192,11 @@ describe('site content (e2e)', () => {
       expect((await fd.put('/site/settings', { ...SETTINGS, colors: { primary: 'red', accent: '#abcdef' } })).body.details).toEqual({ field: 'colors.primary' });
       expect((await fd.put('/site/settings', { ...SETTINGS, languages: ['en'] })).body.details).toEqual({ field: 'languages' });
       expect((await fd.put('/site/settings', { ...SETTINGS, domain: 'not a domain' })).body.details).toEqual({ field: 'domain' });
+      // Font names end up in CSS: only letters, digits, spaces and hyphens.
+      for (const heading of ['Inter;}body{color:red', 'Font"', 'x'.repeat(101)]) {
+        expect((await fd.put('/site/settings', { ...SETTINGS, fonts: { heading, body: 'Inter' } })).body.details).toEqual({ field: 'fonts.heading' });
+      }
+      expect((await fd.put('/site/settings', { ...SETTINGS, fonts: { heading: 'Source Serif 4', body: 'IBM Plex-Sans' } })).status).toBe(200);
 
       expect((await fd.del(`/gallery/photos/${logo}`, fd.owner)).status).toBe(204);
       expect((await site()).logoPhotoId).toBeNull();
@@ -183,8 +252,8 @@ describe('site content (e2e)', () => {
 
   it('without hotel.website: 403 module_not_licensed', async () => {
     await fd.reset();
-    expect((await fd.get('/site')).body.code).toBe('module_not_licensed');
-    expect((await fd.get('/site/preview-package')).body.code).toBe('module_not_licensed');
-    expect((await fd.put('/site/settings', SETTINGS)).body.code).toBe('module_not_licensed');
+    for (const res of [await fd.get('/site'), await fd.get('/site/preview-package'), await fd.put('/site/settings', SETTINGS)]) {
+      expect([res.status, res.body.code]).toEqual([403, 'module_not_licensed']);
+    }
   });
 });
