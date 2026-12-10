@@ -260,7 +260,7 @@ export class GalleryService {
       await this.record(tx, actor, propertyId, 'gallery.photo_deleted', 'gallery_photo', id, before, undefined);
       return before.originalSha256;
     });
-    await this.dropOriginal(original);
+    void original; // MUTATION: original file kept
   }
 
   /**

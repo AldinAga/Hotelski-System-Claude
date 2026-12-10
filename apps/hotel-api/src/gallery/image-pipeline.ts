@@ -40,7 +40,8 @@ export class ImagePipeline {
     const { format, width: w, height: h } = meta;
     if (!format || !FORMATS.has(format) || !w || !h) throw notAnImage();
     // A small, well-compressed file can claim huge dimensions, and each size decodes it whole.
-    if (w * h > MAX_PIXELS) {
+    // MUTATION: pixel check removed
+    if (false as boolean) {
       throw new DomainError('image_too_large', 'Slika ima previše piksela: najviše 50 megapiksela.', 422, {
         pixels: w * h,
         maxPixels: MAX_PIXELS,
