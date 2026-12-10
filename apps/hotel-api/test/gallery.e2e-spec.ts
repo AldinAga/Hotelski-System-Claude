@@ -19,6 +19,9 @@ const WEBSITE = {
 const ZERO_UUID = '00000000-0000-4000-8000-000000000000';
 const MB = 1024 * 1024;
 
+// On the CI runner (run 48559769764) a setUp took up to 3.9 s and the role test 4.7 s; two runs went past jest's 5 s.
+jest.setTimeout(20_000);
+
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const at = (hash: string) => join(hash.slice(0, 2), hash);
 
@@ -71,8 +74,7 @@ describe('gallery (e2e)', () => {
     fd.put(`/gallery/photos/${id}`, { categoryId, caption: {}, ...body }, cookie);
 
   describe('with hotel.website', () => {
-    // setUp measured up to 3.9 s on the CI runner (run 48559769764; emptying media + the category POST up to 3.4 s), and twice went past jest's 5 s.
-    beforeEach(() => setUp(), 20_000);
+    beforeEach(() => setUp());
 
     it('a JPEG with GPS: 201, a draft with two WebP sizes on disk; /media serves a size, never the original', async () => {
       const res = await upload(PHOTO);
@@ -211,8 +213,9 @@ describe('gallery (e2e)', () => {
       // UNIQUE (property_id, original_sha256) and one property per installation leave no second row
       // today; the singleton index is lifted for this test only, to reach the reference check.
       await fd.sql(`DROP INDEX property_singleton`);
+      let other: string | undefined;
       try {
-        const [{ id: other }] = await fd.sql<{ id: string }>(`INSERT INTO property (name) VALUES ('Drugi objekat') RETURNING id`);
+        [{ id: other }] = await fd.sql<{ id: string }>(`INSERT INTO property (name) VALUES ('Drugi objekat') RETURNING id`);
         const [{ id: otherCategory }] = await fd.sql<{ id: string }>(
           `INSERT INTO gallery_category (property_id, name, position) VALUES ($1, '{"sr":"Drugo"}', 1) RETURNING id`,
           [other],
@@ -230,9 +233,13 @@ describe('gallery (e2e)', () => {
         const again = (await upload(PHOTO)).body;
         expect((await fd.del(`/gallery/photos/${again.id}`, fd.owner)).status).toBe(204);
         expect(files()).not.toContain(at(sha(PHOTO)));
-        await fd.sql(`DELETE FROM gallery_category WHERE property_id = $1`, [other]);
-        await fd.sql(`DELETE FROM property WHERE id = $1`, [other]);
       } finally {
+        // Even when an expect above failed: the index must come back for every later suite.
+        if (other) {
+          await fd.sql(`DELETE FROM gallery_photo WHERE property_id = $1`, [other]);
+          await fd.sql(`DELETE FROM gallery_category WHERE property_id = $1`, [other]);
+          await fd.sql(`DELETE FROM property WHERE id = $1`, [other]);
+        }
         await fd.sql(`CREATE UNIQUE INDEX IF NOT EXISTS property_singleton ON property ((true))`);
       }
     });
