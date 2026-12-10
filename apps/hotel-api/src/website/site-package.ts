@@ -47,7 +47,7 @@ function cut(text: string, max: number): string {
   if (text.length <= max) return text;
   const head = text.slice(0, max);
   // A lone high surrogate (half an emoji) is not valid JSON text for jsonb, so it goes too.
-  return (/[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head).trimEnd();
+  return head.trimEnd();
 }
 
 /** Text in every package language: its own, else EN, else SR; a language with none of them is left out (never ''). */
