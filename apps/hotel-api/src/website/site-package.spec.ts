@@ -136,6 +136,17 @@ describe('buildSitePackage', () => {
     expect(buildSitePackage(source()).property.name).toBe('Hotel Dunav');
   });
 
+  it('a cut never splits an emoji, and an emoji within the limit stays', () => {
+    const emoji = '\u{1F600}';
+    const split = source({ property: { name: 'Hotel Dunav', address: null, city: `${'x'.repeat(99)}${emoji}y`, phone: null, email: null } });
+    const city = buildSitePackage(split).property.city;
+    expect(city).toBe('x'.repeat(99));
+    expect(() => encodeURIComponent(city)).not.toThrow();
+    const fits = `${'x'.repeat(98)}${emoji}`;
+    const whole = source({ property: { name: 'Hotel Dunav', address: null, city: fits, phone: null, email: null } });
+    expect(buildSitePackage(whole).property.city).toBe(fits);
+  });
+
   it('a block whose text has neither EN nor SR keeps an empty text, never an empty string', () => {
     const empty = source({
       pages: [{ slug: '', title: {}, blocks: [{ id: 'b1', kind: 'story', hidden: false, title: {}, text: {} }] }],

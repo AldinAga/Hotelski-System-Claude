@@ -44,7 +44,10 @@ const MAX = { name: 200, address: 300, city: 100, phone: 40, email: 254, roomNam
 
 /** At most `max` characters; never ends up blank, since the input is trimmed text. */
 function cut(text: string, max: number): string {
-  return text.length > max ? text.slice(0, max).trimEnd() : text;
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  // A lone high surrogate (half an emoji) is not valid JSON text for jsonb, so it goes too.
+  return (/[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head).trimEnd();
 }
 
 /** Text in every package language: its own, else EN, else SR; a language with none of them is left out (never ''). */
