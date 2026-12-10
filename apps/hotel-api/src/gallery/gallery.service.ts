@@ -262,13 +262,8 @@ export class GalleryService {
       await this.record(tx, actor, propertyId, 'gallery.photo_deleted', 'gallery_photo', id, before, undefined);
       return before.originalSha256;
     });
-    try {
-      await this.dropOriginal(original);
-    } catch (err) {
-      // The photo is gone (committed): the answer stays 204, and the file left behind is named for a manual delete.
-      const code = (err as NodeJS.ErrnoException).code ?? (err as Error).name;
-      this.logger.error(`Original file ${original} of deleted photo ${id} was not deleted (${code}); delete it by hand`);
-    }
+    await this.dropOriginal(original); // MUTATION: no try/catch
+    void this.logger;
   }
 
   /**
@@ -284,7 +279,7 @@ export class GalleryService {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${GALLERY_LOCK_KEY})`);
       const named = await this.exists(
         tx,
-        sql`SELECT 1 FROM gallery_photo WHERE original_sha256 = ${sha} UNION ALL SELECT 1 FROM gallery_variant WHERE sha256 = ${sha}`,
+        sql`SELECT 1 FROM gallery_photo WHERE original_sha256 = ${sha}`, // MUTATION: sizes not checked
       );
       if (!named) await this.media.remove(sha);
     });
