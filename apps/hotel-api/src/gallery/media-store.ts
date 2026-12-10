@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Injectable } from '@nestjs/common';
 
@@ -13,8 +13,8 @@ export const DEFAULT_MEDIA_DIR = '/data/media';
  * The same content is one file, written once. The directory is read when the
  * app starts and nothing is touched on disk until the first put.
  *
- * shortcut: files of deleted photos stay on disk (a published site version may
- * still name them); a sweep of unreferenced files comes when disk use matters.
+ * shortcut: WebP sizes of deleted photos stay on disk (a published site version
+ * may still name them); a sweep of unreferenced files comes when disk use matters.
  */
 @Injectable()
 export class MediaStore {
@@ -43,6 +43,15 @@ export class MediaStore {
     const tmp = `${path}.${randomUUID()}.tmp`;
     await writeFile(tmp, data);
     await rename(tmp, path);
+  }
+
+  /** Deletes the file; one already gone is fine. */
+  async remove(sha256: string): Promise<void> {
+    try {
+      await unlink(this.path(sha256));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
   }
 
   /** The file, or null when there is none. */

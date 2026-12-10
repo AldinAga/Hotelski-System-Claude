@@ -5,6 +5,7 @@ import { messageFor } from './messages';
 const GALLERY_MESSAGES: Record<string, string> = {
   not_an_image: 'Datoteka nije slika u formatu JPEG, PNG ili WebP.',
   image_too_small: 'Slika je preuska: potrebno je najmanje 480 piksela širine.',
+  image_too_large: 'Slika ima previše piksela (najviše 50 megapiksela). Smanjite je pa pokušajte ponovo.',
   unsupported_media_type: 'Slika mora biti JPEG, PNG ili WebP.',
   // A body over the limit is refused by the API's parser, without a code of its own.
   http_413: 'Slika je veća od 20 MB.',

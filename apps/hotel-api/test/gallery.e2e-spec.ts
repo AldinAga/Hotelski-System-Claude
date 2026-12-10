@@ -192,15 +192,48 @@ describe('gallery (e2e)', () => {
       expect((await photoRows()).map((r) => r.id)).toEqual([b, a]);
     });
 
-    it('DELETE removes the photo and its sizes; the files stay on disk, /media no longer serves them', async () => {
+    it('DELETE removes the photo, its sizes and the original file (EXIF/GPS); the WebP files stay', async () => {
       const photo = (await upload(PHOTO)).body;
+      const sizes = (photo.variants as Array<{ sha256: string }>).map((v) => at(v.sha256));
+      expect(files()).toContain(at(sha(PHOTO)));
       const res = await fd.del(`/gallery/photos/${photo.id}`, fd.owner);
       expect(res.status).toBe(204);
       expect(await photoRows()).toEqual([]);
       expect(await fd.sql(`SELECT 1 FROM gallery_variant`)).toEqual([]);
-      expect(files()).toHaveLength(3);
+      expect(files()).toEqual(sizes.sort());
       expect((await fd.get(`/media/${photo.variants[0].sha256}`)).status).toBe(404);
       expect((await fd.del(`/gallery/photos/${photo.id}`, fd.owner)).body.code).toBe('photo_not_found');
+    });
+
+    it('DELETE keeps the original file while another row (another property) names the same file', async () => {
+      const photo = (await upload(PHOTO)).body;
+      // UNIQUE (property_id, original_sha256) and one property per installation leave no second row
+      // today; the singleton index is lifted for this test only, to reach the reference check.
+      await fd.sql(`DROP INDEX property_singleton`);
+      try {
+        const [{ id: other }] = await fd.sql<{ id: string }>(`INSERT INTO property (name) VALUES ('Drugi objekat') RETURNING id`);
+        const [{ id: otherCategory }] = await fd.sql<{ id: string }>(
+          `INSERT INTO gallery_category (property_id, name, position) VALUES ($1, '{"sr":"Drugo"}', 1) RETURNING id`,
+          [other],
+        );
+        await fd.sql(
+          `INSERT INTO gallery_photo (property_id, category_id, position, original_sha256, bytes, width, height)
+           VALUES ($1, $2, 1, $3, $4, 1200, 2000)`,
+          [other, otherCategory, sha(PHOTO), PHOTO.length],
+        );
+        expect((await fd.del(`/gallery/photos/${photo.id}`, fd.owner)).status).toBe(204);
+        expect(files()).toContain(at(sha(PHOTO)));
+
+        // The last row naming it goes: so does the file.
+        await fd.sql(`DELETE FROM gallery_photo WHERE property_id = $1`, [other]);
+        const again = (await upload(PHOTO)).body;
+        expect((await fd.del(`/gallery/photos/${again.id}`, fd.owner)).status).toBe(204);
+        expect(files()).not.toContain(at(sha(PHOTO)));
+        await fd.sql(`DELETE FROM gallery_category WHERE property_id = $1`, [other]);
+        await fd.sql(`DELETE FROM property WHERE id = $1`, [other]);
+      } finally {
+        await fd.sql(`CREATE UNIQUE INDEX IF NOT EXISTS property_singleton ON property ((true))`);
+      }
     });
 
     it('categories: a name needs sr; a PUT renames', async () => {

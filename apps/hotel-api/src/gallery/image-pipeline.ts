@@ -9,6 +9,9 @@ export type VariantSize = (typeof VARIANT_SIZES)[number];
 
 const FORMATS = new Set(['jpeg', 'png', 'webp']);
 
+/** 50 megapixels: past any camera a hotel uses, and a bound on the memory one decode takes. */
+export const MAX_PIXELS = 50_000_000;
+
 export interface ProcessedImage {
   original: { sha256: string; width: number; height: number };
   variants: Array<{ size: VariantSize; sha256: string; bytes: number; data: Buffer }>;
@@ -28,13 +31,21 @@ const notAnImage = () => new DomainError('not_an_image', 'Datoteka nije slika u 
 @Injectable()
 export class ImagePipeline {
   async process(input: Buffer): Promise<ProcessedImage> {
-    const meta = await sharp(input)
+    // Only the header is read here; the pixel limit is checked below with its own refusal.
+    const meta = await sharp(input, { limitInputPixels: false })
       .metadata()
       .catch(() => {
         throw notAnImage();
       });
     const { format, width: w, height: h } = meta;
     if (!format || !FORMATS.has(format) || !w || !h) throw notAnImage();
+    // A small, well-compressed file can claim huge dimensions, and each size decodes it whole.
+    if (w * h > MAX_PIXELS) {
+      throw new DomainError('image_too_large', 'Slika ima previše piksela: najviše 50 megapiksela.', 422, {
+        pixels: w * h,
+        maxPixels: MAX_PIXELS,
+      });
+    }
     // Orientations 5-8 turn the picture by 90 degrees: width and height swap.
     const turned = (meta.orientation ?? 1) >= 5;
     const width = turned ? h : w;
@@ -53,7 +64,7 @@ export class ImagePipeline {
       let data: Buffer;
       try {
         // rotate() without an angle applies the EXIF orientation; no keepMetadata(), so the output carries none.
-        data = await sharp(input).rotate().resize({ width: size }).webp({ quality: 80 }).toBuffer();
+        data = await sharp(input, { limitInputPixels: MAX_PIXELS }).rotate().resize({ width: size }).webp({ quality: 80 }).toBuffer();
       } catch {
         // A header that reads but pixels that do not (a cut-off file).
         throw notAnImage();

@@ -88,4 +88,30 @@ describe('ImagePipeline', () => {
     const err = await refusal(await plain(479, 2000));
     expect([err.status, err.code, err.details]).toEqual([422, 'image_too_small', { width: 479, minWidth: 480 }]);
   });
+
+  it('a small file whose header claims 8000x7000 (56 MP): 422 image_too_large before any decode', async () => {
+    const huge = withPngSize(await plain(1000, 1000), 8000, 7000);
+    expect(huge.length).toBeLessThan(100_000);
+    expect(await sharp(huge, { limitInputPixels: false }).metadata()).toMatchObject({ width: 8000, height: 7000 });
+    const err = await refusal(huge);
+    expect([err.status, err.code, err.details]).toEqual([422, 'image_too_large', { pixels: 56_000_000, maxPixels: 50_000_000 }]);
+  });
 });
+
+/** The PNG with the IHDR width and height rewritten (and its CRC fixed); the pixel data stays as it was. */
+function withPngSize(png: Buffer, width: number, height: number): Buffer {
+  const out = Buffer.from(png);
+  out.writeUInt32BE(width, 16);
+  out.writeUInt32BE(height, 20);
+  out.writeUInt32BE(crc32(out.subarray(12, 29)), 29); // over the chunk type and its 13 data bytes
+  return out;
+}
+
+function crc32(data: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    c ^= data[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}

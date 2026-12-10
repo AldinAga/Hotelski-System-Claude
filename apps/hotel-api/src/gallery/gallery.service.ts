@@ -13,7 +13,11 @@ import { MediaStore } from './media-store';
 
 export const WEBSITE_MODULE = 'hotel.website';
 
-/** Uploads of one property run one at a time, so two cannot both fit under the storage limit. */
+/**
+ * One key for the whole installation (not per property): uploads run one at a
+ * time, so two cannot both fit under the storage limit, and dropping an original
+ * file cannot race an upload of the same file.
+ */
 export const GALLERY_LOCK_KEY = 7_301_025;
 
 /** The hub protocol caps a photo caption at 500 characters (packages/hub-protocol site.ts). */
@@ -245,15 +249,32 @@ export class GalleryService {
   async deletePhoto(id: string, actor: AuthUser): Promise<void> {
     if (!isUuid(id)) throw photoNotFound();
     const propertyId = await this.property.id();
-    await this.db.transaction(async (tx) => {
+    const original = await this.db.transaction(async (tx) => {
       const { rows } = await tx.execute<{ id: string }>(
         sql`SELECT id FROM gallery_photo WHERE id = ${id} AND property_id = ${propertyId} FOR UPDATE`,
       );
       if (!rows[0]) throw photoNotFound();
       const before = await this.readPhoto(tx, propertyId, id);
-      // The variants go with it (ON DELETE CASCADE); the files stay (MediaStore).
+      // The variant rows go with it (ON DELETE CASCADE).
       await tx.execute(sql`DELETE FROM gallery_photo WHERE id = ${id} AND property_id = ${propertyId}`);
       await this.record(tx, actor, propertyId, 'gallery.photo_deleted', 'gallery_photo', id, before, undefined);
+      return before.originalSha256;
+    });
+    await this.dropOriginal(original);
+  }
+
+  /**
+   * The original keeps the camera's EXIF (GPS position), so its file goes once no
+   * photo names it. The WebP sizes carry no metadata and stay: a published site
+   * version may still name them (MediaStore).
+   */
+  private async dropOriginal(sha: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      // The upload lock: an upload of the same file cannot write it back between the check and the unlink.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${GALLERY_LOCK_KEY})`);
+      if (!(await this.exists(tx, sql`SELECT 1 FROM gallery_photo WHERE original_sha256 = ${sha}`))) {
+        await this.media.remove(sha);
+      }
     });
   }
 
