@@ -165,7 +165,7 @@ export class BookingRequestsService implements OnModuleInit {
       VALUES (${propertyId}, ${p.requestId}, ${p.source}, ${JSON.stringify(guest)}::jsonb, ${unitTypeId}, ${unitId},
               ${p.arrival}::date, ${p.departure}::date, ${p.adults}, ${p.children}, ${p.note ?? null}, ${language},
               ${p.quotedTotalMinor}, ${p.receivedAt}::timestamptz)
-      ON CONFLICT DO NOTHING`);
+      ON CONFLICT (property_id, hub_request_id) DO NOTHING`);
   }
 
   async list(statusRaw: unknown): Promise<BookingRequestList> {
@@ -316,8 +316,10 @@ export class BookingRequestsService implements OnModuleInit {
       );
       const r = rows[0];
       if (!r) throw requestNotFound();
-      if (r.status !== 'new' && r.decision_key === key && r.status === outcome) return;
-      void requestDecided;
+      if (r.status !== 'new') {
+        if (r.decision_key === key && r.status === outcome) return;
+        throw requestDecided();
+      }
       const done = await act(tx, propertyId, r);
       const now = this.clock().toISOString();
       await tx.execute(sql`

@@ -22,7 +22,6 @@ export class BookingRequestsController {
 
   /** `{ key, guarantee, ratePlanId, unitId? }`: books through ReservationsService.book; 409 no_availability leaves it new. */
   @Post(':id/confirm')
-  @Roles('owner', 'manager', 'receptionist', 'housekeeping')
   @HttpCode(200)
   @LicensedAction(BOOKING_ENGINE, 'request.decide')
   confirm(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<BookingRequestView> {
