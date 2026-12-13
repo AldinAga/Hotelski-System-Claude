@@ -54,8 +54,7 @@ export class AriStore {
       ON CONFLICT (tenant_id, scope_key, day) DO UPDATE
          SET available = EXCLUDED.available, price_minor = EXCLUDED.price_minor, min_stay = EXCLUDED.min_stay,
              closed = EXCLUDED.closed, cta = EXCLUDED.cta, ctd = EXCLUDED.ctd,
-             revision = EXCLUDED.revision, received_at = now()
-       WHERE ari_day.revision < EXCLUDED.revision`);
+             revision = EXCLUDED.revision, received_at = now()`);
   }
 
   /** The stay [arrival, departure) for every unit type of the tenant; a unit without a type is not sold online. */
@@ -78,7 +77,7 @@ export class AriStore {
         SELECT scope_key, count(*)::int AS nights_known, min(available) AS available, bool_or(closed) AS closed,
                CASE WHEN count(price_minor) = count(*) THEN sum(price_minor)::text END AS total
           FROM ari_day
-         WHERE tenant_id = ${tenantId} AND scope_key LIKE 'unit_type:%'
+         WHERE scope_key LIKE 'unit_type:%'
            AND day >= ${q.arrival}::date AND day < ${q.departure}::date
          GROUP BY scope_key
       )
