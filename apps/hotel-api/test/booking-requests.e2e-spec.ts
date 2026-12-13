@@ -152,7 +152,9 @@ describe('booking requests (e2e)', () => {
     it('two requests for the last room: the list shows the second as gone, its confirm is 409 no_availability and it stays new', async () => {
       const single = await fd.pricedType('SGL', 1);
       const first = await idOf(await receive({ unitTypeId: single.typeId }));
-      const second = await idOf(await receive({ unitTypeId: single.typeId, arrival: '2026-11-11', departure: '2026-11-13' }));
+      const second = await idOf(
+        await receive({ unitTypeId: single.typeId, arrival: '2026-11-11', departure: '2026-11-13', receivedAt: new Date(NOW.getTime() + 60_000).toISOString() }),
+      );
       const before = (await fd.get('/booking-requests')).body.requests as Array<{ id: string; stillAvailable: boolean }>;
       expect(before.map((r) => [r.id, r.stillAvailable])).toEqual([
         [first, true],
