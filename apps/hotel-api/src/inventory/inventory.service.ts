@@ -117,6 +117,24 @@ export class InventoryService {
   }
 
   /**
+   * The days of [from, to) as lockDays would see them, read without any lock
+   * and without writing: a day with no row yet counts the active units now.
+   * For a display only (booking requests: "still available"); a booking
+   * decides through take.
+   */
+  async availableDays(tx: Tx, propertyId: string, scope: Scope, from: string, to: string): Promise<InventoryDay[]> {
+    assertRange(from, to);
+    const { rows } = await tx.execute<{ day: string; total: number; sold: number; blocked: number }>(sql`
+      SELECT g.day::date::text AS day, COALESCE(d.total, (${this.totalSql(propertyId, scope)})) AS total,
+             COALESCE(d.sold, 0) AS sold, COALESCE(d.blocked, 0) AS blocked
+        FROM generate_series(${from}::date, ${to}::date - 1, interval '1 day') AS g(day)
+        LEFT JOIN inventory_day d
+          ON d.property_id = ${propertyId} AND d.scope_kind = ${scope.kind} AND d.scope_id = ${scope.id} AND d.day = g.day::date
+       ORDER BY g.day`);
+    return rows.map((r) => ({ day: r.day, total: r.total, sold: r.sold, blocked: r.blocked }));
+  }
+
+  /**
    * Adds `delta` to `column` for every night of [from, to). Taking (+1) is
    * refused with 409 no_availability naming the first night already full.
    */
