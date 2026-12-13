@@ -99,7 +99,7 @@ export function SiteEditor() {
     setError(null);
     setNotice(null);
     try {
-      const next = await api<SiteView>(`/site/pages/${page.id}/blocks`, send('PUT', { version: base, blocks: draft.map(cleanBlock) }));
+      const next = await api<SiteView>(`/site/pages/${page.id}/blocks`, send('PUT', { blocks: draft.map(cleanBlock) }));
       setSite(next);
       setBase(next.version);
       setDraft(null);
