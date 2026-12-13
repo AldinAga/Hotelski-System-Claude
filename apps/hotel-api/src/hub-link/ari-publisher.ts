@@ -121,6 +121,7 @@ export class AriPublisher {
                h.price_minor::text AS price_minor, h.closed, h.hash
           FROM hashed h
           LEFT JOIN hub_ari_sent sent ON sent.property_id = ${propertyId} AND sent.scope_key = h.scope_key AND sent.day = h.day
+         WHERE sent.hash IS DISTINCT FROM h.hash
          ORDER BY h.scope_key, h.day`);
 
       for (const part of chunks(rows)) {
