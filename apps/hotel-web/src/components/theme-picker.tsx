@@ -69,7 +69,7 @@ export function ThemePicker({
           Sajt i na engleskom
         </label>
       </div>
-      {logo && false && (
+      {logo && !logo.caption.sr && (
         <p role="alert" className="error">
           Logo nema opis na srpskom, pa neće biti objavljen. Dodajte opis u galeriji.
         </p>

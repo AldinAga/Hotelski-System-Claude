@@ -51,7 +51,7 @@ const nextConfig: NextConfig = {
     // gets the policy that admits Turnstile, /sajt/pregled the one that lets the
     // editor frame it (preflight N10), every other page the strict one.
     return [
-      { source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: csp(false, true) }, ...otherHeaders] },
+      { source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: csp(false) }, ...otherHeaders] },
       { source: '/prijava', headers: [{ key: 'Content-Security-Policy', value: csp(true) }] },
       {
         source: '/sajt/pregled',
