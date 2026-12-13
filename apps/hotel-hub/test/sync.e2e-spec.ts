@@ -4,11 +4,10 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import type { HubToHotel } from '@hotel/hub-protocol';
-import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import WebSocket from 'ws';
+import { AriStore } from '../src/ari/ari.store';
 import { DeliveryService } from '../src/sync/delivery.service';
-import { SyncHandlers } from '../src/sync/handlers';
 import { TenantsService } from '../src/tenants/tenants.service';
 import { createTestApp } from './app';
 import type { TestDb } from './db';
@@ -48,9 +47,12 @@ describe('WebSocket /v1/sync', () => {
     const t = await createTestApp();
     app = t.app;
     db = t.testDb!;
-    app.get(SyncHandlers).register('ari.delta', async (tx, tenantId, msg) => {
-      // Runs inside the receiving transaction: what it writes commits with the message id.
-      await tx.execute(sql`SELECT 1`);
+    // ari.delta is handled by AriModule (Task 4); its store records each call. It runs
+    // inside the receiving transaction: what it writes commits with the message id.
+    const store = app.get(AriStore);
+    const apply = store.apply.bind(store);
+    jest.spyOn(store, 'apply').mockImplementation(async (tx, tenantId, msg) => {
+      await apply(tx, tenantId, msg);
       handled.push({ tenantId, id: msg.id });
     });
     await app.listen(0, '127.0.0.1');
