@@ -10,6 +10,7 @@ import { PropertyContext } from '../common/property-context';
 import { DB, type Db } from '../db/tokens';
 import { LicenceStore } from '../licensing/licence.store';
 import { LICENSING_CONFIG, type LicensingConfig } from '../licensing/licensing.config';
+import { AriPublisher } from './ari-publisher';
 import { HubInboundRegistry } from './hub-inbound.registry';
 
 export const HUB_MODULE = 'hotel.core';
@@ -20,6 +21,8 @@ export const BACKOFF_MAX_MS = 60_000;
 export const FLUSH_MS = 2_000;
 /** A message sent on this connection without an answer is sent again after this long. */
 export const RESEND_MS = 30_000;
+/** How often ARI is compared and its changes queued while connected (and once right after connecting). */
+export const ARI_TICK_MS = 60_000;
 const PAIR_TIMEOUT_MS = 10_000;
 const HANDSHAKE_MS = 10_000;
 const BATCH = 100;
@@ -94,7 +97,9 @@ export class HubLinkService implements OnModuleDestroy {
   private backoff = BACKOFF_MIN_MS;
   private retry: NodeJS.Timeout | null = null;
   private ticker: NodeJS.Timeout | null = null;
+  private ariTicker: NodeJS.Timeout | null = null;
   private flushing = false;
+  private publishing = false;
   /** Outbox ids sent on the current connection, and when. */
   private readonly sentAt = new Map<string, number>();
   /** Frames from the hub are handled one at a time, in arrival order. */
@@ -107,6 +112,7 @@ export class HubLinkService implements OnModuleDestroy {
     private readonly property: PropertyContext,
     private readonly audit: AuditService,
     private readonly registry: HubInboundRegistry,
+    private readonly ari: AriPublisher,
   ) {}
 
   /** Called by startServices; never throws. Without a pairing nothing connects until pair(). */
@@ -115,6 +121,8 @@ export class HubLinkService implements OnModuleDestroy {
     this.started = true;
     this.ticker = setInterval(() => void this.flush(), FLUSH_MS);
     this.ticker.unref();
+    this.ariTicker = setInterval(() => void this.publishAri(), ARI_TICK_MS);
+    this.ariTicker.unref();
     void this.connect();
   }
 
@@ -123,8 +131,10 @@ export class HubLinkService implements OnModuleDestroy {
     this.generation += 1;
     if (this.retry) clearTimeout(this.retry);
     if (this.ticker) clearInterval(this.ticker);
+    if (this.ariTicker) clearInterval(this.ariTicker);
     this.retry = null;
     this.ticker = null;
+    this.ariTicker = null;
     this.socket?.terminate();
     this.socket = null;
     this.open = false;
@@ -177,6 +187,8 @@ export class HubLinkService implements OnModuleDestroy {
            SET hub_url = EXCLUDED.hub_url, public_base_url = EXCLUDED.public_base_url,
                credential_enc = EXCLUDED.credential_enc, tenant_slug = EXCLUDED.tenant_slug,
                paired_at = now(), last_connected_at = NULL, last_error = NULL`);
+      // The hub (perhaps another tenant) gets the whole ARI snapshot on the next tick.
+      await tx.execute(sql`DELETE FROM hub_ari_sent WHERE property_id = ${propertyId}`);
       await this.audit.record(tx, {
         propertyId,
         actorUserId: actor.id,
@@ -245,6 +257,21 @@ export class HubLinkService implements OnModuleDestroy {
     }
   }
 
+  /** Queues the ARI days that changed, then sends. Only while connected; never throws. */
+  private async publishAri(): Promise<void> {
+    if (this.open && !this.publishing) {
+      this.publishing = true;
+      try {
+        await this.ari.tick();
+      } catch (err) {
+        this.log.warn(`ARI not queued: ${err instanceof Error ? err.name : 'error'}`);
+      } finally {
+        this.publishing = false;
+      }
+    }
+    await this.flush();
+  }
+
   // ---- the connection ----
 
   private restart(): void {
@@ -302,7 +329,7 @@ export class HubLinkService implements OnModuleDestroy {
       if (!current()) return;
       this.open = true;
       this.backoff = BACKOFF_MIN_MS;
-      void this.markConnected(propertyId).then(() => this.flush());
+      void this.markConnected(propertyId).then(() => this.publishAri());
     });
     ws.on('message', (data) => {
       if (!current()) return;
