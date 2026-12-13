@@ -15,7 +15,8 @@ import { HubOutbox } from '../hub-link/hub-outbox.service';
 import { InventoryService, scopeFor, type Scope } from '../inventory/inventory.service';
 import { OutboxService } from '../mail/outbox.service';
 import { formatDay, type MailLanguage, type Template } from '../mail/templates';
-import { GUARANTEES, ReservationsService, type Guarantee } from '../reservations/reservations.service';
+import { GUARANTEES, MAX_GUESTS_PER_STAY, ReservationsService, type Guarantee } from '../reservations/reservations.service';
+import { MAX_STAY_NIGHTS } from '../reservations/stay-dates';
 
 export const BOOKING_ENGINE = 'hotel.booking_engine';
 
@@ -151,6 +152,16 @@ export class BookingRequestsService implements OnModuleInit {
    */
   async receive(tx: Tx, propertyId: string, msg: RequestNew): Promise<void> {
     const p = msg.payload;
+    // The protocol bounds neither guests nor nights; book() does (and adults is an int column), so such a
+    // request could never be confirmed, and a stored one keeps the availability read in views() short.
+    // Declined at once: throwing would mean no ACK and the hub resending for ever.
+    const nights = (Date.parse(p.departure) - Date.parse(p.arrival)) / 86_400_000;
+    if (p.adults > MAX_GUESTS_PER_STAY || p.children > MAX_GUESTS_PER_STAY || nights > MAX_STAY_NIGHTS) {
+      await this.sendOutcome(tx, { hub_request_id: p.requestId, property_id: propertyId } as RequestRow, 'declined');
+      return;
+    }
+    // Postgres text and jsonb refuse NUL; the protocol does not.
+    const clean = (s: string) => s.replace(/\u0000/g, '');
     const exists = async (table: SQL, id: string | undefined): Promise<string | null> => {
       if (!id) return null;
       const { rows } = await tx.execute(sql`SELECT 1 FROM ${table} WHERE id = ${id} AND property_id = ${propertyId}`);
@@ -158,12 +169,13 @@ export class BookingRequestsService implements OnModuleInit {
     };
     const unitTypeId = await exists(sql`unit_type`, p.unitTypeId);
     const unitId = await exists(sql`unit`, p.unitId);
-    const { language, ...guest } = p.guest;
+    const { language, ...rest } = p.guest;
+    const guest = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, clean(v)]));
     await tx.execute(sql`
       INSERT INTO booking_request (property_id, hub_request_id, source, guest, unit_type_id, unit_id, arrival, departure,
                                    adults, children, note, language, quoted_total_minor, received_at)
       VALUES (${propertyId}, ${p.requestId}, ${p.source}, ${JSON.stringify(guest)}::jsonb, ${unitTypeId}, ${unitId},
-              ${p.arrival}::date, ${p.departure}::date, ${p.adults}, ${p.children}, ${p.note ?? null}, ${language},
+              ${p.arrival}::date, ${p.departure}::date, ${p.adults}, ${p.children}, ${p.note === undefined ? null : clean(p.note)}, ${language},
               ${p.quotedTotalMinor}, ${p.receivedAt}::timestamptz)
       ON CONFLICT (property_id, hub_request_id) DO NOTHING`);
   }

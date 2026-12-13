@@ -103,6 +103,31 @@ describe('booking requests (e2e)', () => {
       const res = await fd.get('/booking-requests');
       expect(res.body.requests[0]).toMatchObject({ status: 'new', stillAvailable: false });
     });
+
+    it('content the protocol allows but the table cannot hold is never thrown back at the hub', async () => {
+      // A NUL character: Postgres text and jsonb refuse it, so it is dropped.
+      const withNul = await receive({ guest: { ...GUEST, lastName: 'An\u0000ić' }, note: 'Kasni\u0000 dolazak' });
+      const [row] = await fd.sql<{ guest: { lastName: string }; note: string }>(
+        `SELECT guest, note FROM booking_request WHERE hub_request_id = $1`,
+        [withNul],
+      );
+      expect([row.guest.lastName, row.note]).toEqual(['Anić', 'Kasni dolazak']);
+
+      // More guests than one stay takes (and than an int column holds): declined at once, nothing stored.
+      const tooMany = await receive({ adults: 3_000_000_000 });
+      expect(await fd.sql(`SELECT 1 FROM booking_request WHERE hub_request_id = $1`, [tooMany])).toHaveLength(0);
+      // A stay no reservation may have: declined too.
+      const tooLong = await receive({ departure: '9999-12-31' });
+      expect(await fd.sql(`SELECT 1 FROM booking_request WHERE hub_request_id = $1`, [tooLong])).toHaveLength(0);
+      const sent = (await outcomes()).map((o) => o.payload);
+      expect(sent).toHaveLength(2);
+      expect(sent).toEqual(
+        expect.arrayContaining([
+          { requestId: tooMany, status: 'declined' },
+          { requestId: tooLong, status: 'declined' },
+        ]),
+      );
+    });
   });
 
   describe('deciding', () => {
