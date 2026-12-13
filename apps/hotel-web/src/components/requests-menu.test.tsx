@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mockFetch } from '@/test/fetch-mock';
 import { RequestsMenu } from './requests-menu';
@@ -31,14 +31,15 @@ describe('RequestsMenu', () => {
     });
     const { unmount } = render(<RequestsMenu />);
     await screen.findByRole('link', { name: 'Zahtevi' });
-    await new Promise((r) => setTimeout(r, 20));
+    // The pending answers land inside act: no state update after the test has looked.
+    await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.queryByText(/Novih:/)).toBeNull();
     unmount();
 
     const calls = mockFetch({ 'GET /api/licence': { body: licence }, 'GET /api/auth/me': { body: { role: 'housekeeping' } } });
     render(<RequestsMenu />);
     await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
-    await new Promise((r) => setTimeout(r, 20));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.queryByRole('link', { name: 'Zahtevi' })).toBeNull();
   });
 });
