@@ -22,7 +22,7 @@ export function chunks<T>(days: T[], max = ARI_DAYS_PER_MESSAGE): T[][] {
   return out;
 }
 
-interface ChangedDay {
+type ChangedDay = {
   scope_kind: 'unit_type' | 'unit';
   scope_id: string;
   scope_key: string;
@@ -31,7 +31,7 @@ interface ChangedDay {
   price_minor: string | null;
   closed: boolean;
   hash: string;
-}
+};
 
 /**
  * ARI for the hub. tick() takes a snapshot of today..today+365 for every
