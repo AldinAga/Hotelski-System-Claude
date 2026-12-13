@@ -34,7 +34,6 @@ CREATE TABLE booking_request (
   decision_key text,
   reminded_at timestamptz,
   UNIQUE (property_id, id),
-  UNIQUE (property_id, hub_request_id),
   FOREIGN KEY (property_id, unit_type_id) REFERENCES unit_type (property_id, id),
   FOREIGN KEY (property_id, unit_id) REFERENCES unit (property_id, id),
   FOREIGN KEY (property_id, reservation_id) REFERENCES reservation (property_id, id),
