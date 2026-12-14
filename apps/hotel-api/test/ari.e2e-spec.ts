@@ -168,6 +168,45 @@ describe('ARI publisher (e2e)', () => {
     expect((await deltas())[2].days.every((d) => d.priceMinor === null)).toBe(true);
   });
 
+  it('after a restore rolls the revision sequence back, the next delta still outranks every earlier revision', async () => {
+    const t = await fd.pricedType('DBL', 2);
+    await fd.sql(`SELECT setval('hub_ari_revision', 1000)`);
+    expect(await ari.tick()).toBe(366);
+    // A backup taken before that tick brings the sequence back.
+    await fd.sql(`SELECT setval('hub_ari_revision', 1)`);
+    await fd.bookStay(t, '2026-12-10', '2026-12-11');
+    expect(await ari.tick()).toBe(1);
+    const [before, after] = (await deltas()).map((d) => d.revision);
+    expect(after).toBeGreaterThan(before);
+  });
+
+  it('a full tick (on every connect) sends all days again, unchanged ones too', async () => {
+    await fd.pricedType('DBL', 1);
+    expect(await ari.tick()).toBe(366);
+    expect(await ari.tick()).toBe(0);
+    expect(await ari.tick(true)).toBe(366);
+  });
+
+  it('a scope taken out of sale goes to the hub once as closed at 0', async () => {
+    const unit = await fd.post('/units', { name: 'Apartman 7' }, fd.manager);
+    expect(await ari.tick()).toBe(366);
+    expect((await fd.patch(`/units/${unit.body.id}`, { active: false })).status).toBe(200);
+    expect(await ari.tick()).toBe(366);
+    const days = (await deltas())[1].days;
+    expect(days.every((d) => 'unitId' in d.scope && d.scope.unitId === unit.body.id && d.available === 0 && d.closed && d.priceMinor === null)).toBe(true);
+    expect(await ari.tick()).toBe(0);
+  });
+
+  it('an inactive online plan sends no prices', async () => {
+    const t = await fd.pricedType('DBL', 1, 900_000);
+    expect((await setPlan(t.planId)).status).toBe(200);
+    expect(await ari.tick()).toBe(366);
+    expect((await deltas())[0].days.every((d) => d.priceMinor === 900_000)).toBe(true);
+    expect((await fd.patch(`/rate-plans/${t.planId}`, { active: false })).status).toBe(200);
+    expect(await ari.tick()).toBe(366);
+    expect((await deltas())[1].days.every((d) => d.priceMinor === null)).toBe(true);
+  });
+
   it('PUT /hub/online-plan needs hotel.booking_engine', async () => {
     await fd.reset();
     const t = await fd.pricedType('DBL', 1);

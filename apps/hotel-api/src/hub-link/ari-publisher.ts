@@ -80,15 +80,22 @@ export class AriPublisher {
     return { ratePlanId };
   }
 
-  /** The number of days queued for the hub; 0 when nothing changed or the installation is not paired. */
-  async tick(): Promise<number> {
+  /**
+   * The number of days queued for the hub; 0 when nothing changed or the installation is not paired.
+   * `full` sends every day regardless of hub_ari_sent (HubLinkService does it on each connect): a
+   * database restored from a backup has an older hub_ari_sent than what the hub holds.
+   */
+  async tick(full = false): Promise<number> {
     const propertyId = await this.property.id();
     return this.db.transaction(async (tx) => {
       // One tick at a time: two at once would both queue the same changed days.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${ARI_LOCK_KEY})`);
+      // An inactive online plan sells nothing: no prices, as without a plan.
       const { rows: props } = await tx.execute<{ timezone: string; plan: string | null; paired: boolean }>(sql`
         SELECT p.timezone,
-               (SELECT public_rate_plan_id FROM property_settings WHERE property_id = p.id) AS plan,
+               (SELECT s.public_rate_plan_id FROM property_settings s
+                  JOIN rate_plan rp ON rp.property_id = s.property_id AND rp.id = s.public_rate_plan_id AND rp.active
+                 WHERE s.property_id = p.id) AS plan,
                EXISTS (SELECT 1 FROM hub_link WHERE property_id = p.id) AS paired
           FROM property p WHERE p.id = ${propertyId}`);
       const { timezone, plan, paired } = props[0];
@@ -97,16 +104,25 @@ export class AriPublisher {
 
       await tx.execute(sql`DELETE FROM hub_ari_sent WHERE property_id = ${propertyId} AND day < ${today}::date`);
       const { rows } = await tx.execute<ChangedDay>(sql`
-        WITH scope AS (
+        WITH live AS (
           SELECT 'unit_type' AS kind, t.id,
                  (SELECT count(*)::int FROM unit u WHERE u.property_id = t.property_id AND u.unit_type_id = t.id AND u.active) AS total
             FROM unit_type t WHERE t.property_id = ${propertyId} AND t.active
           UNION ALL
           SELECT 'unit', u.id, 1 FROM unit u WHERE u.property_id = ${propertyId} AND u.unit_type_id IS NULL AND u.active
+        ), scope AS (
+          SELECT kind, id, total, true AS live FROM live
+          UNION ALL
+          -- Sent before but no longer for sale (deactivated, or a unit that got a type): closed at 0 on the hub.
+          SELECT DISTINCT split_part(sent.scope_key, ':', 1), split_part(sent.scope_key, ':', 2)::uuid, 0, false
+            FROM hub_ari_sent sent
+           WHERE sent.property_id = ${propertyId}
+             AND sent.scope_key NOT IN (SELECT kind || ':' || id FROM live)
         ), snap AS (
           SELECT s.kind, s.id, s.kind || ':' || s.id AS scope_key, d::date AS day,
-                 greatest(coalesce(i.total, s.total) - coalesce(i.sold, 0) - coalesce(i.blocked, 0), 0) AS available,
-                 r.price_minor, coalesce(r.closed, false) AS closed
+                 CASE WHEN s.live THEN greatest(coalesce(i.total, s.total) - coalesce(i.sold, 0) - coalesce(i.blocked, 0), 0) ELSE 0 END AS available,
+                 CASE WHEN s.live THEN r.price_minor END AS price_minor,
+                 NOT s.live OR coalesce(r.closed, false) AS closed
             FROM scope s
            CROSS JOIN generate_series(${today}::date, ${today}::date + 365, interval '1 day') AS d
             LEFT JOIN inventory_day i
@@ -121,11 +137,15 @@ export class AriPublisher {
                h.price_minor::text AS price_minor, h.closed, h.hash
           FROM hashed h
           LEFT JOIN hub_ari_sent sent ON sent.property_id = ${propertyId} AND sent.scope_key = h.scope_key AND sent.day = h.day
-         WHERE sent.hash IS DISTINCT FROM h.hash
+         WHERE ${full} OR sent.hash IS DISTINCT FROM h.hash
          ORDER BY h.scope_key, h.day`);
 
       for (const part of chunks(rows)) {
-        const { rows: seq } = await tx.execute<{ revision: string }>(sql`SELECT nextval('hub_ari_revision')::text AS revision`);
+        // Never below the wall clock in ms: a restore that rolls the sequence back still outranks
+        // every revision the hub already holds. setval keeps the next one strictly greater.
+        const { rows: seq } = await tx.execute<{ revision: string }>(sql`
+          SELECT setval('hub_ari_revision',
+                        greatest(nextval('hub_ari_revision'), (extract(epoch FROM clock_timestamp()) * 1000)::bigint))::text AS revision`);
         const revision = Number(seq[0].revision);
         const days: AriDay[] = part.map((r) => ({
           scope: r.scope_kind === 'unit_type' ? { unitTypeId: r.scope_id } : { unitId: r.scope_id },

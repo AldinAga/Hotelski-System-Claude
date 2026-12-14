@@ -187,8 +187,6 @@ export class HubLinkService implements OnModuleDestroy {
            SET hub_url = EXCLUDED.hub_url, public_base_url = EXCLUDED.public_base_url,
                credential_enc = EXCLUDED.credential_enc, tenant_slug = EXCLUDED.tenant_slug,
                paired_at = now(), last_connected_at = NULL, last_error = NULL`);
-      // The hub (perhaps another tenant) gets the whole ARI snapshot on the next tick.
-      await tx.execute(sql`DELETE FROM hub_ari_sent WHERE property_id = ${propertyId}`);
       await this.audit.record(tx, {
         propertyId,
         actorUserId: actor.id,
@@ -257,12 +255,15 @@ export class HubLinkService implements OnModuleDestroy {
     }
   }
 
-  /** Queues the ARI days that changed, then sends. Only while connected; never throws. */
-  private async publishAri(): Promise<void> {
-    if (this.open && !this.publishing) {
+  /**
+   * Queues the ARI days that changed (every day when `full`: right after connecting), then sends.
+   * Only while connected; never throws. A full tick does not yield to a running one (the lock orders them).
+   */
+  private async publishAri(full = false): Promise<void> {
+    if (this.open && (full || !this.publishing)) {
       this.publishing = true;
       try {
-        await this.ari.tick();
+        await this.ari.tick(full);
       } catch (err) {
         this.log.warn(`ARI not queued: ${err instanceof Error ? err.name : 'error'}`);
       } finally {
@@ -329,7 +330,7 @@ export class HubLinkService implements OnModuleDestroy {
       if (!current()) return;
       this.open = true;
       this.backoff = BACKOFF_MIN_MS;
-      void this.markConnected(propertyId).then(() => this.publishAri());
+      void this.markConnected(propertyId).then(() => this.publishAri(true));
     });
     ws.on('message', (data) => {
       if (!current()) return;
