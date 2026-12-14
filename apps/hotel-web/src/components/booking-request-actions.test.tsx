@@ -33,6 +33,21 @@ describe('BookingRequestActions', () => {
     expect((post.body as { key: string }).key).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it('the plan starts on the online plan only while it is active, else on the first active plan', () => {
+    const plans = [
+      ...PLANS,
+      { id: '44444444-4444-4444-8444-444444444444', code: 'WEB', name: { sr: 'Online' }, active: true },
+      { id: '55555555-5555-4555-8555-555555555555', code: 'OLD', name: { sr: 'Stara' }, active: false },
+    ] as RatePlan[];
+    const { unmount } = render(
+      <BookingRequestActions requestId={ID} guaranteeOptions={['pay_at_hotel']} ratePlans={plans} publicRatePlanId={plans[1].id} onDone={vi.fn()} />,
+    );
+    expect(screen.getByLabelText('Cenovnik')).toHaveValue(plans[1].id);
+    unmount();
+    render(<BookingRequestActions requestId={ID} guaranteeOptions={['pay_at_hotel']} ratePlans={plans} publicRatePlanId={plans[2].id} onDone={vi.fn()} />);
+    expect(screen.getByLabelText('Cenovnik')).toHaveValue(PLANS[0].id);
+  });
+
   it('a room taken in the meantime is said in the front desk words', async () => {
     mockFetch({ [`POST /api/booking-requests/${ID}/confirm`]: apiError(409, 'no_availability', 'x', { day: '2026-11-10' }) });
     render(<BookingRequestActions requestId={ID} guaranteeOptions={['pay_at_hotel']} ratePlans={PLANS} onDone={vi.fn()} />);
