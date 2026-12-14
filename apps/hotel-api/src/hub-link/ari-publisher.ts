@@ -144,7 +144,8 @@ export class AriPublisher {
         // Never below the wall clock in ms: a restore that rolls the sequence back still outranks
         // every revision the hub already holds. setval keeps the next one strictly greater.
         const { rows: seq } = await tx.execute<{ revision: string }>(sql`
-          SELECT nextval('hub_ari_revision')::text AS revision`);
+          SELECT setval('hub_ari_revision',
+                        greatest(nextval('hub_ari_revision'), (extract(epoch FROM clock_timestamp()) * 1000)::bigint))::text AS revision`);
         const revision = Number(seq[0].revision);
         const days: AriDay[] = part.map((r) => ({
           scope: r.scope_kind === 'unit_type' ? { unitTypeId: r.scope_id } : { unitId: r.scope_id },
