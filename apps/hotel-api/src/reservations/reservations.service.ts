@@ -14,6 +14,7 @@ import {
 } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { parseGuestInput, stayGuestsOf, type StayGuestView } from '../guests/guests.service';
 import { B2B_MODULE, lockAssignableCompany } from '../companies/companies.service';
 import { InventoryService, scopeFor, scopeOrder, type Scope } from '../inventory/inventory.service';
@@ -321,6 +322,7 @@ export class ReservationsService {
     private readonly rates: RatesService,
     private readonly outbox: OutboxService,
     private readonly licence: LicenceService,
+    private readonly portal: GuestPortalService,
   ) {}
 
   // ---- book ----
@@ -616,6 +618,8 @@ export class ReservationsService {
       });
       // Last, after every lock cancel takes: confirmations that have not gone out are closed (Ruling 40).
       await this.outbox.closeConfirmations(tx, propertyId, id);
+      // The guest portal link stops working and the hub drops the portal (portal.revoke, Task 15).
+      await this.portal.onReservationClosed(tx, propertyId, id);
       return { id, status: 'cancelled' as const, version: next };
     });
   }
