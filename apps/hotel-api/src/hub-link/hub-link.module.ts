@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { LicensingModule } from '../licensing/licensing.module';
+import { AriPublisher } from './ari-publisher';
 import { HubInboundRegistry } from './hub-inbound.registry';
 import { HubLinkController } from './hub-link.controller';
 import { HubLinkService } from './hub-link.service';
@@ -11,7 +12,7 @@ import { HubOutbox } from './hub-outbox.service';
 @Module({
   imports: [LicensingModule],
   controllers: [HubLinkController],
-  providers: [HubLinkService, HubOutbox, HubInboundRegistry],
+  providers: [HubLinkService, HubOutbox, HubInboundRegistry, AriPublisher],
   exports: [HubLinkService, HubOutbox, HubInboundRegistry],
 })
 export class HubLinkModule {}

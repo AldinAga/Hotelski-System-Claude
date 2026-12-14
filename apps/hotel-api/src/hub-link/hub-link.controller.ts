@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
-import { asBody, requireText } from '../common/input';
+import { asBody, isUuid, requireText, validationFailed } from '../common/input';
 import { LicensedAction } from '../licensing/licensed-action';
+import { AriPublisher } from './ari-publisher';
 import { HUB_MODULE, HubLinkService, type HubStatus } from './hub-link.service';
 
 // Action hub.manage (hotel.core). Pairing hands the hub this installation's
@@ -11,7 +12,10 @@ import { HUB_MODULE, HubLinkService, type HubStatus } from './hub-link.service';
 @Controller('hub')
 @LicensedAction(HUB_MODULE, 'hub.manage')
 export class HubLinkController {
-  constructor(private readonly hub: HubLinkService) {}
+  constructor(
+    private readonly hub: HubLinkService,
+    private readonly ari: AriPublisher,
+  ) {}
 
   @Post('pair')
   @Roles('owner')
@@ -24,5 +28,15 @@ export class HubLinkController {
   @Roles('owner', 'manager')
   status(): Promise<HubStatus> {
     return this.hub.status();
+  }
+
+  /** The rate plan sold online; its prices go to the hub with ARI. */
+  @Put('online-plan')
+  @Roles('owner', 'manager')
+  @LicensedAction('hotel.booking_engine', 'widget.manage')
+  onlinePlan(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<{ ratePlanId: string | null }> {
+    const v = asBody(body).ratePlanId;
+    if (v !== null && (typeof v !== 'string' || !isUuid(v))) throw validationFailed('ratePlanId');
+    return this.ari.setOnlinePlan(v, user);
   }
 }
