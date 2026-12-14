@@ -194,6 +194,14 @@ export class BookingRequestsService implements OnModuleInit {
     );
   }
 
+  async countNew(): Promise<{ new: number }> {
+    const propertyId = await this.property.id();
+    const { rows } = await this.db.execute<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM booking_request WHERE property_id = ${propertyId} AND status = 'new'`,
+    );
+    return { new: rows[0].n };
+  }
+
   async confirm(id: string, body: unknown, actor: AuthUser): Promise<BookingRequestView> {
     const b = asBody(body);
     const guarantee = requireOneOf(b, 'guarantee', GUARANTEES);
@@ -292,6 +300,14 @@ export class BookingRequestsService implements OnModuleInit {
     });
   }
 
+  /** The reservation a confirm of this request already made (book() is keyed by channel hub + the hub id). */
+  private async bookedFor(tx: Tx, r: RequestRow): Promise<{ id: string; number: string; guarantee: Guarantee } | null> {
+    const { rows } = await tx.execute<{ id: string; number: string; guarantee: Guarantee }>(sql`
+      SELECT id, number, guarantee FROM reservation
+       WHERE property_id = ${r.property_id} AND channel = 'hub' AND external_id = ${r.hub_request_id}`);
+    return rows[0] ?? null;
+  }
+
   /** Tells the hub what became of the request (its own stream: request:<hub id>). */
   async sendOutcome(tx: Tx, r: RequestRow, status: Decided, reservationNumber?: string): Promise<void> {
     const msg: RequestOutcome = {
@@ -329,25 +345,30 @@ export class BookingRequestsService implements OnModuleInit {
       const r = rows[0];
       if (!r) throw requestNotFound();
       if (r.status !== 'new') {
-        if (r.decision_key === key && r.status === outcome) return;
+        // The same key again answers with what it decided (a decline may have closed it as confirmed).
+        if (r.decision_key === key) return;
         throw requestDecided();
       }
-      const done = await act(tx, propertyId, r);
+      // A confirm whose book() committed but whose own transaction failed left the request new with a
+      // reservation: the guest already has it, so any other decision closes the request as confirmed.
+      const booked = outcome === 'confirmed' ? null : await this.bookedFor(tx, r);
+      const final: Decided = booked ? 'confirmed' : outcome;
+      const done = booked ? { reservation: booked, audit: { reservationId: booked.id, adopted: true } } : await act(tx, propertyId, r);
       const now = this.clock().toISOString();
       await tx.execute(sql`
         UPDATE booking_request
-           SET status = ${outcome}, decided_at = ${now}::timestamptz, decided_by = ${actor.id}, decision_key = ${key},
+           SET status = ${final}, decided_at = ${now}::timestamptz, decided_by = ${actor.id}, decision_key = ${key},
                reservation_id = ${done.reservation?.id ?? null}::uuid, guarantee = ${done.reservation?.guarantee ?? null}
          WHERE id = ${id} AND property_id = ${propertyId}`);
-      await this.sendOutcome(tx, r, outcome, done.reservation?.number);
+      await this.sendOutcome(tx, r, final, done.reservation?.number);
       await this.audit.record(tx, {
         propertyId,
         actorUserId: actor.id,
-        action: `booking_request.${outcome}`,
+        action: `booking_request.${final}`,
         entity: 'booking_request',
         entityId: id,
         before: { status: 'new' },
-        after: { status: outcome, ...done.audit },
+        after: { status: final, ...done.audit },
       });
     });
     return (await this.db.transaction((tx) => this.views(tx, propertyId, sql`br.id = ${id}`)))[0];

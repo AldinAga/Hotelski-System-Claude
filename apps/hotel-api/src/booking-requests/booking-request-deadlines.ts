@@ -61,6 +61,21 @@ export class BookingRequestDeadlines implements OnModuleDestroy {
   async tick(now: Date): Promise<void> {
     const at = now.toISOString();
     await this.db.transaction(async (tx) => {
+      // A confirm whose book() committed but whose own transaction failed left the request new with a
+      // reservation: close it as confirmed (no mail, the guest has the confirmation) instead of expiring it.
+      const { rows: adopted } = await tx.execute<RequestRow & { number: string }>(sql`
+        UPDATE booking_request br SET status = 'confirmed', decided_at = ${at}::timestamptz,
+               reservation_id = due.reservation_id, guarantee = due.guarantee
+          FROM (SELECT b.id, res.id AS reservation_id, res.number, res.guarantee
+                  FROM booking_request b
+                  JOIN reservation res ON res.property_id = b.property_id AND res.channel = 'hub'
+                                      AND res.external_id = b.hub_request_id::text
+                 WHERE b.status = 'new'
+                   FOR UPDATE OF b SKIP LOCKED) due
+         WHERE br.id = due.id AND br.status = 'new'
+        RETURNING ${REQUEST_COLUMNS}, due.number`);
+      for (const r of adopted) await this.requests.sendOutcome(tx, r, 'confirmed', r.number);
+
       const { rows: expired } = await tx.execute<RequestRow>(sql`
         UPDATE booking_request br SET status = 'expired', decided_at = ${at}::timestamptz
           FROM (SELECT b.id FROM booking_request b

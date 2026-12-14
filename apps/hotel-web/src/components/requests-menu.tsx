@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
-import type { BookingRequestList } from '@/lib/requests-types';
 import { useModules } from '@/lib/use-modules';
 import { useRole } from '@/lib/use-role';
 
@@ -21,9 +20,9 @@ export function RequestsMenu() {
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    api<BookingRequestList>('/booking-requests?status=new')
-      .then((l) => {
-        if (live) setCount(l.requests.length);
+    api<{ new: number }>('/booking-requests/count')
+      .then((c) => {
+        if (live) setCount(c.new);
       })
       .catch(() => undefined);
     return () => {

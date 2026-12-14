@@ -20,6 +20,13 @@ export class BookingRequestsController {
     return this.requests.list(status);
   }
 
+  /** `{ new: n }` for the menu: one count, without the availability the list reads per request. */
+  @Get('count')
+  @LicensedAction(BOOKING_ENGINE, 'request.view')
+  count(): Promise<{ new: number }> {
+    return this.requests.countNew();
+  }
+
   /** `{ key, guarantee, ratePlanId, unitId? }`: books through ReservationsService.book; 409 no_availability leaves it new. */
   @Post(':id/confirm')
   @HttpCode(200)

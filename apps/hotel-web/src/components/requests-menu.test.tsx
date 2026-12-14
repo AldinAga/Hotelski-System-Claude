@@ -15,19 +15,20 @@ describe('RequestsMenu', () => {
     const calls = mockFetch({
       'GET /api/licence': { body: licence },
       'GET /api/auth/me': { body: { role: 'receptionist' } },
-      'GET /api/booking-requests': { body: { requests: [{}, {}, {}], replyHours: 2, guaranteeOptions: ['pay_at_hotel'] } },
+      'GET /api/booking-requests/count': { body: { new: 3 } },
     });
     render(<RequestsMenu />);
     expect(await screen.findByText('Novih: 3')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Zahtevi' })).toHaveAttribute('href', '/zahtevi');
-    expect(calls.find((c) => c.url.startsWith('/api/booking-requests'))!.url).toBe('/api/booking-requests?status=new');
+    // The count, not the list (which reads availability per request).
+    expect(calls.filter((c) => c.url.startsWith('/api/booking-requests')).map((c) => c.url)).toEqual(['/api/booking-requests/count']);
   });
 
   it('says nothing for none, and housekeeping does not get the entry', async () => {
     mockFetch({
       'GET /api/licence': { body: licence },
       'GET /api/auth/me': { body: { role: 'receptionist' } },
-      'GET /api/booking-requests': { body: { requests: [], replyHours: 2, guaranteeOptions: ['pay_at_hotel'] } },
+      'GET /api/booking-requests/count': { body: { new: 0 } },
     });
     const { unmount } = render(<RequestsMenu />);
     await screen.findByRole('link', { name: 'Zahtevi' });

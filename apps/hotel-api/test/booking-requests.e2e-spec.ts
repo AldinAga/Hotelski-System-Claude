@@ -18,8 +18,8 @@ describe('booking requests (e2e)', () => {
   let planId: string;
 
   beforeAll(async () => {
-    // Two confirms race, each holding its request row while book() runs on a second connection.
-    fd = await startFrontDesk({ poolMax: 20 });
+    // Two racing confirms hold at most four connections (each its request row plus book()): the default pool of 10 is enough.
+    fd = await startFrontDesk();
     db = fd.app.get(DB);
   });
   afterAll(async () => {
@@ -82,6 +82,22 @@ describe('booking requests (e2e)', () => {
       [template],
     );
   const tick = (at: Date) => fd.app.get(BookingRequestDeadlines).tick(at);
+  /**
+   * What a confirm leaves when book() (its own transaction) committed and the request's transaction then
+   * failed: a reservation channel=hub, external id = the hub request id, and the request still new.
+   */
+  async function bookedOutside(requestId: string): Promise<string> {
+    const res = await fd.post('/reservations', {
+      source: 'website',
+      channel: 'hub',
+      externalId: requestId,
+      guarantee: 'pay_at_hotel',
+      holder: { firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com' },
+      stays: [{ unitTypeId: typeId, arrival: '2026-11-10', departure: '2026-11-12', adults: 2, ratePlanId: planId }],
+    });
+    expect(res.status).toBe(201);
+    return res.body.number as string;
+  }
 
   describe('receiving', () => {
     it('the same request.new twice (two message ids, one request): one row', async () => {
@@ -94,6 +110,8 @@ describe('booking requests (e2e)', () => {
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ status: 'new', unit_type_id: typeId, source: 'website', language: 'en' });
       expect(rows[0].guest).toMatchObject({ firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com' });
+      const count = await fd.get('/booking-requests/count');
+      expect([count.status, count.body]).toEqual([200, { new: 1 }]);
     });
 
     it('a unit type this installation does not have is kept without one, not refused (the hub would resend for ever)', async () => {
@@ -127,6 +145,20 @@ describe('booking requests (e2e)', () => {
           { requestId: tooLong, status: 'declined' },
         ]),
       );
+    });
+
+    it('the limits are those of a reservation: 50 guests and 365 nights are kept, 51 and 366 declined', async () => {
+      const stored = async (requestId: string) =>
+        (await fd.sql(`SELECT 1 FROM booking_request WHERE hub_request_id = $1`, [requestId])).length === 1;
+      const kept = [await receive({ adults: 50, children: 50 }), await receive({ departure: '2027-11-10' })];
+      const declined = [
+        await receive({ adults: 51 }),
+        await receive({ children: 51 }),
+        await receive({ departure: '2027-11-11' }),
+      ];
+      expect(await Promise.all(kept.map(stored))).toEqual([true, true]);
+      expect(await Promise.all(declined.map(stored))).toEqual([false, false, false]);
+      expect((await outcomes()).map((o) => o.payload.requestId).sort()).toEqual([...declined].sort());
     });
   });
 
@@ -224,9 +256,34 @@ describe('booking requests (e2e)', () => {
       const late = await confirm(await idOf(declined));
       expect([late.status, late.body.code]).toEqual([409, 'request_decided']);
     });
+
+    it('a decline of a request whose confirm booked but failed afterwards closes it as confirmed, without a mail', async () => {
+      const requestId = await receive();
+      const id = await idOf(requestId);
+      const number = await bookedOutside(requestId);
+      const res = await fd.post(`/booking-requests/${id}/decline`, { key: 'decline-booked', reason: 'Nema mesta' });
+      expect([res.status, res.body.status, res.body.reservationNumber]).toEqual([200, 'confirmed', number]);
+      expect(await rowOf(id)).toMatchObject({ status: 'confirmed', guarantee: 'pay_at_hotel' });
+      expect(await mails('booking_request_declined')).toHaveLength(0);
+      expect((await outcomes()).map((o) => o.payload)).toEqual([{ requestId, status: 'confirmed', reservationNumber: number }]);
+      // The same key again answers with what it decided.
+      const again = await fd.post(`/booking-requests/${id}/decline`, { key: 'decline-booked', reason: 'Nema mesta' });
+      expect([again.status, again.body.status]).toEqual([200, 'confirmed']);
+    });
   });
 
   describe('deadlines', () => {
+    it('a request whose confirm booked but failed afterwards is closed as confirmed, never expired', async () => {
+      const requestId = await receive();
+      const id = await idOf(requestId);
+      const number = await bookedOutside(requestId);
+      await tick(new Date(NOW.getTime() + 24 * HOUR_MS + 60_000));
+      expect(await rowOf(id)).toMatchObject({ status: 'confirmed' });
+      expect((await rowOf(id)).reservation_id).not.toBeNull();
+      expect(await mails('booking_request_expired')).toHaveLength(0);
+      expect((await outcomes()).map((o) => o.payload)).toEqual([{ requestId, status: 'confirmed', reservationNumber: number }]);
+    });
+
     it('after 2 h the guest gets one "still working on it" message, and not a second one', async () => {
       const id = await idOf(await receive());
       await tick(new Date(NOW.getTime() + HOUR_MS));
