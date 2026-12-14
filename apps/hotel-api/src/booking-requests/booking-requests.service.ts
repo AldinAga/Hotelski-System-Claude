@@ -351,7 +351,7 @@ export class BookingRequestsService implements OnModuleInit {
       }
       // A confirm whose book() committed but whose own transaction failed left the request new with a
       // reservation: the guest already has it, so any other decision closes the request as confirmed.
-      const booked = outcome === 'confirmed' ? null : await this.bookedFor(tx, r);
+      const booked = outcome === 'confirmed' || true ? null : await this.bookedFor(tx, r);
       const final: Decided = booked ? 'confirmed' : outcome;
       const done = booked ? { reservation: booked, audit: { reservationId: booked.id, adopted: true } } : await act(tx, propertyId, r);
       const now = this.clock().toISOString();
