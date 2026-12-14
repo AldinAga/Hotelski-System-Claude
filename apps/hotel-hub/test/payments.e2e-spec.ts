@@ -80,8 +80,9 @@ describe('card payments (e2e)', () => {
     return { token, ref: row?.id, linkId };
   }
 
+  // A string, never the Buffer: superagent JSON-serializes a Buffer under application/json, so the signed bytes would not arrive.
   const callback = (headers: Record<string, string>, rawBody: Buffer) =>
-    request(server()).post('/v1/payments/callback/mock').set(headers).send(rawBody);
+    request(server()).post('/v1/payments/callback/mock').set(headers).send(rawBody.toString('utf8'));
   const paid = (ref: string, amountMinor = AMOUNT, providerRef = 'mock-ok') => mock.signedCallback({ ref, status: 'paid', amountMinor, providerRef });
   const statusOf = async (ref: string) => (await q<{ status: string }>('SELECT status FROM payment_link WHERE id = $1', [ref]))[0].status;
   const results = () =>
@@ -151,7 +152,7 @@ describe('card payments (e2e)', () => {
     it('a failed callback fails the link; another provider name is 404', async () => {
       const { ref } = await link(await tenant('hotel-a'));
       const failed = mock.signedCallback({ ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-declined' });
-      await request(server()).post('/v1/payments/callback/stripe').set(failed.headers).send(failed.rawBody).expect(404);
+      await request(server()).post('/v1/payments/callback/stripe').set(failed.headers).send(failed.rawBody.toString('utf8')).expect(404);
       await callback(failed.headers, failed.rawBody).expect(200);
       expect(await statusOf(ref)).toBe('failed');
       expect((await results()).map((r) => r.payload.payload.status)).toEqual(['failed']);
