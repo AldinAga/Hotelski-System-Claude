@@ -70,7 +70,7 @@ export class BookingRequestDeadlines implements OnModuleDestroy {
                   FROM booking_request b
                   JOIN reservation res ON res.property_id = b.property_id AND res.channel = 'hub'
                                       AND res.external_id = b.hub_request_id::text
-                 WHERE b.status = 'new' AND false
+                 WHERE b.status = 'new'
                    FOR UPDATE OF b SKIP LOCKED) due
          WHERE br.id = due.id AND br.status = 'new'
         RETURNING ${REQUEST_COLUMNS}, due.number`);
