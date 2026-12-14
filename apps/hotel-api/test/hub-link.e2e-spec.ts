@@ -43,11 +43,6 @@ describe('hub link (e2e)', () => {
     link = fd.app.get(HubLinkService);
     outbox = fd.app.get(HubOutbox);
     db = fd.app.get(DB);
-    // Registered once for the app (the registry refuses a second handler of a type).
-    fd.app.get(HubInboundRegistry).register('request.new', async (_tx, _propertyId, msg) => {
-      handled.push(msg.id);
-      await handle();
-    });
   });
   afterAll(async () => {
     await fd?.close();
@@ -60,6 +55,13 @@ describe('hub link (e2e)', () => {
     await fd.reset();
     handle = async () => undefined;
     handled = [];
+    // The app's own modules register real handlers (request.new: Task 6); this suite tests the link with
+    // its own handler for request.new and none for any other type (afterEach restores the registry).
+    const testHandler = (async (_tx: unknown, _propertyId: string, msg: { id: string }) => {
+      handled.push(msg.id);
+      await handle();
+    }) as unknown as ReturnType<HubInboundRegistry['get']>;
+    jest.spyOn(fd.app.get(HubInboundRegistry), 'get').mockImplementation((type) => (type === 'request.new' ? testHandler : undefined));
   });
   afterEach(() => {
     link.stop();

@@ -2145,3 +2145,15 @@ select[aria-invalid='true'] {
     border: 1px solid CanvasText;
   }
 }
+
+/* Booking requests (phase 3, Task 6): a request waiting past the reply time, and the guarantee choices. */
+p.is-late {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.choice {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}

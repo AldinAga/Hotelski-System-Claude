@@ -1,0 +1,77 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
+import { CurrentUser, Roles } from '../auth/auth.guard';
+import type { AuthUser } from '../auth/sessions.service';
+import { LicensedAction } from '../licensing/licensed-action';
+import { BOOKING_ENGINE, BookingRequestsService, type BookingRequestList, type BookingRequestView } from './booking-requests.service';
+import { WidgetSettingsService, type OnlineSettings } from './widget-settings.service';
+
+// Module hotel.booking_engine. The front desk (owner, manager, receptionist)
+// sees and decides requests; housekeeping does neither. Reading works in safe
+// mode, deciding does not. Each decision body carries `key`: the same key
+// again answers with the decision, a decided request is otherwise 409.
+@Controller('booking-requests')
+@Roles('owner', 'manager', 'receptionist')
+export class BookingRequestsController {
+  constructor(private readonly requests: BookingRequestsService) {}
+
+  @Get()
+  @LicensedAction(BOOKING_ENGINE, 'request.view')
+  list(@Query('status') status: unknown): Promise<BookingRequestList> {
+    return this.requests.list(status);
+  }
+
+  /** `{ new: n }` for the menu: one count, without the availability the list reads per request. */
+  @Get('count')
+  @LicensedAction(BOOKING_ENGINE, 'request.view')
+  count(): Promise<{ new: number }> {
+    return this.requests.countNew();
+  }
+
+  /** `{ key, guarantee, ratePlanId, unitId? }`: books through ReservationsService.book; 409 no_availability leaves it new. */
+  @Post(':id/confirm')
+  @HttpCode(200)
+  @LicensedAction(BOOKING_ENGINE, 'request.decide')
+  confirm(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<BookingRequestView> {
+    return this.requests.confirm(id, body, user);
+  }
+
+  /** `{ key, message, arrival?, departure?, unitTypeId? }`: an e-mail to the guest. */
+  @Post(':id/offer-alternative')
+  @HttpCode(200)
+  @LicensedAction(BOOKING_ENGINE, 'request.decide')
+  offer(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<BookingRequestView> {
+    return this.requests.offerAlternative(id, body, user);
+  }
+
+  /** `{ key, reason }`: an e-mail to the guest. */
+  @Post(':id/decline')
+  @HttpCode(200)
+  @LicensedAction(BOOKING_ENGINE, 'request.decide')
+  decline(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<BookingRequestView> {
+    return this.requests.decline(id, body, user);
+  }
+}
+
+@Controller('settings/online')
+@Roles('owner', 'manager')
+export class OnlineSettingsController {
+  constructor(private readonly widget: WidgetSettingsService) {}
+
+  @Get()
+  @LicensedAction(BOOKING_ENGINE, 'widget.manage')
+  get(): Promise<OnlineSettings> {
+    return this.widget.get();
+  }
+
+  @Put()
+  @LicensedAction(BOOKING_ENGINE, 'widget.manage')
+  update(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<OnlineSettings> {
+    return this.widget.update(body, user);
+  }
+
+  @Post('rotate-key')
+  @LicensedAction(BOOKING_ENGINE, 'widget.manage')
+  rotate(@CurrentUser() user: AuthUser): Promise<OnlineSettings> {
+    return this.widget.rotateKey(user);
+  }
+}

@@ -1,9 +1,40 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+import { api } from '@/lib/api';
 import { useModules } from '@/lib/use-modules';
+import { useRole } from '@/lib/use-role';
 
-/** "Zahtevi" (online booking requests) is in the menu only with hotel.booking_engine. Task 6 adds the count of new ones. */
+/**
+ * "Zahtevi" (online booking requests) with the number of new ones beside it.
+ * Only with hotel.booking_engine, and never for housekeeping (the API refuses
+ * it the list). The count is extra information: it says nothing when there
+ * are none or the answer fails. Read once per page (the menu links load pages).
+ */
 export function RequestsMenu() {
   const modules = useModules();
-  return modules.has('hotel.booking_engine') ? <a href="/zahtevi">Zahtevi</a> : null;
+  const role = useRole();
+  const [count, setCount] = useState<number | null>(null);
+  const shown = modules.has('hotel.booking_engine') && role !== 'housekeeping';
+
+  useEffect(() => {
+    if (!shown) return;
+    let live = true;
+    api<{ new: number }>('/booking-requests/count')
+      .then((c) => {
+        if (live) setCount(c.new);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [shown]);
+
+  if (!shown) return null;
+  return (
+    <>
+      <a href="/zahtevi">Zahtevi</a>
+      {count !== null && count > 0 && <span className="day-badge is-late">{`Novih: ${count}`}</span>}
+    </>
+  );
 }
