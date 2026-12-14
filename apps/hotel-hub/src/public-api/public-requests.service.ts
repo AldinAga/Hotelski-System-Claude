@@ -199,7 +199,6 @@ export class PublicRequestsService {
       if (v?.includes('\u0000')) throw validationFailed(field);
     }
     guestsFit(s, p.unitTypeId ?? null, p.adults, p.children);
-    await this.turnstile.verify(b.turnstileToken);
 
     // What was asked: without the ids, moments and price the hub adds (JSON.stringify drops undefined).
     const asked = { ...p, requestId: undefined, receivedAt: undefined, quotedTotalMinor: undefined };

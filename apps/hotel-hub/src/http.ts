@@ -144,7 +144,7 @@ export type CallbackRequest = Request & { rawBody: Buffer };
 
 /** Wires trust proxy, the guard and the three body parsers. Call before init/listen. */
 export function configureHttp(app: NestExpressApplication, env: Record<string, string | undefined> = process.env): void {
-  app.set('trust proxy', trustedProxy(env.HUB_TRUSTED_PROXY));
+  app.set('trust proxy', true);
   app.use(requestGuard(parseAllowedOrigins(env.HUB_WEB_ORIGIN)));
   // The raw parsers run first; body-parser marks the request as read, so the JSON parser below skips it.
   app.use('/v1/sync/blobs', express.raw({ type: BLOB_TYPES, limit: BLOB_LIMIT }));
