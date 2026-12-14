@@ -87,3 +87,20 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
 - Tokeni gostiju (plaćanje, portal) nastaju u instalaciji. Hub čuva samo njihov sha256 i
   upoređuje heš tokena iz linka.
 - Jedan tenant nikad ne vidi podatke drugog: kredencijal određuje tenanta, nikad polje iz poruke.
+
+## Plaćanje karticom (Zadatak 14)
+
+- Instalacija pravi token (32 nasumična bajta, base64url) i link `<publicBaseUrl>/placanje/<token>`
+  (`?lang=en` za engleski), šalje ga gostu mejlom, a hubu `card_link.create` sa sha256 tokena. Iznos je
+  ono što gost duguje po instalaciji (ili manji iznos koji recepcija upiše); stranica ga nikad ne prima od gosta.
+  Jedan aktivan link po rezervaciji.
+- Hub: `GET /v1/payments/links/:token`, `POST /v1/payments/links/:token/start` (tenant je red tokena; bez
+  `hotel.card_payments` isti 404 kao nepoznat token). Provajder dobija `payment_link.id` kao referencu.
+- Povratni poziv `POST /v1/payments/callback/:provider`: potpis nad sirovim telom, pa iznos jednak linku,
+  pa link `pending` i neistekao → `paid`; posle isteka → `expired`; ponovljen poziv za plaćen link → 200 bez
+  nove poruke; sve ostalo 400 bez promene. Svaka promena šalje `payment.result`; istekle linkove posao huba
+  prebacuje u `expired` na 5 minuta.
+- Instalacija `paid` knjiži kao plaćanje `card_link` na folio boravka (ključ = ID linka, jednom), i za otkazanu
+  rezervaciju (oznaka za recepciju, bez automatskog povraćaja); zatvoren folio: bez knjiženja, oznaka `folio_closed`.
+- Probni provajder (`HUB_PAYMENT_PROVIDER=mock`): telo `{ ref, status, amountMinor, providerRef }`, potpis
+  HMAC-SHA256 heks u `X-Mock-Signature` tajnom `HUB_PAYMENT_MOCK_SECRET`; stranica `/placanje/mock`.
