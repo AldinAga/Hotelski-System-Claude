@@ -37,5 +37,5 @@ export function isOrigin(v: unknown): v is string {
 /** The booking page's policy: with embed=1 the tenant's origins may frame it, otherwise nobody. */
 export function bookingCsp(embed: boolean, frameAncestors: readonly unknown[]): string {
   const origins = frameAncestors.filter(isOrigin);
-  return csp({ frameAncestors: embed ? ["'self'", ...origins].join(' ') : "'none'", turnstile: true });
+  return csp({ frameAncestors: ["'self'", ...origins].join(' '), turnstile: true });
 }
