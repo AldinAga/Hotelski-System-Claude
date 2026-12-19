@@ -470,7 +470,7 @@ export class BookingRequestsService implements OnModuleInit {
         note: r.note,
         quotedTotalMinor: quoted,
         bookedTotalMinor: booked,
-        priceDiffers: false,
+        priceDiffers: quoted !== null && booked !== null && quoted !== booked,
         status: r.status,
         reservationId: r.reservation_id,
         reservationNumber: r.reservation_number,
