@@ -21,5 +21,5 @@ export function brandStyle(site: Pick<ResolvedSite, 'live'> | null | undefined):
   if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return undefined;
   const l = luminance(hex);
   if (contrast(l, LIGHT_BG) < 3) return undefined;
-  return { '--bk-brand': hex, '--bk-brand-fg': contrast(l, 0) > contrast(l, 1) ? '#111111' : '#ffffff' } as CSSProperties;
+  return { '--bk-accent': hex, '--bk-accent-fg': contrast(l, 0) > contrast(l, 1) ? '#111111' : '#ffffff' } as CSSProperties;
 }
