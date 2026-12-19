@@ -55,6 +55,11 @@ samo uz vlasnika. Ovaj izveštaj ne tvrdi ništa što nije prošlo kroz CI; šta
 - `sharp` u slici za NAS (linux/amd64 sa glibc): build prolazi u CI-ju, slika na NAS-u nije pokretana.
 - Pravi Turnstile na hubu (samo lažni siteverify u testu; pogrešna `action` i 503 nemaju test).
 - Kopija baze huba pre migracija: `backup-db.sh` kopira samo bazu instalacije.
+- Usklađivanje licence sa Admin Panelom je otvoreno na zasebnoj grani `phase-3-lic`: telo `licenses/check` i
+  `clientId` po tenantu, 401/403 Admin Panela kao odbijen kredencijal (ne kao ispad) i pin korenog skupa posle
+  rotacije ključa (hotel-api i hub). Dok se ta grana ne spoji, R5 nije završen.
+- Dva nova testa Zadatka 16 (tačan spisak 13 akcija i 31. pretraga) su napisana i zelena, ali nisu mutaciono
+  provereni; rok čuvanja i safe mode jesu (mutacioni run-ovi u izveštaju zadatka).
 
 ## Izostavljeno u fazi 3
 
@@ -111,11 +116,15 @@ Ostaju otvoreni (svesno, sa razlogom):
 
 - Zadatak 5: pogrešna Turnstile `action` i odgovor 503 nemaju test.
 - Zadatak 11: preuzimanje domena (odluka vlasnika, gore R13); `live_version` se menja pre ack-a huba; hub nema kvotu
-  slika po tenantu; fajl može ostati siroče ako upis u bazu padne; keš dostupnosti sajta 60 s.
+  slika po tenantu; fajl može ostati siroče ako upis u bazu padne; keš dostupnosti sajta 60 s; poruka „Gosti ga vide
+  za najviše minut" nije tačna dok instalacija nije spojena sa hubom; dvoslovni slugovi stranica se odbijaju (na
+  stagingu proveriti da takva stranica ne postoji).
 - Zadatak 12: `loadTurnstile` ostaje „loading" posle isteka; slušaoci se ne uklanjaju; kontrast boje brenda na srednjoj
-  svetlini oko 4,1–4,5; okvirna cena ne zna popuste za 7 i 30 noći; keš `allowedOrigins` 60 s; 375 px, prave teme,
-  pravi iframe i WordPress nisu gledani.
-- Zadatak 14: povraćaj i povlačenje linka ne postoje (ručno, po logu huba).
+  svetlini oko 4,1–4,5 i meren prema `#f7f5f2` i u embed-u; lista `STYLED` u testu `booking-css` nema `margin`,
+  `width`, `transition` i `box-shadow`; tekst 409 je testiran samo na srpskom; okvirna cena ne zna popuste za 7 i 30
+  noći; keš `allowedOrigins` 60 s; 375 px, prave teme, pravi iframe i WordPress nisu gledani.
+- Zadatak 14: povraćaj i povlačenje linka ne postoje (ručno, po logu huba); M5–M8 iz recenzije Taska 14 su zapisani
+  samo u pregledu tog zadatka i nisu rađeni.
 - Zadatak 15: izmena datuma boravka ne obnavlja rok linka portala; sirov token je u `outbox_message.payload` (mejl
   ga nosi); `online_checkin.payload_enc` u hotelu nema rok; dva `RateLimiter`-a u hubu (javni API i portal).
 - Zadatak 6: usvojena potvrda ne piše `decided_by`; „Ponudi drugo" nema izbor jedinice.

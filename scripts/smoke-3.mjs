@@ -221,7 +221,10 @@ async function until(seconds, probe) {
 const GUEST = { firstName: 'Smoke', lastName: 'Test 3' };
 const MODULES = ['hotel.core', 'hotel.folio', 'hotel.booking_engine', 'hotel.website', 'hotel.guest_portal', 'hotel.card_payments'];
 
-/** The hub got every message the installation queued (no pending, none refused). */
+/** Refused messages (nack) stay counted in the outbox; set after sign-in so an old nack does not fail every run. */
+let failedBefore = 0;
+
+/** The hub got every message the installation queued (no pending, no new refusal). */
 async function hubCaughtUp(what) {
   const s = await until(90, async () => {
     const st = expectStatus(await call('GET', '/hub/status'), 200);
@@ -230,7 +233,7 @@ async function hubCaughtUp(what) {
   const st = s ?? expectStatus(await call('GET', '/hub/status'), 200);
   check(st.connected, `hub nije povezan (${st.lastError ?? 'bez greške'}) posle 90 s: ${what}`);
   check(st.pending === 0, `${st.pending} poruka čeka hub posle 90 s: ${what}`);
-  check(st.failed === 0, `hub je odbio ${st.failed} poruka (nack); pogledajte log huba`);
+  check(st.failed <= failedBefore, `hub je odbio ${st.failed - failedBefore} novih poruka (nack); pogledajte log huba`);
   return st;
 }
 
@@ -270,6 +273,7 @@ const slug = await step('pairing', async () => {
     note(`već upareno, tenant ${st.tenantSlug}${pairCode ? ' (--pair-code nije upotrebljen)' : ''}`);
   }
   check(st.tenantSlug, 'status nema tenantSlug');
+  failedBefore = st.failed;
   return st.tenantSlug;
 });
 
