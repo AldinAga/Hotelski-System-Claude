@@ -42,7 +42,9 @@ beforeEach(() => {
     }),
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const open = async (query: Record<string, string> = {}) =>
   render(await BookingPage({ params: Promise.resolve({ publicKey: KEY }), searchParams: Promise.resolve(query) }));
