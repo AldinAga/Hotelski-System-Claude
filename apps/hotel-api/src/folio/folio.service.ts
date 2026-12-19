@@ -768,8 +768,7 @@ export class FolioService {
     await tx.execute(sql`
       SELECT 1 FROM reservation WHERE id = ${found.reservation_id} AND property_id = ${propertyId} FOR SHARE`);
     const folio = await this.ensureFolio(tx, propertyId, stayId);
-    const replayed = await this.replay(tx, propertyId, key, 'payment', hash);
-    if (replayed) return replayed;
+    // MUTATION: no replay by the link id
     if (folio.status === 'closed') return null;
     const { rows } = await tx.execute<{ id: string }>(sql`
       INSERT INTO payment (property_id, folio_id, method, amount_minor, business_date, reference, idempotency_key, request_hash)

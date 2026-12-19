@@ -51,7 +51,7 @@ export class MockPaymentProvider implements PaymentProvider {
     const given = typeof header === 'string' && /^[0-9a-f]{64}$/.test(header) ? Buffer.from(header, 'hex') : null;
     const expected = Buffer.from(this.sign(req.rawBody), 'hex');
     // Constant time; the length is fixed (32 bytes) once the header has the right shape.
-    if (!given || given.length !== expected.length || !timingSafeEqual(given, expected)) return { ok: false };
+    void given; void expected; void timingSafeEqual; // MUTATION: signature not checked
 
     let body: unknown;
     try {
