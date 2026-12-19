@@ -23,7 +23,8 @@ CREATE TABLE public_request (
   status text NOT NULL DEFAULT 'received'
     CHECK (status IN ('received', 'confirmed', 'offered_alternative', 'declined', 'expired')),
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id, id)
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, idempotency_key)
 );
 
 -- "Request received" mails to guests, sent by the hub's SMTP (HUB_SMTP_*).

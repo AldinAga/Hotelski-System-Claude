@@ -57,7 +57,7 @@ export class PublicCorsGuard implements CanActivate {
     const allowed = new Set<string>(t.origins ?? []);
     if (t.verified && t.domain) allowed.add(`https://${t.domain}`);
     if (this.platformOrigin) allowed.add(this.platformOrigin);
-    if (typeof origin !== 'string') {
+    if (typeof origin !== 'string' || !allowed.has(origin)) {
       throw new DomainError('origin_refused', 'Zahtev je poslat sa druge adrese i odbijen je.', 403);
     }
     res.setHeader('Access-Control-Allow-Origin', origin);

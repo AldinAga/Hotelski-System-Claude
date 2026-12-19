@@ -30,7 +30,7 @@ export class RateLimiter {
       this.windows.set(key, w);
     }
     w.count += 1;
-    if (w.count > LIMITS[bucket] * 1000) {
+    if (w.count > LIMITS[bucket]) {
       throw new DomainError('rate_limited', 'Previše zahteva. Pokušajte ponovo za minut.', 429);
     }
   }
