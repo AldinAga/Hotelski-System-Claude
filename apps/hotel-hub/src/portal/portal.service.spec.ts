@@ -29,9 +29,8 @@ describe('PortalRateLimit', () => {
     limit.now = () => now;
     for (let i = 0; i < 3; i++) limit.take('submit', '10.0.0.1', 3);
     expect(() => limit.take('submit', '10.0.0.1', 3)).toThrow(DomainError);
-    // Another address and the other kind have their own count.
+    // Another address has its own count.
     expect(() => limit.take('submit', '10.0.0.2', 3)).not.toThrow();
-    expect(() => limit.take('view', '10.0.0.1', 3)).not.toThrow();
     now += 60_000;
     expect(() => limit.take('submit', '10.0.0.1', 3)).not.toThrow();
   });

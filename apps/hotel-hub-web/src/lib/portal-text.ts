@@ -2,6 +2,8 @@
 // The hotel's guide and house rules come in the languages the hotel wrote; a
 // guest whose language is missing reads English, then whatever there is.
 
+import { pageLang } from './lang';
+
 export type PortalLang = 'sr' | 'en';
 
 /** What GET /v1/portal/:token answers (hotel-hub src/portal/portal.service.ts). */
@@ -15,9 +17,9 @@ export interface PortalView {
   submitted: boolean;
 }
 
-/** Serbian when asked for or absent (as lib/lang.ts pageLang); every other language reads the English page. */
+/** The page language as the root layout's <html lang> has it (pageLang); every language but Serbian reads the English page. */
 export function portalLang(lang: string | null | undefined): PortalLang {
-  return !lang || lang === 'sr' ? 'sr' : 'en';
+  return pageLang(lang) === 'sr' ? 'sr' : 'en';
 }
 
 /** The hotel's text in the guest's language, else English, else the first one written; null when there is none. */

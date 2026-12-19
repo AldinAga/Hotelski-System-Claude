@@ -92,6 +92,19 @@ describe('CheckinForm', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('already been sent');
   });
 
+  it('a 422 names the field the hub refused, and the message takes the focus', async () => {
+    hubAnswers({ status: 422, body: { code: 'validation_failed', message: 'x', details: { field: 'guests.0.citizenship' } } });
+    render(<CheckinForm token={TOKEN} lang="en" guestCount={1} submitted={false} />);
+    type('First name', 'Ana');
+    type('Last name', 'Anić');
+    type(/Citizenship/, 'xx');
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send check-in' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Please check what you entered. Guest 1: Citizenship');
+    expect(alert).toHaveFocus();
+  });
+
   it('every field has a label (no unlabeled input)', () => {
     const { container } = render(<CheckinForm token={TOKEN} lang="sr" guestCount={3} submitted={false} />);
     for (const input of container.querySelectorAll('input')) expect(input.closest('label')).not.toBeNull();

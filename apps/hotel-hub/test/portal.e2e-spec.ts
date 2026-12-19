@@ -5,7 +5,7 @@ import type { PortalInvite } from '@hotel/hub-protocol';
 import request from 'supertest';
 import WebSocket from 'ws';
 import { PORTAL_SUBMITS_PER_MINUTE, PortalRateLimit } from '../src/portal/portal.controller';
-import { PortalPurge } from '../src/portal/portal-purge';
+import { PORTAL_DATA_MAX_DAYS_AFTER_DEPARTURE, PortalPurge } from '../src/portal/portal-purge';
 import { TenantsService } from '../src/tenants/tenants.service';
 import { createTestApp } from './app';
 import type { TestDb } from './db';
@@ -296,7 +296,7 @@ describe('guest portal (hub)', () => {
     expect((await db.pool.query(`SELECT 1 FROM portal`)).rowCount).toBe(0);
   });
 
-  it('without hotel.guest_portal (or suspended) the portal is the same 404; with it 200', async () => {
+  it('without hotel.guest_portal the portal is the same 404; with it 200', async () => {
     const off = await tenant('hotel-off', ['hotel.core', 'hotel.booking_engine']);
     const on = await tenant('hotel-on');
     const offPortal = await invite(await channel(off.credential));
@@ -321,5 +321,40 @@ describe('guest portal (hub)', () => {
     now += 61_000;
     expect((await checkin(token, { key: 'checkin-key-1' })).status).toBe(404);
     limit.now = Date.now;
+  });
+
+  it('reading the portal is not limited per address: hub-web loads every guest page from one address', async () => {
+    const t = await tenant('hotel-a');
+    const { token } = await invite(await channel(t.credential));
+    for (let i = 0; i < 130; i++) {
+      expect((await view(randomBytes(32).toString('base64url'))).status).toBe(404);
+    }
+    expect((await view(token)).status).toBe(200);
+  });
+
+  it(`a check-in never answered is deleted ${PORTAL_DATA_MAX_DAYS_AFTER_DEPARTURE} days after departure; a younger one stays`, async () => {
+    const t = await tenant('hotel-a');
+    const ch = await channel(t.credential);
+    const stale = await invite(ch);
+    const young = await invite(ch);
+    const staleName = unique();
+    const youngName = unique();
+    expect((await checkin(stale.token, { key: 'checkin-key-1', guests: guests(staleName), rulesAccepted: true })).status).toBe(200);
+    expect((await checkin(young.token, { key: 'checkin-key-1', guests: guests(youngName), rulesAccepted: true })).status).toBe(200);
+    // The installation never answers; time passes beyond departure.
+    const N = PORTAL_DATA_MAX_DAYS_AFTER_DEPARTURE;
+    const age = `UPDATE portal SET arrival = current_date - $2::int - 2, departure = current_date - $2::int WHERE portal_id = $1`;
+    await db.pool.query(age, [stale.portalId, N + 1]);
+    await db.pool.query(age, [young.portalId, N - 1]);
+
+    expect(await app.get(PortalPurge).run()).toEqual({ submissions: 1, portals: 1 });
+    expect(await tablesHolding(staleName)).toEqual([]);
+    expect(await tablesHolding(youngName)).toEqual(['delivery', 'portal_submission']);
+    const { rows } = await db.pool.query<{ failed: boolean }>(
+      `SELECT failed_at IS NOT NULL AS failed FROM delivery WHERE type = 'portal.checkin' ORDER BY failed_at NULLS LAST`,
+    );
+    // The emptied delivery is ended (never sent again); the young one still waits for its answer.
+    expect(rows.map((r) => r.failed)).toEqual([true, false]);
+    expect((await db.pool.query(`SELECT portal_id FROM portal`)).rows).toEqual([{ portal_id: young.portalId }]);
   });
 });

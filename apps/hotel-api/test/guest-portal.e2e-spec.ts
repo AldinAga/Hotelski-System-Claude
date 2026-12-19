@@ -150,6 +150,15 @@ describe('guest portal (e2e)', () => {
     expect((await hubMessages('portal.revoke')).map((m) => m.payload)).toEqual([{ portalId: link.body.id }]);
   });
 
+  it('a no-show at the close of the business day revokes the portal', async () => {
+    const b = await fd.bookStay({ typeId: target.typeId, planId: target.planId }, '2026-11-02', '2026-11-04');
+    const link = await sendLink(b.reservationId);
+    expect(link.status).toBe(200);
+    const closed = await fd.post('/business-day/close', { day: '2026-11-02' }, fd.manager);
+    expect(closed.body.report.noShows).toEqual([expect.objectContaining({ stayId: b.stayId })]);
+    expect((await hubMessages('portal.revoke')).map((m) => m.payload)).toEqual([{ portalId: link.body.id }]);
+  });
+
   it('payload_enc does not hold the name in clear; the front desk reads it back opened', async () => {
     const r = await book();
     const link = await sendLink(r.reservationId);

@@ -7,6 +7,7 @@ import { isUuid, requireDate } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { FolioNotOpen, FolioService, NightWithoutPrice } from '../folio/folio.service';
+import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { rangeOf } from '../rates/rates.service';
 import { inventoryOrder, scopeOfStay, type Actor } from '../reservations/reservations.service';
@@ -129,6 +130,7 @@ export class NightAuditService {
     private readonly settings: SettingsService,
     private readonly folio: FolioService,
     private readonly inventory: InventoryService,
+    private readonly portal: GuestPortalService,
   ) {}
 
   /** Closes the open business day `day` (YYYY-MM-DD); see the comment at the top. `actor` null: the scheduler. */
@@ -314,6 +316,8 @@ export class NightAuditService {
       const version = r.version + 1;
       await tx.execute(sql`
         UPDATE reservation SET status = ${status}, version = ${version} WHERE id = ${id} AND property_id = ${propertyId}`);
+      // Guest portal: no stay left to come or in house revokes the link (a no-op without one).
+      await this.portal.onReservationClosed(tx, propertyId, id);
       outcome.set(id, { status, version });
     }
     for (const s of stays) {

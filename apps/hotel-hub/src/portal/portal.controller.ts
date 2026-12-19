@@ -3,15 +3,18 @@ import type { Request } from 'express';
 import { DomainError } from '../domain-error';
 import { PortalService, type PortalView } from './portal.service';
 
-/** Requests per minute and client address: reading the portal, and sending the check-in. */
-export const PORTAL_VIEWS_PER_MINUTE = 120;
+/**
+ * Check-ins per minute and client address. Reading the portal has no limit:
+ * hub-web loads it server-side, so every guest of every tenant shares
+ * hub-web's address and a per-IP limit would shut the portal for all; the
+ * token has 256 bits, so a limit does not stop guessing anyway.
+ */
 export const PORTAL_SUBMITS_PER_MINUTE = 10;
 
 /**
  * shortcut: counted in the memory of the one hub process, per req.ip (only
  * HUB_TRUSTED_PROXY may set it through X-Forwarded-For, src/http.ts); moves to
- * Redis when the hub runs more than one instance (plan R8). The token has 256
- * bits, so the limit is against load, not against guessing.
+ * Redis when the hub runs more than one instance (plan R8).
  */
 @Injectable()
 export class PortalRateLimit {
@@ -19,7 +22,7 @@ export class PortalRateLimit {
   /** The clock; the e2e spec moves it. */
   now: () => number = Date.now;
 
-  take(kind: 'view' | 'submit', ip: string | undefined, limit: number): void {
+  take(kind: 'submit', ip: string | undefined, limit: number): void {
     const now = this.now();
     if (this.windows.size > 10_000) for (const [k, w] of this.windows) if (w.until <= now) this.windows.delete(k);
     const key = `${kind}:${ip ?? '?'}`;
@@ -48,8 +51,7 @@ export class PortalController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  view(@Req() req: Request, @Param('token') token: string): Promise<PortalView> {
-    this.limit.take('view', req.ip, PORTAL_VIEWS_PER_MINUTE);
+  view(@Param('token') token: string): Promise<PortalView> {
     return this.portal.view(token);
   }
 

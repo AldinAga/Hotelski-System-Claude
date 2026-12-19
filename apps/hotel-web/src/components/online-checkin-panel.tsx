@@ -8,6 +8,7 @@ import { portalMessage } from '@/lib/portal-messages';
 import type { OnlineCheckinView, PortalLinkView } from '@/lib/portal-types';
 import type { Reservation } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
+import { useRole } from '@/lib/use-role';
 
 /**
  * Guest portal of the reservation (hotel.guest_portal): sends the link for
@@ -17,7 +18,9 @@ import { useModules } from '@/lib/use-modules';
  */
 export function OnlineCheckinPanel({ reservationId }: { reservationId: string; reservation: Reservation }) {
   const modules = useModules();
-  const enabled = modules.has('hotel.guest_portal');
+  // Housekeeping gets 403 on these routes; hidden once the role is known (as useCanChangeSettings).
+  const role = useRole();
+  const enabled = modules.has('hotel.guest_portal') && role !== 'housekeeping';
   const [view, setView] = useState<OnlineCheckinView | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

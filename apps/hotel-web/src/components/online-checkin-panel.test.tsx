@@ -79,6 +79,17 @@ describe('OnlineCheckinPanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Podešavanja → Hub');
   });
 
+  it('housekeeping (403 on these routes) sees nothing', async () => {
+    mockFetch({
+      ...licence(['hotel.guest_portal']),
+      'GET /api/auth/me': { body: { role: 'housekeeping' } },
+      'GET /api/reservations/r1/online-checkin': apiError(403, 'forbidden_role'),
+    });
+    const { container } = render(<OnlineCheckinPanel reservationId="r1" reservation={RES} />);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it('without hotel.guest_portal nothing is shown and nothing is asked', async () => {
     const calls = mockFetch(licence(['hotel.core']));
     const { container } = render(<OnlineCheckinPanel reservationId="r1" reservation={RES} />);

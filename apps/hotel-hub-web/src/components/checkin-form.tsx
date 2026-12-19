@@ -1,6 +1,6 @@
 'use client';
 
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { HubApiError, hubFetch } from '@/lib/hub-api';
 import { type PortalLang, TEXT } from '@/lib/portal-text';
 
@@ -34,6 +34,11 @@ export function CheckinForm({ token, lang, guestCount, submitted }: { token: str
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(submitted ? t.alreadyDone : null);
   const key = useRef<string | null>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  // A refusal takes the focus, so keyboard and screen reader users land on it.
+  useEffect(() => {
+    if (error) alertRef.current?.focus();
+  }, [error]);
 
   if (done) {
     return (
@@ -41,6 +46,14 @@ export function CheckinForm({ token, lang, guestCount, submitted }: { token: str
         {done}
       </p>
     );
+  }
+
+  /** The hub's 422 field (e.g. guests.1.citizenship) in the guest's words. */
+  function invalidField(field: unknown): string {
+    if (field === 'guests') return t.tooMany(guestCount);
+    if (field === 'arrivalTime') return `${t.invalid} ${t.arrivalTime}`;
+    const m = typeof field === 'string' ? /^guests\.(\d+)\.(firstName|lastName|birthDate|citizenship)$/.exec(field) : null;
+    return m ? `${t.invalid} ${t.guest(Number(m[1]) + 1)}: ${t[m[2] as 'firstName' | 'lastName' | 'birthDate' | 'citizenship']}` : t.invalid;
   }
 
   const edit = (i: number, patch: Partial<GuestRow>) => setGuests(guests.map((g, j) => (j === i ? { ...g, ...patch } : g)));
@@ -71,7 +84,7 @@ export function CheckinForm({ token, lang, guestCount, submitted }: { token: str
       else if (err.code === 'checkin_submitted') setDone(t.alreadyDone);
       else if (err.status === 404) setError(t.gone);
       else if (err.status === 429) setError(t.busy);
-      else if (err.status === 422) setError(t.invalid);
+      else if (err.status === 422) setError(invalidField(err.details?.field));
       else setError(t.failed);
     } finally {
       setBusy(false);
@@ -123,7 +136,7 @@ export function CheckinForm({ token, lang, guestCount, submitted }: { token: str
         <span>{t.acceptRules}</span>
       </label>
       {error && (
-        <p className="portal-error" role="alert">
+        <p className="portal-error" role="alert" tabIndex={-1} ref={alertRef}>
           {error}
         </p>
       )}
