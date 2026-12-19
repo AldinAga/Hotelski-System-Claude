@@ -32,10 +32,16 @@ samo uz vlasnika. Ovaj izveštaj ne tvrdi ništa što nije prošlo kroz CI; šta
   safe mode-u tačno `gallery.view`, `ips.view`, `portal.view`, `request.view` i `site.view`. Preflight N03 pominje
   „15 akcija"; plan navodi 13 i kod ima 13, pa važi 13. `product/manifest.json` nije menjan u fazi 3 (ostaje `0.1.0`).
 - `licensed-routes.e2e-spec.ts` već traži anotaciju na svakoj ruti aplikacije, pa i na rutama faze 3; nije menjan.
-- Hub briše lične podatke gosta iz zahteva za rezervaciju 30 dana posle prijema (`PUBLIC_REQUEST_DATA_DAYS`): mejl
-  gostu se briše, a sadržaj zahteva i poruke `request.new` se prazni. Neodgovorena poruka završava kao neuspela.
-  Ključ idempotentnosti ostaje. Test na HTTP granici (stariji zahtev očišćen u sve tri tabele, mlađi netaknut, ponovni
-  ključ i dalje 200).
+- Hub briše lične podatke gosta iz zahteva za rezervaciju 30 dana posle prijema (`PUBLIC_REQUEST_DATA_DAYS`), pri
+  startu huba i jednom na sat: mejl gostu se briše, a sadržaj zahteva, njegov heš i sadržaj poruke `request.new` se
+  prazne. Neodgovorena poruka završava kao neuspela, potvrđena (acked) se samo prazni. Isti ključ posle roka daje 409.
+  Zahtevi i ponovno slanje u testu idu kroz HTTP, a samo čišćenje se poziva direktno (pozadinski posao). Test
+  proverava: dva stara zahteva očišćena u sve tri tabele i heš obrisan, mlađi netaknut, ključ starog daje 409.
+- „Back to top" postoji na svakoj javnoj stranici huba: komponenta `packages/site-themes/src/back-to-top.tsx` (i
+  `back-to-top-css.ts`) u tri teme, booking stranica `b/[publicKey]`, plaćanje `placanje/[token]` i `placanje/mock`,
+  portal `portal/[token]`, `not-found` i stranica „privremeno nedostupan" (`lib/unavailable-page.ts`); u `hotel-web`
+  kroz `AppShell`. Testovi: `back-to-top.test.tsx` (oba paketa) i testovi stranica `b/[publicKey]`, `placanje/[token]`,
+  `portal/[token]` i `not-found`, `middleware.test.ts` (stranica „privremeno nedostupan") i `booking-css.test.ts`.
 - Test za 30 pretraga u minuti (31. je 429).
 - `app-shell.test.tsx`: čekanja idu kroz `act` (RTL `waitFor` i `settle`), bez upozorenja `act(...)` za taj fajl.
 - `CLAUDE.md` (odeljak „Faza 3", izuzetak od pravila 415 za upload slika), `.env.example` (`HOTEL_MEDIA_DIR`,
@@ -52,6 +58,7 @@ samo uz vlasnika. Ovaj izveštaj ne tvrdi ništa što nije prošlo kroz CI; šta
 - Caddy, on-demand TLS i Let's Encrypt: postoji samo primer `infrastructure/hub-vps/Caddyfile`.
 - WordPress plugin na pravom WordPress-u: CI ga proverava Node testom (P5).
 - Teme, booking stranica, portal i plaćanje na pravim uređajima i na 375 px: samo testovi CSS-a i komponenti.
+- „Back to top" na pravim uređajima, sa `prefers-reduced-motion` i u tamnoj temi: postoje samo testovi komponente i CSS-a.
 - `sharp` u slici za NAS (linux/amd64 sa glibc): build prolazi u CI-ju, slika na NAS-u nije pokretana.
 - Pravi Turnstile na hubu (samo lažni siteverify u testu; pogrešna `action` i 503 nemaju test).
 - Kopija baze huba pre migracija: `backup-db.sh` kopira samo bazu instalacije.
@@ -89,8 +96,9 @@ ima Nest + Next); video na naslovnoj slici (spec §6.1): protokol nema polje, te
 | R12 | Tanak WordPress plugin, provera Node testom | Greška u PHP-u se vidi tek na WordPress-u |
 | R13 | DNS provera i `tls/ask` za Caddy | Preuzimanje domena (prvi tenant drži domen) traži odluku vlasnika i zaseban zadatak pre produkcije |
 
-Nova odluka u Zadatku 16: posle 30 dana hub **prazni** zahtev, ne briše red. Ključ idempotentnosti i status ostaju, pa
-ponovljeno slanje i dalje daje isti `requestId`. Cena: red bez ličnih podataka ostaje zauvek (ključ, heš, datum, status).
+Nova odluka u Zadatku 16: posle 30 dana hub prazni sadržaj i heš zahteva, a red zadržava (`requestId`, ključ, datum,
+status). Isti ključ posle toga daje 409 `idempotency_key_reused`. Cena: ponovni pokušaj posle 30 dana traži nov ključ, a
+red sa ključem i statusom ostaje zauvek.
 
 ## Pretpostavke (P1–P5)
 

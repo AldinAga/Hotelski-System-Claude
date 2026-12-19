@@ -232,7 +232,8 @@ URI je tajna: ne čuva se u logu ni u repou.
   znaka), **samo na stagingu**. Bez njih plaćanje je 503. Pravi servis: `docs/contracts/hub-protocol.md`, „Pre pravog
   platnog servisa".
 - **Lični podaci na hubu:** online prijava se briše posle ack-a (najkasnije 30 dana posle odlaska); zahtev za
-  rezervaciju, poruka `request.new` i mejl gostu ostaju 30 dana od prijema, pa se brišu (`public-request-purge.ts`).
+  rezervaciju (sa hešom), poruka `request.new` i mejl gostu ostaju 30 dana od prijema, pa se brišu
+  (`public-request-purge.ts`, pri startu huba i na sat). Posle toga isti ključ zahteva daje 409.
 - **`smoke-3`:** `HOTEL_SMOKE_PASSWORD=… node scripts/smoke-3.mjs --api http://192.168.1.199:4200 --hub
   http://192.168.1.199:4210 --hub-web http://192.168.1.199:4211 --email <vlasnik> (--totp … | --totp-file …)
   --guest-email <adresa> [--pair-code <kod>]`. Pokreće ga samo vlasnik; ostavlja prave podatke (uparivanje, objava,

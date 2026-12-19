@@ -128,8 +128,9 @@ curl -X POST http://192.168.1.199:4210/v1/public/pk_demo_hotel_0001/requests \
   idempotentnosti, pa ponovno slanje istog zahteva traži novi token (iskorišćen token je 403).
 - Rok čuvanja: 30 dana posle prijema (`PUBLIC_REQUEST_DATA_DAYS`, `apps/hotel-hub/src/public-api/public-request-purge.ts`,
   posao na sat) hub briše mejl gostu, prazni sadržaj zahteva i poruke `request.new` (ime, e-adresa, telefon,
-  napomena). Neodgovorena poruka se završava kao neuspela (`request_data_expired`). Ostaju `requestId`, ključ,
-  heš zahteva i status, pa isti `key` i isti zahtev i dalje daju `200` sa istim `requestId`.
+  napomena) i briše heš zahteva (heš bez soli nad tim podacima je i sam lični podatak). Neodgovorena poruka se
+  završava kao neuspela (`request_data_expired`). Ostaju `requestId`, ključ i status. Isti `key` posle roka daje
+  `409 idempotency_key_reused`; ponovni pokušaj posle 30 dana je nov zahtev sa novim ključem.
 
 ## Greške
 

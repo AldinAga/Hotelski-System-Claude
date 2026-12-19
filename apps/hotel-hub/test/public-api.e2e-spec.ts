@@ -458,18 +458,26 @@ describe('public API /v1/public/:publicKey', () => {
     expect(rows).toEqual([{ sent: true, last_error: null }]);
   });
 
-  it(`guest data of a request older than ${PUBLIC_REQUEST_DATA_DAYS} days is erased from request, mail and message; a younger one stays; the key still replays`, async () => {
+  // The purge is a background job, so it is called directly; the requests and the replay go through HTTP.
+  it(`guest data of a request older than ${PUBLIC_REQUEST_DATA_DAYS} days is erased from request (hash too), mail and message; a younger one stays; its key is then 409`, async () => {
     await withSettings('hotel-a', 'pk_hotel_a_000001');
     const old = body({ guest: { firstName: 'Stara', lastName: 'Gošća', email: 'stara@example.com', phone: '+381601112233' }, note: 'Stara napomena' });
+    const acked = body({ guest: { firstName: 'Potvrđena', lastName: 'Gošća', email: 'acked@example.com' } });
     const young = body({ guest: { firstName: 'Mlada', lastName: 'Gošća', email: 'mlada@example.com' } });
     const { body: oldMade } = await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(old).expect(202);
-    await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(young).expect(202);
-    // The old request arrived 31 days ago (all three rows), its request.new never answered.
-    for (const table of ['public_request', 'hub_mail', 'delivery']) {
-      const where = table === 'public_request' ? 'id = $1' : table === 'hub_mail' ? 'public_request_id = $1' : "payload->'payload'->>'requestId' = $1";
-      const moved = await db.pool.query(`UPDATE ${table} SET created_at = now() - interval '31 days' WHERE ${where}`, [oldMade.requestId]);
-      expect([table, moved.rowCount]).toEqual([table, 1]);
+    const { body: ackedMade } = await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(acked).expect(202);
+    const { body: youngMade } = await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(young).expect(202);
+    // Two requests arrived 31 days ago (all three rows): the first request.new never answered, the second acked.
+    for (const requestId of [oldMade.requestId, ackedMade.requestId]) {
+      for (const table of ['public_request', 'hub_mail', 'delivery']) {
+        const where = table === 'public_request' ? 'id = $1' : table === 'hub_mail' ? 'public_request_id = $1' : "payload->'payload'->>'requestId' = $1";
+        const moved = await db.pool.query(`UPDATE ${table} SET created_at = now() - interval '31 days' WHERE ${where}`, [requestId]);
+        expect([table, moved.rowCount]).toEqual([table, 1]);
+      }
     }
+    await db.pool.query("UPDATE delivery SET acked_at = now() - interval '31 days' WHERE payload->'payload'->>'requestId' = $1", [ackedMade.requestId]);
+    const hashOf = async (id: string) => (await db.pool.query('SELECT request_hash FROM public_request WHERE id = $1', [id])).rows[0].request_hash;
+    expect(await hashOf(oldMade.requestId)).toMatch(/^[0-9a-f]{64}$/);
     const holding = async (text: string) => {
       const { rows } = await db.pool.query(
         `SELECT 'public_request' AS t FROM public_request WHERE payload::text LIKE $1
@@ -480,18 +488,29 @@ describe('public API /v1/public/:publicKey', () => {
       return rows.map((r) => r.t).sort();
     };
     // Positive control: before the purge both guests are in all three tables.
-    expect(await holding('stara@example.com')).toEqual(['delivery', 'hub_mail', 'public_request']);
-    expect(await holding('mlada@example.com')).toEqual(['delivery', 'hub_mail', 'public_request']);
+    for (const text of ['stara@example.com', 'acked@example.com', 'mlada@example.com']) {
+      expect([text, await holding(text)]).toEqual([text, ['delivery', 'hub_mail', 'public_request']]);
+    }
 
-    expect(await app.get(PublicRequestPurge).run()).toEqual({ mails: 1, requests: 1, deliveries: 1 });
-    for (const text of ['stara@example.com', 'Stara', '+381601112233', 'Stara napomena']) expect([text, await holding(text)]).toEqual([text, []]);
+    expect(await app.get(PublicRequestPurge).run()).toEqual({ mails: 2, requests: 2, deliveries: 2 });
+    for (const text of ['stara@example.com', 'Stara', '+381601112233', 'Stara napomena', 'acked@example.com', 'Potvrđena']) {
+      expect([text, await holding(text)]).toEqual([text, []]);
+    }
     expect(await holding('mlada@example.com')).toEqual(['delivery', 'hub_mail', 'public_request']);
-    // The unanswered message ends as failed, so it is never sent again.
-    const { rows } = await db.pool.query("SELECT failed_at IS NOT NULL AS failed, last_error FROM delivery WHERE created_at < now() - interval '30 days'");
-    expect(rows).toEqual([{ failed: true, last_error: 'request_data_expired' }]);
-    // Idempotency survives: the same key and request answer with the first requestId.
-    const replay = await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(old).expect(200);
-    expect(replay.body).toEqual({ requestId: oldMade.requestId, status: 'received' });
+    // The unsalted hash over the guest's data goes as well; the young request keeps its own.
+    expect([await hashOf(oldMade.requestId), await hashOf(ackedMade.requestId)]).toEqual(['erased', 'erased']);
+    expect(await hashOf(youngMade.requestId)).toMatch(/^[0-9a-f]{64}$/);
+    // The unanswered message ends as failed (never sent again); the acked one is only emptied.
+    const { rows } = await db.pool.query(
+      "SELECT payload->'payload' IS NULL AS emptied, acked_at IS NOT NULL AS acked, failed_at IS NOT NULL AS failed, last_error FROM delivery WHERE created_at < now() - interval '30 days' ORDER BY acked_at NULLS FIRST",
+    );
+    expect(rows).toEqual([
+      { emptied: true, acked: false, failed: true, last_error: 'request_data_expired' },
+      { emptied: true, acked: true, failed: false, last_error: null },
+    ]);
+    // The key of an erased request answers 409: a retry after 30 days is a new request with a new key.
+    const replay = await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(old).expect(409);
+    expect(replay.body.code).toBe('idempotency_key_reused');
     expect(await app.get(PublicRequestPurge).run()).toEqual({ mails: 0, requests: 0, deliveries: 0 });
   });
 

@@ -81,6 +81,8 @@ services:
     environment:
       NODE_ENV: production
       HOTEL_API_PORT: '4200'
+      # Pinned to the volume below (wins over hotel.env, whose .env.example value is a local folder).
+      HOTEL_MEDIA_DIR: /data/media
       CENTRAL_ADMIN_URL: http://192.168.1.199:4100
       CENTRAL_ADMIN_ALLOW_HTTP: 'true'
     ports:

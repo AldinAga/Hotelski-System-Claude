@@ -249,8 +249,8 @@ describe('product manifest', () => {
       }
     });
 
-    // Phase 3 (preflight N03): its routes arrive in Tasks 3-15, so this only pins the
-    // module of the actions that exist; that every one of them exists is Task 16's check.
+    // Phase 3 (preflight N03): each prefix sits on its module; the exact list of the
+    // 13 actions is pinned below (PHASE_3_ACTIONS), so a missing or misspelt one fails.
     const PHASE_3: Array<[RegExp, string]> = [
       [/^hub\./, 'hotel.core'],
       [/^(request|widget)\./, 'hotel.booking_engine'],

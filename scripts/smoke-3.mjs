@@ -27,8 +27,8 @@
 // verziju sajta (onakvog kakav je u uređivaču), zahtev i potvrđenu rezervaciju gosta
 // "Smoke Test 3" (jedinica tipa SMOKE, dolazak poslovni dan + 45), link za karticu i
 // link portala sa mejlovima na --guest-email. Ništa od toga skripta ne briše; rezervacija
-// se otkazuje ručno u recepciji. Ponovno pokretanje istog dana ne pravi novi zahtev
-// (isti ključ), nego nastavlja od stanja na serveru.
+// se otkazuje ručno u recepciji. Ponovno pokretanje istog dana nastavlja od stanja na
+// serveru i šalje zahtev sa istim ključem, pa nastaje jedan zahtev.
 //
 // Works only while Turnstile is off on hotel-api (sign-in) and on the hub (the
 // request carries no token), and only with HUB_PAYMENT_PROVIDER=mock on the hub.
@@ -182,6 +182,8 @@ function check(condition, message) {
 }
 
 let detail = '';
+/** Steps that wait for the guest (WAIT lines). */
+let waiting = 0;
 const note = (text) => {
   detail = text;
 };
@@ -198,6 +200,7 @@ async function step(name, fn) {
       return undefined;
     }
     if (err instanceof StepWaiting) {
+      waiting += 1;
       console.log(`WAIT ${name}: ${err.message}`);
       return undefined;
     }
@@ -436,7 +439,7 @@ await step('online check-in received', async () => {
 });
 
 console.log(
-  `Gotovo. Ostaje kao pravi podaci: uparivanje sa hubom (tenant ${slug}), plan SMOKE kao online plan, objavljen sajt, ` +
+  `${waiting > 0 ? `Čeka gosta (${waiting} WAIT): uradite korake iz mejla i pokrenite skriptu ponovo.` : 'Gotovo.'} Ostaje kao pravi podaci: uparivanje sa hubom (tenant ${slug}), plan SMOKE kao online plan, objavljen sajt, ` +
     `potvrđena rezervacija gosta "${GUEST.firstName} ${GUEST.lastName}" za ${ARRIVAL} (otkazuje se ručno u recepciji), ` +
     'link za karticu i link portala.',
 );
