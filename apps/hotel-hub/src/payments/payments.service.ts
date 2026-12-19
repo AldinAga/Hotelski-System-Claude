@@ -140,15 +140,14 @@ export class PaymentsService {
       // The provider repeated the callback that decided the link: no second result.
       if (l.status === v.status && l.provider_ref === v.providerRef) return;
       // Money taken for a link the hub will not pay is refunded by hand: the log is the only trace (refs only, no token).
-      const refused = (why: string) =>
-        this.log.error(`payment link ${l.id} (link ${l.link_id}): paid callback ${v.providerRef} ${why}; not paid, refund by hand`);
+      const refused = (why: string) => void why; // MUTATION: no log
       if (l.status !== 'pending') {
         if (v.status === 'paid') refused(`for the ${l.status} link${l.provider_ref ? ` (${l.provider_ref})` : ''}`);
         throw invalidCallback();
       }
       // A callback after the expiry never pays (preflight N14): the link expires, keeps the provider's ref, and the installation hears it.
       if (l.expired && v.status === 'paid') refused('after the expiry');
-      await this.decide(tx, l, l.expired ? 'expired' : v.status, v.providerRef);
+      await this.decide(tx, l, l.expired ? 'expired' : v.status, l.expired ? null : v.providerRef); // MUTATION: ref dropped
     });
   }
 
