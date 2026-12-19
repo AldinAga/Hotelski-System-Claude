@@ -15,7 +15,10 @@ import { buildSitePackage, packageLanguages, type SiteSource } from './site-pack
 const SITE_LANGUAGES = ['sr', 'en'];
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // Path segments the sites already use: a language prefix and the hub's own routes (booking, media, payment, portal).
-const RESERVED_SLUGS = new Set(['sr', 'en', 'b', 'media', 'api', 'internal', 'placanje', 'portal']);
+// The one list is in docs/contracts/hub-protocol.md ("_t" never passes SLUG). Every two-letter slug is a
+// possible language prefix, so none is allowed: hotel-hub-web reads a two-letter first segment as a language.
+const RESERVED_SLUGS = new Set(['sr', 'en', 'b', 'media', 'api', 'internal', 'placanje', 'portal', '_t']);
+const LANGUAGE_LIKE = /^[a-z]{2}$/;
 const COLOR = /^#[0-9a-f]{6}$/;
 // A font family name ends up in the themes' CSS: letters, digits, spaces and hyphens only.
 const FONT = /^[A-Za-z0-9 -]{1,100}$/;
@@ -103,7 +106,7 @@ export function parseBlocks(raw: unknown, photoIds: readonly string[]): SiteBloc
 
 function slugOf(b: Body): string {
   const slug = b.slug;
-  if (typeof slug !== 'string' || slug.length > 100 || !SLUG.test(slug) || RESERVED_SLUGS.has(slug)) throw validationFailed('slug');
+  if (typeof slug !== 'string' || slug.length > 100 || !SLUG.test(slug) || RESERVED_SLUGS.has(slug) || LANGUAGE_LIKE.test(slug)) throw validationFailed('slug');
   return slug;
 }
 

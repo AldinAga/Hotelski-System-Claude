@@ -29,7 +29,53 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
   otvorenih portova.
 - Slike (galerija, sajt) idu van kanala: `PUT /v1/sync/blobs/<sha256>`, telo je sama slika
   (`image/webp`, `image/jpeg` ili `image/png`, do 5 MB), isti Bearer kredencijal. Hub odbija telo
-  čiji sha256 nije ime u putanji.
+  čiji sha256 nije ime u putanji (`422 hash_mismatch`) i telo koje po prvim bajtovima nije WebP,
+  JPEG ni PNG (`422 validation_failed`); uspeh je `204`.
+- Pre slanja instalacija pita koje slike hub nema: `POST /v1/sync/blobs/missing` sa
+  `{ "hashes": [<sha256>, …] }` (najviše 1000), odgovor `{ "missing": [...] }`. Računa se samo ono što je
+  poslao isti tenant: ista slika drugog tenanta ne važi (vidljivost je `tenant_blob`).
+
+## Sajt (Zadatak 11)
+
+- Objava: instalacija pravi paket, proverava ga parserom `parseSitePackage` (grešku vraća recepciji kao
+  `422` sa poljem, npr. `package.property.address`), šalje slike koje hub nema, pa tek onda u istoj
+  transakciji upisuje verziju i stavlja `site.publish` u sanduče. Neuspelo slanje slika ne pravi ni
+  verziju ni poruku.
+- Hub prima `site.publish` samo ako je svaki sha256 iz `photos.*.sizes` poslao taj tenant; inače
+  NACK `blob_missing` sa poljem `payload.package.photos.<id>.sizes.<veličina>`. `site.rollback` na
+  verziju koje hub nema je NACK `version_not_found` (`payload.version`) i sajt ostaje na tekućoj.
+- `hotel-hub-web` sajt nalazi preko internih ruta huba (`Authorization: Bearer <HUB_INTERNAL_TOKEN>`,
+  prazan token odbija sve): `GET /v1/sites/resolve?host=|slug=|publicKey=` →
+  `{ tenantId, slug, available, live, siteUrl, bookingUrl }` i `GET /v1/sites/media/<sha256>?host=|slug=`
+  (samo slike tog tenanta). `available` je `false` bez modula `hotel.website` ili kad tenant nije
+  aktivan; tada sajt odgovara `503` „Sajt je privremeno nedostupan." sa `noindex`.
+- Keš sajta u `hotel-hub-web` traje 60 s po ključu (`site:slug:<slug>`, `site:host:<domen>`); hub
+  posle objave i vraćanja zove `POST <HUB_WEB_INTERNAL_URL>/internal/revalidate` sa `{ "tags": [...] }`.
+  Ključ je ono što posetilac traži (slug ili domen), jer tenant nije poznat pre poziva huba; zato telo
+  nije `{ tenantId }`.
+- Sopstveni domen: instalacija ga šalje u `settings.public`. Hub na 10 minuta proverava da DNS domena
+  (CNAME ili A/AAAA) pokazuje na `HUB_PUBLIC_HOST`; tek tada sajt odgovara na tom domenu, a
+  `GET /internal/tls/ask?domain=` (Caddy on-demand TLS) vraća `200`. Bez toga sajt je na
+  `<HUB_PUBLIC_URL>/_t/<slug>`.
+
+### Adrese sajta i rezervisani segmenti
+
+Srpski je u korenu (`/`, `/kontakt`), drugi jezik pod svojim kodom (`/en`, `/en/kontakt`); na adresi
+huba sve to stoji iza `/_t/<slug>`. Slug stranice zato ne sme biti nijedan od ovih segmenata, a ni bilo
+koja dva slova (dvoslovni prvi segment je uvek jezik):
+
+| Segment | Čemu služi |
+|---|---|
+| `sr`, `en` | jezici sajta (i svaka druga dva slova) |
+| `b` | stranica za rezervaciju (`/b/<javni ključ>`) |
+| `media` | slike sajta (`/media/<sha256>`) |
+| `api` | prosleđivanje ka API-ju huba |
+| `internal` | interne rute (`/internal/revalidate`); proksi ih ne služi spolja |
+| `placanje` | plaćanje karticom |
+| `portal` | portal gosta |
+| `_t` | sajt na adresi huba (`/_t/<slug>`) |
+
+Proveru radi `slugOf` u `apps/hotel-api/src/website/site-content.service.ts`.
 
 ## Poruka
 
