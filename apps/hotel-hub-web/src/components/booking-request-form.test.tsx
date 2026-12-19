@@ -149,6 +149,7 @@ describe('booking request form', () => {
       { status: 403, body: { code: 'module_not_licensed', message: 'x', details: null } },
       { status: 422, body: { code: 'validation_failed', message: 'x', details: { field: 'guest.email' } } },
       { status: 403, body: { code: 'captcha_failed', message: 'x', details: null } },
+      { status: 409, body: { code: 'idempotency_key_reused', message: 'x', details: null } },
     );
     open();
     fill();
@@ -158,5 +159,7 @@ describe('booking request form', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Upišite ispravnu adresu e-pošte.'));
     send();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Provera da niste robot nije uspela.'));
+    send();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Ovaj zahtev je već poslat sa drugim podacima.'));
   });
 });

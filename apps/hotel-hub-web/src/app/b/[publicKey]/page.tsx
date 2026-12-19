@@ -1,9 +1,9 @@
-import type { CSSProperties } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { BackToTop } from '@hotel/site-themes';
 import { BookingApp } from '@/components/booking-app';
 import { BOOKING_CSS } from '@/components/booking-css';
+import { brandStyle } from '@/lib/brand-style';
 import { type BookingConfig, bookingLang, type BookingLang, errorText, type Stay, TEXT } from '@/lib/booking-text';
 import { hubBase } from '@/lib/hub-api';
 import { htmlLang } from '@/lib/lang';
@@ -64,15 +64,6 @@ async function siteOf(publicKey: string): Promise<ResolvedSite | null | undefine
 }
 
 const nameOf = (site: ResolvedSite | null | undefined) => site?.propertyName ?? site?.live?.property.name ?? null;
-
-/** The hotel's brand colour as the page accent, with a text colour that stays readable on it. */
-function brandStyle(site: ResolvedSite | null | undefined): CSSProperties | undefined {
-  const hex = site?.live?.brand.colors.primary;
-  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return undefined;
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179;
-  return { '--bk-accent': hex, '--bk-accent-fg': light ? '#111111' : '#ffffff' } as CSSProperties;
-}
 
 /** The same page in the other language, keeping the stay and embed. */
 function otherLanguageHref(publicKey: string, q: Query, lang: BookingLang): string {

@@ -1,8 +1,11 @@
 // The booking page's stylesheet. Mobile first: one column at 375 px, two from
 // 640 px; 16 px inputs so phones do not zoom; light and dark from the system
 // setting. The hotel's brand colour (its published site, Task 9) comes in as
-// --bk-accent / --bk-accent-fg on .bk; the dark scheme keeps its own palette
-// so the contrast holds whatever colour the hotel chose. In the widget
+// --bk-brand / --bk-brand-fg on .bk and is the accent of the light scheme only
+// (the page sends it only with 3:1 contrast to the light background); the dark
+// scheme sets its own accent, so contrast holds whatever colour the hotel
+// chose. Button rules skip .hotel-btt: Back to top keeps its own style and
+// focus ring (packages/site-themes/src/back-to-top-css.ts). In the widget
 // (data-embed) the page has no minimum height: its height is reported to the
 // page around the iframe.
 export const BOOKING_CSS = `
@@ -13,8 +16,8 @@ export const BOOKING_CSS = `
   --bk-card: #ffffff;
   --bk-line: #d9d4cc;
   --bk-error: #a61b1b;
-  --bk-accent: #1f4e5f;
-  --bk-accent-fg: #ffffff;
+  --bk-accent: var(--bk-brand, #1f4e5f);
+  --bk-accent-fg: var(--bk-brand-fg, #ffffff);
   box-sizing: border-box;
   min-height: 100vh;
   margin: 0;
@@ -85,7 +88,7 @@ export const BOOKING_CSS = `
 .bk-form h2 { margin-top: 0; }
 .bk-turnstile { margin: 12px 0; min-height: 65px; }
 .bk-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
-.bk button {
+.bk button:not(.hotel-btt) {
   min-height: 44px;
   padding: 10px 18px;
   font: inherit;
@@ -96,8 +99,8 @@ export const BOOKING_CSS = `
   cursor: pointer;
 }
 .bk .bk-primary { background: var(--bk-accent); color: var(--bk-accent-fg); font-weight: 600; }
-.bk button:disabled { opacity: 0.6; cursor: default; }
-.bk a:focus-visible, .bk input:focus-visible, .bk select:focus-visible, .bk textarea:focus-visible, .bk button:focus-visible, .bk h2:focus-visible {
+.bk button:not(.hotel-btt):disabled { opacity: 0.6; cursor: default; }
+.bk a:focus-visible, .bk input:focus-visible, .bk select:focus-visible, .bk textarea:focus-visible, .bk button:not(.hotel-btt):focus-visible, .bk h2:focus-visible {
   outline: 3px solid var(--bk-accent);
   outline-offset: 2px;
 }

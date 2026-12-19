@@ -18,20 +18,41 @@ declare global {
   }
 }
 
-/** Loads Turnstile's script once per page. */
+/** How long the form waits for Turnstile's script before it tells the guest the check is not working. */
+export const TURNSTILE_WAIT_MS = 15_000;
+
+/**
+ * Loads Turnstile's script once per page. A script tag left by an earlier
+ * failed load is replaced; a script that never answers ends in a rejection
+ * after TURNSTILE_WAIT_MS instead of a form that waits for ever.
+ */
 function loadTurnstile(): Promise<Turnstile> {
   if (window.turnstile) return Promise.resolve(window.turnstile);
   return new Promise((resolve, reject) => {
     let script = document.querySelector<HTMLScriptElement>('script[data-turnstile]');
+    if (script?.dataset.turnstile === 'failed') {
+      script.remove();
+      script = null;
+    }
     if (!script) {
       script = document.createElement('script');
       script.src = `${TURNSTILE_ORIGIN}/turnstile/v0/api.js?render=explicit`;
       script.async = true;
-      script.dataset.turnstile = '1';
+      script.dataset.turnstile = 'loading';
       document.head.appendChild(script);
     }
-    script.addEventListener('load', () => (window.turnstile ? resolve(window.turnstile) : reject(new Error('turnstile'))));
-    script.addEventListener('error', () => reject(new Error('turnstile')));
+    const s = script;
+    const timer = setTimeout(() => reject(new Error('turnstile timeout')), TURNSTILE_WAIT_MS);
+    s.addEventListener('load', () => {
+      clearTimeout(timer);
+      if (window.turnstile) resolve(window.turnstile);
+      else reject(new Error('turnstile'));
+    });
+    s.addEventListener('error', () => {
+      clearTimeout(timer);
+      s.dataset.turnstile = 'failed';
+      reject(new Error('turnstile'));
+    });
   });
 }
 
