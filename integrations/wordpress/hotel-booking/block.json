@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "hotel-booking/widget",
+  "version": "0.1.0",
+  "title": "Hotel booking",
+  "category": "widgets",
+  "icon": "calendar-alt",
+  "description": "The hotel's booking widget: search, prices and the booking request.",
+  "keywords": ["hotel", "booking", "rezervacija"],
+  "textdomain": "hotel-booking",
+  "attributes": {
+    "key": { "type": "string", "default": "" },
+    "lang": { "type": "string", "default": "sr" }
+  },
+  "supports": { "html": false, "align": ["wide", "full"] },
+  "editorScript": "hotel-booking-block"
+}

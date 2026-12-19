@@ -173,7 +173,8 @@ describe('public API /v1/public/:publicKey', () => {
 
     const resB = await request(server()).get(`/v1/public/pk_hotel_b_000001/availability?${SEARCH}`).expect(200);
     expect(resB.body.results).toEqual([
-      { unitTypeId: SHARED, available: 7, totalMinor: 1_000_000, minStay: 1, reason: null },
+      // Seven free units are shown as three (AVAILABLE_CAP): the API does not give away occupancy.
+      { unitTypeId: SHARED, available: 3, totalMinor: 1_000_000, minStay: 1, reason: null },
       { unitTypeId: ONLY_B, available: 1, totalMinor: 1_800_000, minStay: 1, reason: null },
     ]);
     expect(resB.body.currency).toBe('RSD');
@@ -416,14 +417,14 @@ describe('public API /v1/public/:publicKey', () => {
     expect(await counts()).toEqual({ requests: 0, deliveries: 0 });
   });
 
-  it('the "received" mail is in the language of the request, English otherwise; without SMTP it is kept unsent with the reason', async () => {
-    await withSettings('hotel-a', 'pk_hotel_a_000001');
+  it('the "received" mail is in the language of the request, English otherwise, and names the hotel; without SMTP it is kept unsent with the reason', async () => {
+    await withSettings('hotel-a', 'pk_hotel_a_000001', { propertyName: 'Hotel A' });
     await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(body({ language: 'sr' })).expect(202);
     await request(server()).post('/v1/public/pk_hotel_a_000001/requests').send(body({ language: 'de', guest: { firstName: 'Max', lastName: 'M', email: 'max@example.de' } })).expect(202);
     const { rows } = await db.pool.query('SELECT to_address, language, subject, sent_at, last_error FROM hub_mail ORDER BY to_address');
     expect(rows).toEqual([
-      { to_address: 'ana@example.com', language: 'sr', subject: 'Zahtev je primljen', sent_at: null, last_error: 'smtp_not_configured' },
-      { to_address: 'max@example.de', language: 'en', subject: 'Request received', sent_at: null, last_error: 'smtp_not_configured' },
+      { to_address: 'ana@example.com', language: 'sr', subject: 'Zahtev je primljen: Hotel A', sent_at: null, last_error: 'smtp_not_configured' },
+      { to_address: 'max@example.de', language: 'en', subject: 'Request received: Hotel A', sent_at: null, last_error: 'smtp_not_configured' },
     ]);
   });
 

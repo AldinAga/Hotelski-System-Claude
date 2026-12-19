@@ -248,6 +248,36 @@ describe('sites on the hub', () => {
     expect(revalidated.map((r) => r.body)).toContainEqual({ tags: ['site:slug:hotel-a', `site:key:${key}`] });
   });
 
+  it("resolve?publicKey= gives exactly the tenant's allowedOrigins and verified domain as frame ancestors, never another tenant's", async () => {
+    const a = await tenant('hotel-a');
+    const b = await tenant('hotel-b');
+    const settings = (publicKey: string, allowedOrigins: string[], domain: string, propertyName: string) => ({
+      publicKey,
+      allowedOrigins,
+      languages: ['sr', 'en'],
+      requestReplyHours: 2,
+      maxGuests: 4,
+      domain,
+      unitTypes: [],
+      propertyName,
+    });
+    const settle = (tenantId: string, payload: unknown) =>
+      sync.receive(tenantId, JSON.stringify({ id: randomUUID(), type: 'settings.public', at: new Date().toISOString(), payload }));
+    expect(await settle(a.tenantId, settings('pk_frames_hotel_a', ['https://www.hotel-a.rs', 'https://booking.hotel-a.rs'], 'hotel-a.rs', 'Hotel A'))).toMatchObject({ type: 'ack' });
+    expect(await settle(b.tenantId, settings('pk_frames_hotel_b', ['https://www.hotel-b.rs'], 'hotel-b.rs', 'Hotel B'))).toMatchObject({ type: 'ack' });
+    // Only B's domain is verified: A's unverified domain may not frame the page.
+    await db.pool.query(`UPDATE tenant SET domain_verified_at = now() WHERE id = $1`, [b.tenantId]);
+
+    // Positive control: B's key gives B's origins and B's verified domain.
+    const byB = await internal('/v1/sites/resolve?publicKey=pk_frames_hotel_b');
+    expect(byB.body).toMatchObject({ tenantId: b.tenantId, propertyName: 'Hotel B' });
+    expect(byB.body.frameAncestors).toEqual(['https://www.hotel-b.rs', 'https://hotel-b.rs']);
+
+    const byA = await internal('/v1/sites/resolve?publicKey=pk_frames_hotel_a');
+    expect(byA.body).toMatchObject({ tenantId: a.tenantId, propertyName: 'Hotel A' });
+    expect(byA.body.frameAncestors).toEqual(['https://www.hotel-a.rs', 'https://booking.hotel-a.rs']);
+  });
+
   it('tls/ask: 200 only for a domain whose DNS was verified to point at the hub', async () => {
     const a = await tenant('hotel-a');
     const b = await tenant('hotel-b');

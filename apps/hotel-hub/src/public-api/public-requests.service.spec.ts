@@ -77,6 +77,13 @@ describe('receivedLetter', () => {
       expect(en.text).toContain('within 4 h');
     }
   });
+
+  it('names the hotel in the subject and as the signature when the installation sent its name', () => {
+    const sr = receivedLetter(payload('sr'), 2, 'Hotel\nPark');
+    expect(sr.subject).toBe('Zahtev je primljen: Hotel Park');
+    expect(sr.text.endsWith('\n\nHotel Park')).toBe(true);
+    expect(receivedLetter(payload('en'), 2, 'Hotel Park').subject).toBe('Request received: Hotel Park');
+  });
 });
 
 describe('RateLimiter', () => {

@@ -39,6 +39,13 @@ export interface ResolvedSite {
   siteUrl: string;
   /** The tenant's booking page, or null without a public key. */
   bookingUrl: string | null;
+  /**
+   * Who may frame the booking page (/b/<key>?embed=1, plan Task 12): the tenant's allowedOrigins and its
+   * verified domain (the same rule as the public API's CORS). Empty before settings.public.
+   */
+  frameAncestors: string[];
+  /** The hotel's name from settings.public; null when the installation did not send it. */
+  propertyName: string | null;
 }
 
 export const notFound = () => new DomainError('not_found', 'Nije pronađeno.', 404);
@@ -166,10 +173,20 @@ export class SitesService {
   // ---- hotel-hub-web (HUB_INTERNAL_TOKEN) ----
 
   async resolve(key: SiteKey): Promise<ResolvedSite> {
-    const { rows } = await this.db.execute<{ id: string; slug: string; public_key: string | null; package: SitePackage | null }>(sql`
+    const { rows } = await this.db.execute<{
+      id: string;
+      slug: string;
+      public_key: string | null;
+      package: SitePackage | null;
+      verified_domain: string | null;
+      origins: string[] | null;
+      property_name: string | null;
+    }>(sql`
       SELECT t.id, t.slug, t.public_key,
-             (SELECT v.package FROM site_version v WHERE v.tenant_id = t.id AND v.version = t.live_version) AS package
-        FROM tenant t
+             (SELECT v.package FROM site_version v WHERE v.tenant_id = t.id AND v.version = t.live_version) AS package,
+             CASE WHEN t.domain_verified_at IS NOT NULL THEN t.domain END AS verified_domain,
+             s.payload->'allowedOrigins' AS origins, s.payload->>'propertyName' AS property_name
+        FROM tenant t LEFT JOIN tenant_settings s ON s.tenant_id = t.id
        WHERE ${tenantWhere(key)}`);
     const t = rows[0];
     if (!t) throw notFound();
@@ -183,6 +200,8 @@ export class SitesService {
       live: available ? t.package : null,
       siteUrl: 'host' in key ? `https://${key.host}` : `${base}/_t/${t.slug}`,
       bookingUrl: t.public_key ? `${base}/b/${encodeURIComponent(t.public_key)}` : null,
+      frameAncestors: [...new Set([...(t.origins ?? []), ...(t.verified_domain ? [`https://${t.verified_domain}`] : [])])],
+      propertyName: t.property_name,
     };
   }
 
