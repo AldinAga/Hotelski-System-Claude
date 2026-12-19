@@ -46,6 +46,7 @@ export class PortalPurge implements OnApplicationBootstrap, OnModuleDestroy {
     for (const r of rows) {
       await this.db.transaction(async (tx) => {
         await this.deliveries.purge(tx, r.tenant_id, r.delivery_id);
+        await tx.execute(sql`DELETE FROM portal_submission WHERE tenant_id = ${r.tenant_id} AND id = ${r.id}`);
       });
     }
     const { rows: portals } = await this.db.execute(sql`
