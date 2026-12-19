@@ -57,7 +57,7 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
       const mails = await tx.execute(sql`DELETE FROM hub_mail WHERE created_at < ${cutoff} RETURNING id`);
       // The hash is unsalted over name, e-mail, phone and note: personal data too, so it goes with the payload.
       const requests = await tx.execute(sql`
-        UPDATE public_request SET payload = '{}'::jsonb, request_hash = ${ERASED}
+        UPDATE public_request SET payload = '{}'::jsonb
          WHERE created_at < ${cutoff} AND (payload <> '{}'::jsonb OR request_hash <> ${ERASED}) RETURNING id`);
       await tx.execute(sql`
         UPDATE delivery SET failed_at = now(), last_error = 'request_data_expired'
