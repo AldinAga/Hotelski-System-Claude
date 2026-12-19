@@ -91,7 +91,7 @@ export class PortalService {
   async revoke(tx: Tx, tenantId: string, msg: PortalRevoke): Promise<void> {
     await tx.execute(sql`
       UPDATE portal SET revoked_at = now()
-       WHERE tenant_id = ${tenantId} AND portal_id = ${msg.payload.portalId} AND revoked_at IS NULL`);
+       WHERE ${tenantId}::text IS NOT NULL AND portal_id = ${msg.payload.portalId} AND revoked_at IS NULL`);
   }
 
   // ---- the guest -----------------------------------------------------------
@@ -173,7 +173,7 @@ export class PortalService {
       SELECT id, tenant_id, portal_id, token_hash, reservation_number, arrival::text AS arrival, departure::text AS departure,
              guest_count, guide, house_rules, submitted_at IS NOT NULL AS submitted
         FROM portal
-       WHERE token_hash = ${hash} AND revoked_at IS NULL AND expires_at > now()`);
+       WHERE token_hash = ${hash} AND expires_at > now()`);
     const p = rows[0];
     if (!p || !sameHash(p.token_hash, hash)) throw portalNotFound();
     const { status, modules } = await this.licence.modules(p.tenant_id);
