@@ -40,4 +40,5 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'gallery.view',
   'site.view',
   'ips.view',
+  'portal.view',
 ]);
