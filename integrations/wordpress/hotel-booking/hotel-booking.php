@@ -43,7 +43,7 @@ function hotel_booking_render( $key, $lang ) {
 		return '';
 	}
 	wp_enqueue_script( 'hotel-booking-widget', esc_url_raw( $hub . '/widget.js' ), array(), '0.1.0', array( 'in_footer' => true, 'strategy' => 'async' ) );
-	return '<div class="hotel-booking" data-hotel-booking data-key="' . $key . '" data-lang="' . esc_attr( $lang ) . '"></div>';
+	return '<div class="hotel-booking" data-hotel-booking data-key="' . esc_attr( $key ) . '" data-lang="' . esc_attr( $lang ) . '"></div>';
 }
 
 /**

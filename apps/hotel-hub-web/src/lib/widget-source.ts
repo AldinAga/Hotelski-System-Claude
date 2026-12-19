@@ -33,6 +33,7 @@ export const WIDGET_JS = `(function () {
     }
   }
   window.addEventListener('message', function (e) {
+    if (e.origin !== hub) return;
     var d = e.data;
     if (!d || d.type !== 'hotel-booking:height' || typeof d.height !== 'number' || !(d.height > 0)) return;
     for (var i = 0; i < frames.length; i++) {

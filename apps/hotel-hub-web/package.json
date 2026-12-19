@@ -8,7 +8,7 @@
     "dev": "next dev -p 4211",
     "build": "next build",
     "start": "next start",
-    "test": "vitest run; v=$?; node --test ../../integrations/wordpress/plugin.test.mjs; p=$?; exit $((v || p))",
+    "test": "vitest run && node --test ../../integrations/wordpress/plugin.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
