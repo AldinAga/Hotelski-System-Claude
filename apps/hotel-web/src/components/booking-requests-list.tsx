@@ -21,6 +21,8 @@ export function BookingRequestsList() {
   const [list, setList] = useState<BookingRequestList | null>(null);
   const [plans, setPlans] = useState<RatePlan[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // A confirm whose price differs: kept here, since the reload drops the confirmed card from "Novi".
+  const [differs, setDiffers] = useState<BookingRequestView | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -58,16 +60,46 @@ export function BookingRequestsList() {
           {error}
         </p>
       )}
+      <div role="status">{differs && <PriceDiffers r={differs} />}</div>
       {!list && !error && <p className="muted">Učitavanje…</p>}
       {list && list.requests.length === 0 && <p className="muted">{filter === 'new' ? 'Nema novih zahteva.' : 'Nema zahteva.'}</p>}
       {list?.requests.map((r) => (
-        <RequestCard key={r.id} r={r} list={list} plans={plans} onDone={() => void load()} />
+        <RequestCard
+          key={r.id}
+          r={r}
+          list={list}
+          plans={plans}
+          onDone={(decided) => {
+            setDiffers(decided.priceDiffers ? decided : null);
+            void load();
+          }}
+        />
       ))}
     </section>
   );
 }
 
-function RequestCard({ r, list, plans, onDone }: { r: BookingRequestView; list: BookingRequestList; plans: RatePlan[]; onDone: () => void }) {
+/** The booked price is not the one the guest saw online: the front desk settles it with the guest. */
+function PriceDiffers({ r }: { r: BookingRequestView }) {
+  return (
+    <p className="error">
+      Rezervacija {r.reservationNumber ?? ''} je potvrđena po ceni {formatRsd(r.bookedTotalMinor ?? 0)}, a gost je online video{' '}
+      {formatRsd(r.quotedTotalMinor ?? 0)}. Proverite cenu sa gostom.
+    </p>
+  );
+}
+
+function RequestCard({
+  r,
+  list,
+  plans,
+  onDone,
+}: {
+  r: BookingRequestView;
+  list: BookingRequestList;
+  plans: RatePlan[];
+  onDone: (decided: BookingRequestView) => void;
+}) {
   const title = `${r.guest.firstName} ${r.guest.lastName}`;
   const isNew = r.status === 'new';
   const late = isNew && r.waitingMinutes >= list.replyHours * 60;
@@ -101,7 +133,16 @@ function RequestCard({ r, list, plans, onDone }: { r: BookingRequestView; list: 
           Rezervacija <a href={`/rezervacije/${r.reservationId}`}>{r.reservationNumber}</a>
         </p>
       )}
-      {isNew && <BookingRequestActions requestId={r.id} guaranteeOptions={list.guaranteeOptions} ratePlans={plans} onDone={onDone} />}
+      {r.priceDiffers && <PriceDiffers r={r} />}
+      {isNew && (
+        <BookingRequestActions
+          requestId={r.id}
+          guaranteeOptions={list.guaranteeOptions}
+          ratePlans={plans}
+          publicRatePlanId={list.publicRatePlanId}
+          onDone={onDone}
+        />
+      )}
     </article>
   );
 }
