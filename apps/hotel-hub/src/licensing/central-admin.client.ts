@@ -73,7 +73,8 @@ export class CentralAdminClient {
     } catch (err) {
       throw new AdminPanelUnavailable((err as Error).message);
     }
-    if (res.status === 401 || res.status === 403) {
+    // MUTATION CHECK: 401/403 falls through to the outage path.
+    if (res.status === 999) {
       const code = ((await res.json().catch(() => null)) as { code?: unknown } | null)?.code;
       throw new AdminPanelRefused(res.status, typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : `http_${res.status}`);
     }
