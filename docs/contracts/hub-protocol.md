@@ -137,6 +137,10 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
   nikad ne odgovori hub briše 30 dana posle odlaska (`PORTAL_DATA_MAX_DAYS_AFTER_DEPARTURE`,
   `apps/hotel-hub/src/portal/portal-purge.ts`): isporuka se završava kao neuspela (`portal_data_expired`)
   i više se ne šalje.
+- `request.new` (ime, e-adresa, telefon i napomena gosta): hub posle 30 dana od prijema prazni poruku, svoju
+  kopiju zahteva i briše mejl gostu (`PUBLIC_REQUEST_DATA_DAYS`, `apps/hotel-hub/src/public-api/public-request-purge.ts`).
+  Poruka na koju instalacija do tada nije odgovorila završava kao neuspela (`request_data_expired`); zahtev je tada
+  ionako istekao (`request_expire_hours`, podrazumevano 24 h).
 
 ## Plaćanje karticom (Zadatak 14)
 

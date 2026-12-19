@@ -1,8 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import { AppShell } from './app-shell';
+
+// Waits (RTL waitFor, and this pause) run inside act(): the menus fetch the
+// licence and the role on their own, and answers landing outside act warn.
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
 
 const licence = (state: string) => ({
   'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state } },
@@ -23,7 +27,7 @@ describe('AppShell', () => {
     render(<AppShell>sadržaj</AppShell>);
     // The banner proves the licence answer has arrived.
     await screen.findByRole('alert');
-    await vi.waitFor(() => expect(screen.queryByRole('link', { name: 'Nova rezervacija' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Nova rezervacija' })).toBeNull());
     expect(screen.getByText('Nova rezervacija')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('link', { name: 'Kalendar' })).toHaveAttribute('href', '/kalendar');
   });
@@ -31,7 +35,7 @@ describe('AppShell', () => {
   it('with a valid licence it is a link to the new reservation form', async () => {
     const calls = mockFetch(licence('VALID'));
     render(<AppShell>sadržaj</AppShell>);
-    await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));
     expect(screen.getByRole('link', { name: 'Nova rezervacija' })).toHaveAttribute('href', '/rezervacije/nova');
   });
 
@@ -48,16 +52,16 @@ describe('AppShell', () => {
     it('the entry disappears when hotel.housekeeping is not in the licence', async () => {
       const calls = withModules(['hotel.core']);
       render(<AppShell>sadržaj</AppShell>);
-      await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/licence').length).toBeGreaterThanOrEqual(2));
-      await new Promise((r) => setTimeout(r, 20));
+      await waitFor(() => expect(calls.filter((c) => c.url === '/api/licence').length).toBeGreaterThanOrEqual(2));
+      await settle();
       expect(screen.queryByRole('link', { name: 'Čišćenje' })).toBeNull();
     });
 
     it('it stays hidden when the licence cannot be read', async () => {
       const calls = mockFetch({ 'GET /api/licence': apiError(500, 'unknown') });
       render(<AppShell>sadržaj</AppShell>);
-      await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));
-      await new Promise((r) => setTimeout(r, 20));
+      await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));
+      await settle();
       expect(screen.queryByRole('link', { name: 'Čišćenje' })).toBeNull();
     });
   });
@@ -98,8 +102,8 @@ describe('AppShell', () => {
       for (const [modules, role] of [[['hotel.core'], 'owner'], [['hotel.pos_link'], 'receptionist']] as const) {
         const calls = withModules([...modules], role);
         const { unmount } = render(<AppShell>sadržaj</AppShell>);
-        await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
-        await new Promise((r) => setTimeout(r, 20));
+        await waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
+        await settle();
         expect(screen.queryByRole('link', { name: 'POS veza' })).toBeNull();
         unmount();
       }
@@ -151,8 +155,8 @@ describe('AppShell', () => {
       const calls = withModules(PHASE_3, 'receptionist');
       render(<AppShell>sadržaj</AppShell>);
       await screen.findByRole('link', { name: 'Zahtevi' });
-      await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
-      await new Promise((r) => setTimeout(r, 20));
+      await waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
+      await settle();
       expect(screen.getByRole('link', { name: 'Sajt' })).toBeInTheDocument();
       for (const name of ['Hub', 'Online rezervacije', 'Vodič za goste']) expect(screen.queryByRole('link', { name })).toBeNull();
     });
@@ -165,8 +169,8 @@ describe('AppShell', () => {
         'GET /api/auth/me': apiError(500, 'unknown'),
       });
       render(<AppShell>sadržaj</AppShell>);
-      await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
-      await new Promise((r) => setTimeout(r, 20));
+      await waitFor(() => expect(calls.filter((c) => c.url === '/api/auth/me').length).toBeGreaterThanOrEqual(1));
+      await settle();
       expect(screen.queryByRole('link', { name: 'POS veza' })).toBeNull();
       expect(screen.queryByRole('link', { name: 'Firme' })).toBeNull();
     });
@@ -196,7 +200,7 @@ describe('AppShell', () => {
     it('recepcionar ne vidi Poslovanje ni Pravni profil u meniju, ali vidi Poslovni dan', async () => {
       const calls = menu('receptionist');
       render(<AppShell>sadržaj</AppShell>);
-      await vi.waitFor(() => expect(screen.queryByRole('link', { name: 'Poslovanje' })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('link', { name: 'Poslovanje' })).toBeNull());
       expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true);
       expect(screen.queryByRole('link', { name: 'Pravni profil' })).toBeNull();
       expect(screen.getByRole('link', { name: 'Poslovni dan' })).toBeInTheDocument();
@@ -206,7 +210,7 @@ describe('AppShell', () => {
     it('housekeeping has no business day entry, no badge and no settings', async () => {
       menu('housekeeping');
       render(<AppShell>sadržaj</AppShell>);
-      await vi.waitFor(() => expect(screen.queryByRole('link', { name: 'Poslovni dan' })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('link', { name: 'Poslovni dan' })).toBeNull());
       expect(screen.queryByRole('link', { name: 'Poslovanje' })).toBeNull();
       expect(screen.queryByRole('link', { name: 'Pravni profil' })).toBeNull();
     });
@@ -214,7 +218,7 @@ describe('AppShell', () => {
     it('while the role is unknown the entries stay (the API still refuses what it must)', async () => {
       const calls = menu(null);
       render(<AppShell>sadržaj</AppShell>);
-      await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
       expect(screen.getByRole('link', { name: 'Poslovanje' })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'Pravni profil' })).toBeInTheDocument();
       await screen.findByText(/^Poslovni dan: 2\.11\./);

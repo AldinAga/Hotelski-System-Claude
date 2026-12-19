@@ -30,6 +30,10 @@ limit i Turnstile važe i za njega.
 Po paru (IP klijenta, javni ključ), u minuti: 30 zahteva za `config` i `availability` zajedno, 5 za
 `requests`. Prekoračenje je `429 rate_limited`. IP je adresa veze; `X-Forwarded-For` se poštuje samo od
 adrese iz `HUB_TRUSTED_PROXY` (adresa `hotel-hub-web`). Limit je u memoriji jednog procesa huba.
+Na VPS-u zahtevi stižu i kroz Caddy (`infrastructure/hub-vps/Caddyfile`), pa `HUB_TRUSTED_PROXY` mora da navede
+**obe** adrese, Caddy i `hotel-hub-web` (lista sa zarezima, Express `trust proxy`); bez Caddy-ja svi gosti koji
+dolaze direktno na API dele adresu proksija i jedan limit. Limit se broji u kontroleru, posle provere ključa i
+CORS-a: nepoznat ključ i odbijen origin se ne broje.
 
 ## `GET /v1/public/:publicKey/config`
 
@@ -120,7 +124,12 @@ curl -X POST http://192.168.1.199:4210/v1/public/pk_demo_hotel_0001/requests \
   od `maxGuests`.
 - Turnstile (`HUB_TURNSTILE_SITE_KEY` i `HUB_TURNSTILE_SECRET_KEY`; bez oba je isključen): widget se
   prikazuje sa akcijom `booking_request`; loš ili nedostajući token je `403 captcha_failed`, nedostupan
-  Cloudflare `503 captcha_unavailable`. Odbijen zahtev se ne čuva.
+  Cloudflare `503 captcha_unavailable`. Odbijen zahtev se ne čuva. Turnstile se proverava pre ključa
+  idempotentnosti, pa ponovno slanje istog zahteva traži novi token (iskorišćen token je 403).
+- Rok čuvanja: 30 dana posle prijema (`PUBLIC_REQUEST_DATA_DAYS`, `apps/hotel-hub/src/public-api/public-request-purge.ts`,
+  posao na sat) hub briše mejl gostu, prazni sadržaj zahteva i poruke `request.new` (ime, e-adresa, telefon,
+  napomena). Neodgovorena poruka se završava kao neuspela (`request_data_expired`). Ostaju `requestId`, ključ,
+  heš zahteva i status, pa isti `key` i isti zahtev i dalje daju `200` sa istim `requestId`.
 
 ## Greške
 
