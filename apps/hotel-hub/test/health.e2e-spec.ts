@@ -48,6 +48,8 @@ describe('hub migrations', () => {
         'domain',
         'domain_verified_at',
         'created_at',
+        // 0005_sites.sql (Task 11)
+        'live_version',
       ]);
       // public_key and domain each name at most one tenant.
       const insert = `INSERT INTO tenant (client_id, slug, public_key, domain) VALUES (gen_random_uuid(), $1, $2, $3)`;
