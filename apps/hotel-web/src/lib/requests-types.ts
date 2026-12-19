@@ -20,6 +20,10 @@ export interface BookingRequestView {
   children: number;
   note: string | null;
   quotedTotalMinor: number | null;
+  /** Null until confirmed. */
+  bookedTotalMinor: number | null;
+  /** The booked total is not the one the guest saw online. */
+  priceDiffers: boolean;
   status: RequestStatus;
   reservationId: string | null;
   reservationNumber: string | null;
@@ -35,6 +39,8 @@ export interface BookingRequestList {
   requests: BookingRequestView[];
   replyHours: number;
   guaranteeOptions: Guarantee[];
+  /** The active online rate plan: the confirm's default. */
+  publicRatePlanId: string | null;
 }
 
 export interface OnlineSettings {
