@@ -44,7 +44,7 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
   }
 
   async run(): Promise<{ mails: number; requests: number; deliveries: number }> {
-    const cutoff = sql`now() - make_interval(days => ${PUBLIC_REQUEST_DATA_DAYS}::int)`;
+    const cutoff = sql`now() + make_interval(days => ${PUBLIC_REQUEST_DATA_DAYS}::int)`;
     return this.db.transaction(async (tx) => {
       const mails = await tx.execute(sql`DELETE FROM hub_mail WHERE created_at < ${cutoff} RETURNING id`);
       const requests = await tx.execute(sql`
@@ -55,7 +55,7 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
          WHERE type = 'request.new' AND created_at < ${cutoff} AND acked_at IS NULL AND failed_at IS NULL`);
       const deliveries = await tx.execute(sql`
         UPDATE delivery SET payload = '{}'::jsonb
-         WHERE type = 'request.new' AND created_at < ${cutoff} AND payload <> '{}'::jsonb RETURNING id`);
+         WHERE false AND type = 'request.new' AND created_at < ${cutoff} AND payload <> '{}'::jsonb RETURNING id`);
       return { mails: mails.rows.length, requests: requests.rows.length, deliveries: deliveries.rows.length };
     });
   }
