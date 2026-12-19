@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { GuestPortalModule } from '../guest-portal/guest-portal.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { LicensingModule } from '../licensing/licensing.module';
 import { MailModule } from '../mail/mail.module';
@@ -7,8 +8,9 @@ import { ReservationsController, StaysController } from './reservations.controll
 import { ReservationsService } from './reservations.service';
 
 // ReservationsService.book is the one way any source makes a stay (spec 5.7).
+// GuestPortalModule: cancel revokes the portal link (Task 15).
 @Module({
-  imports: [InventoryModule, RatesModule, MailModule, LicensingModule],
+  imports: [InventoryModule, RatesModule, MailModule, LicensingModule, GuestPortalModule],
   controllers: [ReservationsController, StaysController],
   providers: [ReservationsService],
   exports: [ReservationsService],

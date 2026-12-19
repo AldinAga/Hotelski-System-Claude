@@ -133,6 +133,10 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
 - Tokeni gostiju (plaćanje, portal) nastaju u instalaciji. Hub čuva samo njihov sha256 i
   upoređuje heš tokena iz linka.
 - Jedan tenant nikad ne vidi podatke drugog: kredencijal određuje tenanta, nikad polje iz poruke.
+- `portal.checkin` (lični podaci gostiju) hub briše posle ack-a ili nack-a. Prijavu na koju instalacija
+  nikad ne odgovori hub briše 30 dana posle odlaska (`PORTAL_DATA_MAX_DAYS_AFTER_DEPARTURE`,
+  `apps/hotel-hub/src/portal/portal-purge.ts`): isporuka se završava kao neuspela (`portal_data_expired`)
+  i više se ne šalje.
 
 ## Plaćanje karticom (Zadatak 14)
 

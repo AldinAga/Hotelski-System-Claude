@@ -6,6 +6,8 @@ export class HubApiError extends Error {
     readonly status: number,
     readonly code: string | null,
     message: string,
+    /** The API's `details` (e.g. `{ field }` of a 422), null when it sent none. */
+    readonly details: Record<string, unknown> | null = null,
   ) {
     super(message);
     this.name = 'HubApiError';
@@ -26,8 +28,9 @@ export async function hubFetch<T>(path: string, init: RequestInit = {}): Promise
   const res = await fetch(`${hubBase()}${path}`, { ...init, headers, cache: 'no-store' });
   const body: unknown = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
-    const b = (body ?? {}) as { code?: unknown; message?: unknown };
-    throw new HubApiError(res.status, typeof b.code === 'string' ? b.code : null, typeof b.message === 'string' ? b.message : `hub answered ${res.status}`);
+    const b = (body ?? {}) as { code?: unknown; message?: unknown; details?: unknown };
+    const details = typeof b.details === 'object' && b.details !== null && !Array.isArray(b.details) ? (b.details as Record<string, unknown>) : null;
+    throw new HubApiError(res.status, typeof b.code === 'string' ? b.code : null, typeof b.message === 'string' ? b.message : `hub answered ${res.status}`, details);
   }
   return body as T;
 }
