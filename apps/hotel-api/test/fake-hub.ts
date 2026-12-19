@@ -1,6 +1,6 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { parseHotelToHub, parsePairRequest, parseReply, type Ack, type HotelToHub, type Nack, type PairRequest } from '@hotel/hub-protocol';
@@ -38,6 +38,13 @@ export interface FakeHub {
   replies: Array<Ack | Nack>;
   /** Ack every message on arrival (default true). */
   autoAck: boolean;
+  /** Image hashes the hub holds for this tenant (Task 11). */
+  blobs: Set<string>;
+  /** Every POST /v1/sync/blobs/missing list, and every accepted PUT. */
+  missingAsked: string[][];
+  uploads: Array<{ sha: string; type: string }>;
+  /** Answer every PUT with 503. */
+  failUploads: boolean;
   /** Open sockets right now. */
   open(): number;
   /** Sends a frame to every open socket. */
@@ -54,7 +61,31 @@ export async function startFakeHub(): Promise<FakeHub> {
   const sockets = new Set<WebSocket>();
   const wss = new WebSocketServer({ noServer: true });
 
+  // Image uploads (Task 11), with the credential of the last pairing: POST missing, then PUT each file.
+  function blobRoute(req: IncomingMessage, res: ServerResponse): void {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      if (hub.credential === null || req.headers.authorization !== `Bearer ${hub.credential}`) return void res.writeHead(401).end();
+      if (req.method === 'POST' && req.url === '/v1/sync/blobs/missing') {
+        const { hashes } = JSON.parse(body.toString('utf8')) as { hashes: string[] };
+        hub.missingAsked.push(hashes);
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ missing: hashes.filter((h) => !hub.blobs.has(h)) }));
+        return;
+      }
+      const sha = /^\/v1\/sync\/blobs\/([0-9a-f]{64})$/.exec(req.url ?? '')?.[1];
+      if (req.method !== 'PUT' || !sha) return void res.writeHead(404).end();
+      if (hub.failUploads) return void res.writeHead(503).end();
+      if (createHash('sha256').update(body).digest('hex') !== sha) return void res.writeHead(422).end();
+      hub.uploads.push({ sha, type: String(req.headers['content-type']) });
+      hub.blobs.add(sha);
+      res.writeHead(204).end();
+    });
+  }
+
   const server: Server = createServer((req, res) => {
+    if (req.url?.startsWith('/v1/sync/blobs/')) return blobRoute(req, res);
     if (req.method !== 'POST' || req.url !== '/v1/pair') {
       res.writeHead(404).end();
       return;
@@ -116,6 +147,10 @@ export async function startFakeHub(): Promise<FakeHub> {
     received: [],
     replies: [],
     autoAck: true,
+    blobs: new Set(),
+    missingAsked: [],
+    uploads: [],
+    failUploads: false,
     open: () => sockets.size,
     send(frame) {
       for (const ws of sockets) ws.send(JSON.stringify(frame));
@@ -139,6 +174,10 @@ export async function startFakeHub(): Promise<FakeHub> {
       hub.received = [];
       hub.replies = [];
       hub.autoAck = true;
+      hub.blobs = new Set();
+      hub.missingAsked = [];
+      hub.uploads = [];
+      hub.failUploads = false;
     },
     async close() {
       hub.drop();

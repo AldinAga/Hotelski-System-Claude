@@ -187,6 +187,8 @@ services:
     environment:
       NODE_ENV: production
       HUB_API_URL: http://hotel-hub-api-claude:4210
+      # Interne rute huba (/v1/sites/*) i /internal/revalidate ovde (Task 11); ista vrednost kao kod hub-api.
+      HUB_INTERNAL_TOKEN: ${HUB_INTERNAL_TOKEN:-}
     ports:
       - '4211:3000'
     depends_on:
