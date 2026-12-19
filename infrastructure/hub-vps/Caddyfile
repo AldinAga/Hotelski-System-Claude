@@ -15,7 +15,9 @@
 {
 	email ops@example.com
 	on_demand_tls {
-		ask http://hotel-hub-api:4210/internal/tls/ask
+		permission http {
+			endpoint http://hotel-hub-api:4210/internal/tls/ask
+		}
 	}
 }
 
