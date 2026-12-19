@@ -56,7 +56,7 @@ export function parseRootKeySet(raw: string | undefined | null, verifier: RootKe
     const opened = keys.map((k) => (k && typeof k === 'object' && (k as RootKeyEntry).key_id === signer ? { ...(k as RootKeyEntry), active_until: null } : k));
     const self = verifier.acceptKeySet(parsed, { issued_at: EPOCH, keys: opened as RootKeyEntry[] });
     if (!self.ok) return fail(`signature: ${self.reason}`);
-    // MUTATION CHECK: the signer's real window is not checked.
+    if (verifier.findKey(self.keySet, signer, new Date(self.keySet.issued_at)) === null) return fail('signature: signer_not_active');
     keySet = self.keySet;
   } else if (typeof parsed?.issued_at === 'string' && Array.isArray(parsed?.keys)) {
     keySet = { issued_at: parsed.issued_at, keys: parsed.keys };

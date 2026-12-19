@@ -92,8 +92,7 @@ export class TenantLicenceService {
       const a = await this.client.check(rows[0].client_id);
       if (this.refused) this.log.log('Admin Panel accepts the credential again');
       this.refused = null;
-      // MUTATION CHECK: modules of another product are not noticed.
-      void this.noteForeign;
+      if (a.status === 'active') this.noteForeign(a.modules);
       const answer: TenantModules =
         a.status === 'active'
           ? { status: 'active', modules: [...a.modules], limits: { ...a.limits } }
