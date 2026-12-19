@@ -124,8 +124,9 @@ export class PaymentsService {
 
   /**
    * POST /v1/payments/callback/:provider. Resolves (200) when the callback was
-   * applied or is the repeat of the one that paid the link; anything else is
-   * 400 invalid_callback and changes nothing.
+   * applied or repeats the one that decided the link; anything else is 400
+   * invalid_callback and changes nothing. A verified paid the hub does not
+   * pay is logged as an error with the provider's ref.
    */
   async callback(providerName: string, headers: Record<string, string | string[] | undefined>, rawBody: Buffer): Promise<void> {
     if (!this.provider || this.provider.name !== providerName) throw notFound();
@@ -136,14 +137,18 @@ export class PaymentsService {
       const l = rows[0];
       if (!l) throw invalidCallback();
       if (minor(l.amount_minor) !== v.amountMinor) throw invalidCallback();
-      if (l.status === 'paid' && v.status === 'paid') {
-        if (l.provider_ref === v.providerRef) return; // the provider repeated the callback: no second result
-        this.log.error(`payment link ${l.id}: a second paid callback (${v.providerRef}) after ${l.provider_ref}; refused`);
+      // The provider repeated the callback that decided the link: no second result.
+      if (l.status === v.status && l.provider_ref === v.providerRef) return;
+      // Money taken for a link the hub will not pay is refunded by hand: the log is the only trace (refs only, no token).
+      const refused = (why: string) =>
+        this.log.error(`payment link ${l.id} (link ${l.link_id}): paid callback ${v.providerRef} ${why}; not paid, refund by hand`);
+      if (l.status !== 'pending') {
+        if (v.status === 'paid') refused(`for the ${l.status} link${l.provider_ref ? ` (${l.provider_ref})` : ''}`);
         throw invalidCallback();
       }
-      if (l.status !== 'pending') throw invalidCallback();
-      // A callback after the expiry never pays (preflight N14): the link expires and the installation hears it.
-      await this.decide(tx, l, l.expired ? 'expired' : v.status, l.expired ? null : v.providerRef);
+      // A callback after the expiry never pays (preflight N14): the link expires, keeps the provider's ref, and the installation hears it.
+      if (l.expired && v.status === 'paid') refused('after the expiry');
+      await this.decide(tx, l, l.expired ? 'expired' : v.status, v.providerRef);
     });
   }
 

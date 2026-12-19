@@ -15,7 +15,7 @@ const LINK: CardLink = {
   stayId: 's1',
   status: 'pending',
   amountMinor: 2_000_000,
-  expiresAt: '2026-11-04T08:00:00Z',
+  expiresAt: '2099-11-04T08:00:00Z',
   createdAt: '2026-11-02T08:00:00Z',
   decidedAt: null,
   paymentId: null,
@@ -43,6 +43,16 @@ describe('CardLinkButton', () => {
     expect(screen.queryByRole('button')).toBeNull();
     const post = calls.find((c) => c.method === 'POST')!;
     expect(post.body).toEqual({ key: expect.stringMatching(/^[0-9a-f-]{36}$/), expiresInHours: 48 });
+  });
+
+  it('a pending link past its deadline shows as expired and offers a new link', async () => {
+    mockFetch({
+      ...licence(['hotel.card_payments']),
+      'GET /api/reservations/r1/card-links': { body: [{ ...LINK, expiresAt: new Date(Date.now() - 60_000).toISOString() }] },
+    });
+    render(<CardLinkButton reservationId="r1" reservation={RES} />);
+    expect(await screen.findByRole('status')).toHaveTextContent('Link je istekao bez uplate. Neuspeh ne potvrđuje garanciju; pošaljite novi link.');
+    expect(screen.getByRole('button', { name: 'Pošalji novi link' })).toBeInTheDocument();
   });
 
   it('a paid link for a cancelled reservation says so, and offers no new link', async () => {

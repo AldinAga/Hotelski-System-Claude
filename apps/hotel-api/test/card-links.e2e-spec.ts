@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PaymentResult } from '@hotel/hub-protocol';
 import { DB, type Db } from '../src/db/tokens';
+import { FolioService } from '../src/folio/folio.service';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
@@ -136,9 +137,15 @@ describe('card payment links (e2e)', () => {
     it('payment.result dvaput (two message ids): one card_link payment on the folio, the link paid', async () => {
       const link = (await create()).body;
       await result(link.id, 'paid');
-      await result(link.id, 'paid');
+      await expect(result(link.id, 'paid')).resolves.toBeUndefined();
       const paid = await payments();
       expect(paid).toHaveLength(1);
+      // The replay by the link id answers with the first payment (a UNIQUE violation would throw here instead).
+      const again = await db.transaction((tx) =>
+        fd.app.get(FolioService).payFromHub(tx, propertyId, stayId, { key: link.id, amountMinor: 2_000_000, reference: 'mock-7f3a' }),
+      );
+      expect(again).toBe(paid[0].id);
+      expect(await payments()).toHaveLength(1);
       expect(paid[0]).toMatchObject({ method: 'card_link', amount_minor: '2000000', idempotency_key: link.id, reference: 'mock-7f3a' });
       expect(await links()).toEqual([expect.objectContaining({ status: 'paid', payment_id: paid[0].id, problem: null })]);
       const folio = await fd.get(`/stays/${stayId}/folio`);

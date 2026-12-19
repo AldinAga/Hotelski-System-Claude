@@ -55,7 +55,9 @@ export function CardLinkButton({ reservationId, reservation }: { reservationId: 
     }
   }
 
-  const latest = links?.[0] ?? null;
+  const first = links?.[0] ?? null;
+  // A pending link past its deadline is over, even before the hub's expired arrives (the API sees it the same way).
+  const latest = first?.status === 'pending' && Date.parse(first.expiresAt) <= Date.now() ? { ...first, status: 'expired' as const } : first;
   const failed = latest?.status === 'failed' || latest?.status === 'expired';
   return (
     <div className="card stack">

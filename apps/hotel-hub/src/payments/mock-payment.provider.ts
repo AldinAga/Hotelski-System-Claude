@@ -46,6 +46,7 @@ export class MockPaymentProvider implements PaymentProvider {
     return { headers: { [MOCK_SIGNATURE_HEADER]: this.sign(rawBody), 'content-type': 'application/json' }, rawBody };
   }
 
+  // shortcut: no replay window, a signature is valid as long as the link's state allows it; add a signed timestamp before a real gateway.
   verifyCallback(req: { headers: Record<string, string | string[] | undefined>; rawBody: Buffer }): VerifiedCallback {
     const header = req.headers[MOCK_SIGNATURE_HEADER];
     const given = typeof header === 'string' && /^[0-9a-f]{64}$/.test(header) ? Buffer.from(header, 'hex') : null;

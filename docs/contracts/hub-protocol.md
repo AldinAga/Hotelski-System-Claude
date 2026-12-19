@@ -104,3 +104,15 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
   rezervaciju (oznaka za recepciju, bez automatskog povraćaja); zatvoren folio: bez knjiženja, oznaka `folio_closed`.
 - Probni provajder (`HUB_PAYMENT_PROVIDER=mock`): telo `{ ref, status, amountMinor, providerRef }`, potpis
   HMAC-SHA256 heks u `X-Mock-Signature` tajnom `HUB_PAYMENT_MOCK_SECRET`; stranica `/placanje/mock`.
+- Verifikovan `paid` koji hub ne plati (posle isteka, za istekao, neuspeo ili već plaćen link) ide u log huba kao
+  greška sa ID-em linka i referencom provajdera; posle isteka referenca ostaje i na redu linka. Povraćaj je ručni.
+
+### Pre pravog platnog servisa
+
+1. Adapter za servis (nova klasa i ime u `paymentProviderFrom`); form-urlencoded ili server–server potvrda menja samo adapter.
+2. Potpisani timestamp sa vremenskim prozorom; danas potpis važi dok stanje linka to dozvoljava.
+3. ID plaćanja (`payment_link.id`) jedinstven kod servisa, da dva klika na „Plati" ne otvore dve naplate.
+4. Povraćaj i povlačenje linka (protokol ih nema).
+5. CSP za 3DS (`frame-src`, `form-action` tačno za domen servisa).
+6. Token gosta je u `returnUrl` i servis ga vidi; po potrebi kraći povratni ID.
+7. Dok nema poruke ni ekrana za povraćaj, novac za odbijen `paid` vraća se ručno, po logu huba.

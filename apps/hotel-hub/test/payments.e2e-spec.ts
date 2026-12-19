@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { INestApplication } from '@nestjs/common';
+import { type INestApplication, Logger } from '@nestjs/common';
 import type { CardLinkCreate } from '@hotel/hub-protocol';
 import request from 'supertest';
 import { DB, type Db } from '../src/db/tokens';
@@ -141,21 +141,60 @@ describe('card payments (e2e)', () => {
       const { ref, linkId } = await link(t);
       await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [ref]);
       const cb = paid(ref);
-      await callback(cb.headers, cb.rawBody).expect(200);
-      expect(await statusOf(ref)).toBe('expired');
-      expect((await results()).map((r) => r.payload.payload)).toEqual([{ linkId, status: 'expired', amountMinor: AMOUNT, providerRef: null, at: expect.any(String) }]);
-      // The same paid callback again cannot pay it now.
-      await callback(cb.headers, cb.rawBody).expect(400);
-      expect(await statusOf(ref)).toBe('expired');
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        await callback(cb.headers, cb.rawBody).expect(200);
+        expect(await statusOf(ref)).toBe('expired');
+        expect((await results()).map((r) => r.payload.payload)).toEqual([{ linkId, status: 'expired', amountMinor: AMOUNT, providerRef: 'mock-ok', at: expect.any(String) }]);
+        // The money was taken: the provider's ref stays on the expired link and in the error log.
+        expect(await q(`SELECT provider_ref FROM payment_link WHERE id = $1`, [ref])).toEqual([{ provider_ref: 'mock-ok' }]);
+        expect(errors.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(new RegExp(`${ref}.*${linkId}.*mock-ok.*after the expiry`))]);
+        // The same paid callback again cannot pay it now, and is logged again.
+        await callback(cb.headers, cb.rawBody).expect(400);
+        expect(await statusOf(ref)).toBe('expired');
+        expect(errors).toHaveBeenCalledTimes(2);
+      } finally {
+        errors.mockRestore();
+      }
     });
 
-    it('a failed callback fails the link; another provider name is 404', async () => {
+    it('a verified paid for an expired or failed link: 400, no result, and an error log with the refs', async () => {
+      const t = await tenant('hotel-a');
+      const expired = await link(t);
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 second' WHERE id = $1`, [expired.ref]);
+      await app.get(PaymentsService).expireDue();
+      const failed = await link(t);
+      const declined = mock.signedCallback({ ref: failed.ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-declined' });
+      await callback(declined.headers, declined.rawBody).expect(200);
+      const before = (await results()).length;
+
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        for (const [l, providerRef] of [[expired, 'mock-late'], [failed, 'mock-after-fail']] as const) {
+          const cb = paid(l.ref, AMOUNT, providerRef);
+          expect((await callback(cb.headers, cb.rawBody).expect(400)).body.code).toBe('invalid_callback');
+        }
+        expect(errors.mock.calls.map((c) => String(c[0]))).toEqual([
+          expect.stringMatching(new RegExp(`${expired.ref}.*${expired.linkId}.*mock-late.*expired link`)),
+          expect.stringMatching(new RegExp(`${failed.ref}.*${failed.linkId}.*mock-after-fail.*failed link`)),
+        ]);
+      } finally {
+        errors.mockRestore();
+      }
+      expect([await statusOf(expired.ref), await statusOf(failed.ref)]).toEqual(['expired', 'failed']);
+      expect(await results()).toHaveLength(before);
+    });
+
+    it('a failed callback fails the link, the same failed again is 200 with no second result; another provider name is 404', async () => {
       const { ref } = await link(await tenant('hotel-a'));
       const failed = mock.signedCallback({ ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-declined' });
       await request(server()).post('/v1/payments/callback/stripe').set(failed.headers).send(failed.rawBody.toString('utf8')).expect(404);
       await callback(failed.headers, failed.rawBody).expect(200);
+      await callback(failed.headers, failed.rawBody).expect(200);
       expect(await statusOf(ref)).toBe('failed');
       expect((await results()).map((r) => r.payload.payload.status)).toEqual(['failed']);
+      const other = mock.signedCallback({ ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-other' });
+      await callback(other.headers, other.rawBody).expect(400);
     });
   });
 
