@@ -56,8 +56,7 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
       wait = setTimeout(() => resolve('late'), this.startupWaitMs);
       wait.unref();
     });
-    void late;
-    const first = await tick().then(() => 'done' as 'done' | 'late');
+    const first = await Promise.race([tick().then(() => 'done' as const), late]);
     clearTimeout(wait);
     if (first === 'late') this.log.warn(`public request purge not finished within ${this.startupWaitMs} ms of start; it goes on and runs again every hour`);
   }
