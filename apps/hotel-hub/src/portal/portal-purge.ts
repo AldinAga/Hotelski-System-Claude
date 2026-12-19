@@ -51,7 +51,8 @@ export class PortalPurge implements OnApplicationBootstrap, OnModuleDestroy {
         FROM portal_submission s
         JOIN delivery d ON d.tenant_id = s.tenant_id AND d.id = s.delivery_id
         JOIN portal p ON p.tenant_id = s.tenant_id AND p.id = s.portal_id
-       WHERE d.acked_at IS NOT NULL OR d.failed_at IS NOT NULL`);
+       WHERE d.acked_at IS NOT NULL OR d.failed_at IS NOT NULL
+          OR p.departure < current_date - ${PORTAL_DATA_MAX_DAYS_AFTER_DEPARTURE}::int`);
     for (const r of rows) {
       await this.db.transaction(async (tx) => {
         if (r.stale) {

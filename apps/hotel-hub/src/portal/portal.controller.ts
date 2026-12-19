@@ -51,8 +51,7 @@ export class PortalController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  view(@Req() req: Request, @Param('token') token: string): Promise<PortalView> {
-    this.limit.take('submit', `view:${req.ip}`, 120);
+  view(@Param('token') token: string): Promise<PortalView> {
     return this.portal.view(token);
   }
 
