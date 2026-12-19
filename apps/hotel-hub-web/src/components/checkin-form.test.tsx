@@ -19,7 +19,9 @@ function hubAnswers(...replies: { status: number; body: unknown }[]) {
 const type = (label: string | RegExp, value: string, index = 0) =>
   fireEvent.change(screen.getAllByLabelText(label)[index], { target: { value } });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('CheckinForm', () => {
   it('sends the guests, the arrival time and the accepted rules once, with one key', async () => {

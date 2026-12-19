@@ -22,7 +22,9 @@ function hubAnswers(status: number, body: unknown) {
 const open = async (lang?: string) =>
   render(await PortalPage({ params: Promise.resolve({ token: 'T'.repeat(43) }), searchParams: Promise.resolve(lang ? { lang } : {}) }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('guest portal page', () => {
   it('shows the guide and the house rules in Serbian, with Back to top in Serbian', async () => {
