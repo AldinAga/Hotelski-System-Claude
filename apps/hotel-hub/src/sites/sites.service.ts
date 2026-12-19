@@ -211,8 +211,10 @@ export class SitesService {
     const url = (process.env.HUB_WEB_INTERNAL_URL ?? '').trim().replace(/\/+$/, '');
     const token = (process.env.HUB_INTERNAL_TOKEN ?? '').trim();
     if (!url || !token) return;
-    const { rows } = await tx.execute<{ slug: string; domain: string | null }>(sql`SELECT slug, domain FROM tenant WHERE id = ${tenantId}`);
-    const tags = [`site:slug:${rows[0].slug}`, ...(rows[0].domain ? [`site:host:${rows[0].domain}`] : [])];
+    const { rows } = await tx.execute<{ slug: string; domain: string | null; public_key: string | null }>(sql`
+      SELECT slug, domain, public_key FROM tenant WHERE id = ${tenantId}`);
+    const t = rows[0];
+    const tags = [`site:slug:${t.slug}`, ...(t.domain ? [`site:host:${t.domain}`] : []), ...(t.public_key ? [`site:key:${t.public_key}`] : [])];
     const timer = setTimeout(() => {
       fetch(`${url}/internal/revalidate`, {
         method: 'POST',

@@ -3,11 +3,11 @@ import { revalidateTag } from 'next/cache';
 
 // The hub calls this after a site.publish or site.rollback (preflight N16), so
 // the new version shows at once instead of after the cache's 60 s. The body is
-// the site's cache tags, { tags: ['site:slug:<slug>', 'site:host:<domain>'] }:
+// the site's cache tags, { tags: ['site:slug:<slug>', 'site:host:<domain>', 'site:key:<public key>'] }:
 // the cache is keyed by what a visitor asks for (slug or host), which is known
 // before the tenant is. Only with HUB_INTERNAL_TOKEN; an unset token refuses all.
 
-const TAG = /^site:(slug|host):[a-z0-9.-]{1,253}$/;
+const TAG = /^site:(slug|host):[a-z0-9.-]{1,253}$|^site:key:[A-Za-z0-9_-]{1,100}$/;
 const digest = (s: string) => createHash('sha256').update(s, 'utf8').digest();
 
 export async function POST(req: Request) {

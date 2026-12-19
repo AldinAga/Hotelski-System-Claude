@@ -35,6 +35,12 @@ describe('POST /internal/revalidate', () => {
     expect(revalidateTag).not.toHaveBeenCalled();
   });
 
+  it("drops the booking page's tag (site:key:<public key>) too", async () => {
+    expect((await call('Bearer internal-token-0123456789', { tags: ['site:key:pk_demo_hotel_2026_abcdef'] })).status).toBe(200);
+    expect(revalidateTag.mock.calls).toEqual([['site:key:pk_demo_hotel_2026_abcdef']]);
+    expect((await call('Bearer internal-token-0123456789', { tags: ['site:key:pk/../x'] })).status).toBe(422);
+  });
+
   it('an unset token refuses everyone', async () => {
     delete process.env.HUB_INTERNAL_TOKEN;
     expect((await call('Bearer ', { tags: ['site:slug:demo-hotel'] })).status).toBe(401);

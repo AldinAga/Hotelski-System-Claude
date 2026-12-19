@@ -229,6 +229,23 @@ describe('sites on the hub', () => {
     expect((await internal('/v1/sites/resolve?host=hotel-b.example')).status).toBe(404);
   });
 
+  it("resolve?publicKey= names the booking page's tenant; an unknown key is 404; publish drops its cache tag", async () => {
+    const a = await tenant('hotel-a');
+    await tenant('hotel-b');
+    await db.pool.query(`UPDATE tenant SET public_key = 'pk_hotel_a_2026_abcdef' WHERE id = $1`, [a.tenantId]);
+
+    const byKey = await internal('/v1/sites/resolve?publicKey=pk_hotel_a_2026_abcdef');
+    expect(byKey.status).toBe(200);
+    expect(byKey.body).toMatchObject({ tenantId: a.tenantId, slug: 'hotel-a', bookingUrl: 'https://hub.example/b/pk_hotel_a_2026_abcdef' });
+    expect((await internal('/v1/sites/resolve?publicKey=pk_nobody_2026_abcdef')).status).toBe(404);
+
+    const img = png('key');
+    await upload(a.auth, img);
+    await send(a.tenantId, 'site.publish', { version: 1, package: pkg(sha(img), 'Hotel A') });
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(revalidated).toEqual([{ auth: `Bearer ${INTERNAL}`, body: { tags: ['site:slug:hotel-a', 'site:key:pk_hotel_a_2026_abcdef'] } }]);
+  });
+
   it('tls/ask: 200 only for a domain whose DNS was verified to point at the hub', async () => {
     const a = await tenant('hotel-a');
     const b = await tenant('hotel-b');
