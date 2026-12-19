@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { useIdempotencyKey } from '@/lib/idempotency';
 import { GUARANTEE_LABELS, requestsMessage } from '@/lib/requests-messages';
-import type { Guarantee } from '@/lib/requests-types';
+import type { BookingRequestView, Guarantee } from '@/lib/requests-types';
 import type { RatePlan } from '@/lib/types';
 import { SelectField, TextField } from './form-fields';
 
@@ -13,8 +13,10 @@ interface Props {
   /** From the online booking settings: the only guarantees a confirm may choose. */
   guaranteeOptions: Guarantee[];
   ratePlans: RatePlan[];
-  /** After a decision: the list reads the requests again. */
-  onDone: () => void;
+  /** The online plan (the price the guest saw): chosen first when it is active. */
+  publicRatePlanId?: string | null;
+  /** After a decision, with the request as decided: the list reads the requests again. */
+  onDone: (decided: BookingRequestView) => void;
 }
 
 /**
@@ -22,10 +24,10 @@ interface Props {
  * request key until it succeeds, so a second click or a retry after a lost
  * answer is the same decision on the API.
  */
-export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, onDone }: Props) {
+export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, publicRatePlanId, onDone }: Props) {
   const plans = ratePlans.filter((p) => p.active);
   const [guarantee, setGuarantee] = useState<Guarantee | ''>(guaranteeOptions.length === 1 ? guaranteeOptions[0] : '');
-  const [planId, setPlanId] = useState(plans[0]?.id ?? '');
+  const [planId, setPlanId] = useState((plans.find((p) => p.id === publicRatePlanId) ?? plans[0])?.id ?? '');
   const [offer, setOffer] = useState('');
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -39,9 +41,9 @@ export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, 
     setError(null);
     try {
       const path = action === 'offer' ? 'offer-alternative' : action;
-      await api(`/booking-requests/${requestId}/${path}`, send('POST', { key: keys[action].key(), ...body }));
+      const decided = await api<BookingRequestView>(`/booking-requests/${requestId}/${path}`, send('POST', { key: keys[action].key(), ...body }));
       keys[action].renew();
-      onDone();
+      onDone(decided);
     } catch (err) {
       setError(requestsMessage(err));
     } finally {

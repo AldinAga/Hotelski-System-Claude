@@ -5,9 +5,9 @@
 # stage is the finished tree on a clean node image, the same contents the image
 # had when deploy.sh built the tree outside Docker.
 #
-# @platform/* comes from the private registry (http://192.168.1.199:4873). Its
-# token reaches pnpm only as a BuildKit secret, mounted for the one RUN step that
-# installs (deploy.sh: --secret id=npmrc,src=/volume1/ci/.npmrc). A secret mount is
+# @platform/* is vendored in vendor/platform/ (COPY . . brings it in), so install
+# needs no registry. The registry .npmrc is still mounted as a BuildKit secret for
+# the one RUN step that installs (deploy.sh: --secret id=npmrc,src=/volume1/ci/.npmrc). A secret mount is
 # not part of any layer, ARG or ENV, and is not in `docker history`. Never turn it
 # into a COPY, ARG or ENV. The context's .dockerignore keeps every .npmrc out.
 #

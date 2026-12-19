@@ -39,6 +39,10 @@ export interface BookingRequestView {
   children: number;
   note: string | null;
   quotedTotalMinor: number | null;
+  /** The nights of its reservation as booked (null until confirmed). */
+  bookedTotalMinor: number | null;
+  /** Booked total differs from the total the guest saw online; the confirm still went through (the front desk decides). */
+  priceDiffers: boolean;
   status: RequestStatus;
   reservationId: string | null;
   reservationNumber: string | null;
@@ -57,6 +61,8 @@ export interface BookingRequestList {
   replyHours: number;
   /** What a confirm may choose (guarantee_options). */
   guaranteeOptions: Guarantee[];
+  /** The active online rate plan (public_rate_plan_id), the one a confirm uses without a ratePlanId. */
+  publicRatePlanId: string | null;
 }
 
 /** A row as the decisions and the deadlines read it. */
@@ -188,7 +194,7 @@ export class BookingRequestsService implements OnModuleInit {
       async (tx) => {
         const settings = await this.settings(tx, propertyId);
         const views = await this.views(tx, propertyId, status === null ? sql`true` : sql`br.status = ${status}`);
-        return { requests: views, replyHours: settings.replyHours, guaranteeOptions: settings.guaranteeOptions };
+        return { requests: views, ...settings };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -205,10 +211,14 @@ export class BookingRequestsService implements OnModuleInit {
   async confirm(id: string, body: unknown, actor: AuthUser): Promise<BookingRequestView> {
     const b = asBody(body);
     const guarantee = requireOneOf(b, 'guarantee', GUARANTEES);
-    const ratePlanId = uuidOf(b, 'ratePlanId', true)!;
+    const bodyPlanId = uuidOf(b, 'ratePlanId', false);
     const unitId = uuidOf(b, 'unitId', false);
     return this.decide(id, b, 'confirmed', actor, async (tx, propertyId, r) => {
-      if (!(await this.settings(tx, propertyId)).guaranteeOptions.includes(guarantee)) throw validationFailed('guarantee');
+      const settings = await this.settings(tx, propertyId);
+      if (!settings.guaranteeOptions.includes(guarantee)) throw validationFailed('guarantee');
+      // Without a choice: the plan the guest saw prices from online (Task 4).
+      const ratePlanId = bodyPlanId ?? settings.publicRatePlanId;
+      if (!ratePlanId) throw validationFailed('ratePlanId');
       const stayUnit = unitId ?? r.unit_id ?? undefined;
       if (!r.unit_type_id && !stayUnit) throw validationFailed('unitId', 'Zahtev nema tip jedinice; izaberite jedinicu.');
       // Its own transaction (another connection) while this one holds the request row.
@@ -374,11 +384,20 @@ export class BookingRequestsService implements OnModuleInit {
     return (await this.db.transaction((tx) => this.views(tx, propertyId, sql`br.id = ${id}`)))[0];
   }
 
-  private async settings(tx: Tx, propertyId: string): Promise<{ replyHours: number; guaranteeOptions: Guarantee[] }> {
-    const { rows } = await tx.execute<{ reply: number; options: Guarantee[] }>(sql`
-      SELECT request_reply_hours AS reply, array_to_json(guarantee_options) AS options
-        FROM property_settings WHERE property_id = ${propertyId}`);
-    return rows[0] ? { replyHours: rows[0].reply, guaranteeOptions: rows[0].options } : { replyHours: 2, guaranteeOptions: ['pay_at_hotel'] };
+  private async settings(
+    tx: Tx,
+    propertyId: string,
+  ): Promise<{ replyHours: number; guaranteeOptions: Guarantee[]; publicRatePlanId: string | null }> {
+    // An inactive online plan counts as none, as in ARI (AriPublisher).
+    const { rows } = await tx.execute<{ reply: number; options: Guarantee[]; plan: string | null }>(sql`
+      SELECT s.request_reply_hours AS reply, array_to_json(s.guarantee_options) AS options, rp.id AS plan
+        FROM property_settings s
+        LEFT JOIN rate_plan rp ON rp.property_id = s.property_id AND rp.id = s.public_rate_plan_id AND rp.active
+       WHERE s.property_id = ${propertyId}`);
+    const r = rows[0];
+    return r
+      ? { replyHours: r.reply, guaranteeOptions: r.options, publicRatePlanId: r.plan }
+      : { replyHours: 2, guaranteeOptions: ['pay_at_hotel'], publicRatePlanId: null };
   }
 
   private async views(tx: Tx, propertyId: string, where: SQL): Promise<BookingRequestView[]> {
@@ -398,6 +417,7 @@ export class BookingRequestsService implements OnModuleInit {
       note: string | null;
       language: string;
       quoted_total_minor: string | null;
+      booked_total_minor: string | null;
       status: RequestStatus;
       reservation_id: string | null;
       reservation_number: string | null;
@@ -408,7 +428,10 @@ export class BookingRequestsService implements OnModuleInit {
     const { rows } = await tx.execute<Row>(sql`
       SELECT br.id, br.source, br.guest, br.unit_type_id, ut.name ->> 'sr' AS unit_type_name, br.unit_id, u.name AS unit_name,
              u.unit_type_id AS unit_unit_type_id, br.arrival::text AS arrival, br.departure::text AS departure, br.adults,
-             br.children, br.note, br.language, br.quoted_total_minor::text AS quoted_total_minor, br.status, br.reservation_id,
+             br.children, br.note, br.language, br.quoted_total_minor::text AS quoted_total_minor,
+             (SELECT sum(sn.price_minor) FROM stay s JOIN stay_night sn ON sn.stay_id = s.id AND sn.property_id = s.property_id
+               WHERE s.reservation_id = br.reservation_id AND s.property_id = br.property_id)::text AS booked_total_minor,
+             br.status, br.reservation_id,
              r.number AS reservation_number, br.guarantee, br.received_at, br.decided_at
         FROM booking_request br
         LEFT JOIN unit_type ut ON ut.id = br.unit_type_id AND ut.property_id = br.property_id
@@ -429,6 +452,8 @@ export class BookingRequestsService implements OnModuleInit {
       }
       const received = new Date(r.received_at);
       const decided = r.decided_at === null ? null : new Date(r.decided_at);
+      const quoted = r.quoted_total_minor === null ? null : Number(r.quoted_total_minor);
+      const booked = r.booked_total_minor === null ? null : Number(r.booked_total_minor);
       out.push({
         id: r.id,
         source: r.source,
@@ -443,7 +468,9 @@ export class BookingRequestsService implements OnModuleInit {
         adults: r.adults,
         children: r.children,
         note: r.note,
-        quotedTotalMinor: r.quoted_total_minor === null ? null : Number(r.quoted_total_minor),
+        quotedTotalMinor: quoted,
+        bookedTotalMinor: booked,
+        priceDiffers: quoted !== null && booked !== null && quoted !== booked,
         status: r.status,
         reservationId: r.reservation_id,
         reservationNumber: r.reservation_number,
