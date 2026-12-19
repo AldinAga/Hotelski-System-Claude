@@ -39,10 +39,11 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
 
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  onApplicationBootstrap(): void {
+  async onApplicationBootstrap(): Promise<void> {
     const tick = () => this.run().catch((err: Error) => this.log.error(`public request purge failed: ${err.message}`));
-    // Once at start as well: a hub restarted more often than hourly would otherwise never purge.
-    void tick();
+    // Once at start as well (a hub restarted more often than hourly would otherwise never purge). Awaited, so
+    // init ends after it: a run still going after init deadlocked with the e2e specs' TRUNCATE (run 50543916120).
+    await tick();
     this.timer = setInterval(tick, PUBLIC_REQUEST_PURGE_INTERVAL_MS);
     this.timer.unref();
   }
