@@ -85,7 +85,7 @@ jobs:
         run: node -e "require('@hotel/hub-protocol'); require('sharp')"
 
       - name: Test
-        run: pnpm test --continue
+        run: pnpm test
 
       - name: Typecheck
         run: pnpm typecheck

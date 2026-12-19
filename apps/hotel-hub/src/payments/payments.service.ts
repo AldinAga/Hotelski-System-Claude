@@ -135,7 +135,7 @@ export class PaymentsService {
       const { rows } = await tx.execute<LinkRow>(sql`SELECT ${LINK_COLUMNS} FROM payment_link WHERE id = ${v.linkId} FOR UPDATE`);
       const l = rows[0];
       if (!l) throw invalidCallback();
-      // MUTATION: amount not compared
+      if (minor(l.amount_minor) !== v.amountMinor) throw invalidCallback();
       if (l.status === 'paid' && v.status === 'paid') {
         if (l.provider_ref === v.providerRef) return; // the provider repeated the callback: no second result
         this.log.error(`payment link ${l.id}: a second paid callback (${v.providerRef}) after ${l.provider_ref}; refused`);
@@ -143,7 +143,7 @@ export class PaymentsService {
       }
       if (l.status !== 'pending') throw invalidCallback();
       // A callback after the expiry never pays (preflight N14): the link expires and the installation hears it.
-      await this.decide(tx, l, v.status, v.providerRef); // MUTATION: expiry not checked
+      await this.decide(tx, l, l.expired ? 'expired' : v.status, l.expired ? null : v.providerRef);
     });
   }
 
