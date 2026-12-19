@@ -56,11 +56,11 @@ licencama i za POS i za hotel. Kvar u njemu pogađa oba proizvoda, zato:
 ### Testovi
 
 **GitHub Actions** (`.github/workflows/ci.yml`) je glavni CI: na push (`master`, `phase-**`), PR ka `master` i ručno
-radi na NAS runneru (`github-runner-claude`, labele `self-hosted, nas`) install, build, proveru migracija, `pnpm test`
-i `pnpm typecheck`. Test baza je `hotel-postgres-test-claude` (priključena i na mrežu `claude-gh-runner_default`
-u `ci-compose.yml`); svaki run dobija svoje baze preko `HOTEL_TEST_DB_PREFIX=gh<run_id>_<attempt>_` i na kraju ih briše.
-Prvi korak failuje za nekoliko sekundi ako runner ne vidi bazu. Repo je javan: ne koristiti `pull_request_target`,
-a odobravanje PR-ova sa forkova ostaje uključeno.
+radi na GitHub hosted runneru (`ubuntu-24.04`) install, build, proveru migracija, `pnpm test` i `pnpm typecheck`.
+Test baza je `postgres:16` servis kontejner posla (baca se sa poslom); baze dobijaju prefiks
+`HOTEL_TEST_DB_PREFIX=gh<run_id>_<attempt>_`. Paketi `@platform/*` su u repou kao tarball (`vendor/platform/`,
+`file:` zavisnosti u `apps/hotel-api/package.json`), pa CI ne traži LAN registar ni token. Repo je javan: ne koristiti
+`pull_request_target`, a odobravanje PR-ova sa forkova ostaje uključeno.
 
 `pnpm-lock.yaml` se menja ručno, uz odobrenje korisnika (CI radi `pnpm install --frozen-lockfile`). Na računaru se ne pokreće
 `pnpm install`. Stari put (`ci.sh`, kontejner `hotel-ci-runner-claude`, `/volume1/ci/hotel/src` i `pnpm-store`) je uklonjen.
@@ -238,6 +238,8 @@ Redis ključevi i BullMQ redovi imaju prefiks `hotel:`.
 
 ## `platform-kit`
 
-Hotel koristi objavljene verzije `@platform/*` paketa sa Verdaccia (`http://192.168.1.199:4873`).
+Hotel koristi objavljene verzije `@platform/*` paketa sa Verdaccia (`http://192.168.1.199:4873`), commitovane kao
+tarball u `vendor/platform/` (`npm pack @platform/<ime>@<verzija> --registry http://192.168.1.199:4873
+--pack-destination vendor/platform`, pa `file:` putanja u `apps/hotel-api/package.json` i lockfile).
 Izmena u `D:\Claude\Platform Kit` je zaseban, unazad kompatibilan zadatak sa novom verzijom, samo uz
 odobrenje korisnika, jer od istih paketa zavise POS i Admin Panel.

@@ -24,4 +24,3 @@ Snimljeno na `http://192.168.1.199:4202` skriptom `scripts/staging-screenshots.m
 - Booking engine i sajt (`hotel.booking_engine`, `hotel.website`): u licenci, ali ih ova recepcija ne prikazuje (zaseban hub, faza 3).
 - Izveštaji, zatvaranje dana i račun posle odjave: nisu snimljeni; zatvaranje dana je trajno i na stagingu ga pokreće samo vlasnik.
 
-U kalendaru se vide i ostaci probnih skripti (jedinice S-1, S-2 i red „Slobodno: Smoke…“); nisu deo demo podataka.

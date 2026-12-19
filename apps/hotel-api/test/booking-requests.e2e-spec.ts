@@ -189,6 +189,53 @@ describe('booking requests (e2e)', () => {
       expect((await outcomes()).map((o) => o.payload)).toEqual([{ requestId, status: 'confirmed', reservationNumber: r.number }]);
     });
 
+    it('confirm without a plan books on the online plan and says when its price is not the one the guest saw', async () => {
+      // No online plan yet: the plan must be chosen, as before.
+      const first = await idOf(await receive());
+      const none = await confirm(first, { ratePlanId: undefined });
+      expect([none.status, none.body.details?.field]).toEqual([422, 'ratePlanId']);
+      expect((await fd.get('/booking-requests')).body.publicRatePlanId).toBeNull();
+
+      const web = await fd.post('/rate-plans', { code: 'WEB', name: { sr: 'Online cena' } }, fd.manager);
+      expect(web.status).toBe(201);
+      const webId = web.body.id as string;
+      const priced = await fd.put(`/rate-plans/${webId}/days`, {
+        scope: { kind: 'unit_type', id: typeId },
+        from: '2026-11-01',
+        to: '2027-03-01',
+        priceMinor: 1_200_000,
+      });
+      expect(priced.status).toBe(200);
+      expect((await fd.put('/hub/online-plan', { ratePlanId: webId })).status).toBe(200);
+      expect((await fd.get('/booking-requests')).body.publicRatePlanId).toBe(webId);
+
+      // The guest saw 2 × 10 000 (quotedTotalMinor 2 000 000); the online plan now books 2 × 12 000. It still confirms.
+      const res = await confirm(first, { ratePlanId: undefined });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ status: 'confirmed', quotedTotalMinor: 2_000_000, bookedTotalMinor: 2_400_000, priceDiffers: true });
+      const [stay] = await fd.sql<{ rate_plan_id: string }>(
+        `SELECT s.rate_plan_id FROM stay s JOIN booking_request br ON br.reservation_id = s.reservation_id WHERE br.id = $1`,
+        [first],
+      );
+      expect(stay.rate_plan_id).toBe(webId);
+
+      // A plan the front desk chooses wins; at the price the guest saw, nothing differs.
+      const second = await idOf(await receive());
+      const same = await confirm(second, { ratePlanId: planId });
+      expect(same.status).toBe(200);
+      expect(same.body).toMatchObject({ quotedTotalMinor: 2_000_000, bookedTotalMinor: 2_000_000, priceDiffers: false });
+
+      // The list keeps the warning on the confirmed request.
+      const all = (await fd.get('/booking-requests')).body.requests as Array<{ id: string; priceDiffers: boolean }>;
+      expect(all.map((r) => [r.id, r.priceDiffers]).sort()).toEqual([[first, true], [second, false]].sort());
+
+      // An inactive online plan counts as none.
+      expect((await fd.patch(`/rate-plans/${webId}`, { active: false })).status).toBe(200);
+      expect((await fd.get('/booking-requests')).body.publicRatePlanId).toBeNull();
+      const third = await confirm(await idOf(await receive()), { ratePlanId: undefined });
+      expect([third.status, third.body.details?.field]).toEqual([422, 'ratePlanId']);
+    });
+
     it('a double confirm of one request (two keys at once): one reservation, the other 409 request_decided; the same key again is 200', async () => {
       const id = await idOf(await receive());
       const keys = [`k-${randomUUID()}`, `k-${randomUUID()}`];
