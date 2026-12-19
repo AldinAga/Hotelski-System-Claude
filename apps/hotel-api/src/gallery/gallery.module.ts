@@ -10,5 +10,7 @@ import { MediaStore } from './media-store';
   imports: [LicensingModule],
   controllers: [GalleryController, MediaController],
   providers: [GalleryService, ImagePipeline, MediaStore],
+  // The website's publish uploads the same files to the hub (Task 11): one instance, so tests that spy on it see every call.
+  exports: [MediaStore],
 })
 export class GalleryModule {}

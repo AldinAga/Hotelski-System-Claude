@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { MediaStore } from '../gallery/media-store';
+import { GalleryModule } from '../gallery/gallery.module';
 import { HubLinkModule } from '../hub-link/hub-link.module';
 import { LicensingModule } from '../licensing/licensing.module';
 import { SiteContentController } from './site-content.controller';
@@ -9,9 +9,8 @@ import { SitePublishService } from './site-publish.service';
 
 // The website's content, package and publishing (phase 3: content Task 8, publishing Task 11).
 @Module({
-  imports: [LicensingModule, HubLinkModule],
+  imports: [LicensingModule, HubLinkModule, GalleryModule],
   controllers: [SiteContentController, SitePublishController],
-  // MediaStore holds no state (a directory from the environment), so a second instance here reads the same files.
-  providers: [SiteContentService, SitePublishService, MediaStore],
+  providers: [SiteContentService, SitePublishService],
 })
 export class WebsiteModule {}
