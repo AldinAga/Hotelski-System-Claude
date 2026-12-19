@@ -88,7 +88,7 @@ export const BOOKING_CSS = `
 .bk-form h2 { margin-top: 0; }
 .bk-turnstile { margin: 12px 0; min-height: 65px; }
 .bk-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
-.bk button {
+.bk button:not(.hotel-btt) {
   min-height: 44px;
   padding: 10px 18px;
   font: inherit;
@@ -100,7 +100,7 @@ export const BOOKING_CSS = `
 }
 .bk .bk-primary { background: var(--bk-accent); color: var(--bk-accent-fg); font-weight: 600; }
 .bk button:not(.hotel-btt):disabled { opacity: 0.6; cursor: default; }
-.bk a:focus-visible, .bk input:focus-visible, .bk select:focus-visible, .bk textarea:focus-visible, .bk button:focus-visible, .bk h2:focus-visible {
+.bk a:focus-visible, .bk input:focus-visible, .bk select:focus-visible, .bk textarea:focus-visible, .bk button:not(.hotel-btt):focus-visible, .bk h2:focus-visible {
   outline: 3px solid var(--bk-accent);
   outline-offset: 2px;
 }
