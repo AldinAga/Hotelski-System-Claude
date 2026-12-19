@@ -1,17 +1,29 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { PG_POOL } from './db/tokens';
+import { type CredentialRefusal, TenantLicenceService } from './licensing/tenant-licence.service';
 
 /** How long /health waits for the database; the compose healthcheck gives the request 3 s. */
 export const HEALTH_DB_TIMEOUT_MS = 2_000;
 
-// Answers without a tenant or a credential, but not without the database.
+export interface HealthAnswer {
+  status: 'ok';
+  /** Only while the Admin Panel refuses HUB_CENTRAL_ADMIN_TOKEN (last licence check was a 401/403). */
+  adminPanel?: { credential: 'refused' } & CredentialRefusal;
+}
+
+// Answers without a tenant or a credential, but not without the database. A
+// refused Admin Panel credential stays 200 (sites keep serving on held
+// licences) and is named in the body; /health never calls the Admin Panel.
 @Controller('health')
 export class HealthController {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly licence: TenantLicenceService,
+  ) {}
 
   @Get()
-  async check(): Promise<{ status: 'ok' }> {
+  async check(): Promise<HealthAnswer> {
     let timer: NodeJS.Timeout | undefined;
     const ping = this.pool.query('SELECT 1');
     // If the timer wins, the query may still finish later; nobody awaits it.
@@ -28,6 +40,7 @@ export class HealthController {
     } finally {
       clearTimeout(timer);
     }
-    return { status: 'ok' };
+    const refused = this.licence.credentialRefusal();
+    return refused ? { status: 'ok', adminPanel: { credential: 'refused', ...refused } } : { status: 'ok' };
   }
 }

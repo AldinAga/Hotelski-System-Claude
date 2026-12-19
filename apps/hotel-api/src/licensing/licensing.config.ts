@@ -1,4 +1,5 @@
-import { acceptKeySet, type KeySet } from '@platform/licensing';
+import { parseRootKeySet as parseShared } from '@hotel/hub-protocol';
+import { acceptKeySet, findKey, type KeySet } from '@platform/licensing';
 import { CentralAdminClient } from './central-admin.client';
 import { SecretBox } from './secret-box';
 
@@ -14,50 +15,17 @@ export interface LicensingConfig {
   now?: () => Date;
 }
 
-const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
-
 /**
- * HOTEL_ROOT_KEYSET: the key set pinned at install time. Takes what
- * `GET {CENTRAL_ADMIN_URL}/v1/keys` prints (a signed key set) or a bare
- * `{issued_at, keys}`, as JSON or base64 of it. A signed set must verify
- * against its own keys, which catches a truncated or edited paste. Unset gives
- * null; anything malformed throws, so a wrong pin fails at startup.
+ * HOTEL_ROOT_KEYSET: the key set pinned at install time, parsed by the parser
+ * hotel-hub shares (@hotel/hub-protocol parseRootKeySet; a set signed by a key
+ * the same set retires, as after a rotation, is accepted). Unset gives null;
+ * anything malformed throws, so a wrong pin fails at startup.
  */
 export function parseRootKeySet(raw: string | undefined | null): KeySet | null {
-  if (raw === undefined || raw === null || raw.trim() === '') return null;
-  const fail = (why: string): never => {
-    throw new Error(`HOTEL_ROOT_KEYSET is not a valid key set (${why})`);
-  };
-  let text = raw.trim();
-  if (!text.startsWith('{')) text = Buffer.from(text, 'base64').toString('utf8').trim();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON, shape-checked below
-  let parsed: any;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return fail('not JSON');
-  }
-  let keySet: KeySet;
-  if (parsed?.payload?.type === 'keyset') {
-    const self = acceptKeySet(parsed, {
-      issued_at: '1970-01-01T00:00:00.000Z',
-      keys: Array.isArray(parsed.payload.keys) ? parsed.payload.keys : [],
-    });
-    if (!self.ok) return fail(`signature: ${self.reason}`);
-    keySet = self.keySet;
-  } else if (typeof parsed?.issued_at === 'string' && Array.isArray(parsed?.keys)) {
-    keySet = { issued_at: parsed.issued_at, keys: parsed.keys };
-  } else {
-    return fail('no issued_at and keys');
-  }
-  if (!ISO_UTC.test(keySet.issued_at) || Number.isNaN(Date.parse(keySet.issued_at))) {
-    return fail('issued_at');
-  }
-  if (keySet.keys.length === 0) return fail('no keys');
-  for (const k of keySet.keys) {
-    if (typeof k?.key_id !== 'string' || typeof k?.public_key !== 'string') return fail('key entry');
-  }
-  return keySet;
+  const r = parseShared(raw, { acceptKeySet, findKey });
+  if (r === null) return null;
+  if (!r.ok) throw new Error(`HOTEL_ROOT_KEYSET is not a valid key set (root_keyset_invalid: ${r.why})`);
+  return r.keySet;
 }
 
 /**

@@ -22,6 +22,7 @@ export type { AriDay, AriDelta } from './ari';
 export type { CardLinkCreate, PaymentResult } from './payments';
 export type { CheckinGuest, PortalCheckin, PortalInvite, PortalRevoke } from './portal';
 export type { RequestNew, RequestOutcome } from './requests';
+export { parseRootKeySet, type RootKeyEntry, type RootKeySet, type RootKeySetParse, type RootKeySetVerifier } from './root-keyset';
 export type { PublicSettingsMsg } from './settings';
 export {
   BLOCK_KINDS,
