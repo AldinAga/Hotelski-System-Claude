@@ -144,12 +144,18 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi postojeću rutu Admin Panela, b
 - Odgovor `active` daje module; `expired` i `suspended` hub tretira kao suspendovan tenant; `none` kao bez pretplate;
   `error`, ne-200 i istek (5 s) kao „ne odgovara": važi poslednji odgovor do 24 h, posle toga `none`. Odgovor se
   čuva 5 min po tenantu.
-- **401/403 nije ispad.** Admin Panel odbija token sa 401 `token_invalid` (nepoznat ili opozvan), 403 `forbidden_role`
-  (token nije `hosted_service`) ili 403 `forbidden_product` (token drugog proizvoda). Hub tada drži poslednji odgovor
+- **401/403 nije ispad.** Admin Panel odbija token sa 401 `token_invalid` (nepoznat ili opozvan) ili 403
+  `forbidden_role` (token nije `hosted_service`). `forbidden_product` se na ovoj ruti ne javlja: ruta nema
+  `:productKey` (`@ProductFromToken`), pa token drugog proizvoda dobija 200 sa odgovorom za taj proizvod (hotelski
+  tenant ispadne `none`, ili stignu tuđi moduli npr. `pos.*`). Hub to prepoznaje po modulima van `hotel.*` u `active`
+  odgovoru: loguje jednom po promeni na nivou `error`; takvi moduli ništa ne otključavaju. Hub tada drži poslednji odgovor
   kao kod ispada (tenanti ne plaćaju našu grešku u podešavanju prvih 24 h), ali to jednom loguje na nivou `error` sa
   kodom (ponovo samo kad se kod promeni), a `GET /health` dok traje vraća
   `200 { status: "ok", adminPanel: { credential: "refused", httpStatus, code } }`. Prvi odgovor 200 to briše. `/health`
   ne zove Admin Panel; prikazuje poslednje viđeno stanje. Popravka: ispravan `HUB_CENTRAL_ADMIN_TOKEN` u `hotel.env`.
+- **Opoziv hub tokena nije trenutni prekidač.** Tenant koji je ranije dobio odgovor zadržava ta prava do 24 h iz keša
+  (posle toga `none`); tenant bez ranijeg odgovora odmah dobija `none`. Za trenutno gašenje jednog tenanta služi
+  suspenzija pretplate u Admin Panelu (stiže u roku od 5 min keša), ne opoziv tokena.
 
 Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e`,
 `apps/admin-api/src/hosted-api/hosted-api.service.ts`; postavljeni Admin Panel može biti stariji):
@@ -175,7 +181,9 @@ kriptografija iz `@platform/licensing`). Posle rotacije Admin Panel potpisuje no
 skupu daje `active_until = issued_at`; takav skup (ono što `GET /v1/keys` tada vraća) se sada prihvata. Potpis se i dalje
 proverava (`acceptKeySet`), potpisnik mora biti ključ iz tog skupa aktivan u `issued_at` po svom stvarnom prozoru.
 Odbijen pin: `hotel-api` ne startuje licenciranje (`HOTEL_ROOT_KEYSET is not a valid key set (root_keyset_invalid: …)`),
-hub loguje isto sa `HUB_ROOT_KEYSET` i ne uparuje.
+hub loguje isto sa `HUB_ROOT_KEYSET` i ne uparuje. Samoprovera potpisa hvata samo oštećen ili izmenjen paste
+(skup se proverava sopstvenim ključem); poverenje u pin dolazi od operatera koji ga je preneo iz Admin Panela, a goli
+oblik `{issued_at, keys}` nema potpis uopšte.
 
 **Traži od vlasnika (UI Admin Panela, bez izmene koda):** servisni token uloge **`hosted_service`** za proizvod
 `hotel`. Vlasnik ga dopisuje u `/volume1/ci/hotel/hotel.env` kao `HUB_CENTRAL_ADMIN_TOKEN` (vrednost se ne ispisuje i

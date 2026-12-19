@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { type FakeCentralAdmin, startFakeCentralAdmin } from '../../test/fake-central-admin';
 import { parseRootKeySet, verifyPairingLicence } from './tenants.service';
 
@@ -65,7 +66,8 @@ describe('verifyPairingLicence', () => {
     const edited = JSON.parse(JSON.stringify(fake.keyChain[0]));
     edited.payload.keys[1].public_key = fake.rootKeySet.payload.keys[0].public_key;
     expect(parseRootKeySet(JSON.stringify(edited), (why) => reasons.push(why))).toBeNull();
-    const forged = { ...fake.keyChain[0], signature: fake.licence({}, 'foreign').signature };
+    // The same payload, properly signed under key_id root-1, but with a private key that is not root-1's.
+    const forged = signKeySet(fake.keyChain[0].payload, { keyId: 'root-1', privateKeyPem: generateSigningKeyPair().privateKeyPem });
     expect(parseRootKeySet(JSON.stringify(forged), (why) => reasons.push(why))).toBeNull();
     const empty = JSON.parse(JSON.stringify(fake.keyChain[0]));
     empty.payload.keys = [];

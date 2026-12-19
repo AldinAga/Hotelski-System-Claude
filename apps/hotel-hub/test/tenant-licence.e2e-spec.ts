@@ -152,6 +152,29 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
   });
 
+  it('a token of another product answers 200 for that product: modules outside hotel.* log one error per change and grant nothing', async () => {
+    const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const a = await tenant('a', 'pk_a');
+    const b = await tenant('b');
+    const c = await tenant('c');
+    const d = await tenant('d');
+    fake.setAnswer(a.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['pos.core', 'pos.kds'], limits: {} });
+    fake.setAnswer(b.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['pos.kds', 'pos.core'], limits: {} });
+    fake.setAnswer(c.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    fake.setAnswer(d.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core', 'pos.fiscal'], limits: {} });
+
+    await licence.modules(a.id);
+    await licence.modules(b.id);
+    await licence.modules(c.id);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(String(errors.mock.calls[0][0])).toMatch(/outside hotel\.\* \(pos\.core,pos\.kds\).*another product/);
+    expect(String(errors.mock.calls[0][0])).not.toContain(a.clientId);
+    await licence.modules(d.id);
+    expect(errors).toHaveBeenCalledTimes(2);
+    expect(String(errors.mock.calls[1][0])).toMatch(/\(pos\.fiscal\)/);
+    await request(app.getHttpServer()).get('/v1/public/pk_a/probe').expect(403);
+  });
+
   it('401/403 is a refused credential, not an outage: one error log with the code, shown on /health until an answer comes back', async () => {
     const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const warns = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -172,8 +195,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(warns).toHaveBeenCalledTimes(1);
     fake.setDown(false);
 
-    // Wrong product: two tenants and a cache expiry, one error log naming the code; the held answer still counts.
-    fake.setRefusal({ status: 403, code: 'forbidden_product' });
+    // Wrong role: two tenants and a cache expiry, one error log naming the code; the held answer still counts.
+    fake.setRefusal({ status: 403, code: 'forbidden_role' });
     clock += LICENCE_CACHE_MS;
     expect(await licence.modules(a.id)).toEqual(active);
     expect(await licence.modules(b.id)).toEqual({ status: 'none', modules: [], limits: {} });
@@ -181,11 +204,11 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     await licence.modules(a.id);
     await licence.modules(b.id);
     expect(errors).toHaveBeenCalledTimes(1);
-    expect(String(errors.mock.calls[0][0])).toMatch(/HTTP 403 code=forbidden_product/);
+    expect(String(errors.mock.calls[0][0])).toMatch(/HTTP 403 code=forbidden_role/);
     expect(warns).toHaveBeenCalledTimes(1);
     await request(server)
       .get('/health')
-      .expect(200, { status: 'ok', adminPanel: { credential: 'refused', httpStatus: 403, code: 'forbidden_product' } });
+      .expect(200, { status: 'ok', adminPanel: { credential: 'refused', httpStatus: 403, code: 'forbidden_role' } });
 
     // Another refusal (revoked token) logs again.
     fake.setRefusal(null);

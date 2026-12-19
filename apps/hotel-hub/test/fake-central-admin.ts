@@ -24,7 +24,7 @@ export interface FakeCentralAdmin {
   /** The answer to /v1/licenses/check for a client; unset clients get { status: 'none' }. */
   setAnswer(clientId: string, answer: CheckAnswer): void;
   setDown(down: boolean): void;
-  /** While set, every check with the right token is refused with this status and code (e.g. 403 forbidden_product); null clears it. */
+  /** While set, every check with the right token is refused with this status and code (e.g. 403 forbidden_role); null clears it. */
   setRefusal(refusal: { status: number; code: string } | null): void;
   /** Bodies of the licence checks answered, in order. */
   checks: Array<{ clientId: unknown }>;
@@ -80,7 +80,8 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       hits += 1;
       if (down) return send(res, 503, { code: 'unavailable' });
       if (req.method !== 'POST' || req.url !== '/v1/licenses/check') return send(res, 404, { code: 'not_found' });
-      // Codes as service-token.guard.ts on Admin Panel master: 401 token_invalid, 403 forbidden_role / forbidden_product.
+      // Codes as service-token.guard.ts on Admin Panel master: 401 token_invalid, 403 forbidden_role. No
+      // forbidden_product here: the route has no :productKey (@ProductFromToken), another product's token gets 200.
       if (req.headers.authorization !== `Bearer ${HUB_TOKEN}`) return send(res, 401, { code: 'token_invalid', message: 'Servisni token nije važeći.' });
       if (refusal) return send(res, refusal.status, { code: refusal.code, message: 'refused' });
       let body: Record<string, unknown> | null = null;

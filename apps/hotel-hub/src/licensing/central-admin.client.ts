@@ -36,8 +36,11 @@ export class AdminPanelUnavailable extends Error {
 }
 
 /**
- * 401 or 403: the Admin Panel refused our credential (token unknown or revoked,
- * wrong role, wrong product). Not an outage: it does not fix itself.
+ * 401 or 403: the Admin Panel refused our credential (401 token_invalid: unknown
+ * or revoked; 403 forbidden_role: not a hosted_service token). Not an outage: it
+ * does not fix itself. A token of another product is NOT refused here (the route
+ * takes the product from the token) and answers 200 for that product; see
+ * TenantLicenceService for how the hub notices it.
  */
 export class AdminPanelRefused extends AdminPanelUnavailable {
   constructor(

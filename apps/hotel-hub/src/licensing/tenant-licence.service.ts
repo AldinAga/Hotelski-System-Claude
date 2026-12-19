@@ -45,6 +45,8 @@ export class TenantLicenceService {
   private readonly log = new Logger(TenantLicenceService.name);
   private readonly cache = new Map<string, Entry>();
   private refused: CredentialRefusal | null = null;
+  /** The last non-hotel.* module list logged, so it is logged once per change. */
+  private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
   now: () => number = Date.now;
 
@@ -65,6 +67,20 @@ export class TenantLicenceService {
     return this.held(entry, now);
   }
 
+  /**
+   * A token of another product is not refused by /v1/licenses/check: the product
+   * comes from the token, so the answer is about that product. Modules outside
+   * `hotel.*` give it away; they grant nothing here (routes ask for hotel.*
+   * modules), but say so once per change of what was seen.
+   */
+  private noteForeign(modules: string[]): void {
+    const foreign = modules.filter((m) => !m.startsWith('hotel.')).sort().join(',');
+    if (foreign !== '' && foreign !== this.foreignSeen) {
+      this.log.error(`Admin Panel answered with modules outside hotel.* (${foreign.slice(0, 200)}): HUB_CENTRAL_ADMIN_TOKEN likely belongs to another product`);
+    }
+    if (foreign !== '') this.foreignSeen = foreign;
+  }
+
   private held(entry: Entry, now: number): TenantModules {
     return entry.answer && now - entry.answeredAt < LICENCE_STALE_MS ? entry.answer : NONE;
   }
@@ -76,6 +92,7 @@ export class TenantLicenceService {
       const a = await this.client.check(rows[0].client_id);
       if (this.refused) this.log.log('Admin Panel accepts the credential again');
       this.refused = null;
+      if (a.status === 'active') this.noteForeign(a.modules);
       const answer: TenantModules =
         a.status === 'active'
           ? { status: 'active', modules: [...a.modules], limits: { ...a.limits } }
