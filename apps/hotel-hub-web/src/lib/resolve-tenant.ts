@@ -17,10 +17,14 @@ export interface ResolvedSite {
   live: SitePackage | null;
   siteUrl: string;
   bookingUrl: string | null;
+  /** Origins that may frame the booking page with embed=1: the tenant's allowedOrigins and verified domain. */
+  frameAncestors: string[];
+  /** The hotel's name, null when the installation did not send it. */
+  propertyName: string | null;
 }
 
 /** Path segments that are the hub's own pages, never a site page (docs/contracts/hub-protocol.md). */
-export const HUB_SEGMENTS = new Set(['b', 'media', 'api', 'internal', 'placanje', 'portal', '_t', '_next']);
+export const HUB_SEGMENTS = new Set(['b', 'media', 'api', 'internal', 'placanje', 'portal', '_t', '_next', 'widget.js']);
 /** Lifetime of a cached answer; publish and rollback drop it sooner (POST /internal/revalidate). */
 export const SITE_CACHE_S = 60;
 

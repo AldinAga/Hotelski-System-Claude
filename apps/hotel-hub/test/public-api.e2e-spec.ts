@@ -173,7 +173,8 @@ describe('public API /v1/public/:publicKey', () => {
 
     const resB = await request(server()).get(`/v1/public/pk_hotel_b_000001/availability?${SEARCH}`).expect(200);
     expect(resB.body.results).toEqual([
-      { unitTypeId: SHARED, available: 7, totalMinor: 1_000_000, minStay: 1, reason: null },
+      // Seven free units are shown as three (AVAILABLE_CAP): the API does not give away occupancy.
+      { unitTypeId: SHARED, available: 3, totalMinor: 1_000_000, minStay: 1, reason: null },
       { unitTypeId: ONLY_B, available: 1, totalMinor: 1_800_000, minStay: 1, reason: null },
     ]);
     expect(resB.body.currency).toBe('RSD');

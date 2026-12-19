@@ -66,6 +66,55 @@ describe('page language', () => {
   });
 });
 
+describe('the booking page /b/<key>', () => {
+  const A = 'pk_frames_hotel_a_000001';
+  const B = 'pk_frames_hotel_b_000001';
+  const booking = (origins: string[]) => ({
+    status: 200,
+    body: { tenantId: 't', slug: 's', available: true, live: null, siteUrl: 'x', bookingUrl: null, frameAncestors: origins, propertyName: null },
+  });
+  const frameAncestors = (res: Response) => /frame-ancestors ([^;]*)/.exec(res.headers.get('content-security-policy') ?? '')?.[1];
+
+  it("embed=1 ima frame-ancestors sa tačno allowedOrigins tenanta i ne sadrži origine drugog tenanta (oba tenanta upisana)", async () => {
+    sites[`?publicKey=${A}`] = booking(['https://www.hotel-a.rs', 'https://hotel-a.rs']);
+    sites[`?publicKey=${B}`] = booking(['https://www.hotel-b.rs']);
+
+    // Positive control: B's page names B's origin.
+    const b = await middleware(new NextRequest(`http://hub.test/b/${B}?embed=1&lang=en`));
+    expect(frameAncestors(b)).toBe("'self' https://www.hotel-b.rs");
+
+    const a = await middleware(new NextRequest(`http://hub.test/b/${A}?embed=1`));
+    expect(frameAncestors(a)).toBe("'self' https://www.hotel-a.rs https://hotel-a.rs");
+    expect(a.headers.get('content-security-policy')).not.toContain('hotel-b');
+    expect(a.headers.get('x-frame-options')).toBeNull();
+    // Turnstile's script and frame are allowed on the booking page.
+    expect(a.headers.get('content-security-policy')).toContain('frame-src https://challenges.cloudflare.com');
+    expect(asked).toContain(`/v1/sites/resolve?publicKey=${A} Bearer internal-token-0123456789`);
+    // The language still reaches the root layout.
+    expect(b.headers.get(`x-middleware-request-${LANG_HEADER}`)).toBe('en');
+  });
+
+  it("bez embed=1 frame-ancestors 'none' (and the hub is not asked)", async () => {
+    sites[`?publicKey=${A}`] = booking(['https://www.hotel-a.rs']);
+    const res = await middleware(new NextRequest(`http://hub.test/b/${A}?lang=sr`));
+    expect(frameAncestors(res)).toBe("'none'");
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(asked).toEqual([]);
+  });
+
+  it("an unknown key, a hub that does not answer and an origin that is not one: 'none', or the bad origin is dropped", async () => {
+    const unknown = await middleware(new NextRequest('http://hub.test/b/pk_nobody_0000000001?embed=1'));
+    expect(frameAncestors(unknown)).toBe("'none'");
+    expect(unknown.headers.get('x-frame-options')).toBe('DENY');
+
+    sites['?publicKey=pk_broken_hub_0000001'] = { status: 500 };
+    expect(frameAncestors(await middleware(new NextRequest('http://hub.test/b/pk_broken_hub_0000001?embed=1')))).toBe("'none'");
+
+    sites['?publicKey=pk_injected_000000001'] = booking(['https://ok.example', "https://x.example; script-src 'unsafe-eval'", '*']);
+    expect(frameAncestors(await middleware(new NextRequest('http://hub.test/b/pk_injected_000000001?embed=1')))).toBe("'self' https://ok.example");
+  });
+});
+
 describe('a site without hotel.website', () => {
   it('bez hotel.website: „Sajt je privremeno nedostupan." sa Back to top, status 503 i noindex', async () => {
     sites['?slug=closed-hotel'] = site(false);

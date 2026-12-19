@@ -19,6 +19,8 @@ export type PublicSettings = PublicSettingsMsg['payload'];
 
 /** Longest stay a guest can search or request online. */
 export const MAX_NIGHTS = 30;
+/** Search shows at most this many free units ("3 or more"), so nobody can follow the hotel's occupancy through the API. */
+export const AVAILABLE_CAP = 3;
 const KEY = /^[A-Za-z0-9_-]{8,100}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
@@ -145,7 +147,9 @@ export class PublicRequestsService {
     const children = q.children === undefined ? 0 : queryInt(q.children, 'children', 0);
     guestsFit(s, null, adults, children);
     const fits = new Set(s.unitTypes.filter((t) => t.capacity >= adults + children).map((t) => t.id));
-    const results = (await this.ari.search(tenantId, { ...stay, adults, children })).filter((r) => fits.has(r.unitTypeId));
+    const results = (await this.ari.search(tenantId, { ...stay, adults, children }))
+      .filter((r) => fits.has(r.unitTypeId))
+      .map((r) => ({ ...r, available: Math.min(r.available, AVAILABLE_CAP) }));
     const fresh = await this.ari.freshness(tenantId);
     return { results, currency: 'RSD', freshAt: fresh ? fresh.toISOString() : null };
   }

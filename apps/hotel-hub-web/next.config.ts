@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import { csp } from './src/lib/csp';
 
 // The browser talks only to this origin: /api/hub/* is forwarded to the hub
 // API, so the site, the booking page, payment and the portal call it without
@@ -6,22 +7,8 @@ import type { NextConfig } from 'next';
 // at build time (the container image build passes it).
 const hubUrl = (process.env.HUB_API_URL ?? 'http://localhost:4210').replace(/\/+$/, '');
 
-// Strict defaults; the tasks that add hotel websites, maps or a payment
-// provider widen exactly what they need.
-function csp(): string {
-  return [
-    "default-src 'self'",
-    // Next's App Router emits inline scripts for hydration; eval only in dev (HMR).
-    `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'production' ? '' : " 'unsafe-eval'"}`,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    "connect-src 'self'" + (process.env.NODE_ENV === 'production' ? '' : ' ws: wss:'),
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-  ].join('; ');
-}
+/** Every path but the booking page /b/<key>, whose CSP the middleware sends (framing per tenant, Turnstile). */
+export const NOT_BOOKING = '/:path((?!b/).*)';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -37,10 +24,16 @@ const nextConfig: NextConfig = {
       {
         source: '/:path*',
         headers: [
-          { key: 'Content-Security-Policy', value: csp() },
-          { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+      {
+        // Two CSP headers would both be enforced, so the booking page gets none from here (src/middleware.ts).
+        source: NOT_BOOKING,
+        headers: [
+          { key: 'Content-Security-Policy', value: csp({ frameAncestors: "'none'" }) },
+          { key: 'X-Frame-Options', value: 'DENY' },
         ],
       },
     ];

@@ -68,6 +68,10 @@ curl "http://192.168.1.199:4210/v1/public/pk_demo_hotel_0001/availability?arriva
 ```
 
 - Rezultat ima samo tipove u koje staje cela grupa (kapacitet iz `settings.public`) i za koje hub ima ARI.
+- `available` je broj slobodnih jedinica, ali najviše 3 (`3` znači „3 ili više"), da se popunjenost hotela ne
+  može pratiti kroz API. Booking stranica broj ne prikazuje.
+- `totalMinor` je okvirna cena: popuste za duži boravak hotel primenjuje tek pri potvrdi, pa booking stranica
+  piše „Okvirna cena … Konačnu cenu potvrđujemo u odgovoru na zahtev."
 - `totalMinor` je zbir noćnih cena u parama; `null` kad neka noć nema cenu. `reason` je `null` kad se boravak
   može tražiti, inače `closed`, `sold_out`, `cta`, `ctd` ili `min_stay`.
 - `freshAt` je poslednja promena ARI-ja na hubu (`null` dok ARI nije stigao).
@@ -121,3 +125,32 @@ curl -X POST http://192.168.1.199:4210/v1/public/pk_demo_hotel_0001/requests \
 ## Greške
 
 Telo greške je `{ "code", "message", "details" }`; `message` je na srpskom, stranica prevodi po `code`.
+
+## Booking stranica i widget (`hotel-hub-web`)
+
+Booking stranica je `/b/<javni ključ>` na adresi huba (`HUB_PUBLIC_URL`), parametri `lang` (`sr`, `en`; ostali
+jezici dobijaju engleski), `arrival`, `departure`, `adults`, `children` (sa datumima pretraga kreće odmah) i
+`embed=1` (stranica u iframe-u widgeta). Ne indeksira se. Pretraga i zahtev idu iz pregledača kroz
+`/api/hub/*`, pa rate limit broji svakog gosta posebno; lični podaci gosta su samo u telu `POST`-a.
+
+Ugradnja na sajt hotela (bilo koji HTML):
+
+```html
+<div data-hotel-booking data-key="pk_demo_hotel_2026_abcdef" data-lang="sr"></div>
+<script src="https://booking.example.com/widget.js" async></script>
+```
+
+- `widget.js` (bez zavisnosti, ispod 5 kB) pretvara svaki takav `div` u iframe `/b/<ključ>?embed=1&lang=…` sa
+  origin-a sa kog je učitan. Visinu podešava po poruci `{ type: 'hotel-booking:height', height }` koju prima
+  samo sa origin-a huba i samo iz svog iframe-a; više widgeta na istoj strani rade nezavisno.
+- Iframe zove API sa origin-a huba, pa CORS ne štiti widget. Zato `/b/<ključ>?embed=1` šalje
+  `Content-Security-Policy: frame-ancestors 'self' <allowedOrigins tenanta> https://<provereni domen>`; bez
+  `embed=1`, za nepoznat ključ i kad hub ne odgovara `frame-ancestors 'none'` i `X-Frame-Options: DENY`.
+  Adresu sajta na kom je widget treba dodati u dozvoljene adrese (`/podesavanja/online`), inače pregledač ne
+  prikazuje iframe. Promena se vidi za najviše minut (keš `hotel-hub-web`).
+- Turnstile (kad je uključen) radi u iframe-u sa akcijom `booking_request`; posle svakog slanja stranica traži
+  novi token, a ključ idempotentnosti ostaje isti dok je forma otvorena.
+
+WordPress: plugin `integrations/wordpress/hotel-booking` (Podešavanja → Hotel Booking: adresa huba), pa
+shortcode `[hotel_booking key="pk_demo_hotel_2026_abcdef" lang="sr"]` ili blok „Hotel booking". Plugin
+ispisuje isti `div` i učitava `widget.js` sa te adrese.
