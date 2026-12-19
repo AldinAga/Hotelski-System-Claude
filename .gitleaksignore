@@ -1,3 +1,5 @@
 # False positives (generic-api-key): the internal URL of hotel-hub's TLS check in the example Caddyfile, no secret.
 18d2bd94b0ba86fec622d725e596a02dbe7c49ae:infrastructure/hub-vps/Caddyfile:generic-api-key:18
 2be1f95a6ed2b89e06ffc7c4cd5791bb33239aee:infrastructure/hub-vps/Caddyfile:generic-api-key:19
+# A made-up booking public key in a test (changed in the next commit).
+eb1126b8146674daa7c3c2904b391e29e74c8315:apps/hotel-hub/test/sites.e2e-spec.ts:generic-api-key:246

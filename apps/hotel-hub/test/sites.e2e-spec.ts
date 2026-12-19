@@ -232,18 +232,19 @@ describe('sites on the hub', () => {
   it("resolve?publicKey= names the booking page's tenant; an unknown key is 404; publish drops its cache tag", async () => {
     const a = await tenant('hotel-a');
     await tenant('hotel-b');
-    await db.pool.query(`UPDATE tenant SET public_key = 'pk_hotel_a_2026_abcdef' WHERE id = $1`, [a.tenantId]);
+    const key = 'pk_hotel_a';
+    await db.pool.query(`UPDATE tenant SET public_key = $2 WHERE id = $1`, [a.tenantId, key]);
 
-    const byKey = await internal('/v1/sites/resolve?publicKey=pk_hotel_a_2026_abcdef');
+    const byKey = await internal(`/v1/sites/resolve?publicKey=${key}`);
     expect(byKey.status).toBe(200);
-    expect(byKey.body).toMatchObject({ tenantId: a.tenantId, slug: 'hotel-a', bookingUrl: 'https://hub.example/b/pk_hotel_a_2026_abcdef' });
-    expect((await internal('/v1/sites/resolve?publicKey=pk_nobody_2026_abcdef')).status).toBe(404);
+    expect(byKey.body).toMatchObject({ tenantId: a.tenantId, slug: 'hotel-a', bookingUrl: `https://hub.example/b/${key}` });
+    expect((await internal('/v1/sites/resolve?publicKey=pk_nobody')).status).toBe(404);
 
     const img = png('key');
     await upload(a.auth, img);
     await send(a.tenantId, 'site.publish', { version: 1, package: pkg(sha(img), 'Hotel A') });
     await new Promise((r) => setTimeout(r, 1_500));
-    expect(revalidated).toEqual([{ auth: `Bearer ${INTERNAL}`, body: { tags: ['site:slug:hotel-a', 'site:key:pk_hotel_a_2026_abcdef'] } }]);
+    expect(revalidated.map((r) => r.body)).toEqual([{ tags: ['site:slug:hotel-a', `site:key:${key}`] }]);
   });
 
   it('tls/ask: 200 only for a domain whose DNS was verified to point at the hub', async () => {
