@@ -6,6 +6,7 @@ import { TenantsModule } from '../tenants/tenants.module';
 import { PublicCorsGuard } from './cors.guard';
 import { HubMail } from './hub-mail';
 import { PublicApiController } from './public-api.controller';
+import { PublicRequestPurge } from './public-request-purge';
 import { PublicRequestsService } from './public-requests.service';
 import { RateLimiter } from './rate-limit';
 import { HubTurnstile } from './turnstile';
@@ -16,7 +17,7 @@ import { HubTurnstile } from './turnstile';
 @Module({
   imports: [TenantsModule, SyncModule, AriModule],
   controllers: [PublicApiController],
-  providers: [PublicRequestsService, PublicCorsGuard, RateLimiter, HubTurnstile, HubMail],
+  providers: [PublicRequestsService, PublicCorsGuard, RateLimiter, HubTurnstile, HubMail, PublicRequestPurge],
 })
 export class PublicApiModule implements OnModuleInit {
   constructor(
