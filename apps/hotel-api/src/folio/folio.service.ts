@@ -739,6 +739,54 @@ export class FolioService {
     });
   }
 
+  // ---- card payments through the hub (phase 3, Task 14) ----
+
+  /**
+   * A card payment the hub reported paid, posted as method card_link in the
+   * caller's transaction (the payment.result handler of OnlinePaymentsService,
+   * after it locked its card_link row). By analogy with chargeFromPos the key
+   * is the link id: the same link again returns the first payment's id, never
+   * a second payment. Posted on a stay in any status (money taken for a
+   * cancelled reservation is still recorded). Returns null, posting nothing,
+   * when the folio is closed: the caller flags the link for the front desk.
+   * Same lock order as pay(); no user, so created_by is null and the audit
+   * names the link.
+   */
+  async payFromHub(
+    tx: Tx,
+    propertyId: string,
+    stayId: string,
+    input: { key: string; amountMinor: number; reference: string | null },
+  ): Promise<string | null> {
+    const { key, amountMinor, reference } = input;
+    if (!Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > MAX_AMOUNT_MINOR) {
+      throw new Error(`folio: card_link amount ${amountMinor} is out of range`);
+    }
+    const hash = requestHash('hub.card_link', stayId, { amountMinor });
+    const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
+    const found = await this.stay(tx, propertyId, stayId);
+    await tx.execute(sql`
+      SELECT 1 FROM reservation WHERE id = ${found.reservation_id} AND property_id = ${propertyId} FOR SHARE`);
+    const folio = await this.ensureFolio(tx, propertyId, stayId);
+    const replayed = await this.replay(tx, propertyId, key, 'payment', hash);
+    if (replayed) return replayed;
+    if (folio.status === 'closed') return null;
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      INSERT INTO payment (property_id, folio_id, method, amount_minor, business_date, reference, idempotency_key, request_hash)
+      VALUES (${propertyId}, ${folio.id}, 'card_link', ${amountMinor}, ${businessDate}::date, ${reference}, ${key}, ${hash})
+      RETURNING id`);
+    const id = rows[0].id;
+    await this.audit.record(tx, {
+      propertyId,
+      actorUserId: null,
+      action: 'folio.pay_card_link',
+      entity: 'payment',
+      entityId: id,
+      after: { folioId: folio.id, stayId, cardLinkId: key, method: 'card_link', amountMinor, reference, businessDate },
+    });
+    return id;
+  }
+
   // ---- helpers ----
 
   /**

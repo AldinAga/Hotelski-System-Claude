@@ -1,0 +1,282 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { type INestApplication, Logger } from '@nestjs/common';
+import type { CardLinkCreate } from '@hotel/hub-protocol';
+import request from 'supertest';
+import { DB, type Db } from '../src/db/tokens';
+import { MockPaymentProvider } from '../src/payments/mock-payment.provider';
+import { PaymentsService } from '../src/payments/payments.service';
+import { SyncHandlers } from '../src/sync/handlers';
+import { createTestApp } from './app';
+import type { TestDb } from './db';
+import { type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
+
+// Card payments at the HTTP boundary: the guest's page by token, the provider's
+// signed callback with the raw body, and what the installation hears
+// (payment.result rows in delivery).
+
+const SECRET = 'm'.repeat(48);
+const AMOUNT = 1_250_000;
+
+describe('card payments (e2e)', () => {
+  let app: INestApplication;
+  let testDb: TestDb;
+  let db: Db;
+  let fake: FakeCentralAdmin;
+  const mock = new MockPaymentProvider(SECRET);
+  const server = () => app.getHttpServer();
+
+  beforeAll(async () => {
+    fake = await startFakeCentralAdmin();
+    process.env.HUB_CENTRAL_ADMIN_URL = fake.url;
+    process.env.HUB_CENTRAL_ADMIN_TOKEN = HUB_TOKEN;
+    process.env.HUB_PAYMENT_PROVIDER = 'mock';
+    process.env.HUB_PAYMENT_MOCK_SECRET = SECRET;
+    process.env.HUB_PUBLIC_URL = 'http://hub.test';
+    const t = await createTestApp();
+    app = t.app;
+    testDb = t.testDb!;
+    db = app.get(DB);
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await fake.close();
+    for (const k of ['HUB_CENTRAL_ADMIN_URL', 'HUB_CENTRAL_ADMIN_TOKEN', 'HUB_PAYMENT_PROVIDER', 'HUB_PAYMENT_MOCK_SECRET', 'HUB_PUBLIC_URL']) delete process.env[k];
+  });
+
+  beforeEach(() => testDb.truncate());
+
+  const q = async <T>(text: string, params: unknown[] = []) => (await testDb.pool.query(text, params)).rows as T[];
+
+  /** A tenant whose Admin Panel answer has `modules`. */
+  async function tenant(slug: string, modules = ['hotel.core', 'hotel.card_payments']): Promise<string> {
+    const clientId = randomUUID();
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules, limits: {} });
+    const [row] = await q<{ id: string }>('INSERT INTO tenant (client_id, slug) VALUES ($1, $2) RETURNING id', [clientId, slug]);
+    return row.id;
+  }
+
+  /** card_link.create through the hub's own handler, as the channel calls it. Returns the guest's token and the provider ref. */
+  async function link(tenantId: string, patch: Partial<CardLinkCreate['payload']> = {}): Promise<{ token: string; ref: string; linkId: string }> {
+    const token = randomBytes(32).toString('base64url');
+    const linkId = patch.linkId ?? randomUUID();
+    const msg: CardLinkCreate = {
+      id: randomUUID(),
+      type: 'card_link.create',
+      at: new Date().toISOString(),
+      payload: {
+        linkId,
+        tokenHash: createHash('sha256').update(token).digest('hex'),
+        reservationNumber: 'R-2026-000123',
+        amountMinor: AMOUNT,
+        currency: 'RSD',
+        expiresAt: new Date(Date.now() + 48 * 3_600_000).toISOString(),
+        language: 'sr',
+        ...patch,
+      },
+    };
+    await db.transaction((tx) => app.get(SyncHandlers).get('card_link.create')!(tx, tenantId, msg));
+    const [row] = await q<{ id: string }>('SELECT id FROM payment_link WHERE tenant_id = $1 AND link_id = $2', [tenantId, linkId]);
+    return { token, ref: row?.id, linkId };
+  }
+
+  // A string, never the Buffer: superagent JSON-serializes a Buffer under application/json, so the signed bytes would not arrive.
+  const callback = (headers: Record<string, string>, rawBody: Buffer) =>
+    request(server()).post('/v1/payments/callback/mock').set(headers).send(rawBody.toString('utf8'));
+  const paid = (ref: string, amountMinor = AMOUNT, providerRef = 'mock-ok') => mock.signedCallback({ ref, status: 'paid', amountMinor, providerRef });
+  const statusOf = async (ref: string) => (await q<{ status: string }>('SELECT status FROM payment_link WHERE id = $1', [ref]))[0].status;
+  const results = () =>
+    q<{ tenant_id: string; payload: { payload: { linkId: string; status: string; amountMinor: number; providerRef: string | null } } }>(
+      `SELECT tenant_id, payload FROM delivery WHERE type = 'payment.result' ORDER BY created_at`,
+    );
+
+  describe('the callback', () => {
+    it('a correct signature pays the link and tells the installation once', async () => {
+      const t = await tenant('hotel-a');
+      const { ref, linkId } = await link(t);
+      const cb = paid(ref);
+      await callback(cb.headers, cb.rawBody).expect(200);
+      expect(await statusOf(ref)).toBe('paid');
+      const sent = await results();
+      expect(sent.map((r) => [r.tenant_id, r.payload.payload])).toEqual([[t, { linkId, status: 'paid', amountMinor: AMOUNT, providerRef: 'mock-ok', at: expect.any(String) }]]);
+    });
+
+    it('pogrešan potpis: 400 and the link stays pending, no result', async () => {
+      const { ref } = await link(await tenant('hotel-a'));
+      const cb = paid(ref);
+      const forged = new MockPaymentProvider('x'.repeat(48)).signedCallback({ ref, status: 'paid', amountMinor: AMOUNT, providerRef: 'mock-ok' });
+      const res = await callback(forged.headers, forged.rawBody).expect(400);
+      expect(res.body.code).toBe('invalid_callback');
+      const unsigned = await callback({ 'content-type': 'application/json' }, cb.rawBody).expect(400);
+      expect(unsigned.body.code).toBe('invalid_callback');
+      expect(await statusOf(ref)).toBe('pending');
+      expect(await results()).toEqual([]);
+    });
+
+    it('iznos različit od linka: a validly signed callback with another amount is 400, link pending', async () => {
+      const { ref } = await link(await tenant('hotel-a'));
+      for (const amount of [AMOUNT - 1, AMOUNT + 1, 1]) {
+        const cb = paid(ref, amount);
+        expect((await callback(cb.headers, cb.rawBody).expect(400)).body.code).toBe('invalid_callback');
+      }
+      expect(await statusOf(ref)).toBe('pending');
+      expect(await results()).toEqual([]);
+    });
+
+    it('isti ispravan poziv dvaput: 200 both times, one payment.result; a different second charge is 400', async () => {
+      const { ref } = await link(await tenant('hotel-a'));
+      const cb = paid(ref);
+      await callback(cb.headers, cb.rawBody).expect(200);
+      await callback(cb.headers, cb.rawBody).expect(200);
+      // Two at once as well: the row lock serialises them.
+      await Promise.all([callback(cb.headers, cb.rawBody).expect(200), callback(cb.headers, cb.rawBody).expect(200)]);
+      expect(await results()).toHaveLength(1);
+      const other = paid(ref, AMOUNT, 'mock-second');
+      await callback(other.headers, other.rawBody).expect(400);
+      expect(await results()).toHaveLength(1);
+    });
+
+    it('poziv posle expires_at: the link expires (never paid), the installation hears expired, 200', async () => {
+      const t = await tenant('hotel-a');
+      const { ref, linkId } = await link(t);
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [ref]);
+      const cb = paid(ref);
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        await callback(cb.headers, cb.rawBody).expect(200);
+        expect(await statusOf(ref)).toBe('expired');
+        expect((await results()).map((r) => r.payload.payload)).toEqual([{ linkId, status: 'expired', amountMinor: AMOUNT, providerRef: 'mock-ok', at: expect.any(String) }]);
+        // The money was taken: the provider's ref stays on the expired link and in the error log.
+        expect(await q(`SELECT provider_ref FROM payment_link WHERE id = $1`, [ref])).toEqual([{ provider_ref: 'mock-ok' }]);
+        expect(errors.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(new RegExp(`${ref}.*${linkId}.*mock-ok.*after the expiry`))]);
+        // The same paid callback again cannot pay it now, and is logged again.
+        await callback(cb.headers, cb.rawBody).expect(400);
+        expect(await statusOf(ref)).toBe('expired');
+        expect(errors).toHaveBeenCalledTimes(2);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it('a verified paid for an expired or failed link: 400, no result, and an error log with the refs', async () => {
+      const t = await tenant('hotel-a');
+      const expired = await link(t);
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 second' WHERE id = $1`, [expired.ref]);
+      await app.get(PaymentsService).expireDue();
+      const failed = await link(t);
+      const declined = mock.signedCallback({ ref: failed.ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-declined' });
+      await callback(declined.headers, declined.rawBody).expect(200);
+      const before = (await results()).length;
+
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        for (const [l, providerRef] of [[expired, 'mock-late'], [failed, 'mock-after-fail']] as const) {
+          const cb = paid(l.ref, AMOUNT, providerRef);
+          expect((await callback(cb.headers, cb.rawBody).expect(400)).body.code).toBe('invalid_callback');
+        }
+        expect(errors.mock.calls.map((c) => String(c[0]))).toEqual([
+          expect.stringMatching(new RegExp(`${expired.ref}.*${expired.linkId}.*mock-late.*expired link`)),
+          expect.stringMatching(new RegExp(`${failed.ref}.*${failed.linkId}.*mock-after-fail.*failed link`)),
+        ]);
+      } finally {
+        errors.mockRestore();
+      }
+      expect([await statusOf(expired.ref), await statusOf(failed.ref)]).toEqual(['expired', 'failed']);
+      expect(await results()).toHaveLength(before);
+    });
+
+    it('a failed callback fails the link, the same failed again is 200 with no second result; another provider name is 404', async () => {
+      const { ref } = await link(await tenant('hotel-a'));
+      const failed = mock.signedCallback({ ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-declined' });
+      await request(server()).post('/v1/payments/callback/stripe').set(failed.headers).send(failed.rawBody.toString('utf8')).expect(404);
+      await callback(failed.headers, failed.rawBody).expect(200);
+      await callback(failed.headers, failed.rawBody).expect(200);
+      expect(await statusOf(ref)).toBe('failed');
+      expect((await results()).map((r) => r.payload.payload.status)).toEqual(['failed']);
+      const other = mock.signedCallback({ ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-other' });
+      await callback(other.headers, other.rawBody).expect(400);
+    });
+  });
+
+  describe('the expiry job', () => {
+    it('expires pending links past their expiry and tells each tenant; others stay', async () => {
+      const a = await tenant('hotel-a');
+      const b = await tenant('hotel-b');
+      const due = await link(a);
+      const later = await link(b);
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 second' WHERE id = $1`, [due.ref]);
+      expect(await app.get(PaymentsService).expireDue()).toBe(1);
+      expect([await statusOf(due.ref), await statusOf(later.ref)]).toEqual(['expired', 'pending']);
+      expect((await results()).map((r) => [r.tenant_id, r.payload.payload.linkId, r.payload.payload.status])).toEqual([[a, due.linkId, 'expired']]);
+      expect(await app.get(PaymentsService).expireDue()).toBe(0);
+    });
+  });
+
+  describe('the page', () => {
+    it('token linka tenanta A na stranici tenanta B: each token reads only its own link; B ids in place of a token are the 404 of an unknown token', async () => {
+      const a = await tenant('hotel-a');
+      const b = await tenant('hotel-b');
+      const la = await link(a, { reservationNumber: 'R-2026-00000A' });
+      const lb = await link(b, { reservationNumber: 'R-2026-00000B' });
+      // Positive control: B's link is stored and B's token reads it.
+      const viewB = await request(server()).get(`/v1/payments/links/${lb.token}`).expect(200);
+      expect(viewB.body).toEqual({ status: 'pending', amountMinor: AMOUNT, currency: 'RSD', reservationNumber: 'R-2026-00000B', expiresAt: expect.any(String), language: 'sr' });
+      const viewA = await request(server()).get(`/v1/payments/links/${la.token}`).expect(200);
+      expect(viewA.body.reservationNumber).toBe('R-2026-00000A');
+
+      const unknown = await request(server()).get(`/v1/payments/links/${randomBytes(32).toString('base64url')}`).expect(404);
+      const [hashB] = await q<{ token_hash: string }>('SELECT token_hash FROM payment_link WHERE id = $1', [lb.ref]);
+      for (const notAToken of [lb.ref, lb.linkId, hashB.token_hash]) {
+        const res = await request(server()).get(`/v1/payments/links/${notAToken}`).expect(404);
+        expect(res.body).toEqual(unknown.body);
+        await request(server()).post(`/v1/payments/links/${notAToken}/start`).expect(404);
+      }
+    });
+
+    it('bez hotel.card_payments stranica 404 (same body as unknown); with it 200', async () => {
+      const on = await link(await tenant('hotel-a'));
+      const off = await link(await tenant('hotel-b', ['hotel.core', 'hotel.website']));
+      await request(server()).get(`/v1/payments/links/${on.token}`).expect(200);
+      const unknown = await request(server()).get(`/v1/payments/links/${randomBytes(32).toString('base64url')}`).expect(404);
+      const res = await request(server()).get(`/v1/payments/links/${off.token}`).expect(404);
+      expect(res.body).toEqual(unknown.body);
+      await request(server()).post(`/v1/payments/links/${off.token}/start`).expect(404);
+    });
+
+    it('start goes to the mock with the link reference; the mock pays with the link amount; an expired link cannot start', async () => {
+      const t = await tenant('hotel-a');
+      const l = await link(t);
+      const started = await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(200);
+      const url = new URL(started.body.redirectUrl, 'http://hub.test');
+      expect([url.pathname, url.searchParams.get('ref'), url.searchParams.get('return')]).toEqual(['/placanje/mock', l.ref, `/placanje/${l.token}`]);
+
+      const shown = await request(server()).get(`/v1/payments/mock/${l.ref}`).expect(200);
+      expect(shown.body).toMatchObject({ status: 'pending', amountMinor: AMOUNT });
+      await request(server()).post(`/v1/payments/mock/${l.ref}`).send({ outcome: 'paid' }).expect(200);
+      expect(await statusOf(l.ref)).toBe('paid');
+      expect((await request(server()).get(`/v1/payments/links/${l.token}`).expect(200)).body.status).toBe('paid');
+      expect((await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(409)).body.code).toBe('link_not_payable');
+
+      const old = await link(t);
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [old.ref]);
+      expect((await request(server()).get(`/v1/payments/links/${old.token}`).expect(200)).body.status).toBe('expired');
+      await request(server()).post(`/v1/payments/links/${old.token}/start`).expect(409);
+    });
+  });
+
+  describe('card_link.create', () => {
+    it('the same link twice keeps one row; a token hash another tenant holds is a final nack', async () => {
+      const a = await tenant('hotel-a');
+      const b = await tenant('hotel-b');
+      const linkId = randomUUID();
+      const first = await link(a, { linkId });
+      await link(a, { linkId });
+      expect(await q('SELECT 1 FROM payment_link WHERE tenant_id = $1', [a])).toHaveLength(1);
+      expect((await request(server()).get(`/v1/payments/links/${first.token}`).expect(200)).body.amountMinor).toBe(AMOUNT);
+
+      const [{ token_hash }] = await q<{ token_hash: string }>('SELECT token_hash FROM payment_link WHERE id = $1', [first.ref]);
+      await expect(link(b, { tokenHash: token_hash })).rejects.toMatchObject({ name: 'NackError', code: 'token_taken' });
+      expect(await q('SELECT 1 FROM payment_link WHERE tenant_id = $1', [b])).toHaveLength(0);
+    });
+  });
+});
