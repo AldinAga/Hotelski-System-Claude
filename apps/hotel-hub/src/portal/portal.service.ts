@@ -30,7 +30,8 @@ export interface PortalView {
   submitted: boolean;
 }
 
-interface PortalRow {
+// A type alias (an interface does not satisfy execute's Record<string, unknown>).
+type PortalRow = {
   id: string;
   tenant_id: string;
   portal_id: string;
@@ -42,7 +43,7 @@ interface PortalRow {
   guide: Localized;
   house_rules: Localized;
   submitted: boolean;
-}
+};
 
 const sha256Hex = (v: string) => createHash('sha256').update(v, 'utf8').digest('hex');
 
