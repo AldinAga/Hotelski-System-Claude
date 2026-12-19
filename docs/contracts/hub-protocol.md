@@ -94,7 +94,7 @@ prvog pogrešnog polja (npr. `payload.days.0.date`).
 | Smer | `type` | Sadržaj |
 |---|---|---|
 | instalacija → hub | `ari.delta` | raspoloživost, cena i ograničenja po danu (`revision` raste) |
-| instalacija → hub | `settings.public` | javni ključ, dozvoljeni origin-i, jezici, domen, tipovi jedinica |
+| instalacija → hub | `settings.public` | javni ključ, dozvoljeni origin-i, jezici, domen, tipovi jedinica, ime objekta (`propertyName`, opciono: booking stranica i mejl gostu) |
 | instalacija → hub | `request.outcome` | ishod zahteva za rezervaciju (`confirmed` nosi broj rezervacije) |
 | instalacija → hub | `site.publish` | verzija sajta i ceo paket (`SitePackage`) |
 | instalacija → hub | `site.rollback` | povratak na raniju objavljenu verziju |

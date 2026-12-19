@@ -151,6 +151,16 @@ describe('hub protocol parsers', () => {
     expect(protocolError(() => parseHotelToHub(pub2)).field).toBe('payload.package.photos.facade.sizes.3000');
   });
 
+  it('settings.public: the property name is optional (older installations), but never empty', () => {
+    const base = valid.find((f) => f.message.type === 'settings.public')!.message;
+    const without = clone(base);
+    delete without.payload.propertyName;
+    expect(parseHotelToHub(clone(without))).toEqual(without);
+    const empty = clone(base);
+    empty.payload.propertyName = ' ';
+    expect(protocolError(() => parseHotelToHub(empty)).field).toBe('payload.propertyName');
+  });
+
   it('ack and nack frames', () => {
     const id = '6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e01';
     expect(parseReply({ type: 'ack', id, extra: true })).toEqual({ type: 'ack', id });

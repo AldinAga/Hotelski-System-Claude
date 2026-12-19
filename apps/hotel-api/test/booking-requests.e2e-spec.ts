@@ -465,6 +465,9 @@ describe('booking requests (e2e)', () => {
         domain: null,
         unitTypes: [{ id: typeId, name: { sr: 'Tip DBL' }, capacity: 3 }],
       });
+      // The hub names the hotel on the booking page and in the guest's mail.
+      const [property] = await fd.sql<{ name: string }>(`SELECT name FROM property WHERE id = $1`, [propertyId]);
+      expect(once[0].payload.propertyName).toBe(property.name);
 
       // A new unit type is a change the tick finds by itself.
       await fd.pricedType('APT', 1);

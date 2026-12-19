@@ -206,7 +206,7 @@ export class PublicRequestsService {
     const hash = createHash('sha256').update(JSON.stringify(asked)).digest('hex');
     const quote = (await this.ari.search(tenantId, { ...stay, adults: p.adults, children: p.children })).find((r) => r.unitTypeId === p.unitTypeId);
     p.quotedTotalMinor = quote?.totalMinor ?? null;
-    const letter = receivedLetter(p, s.requestReplyHours);
+    const letter = receivedLetter(p, s.requestReplyHours, s.propertyName);
 
     const mailId = await this.db.transaction(async (tx) => {
       const { rows } = await tx.execute(sql`

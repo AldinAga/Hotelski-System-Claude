@@ -1,4 +1,4 @@
-import { arr, type Envelope, fail, int, language, localized, type Localized, type Obj, obj, str, uuid } from './envelope';
+import { arr, type Envelope, fail, int, language, localized, type Localized, type Obj, obj, optStr, str, uuid } from './envelope';
 
 /**
  * Hotel → hub: what the public side (booking page, widget, API) may know.
@@ -16,6 +16,8 @@ export type PublicSettingsMsg = Envelope<
     maxGuests: number;
     domain: string | null;
     unitTypes: Array<{ id: string; name: Localized; capacity: number }>;
+    /** The hotel's name for the booking page and the guest's mail; absent from an older installation. */
+    propertyName?: string;
   }
 >;
 
@@ -58,5 +60,6 @@ export function publicSettingsPayload(p: Obj): PublicSettingsMsg['payload'] {
       },
       500,
     ),
+    ...optStr(p, 'propertyName', 'payload.propertyName', 200),
   };
 }

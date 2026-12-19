@@ -147,6 +147,8 @@ export class WidgetSettingsService {
       const { rows: site } = await tx.execute<{ languages: string[]; domain: string | null }>(
         sql`SELECT array_to_json(languages) AS languages, domain FROM site_settings WHERE property_id = ${propertyId}`,
       );
+      const { rows: named } = await tx.execute<{ name: string }>(sql`SELECT name FROM property WHERE id = ${propertyId}`);
+      const name = named[0]?.name.trim().slice(0, 200);
       const payload: PublicSettingsMsg['payload'] = {
         publicKey: s.key,
         allowedOrigins: s.origins,
@@ -160,6 +162,7 @@ export class WidgetSettingsService {
           name: Object.fromEntries(Object.entries(t.name).filter(([, v]) => typeof v === 'string' && v.trim() !== '')),
           capacity: t.capacity,
         })),
+        ...(name ? { propertyName: name } : {}),
       };
       const hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
       if (hash === s.hash) return;

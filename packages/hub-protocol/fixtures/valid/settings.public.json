@@ -13,7 +13,8 @@
       "domain": "demo-hotel.rs",
       "unitTypes": [
         { "id": "0b6f5c1a-2d3e-4f50-8a61-7b8c9d0e1f02", "name": { "sr": "Dvokrevetna soba", "en": "Double room" }, "capacity": 2 }
-      ]
+      ],
+      "propertyName": "Demo Hotel"
     }
   }
 }

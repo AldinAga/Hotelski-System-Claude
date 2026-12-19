@@ -36,28 +36,34 @@ function enDay(d: string): string {
 }
 
 /** The mail in the request's language: Serbian for `sr`, English for every other language. */
-export function receivedLetter(p: RequestNew['payload'], replyHours: number): Letter {
+export function receivedLetter(p: RequestNew['payload'], replyHours: number, propertyName?: string): Letter {
   const guests = p.adults + p.children;
+  // The hotel's name (settings.public), when the installation sent it: in the subject and as the signature.
+  const name = propertyName?.replace(/\s+/g, ' ').trim();
+  const named = (subject: string) => (name ? `${subject}: ${name}` : subject);
+  const signature = name ? ['', name] : [];
   if (p.guest.language === 'sr') {
     return {
       language: 'sr',
-      subject: 'Zahtev je primljen',
+      subject: named('Zahtev je primljen'),
       text: [
         `Dobar dan, ${p.guest.firstName}.`,
         '',
         `Primili smo Vaš zahtev za boravak od ${srDay(p.arrival)} do ${srDay(p.departure)} (gostiju: ${guests}).`,
         `Proveravamo raspoloživost i javljamo Vam se u roku od ${replyHours} h. Ovo još nije potvrda rezervacije.`,
+        ...signature,
       ].join('\n'),
     };
   }
   return {
     language: 'en',
-    subject: 'Request received',
+    subject: named('Request received'),
     text: [
       `Hello ${p.guest.firstName},`,
       '',
       `We have received your request for a stay from ${enDay(p.arrival)} to ${enDay(p.departure)} (guests: ${guests}).`,
       `We are checking availability and will reply within ${replyHours} h. This is not yet a booking confirmation.`,
+      ...signature,
     ].join('\n'),
   };
 }
