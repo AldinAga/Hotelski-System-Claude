@@ -1,24 +1,17 @@
-# CI for the hotel system, run on the owner's NAS self-hosted runner
-# (labels: self-hosted, nas). GitHub-hosted runners cannot reach the LAN-only
-# Verdaccio registry (http://192.168.1.199:4873) that serves @platform/*.
+# CI for the hotel system, run on GitHub-hosted runners (ubuntu-24.04).
 #
-# The runner container mounts the registry .npmrc as ~/.npmrc, so `pnpm install`
-# needs no token here and none must ever be written into this repo.
+# @platform/licensing and @platform/money are vendored as tarballs in vendor/platform/
+# (file: dependencies in apps/hotel-api/package.json, see .npmrc), so `pnpm install`
+# needs no private registry and no token.
 #
 # Steps: install, build, migrations check, test, typecheck.
 #
-# Database: no service containers (the runner has no Docker socket, and every
-# throwaway container e-mails the owner when it stops). The job uses the hotel's
-# own long-running hotel-postgres-test-claude (tmpfs data, infrastructure/nas/
-# ci-compose.yml), which is attached to the runner's network claude-gh-runner_default
-# so the name resolves. The specs create their own databases there (hotel_test_N,
-# hotel_migrate_N, ...); HOTEL_TEST_DB_PREFIX (set below from the run id) keeps every
-# run's databases apart from other runs, and the last step drops them.
+# Database: a postgres:16 service container (the same major version as the NAS
+# database). The specs create their own databases there (hotel_test_N,
+# hotel_migrate_N, ...) with the HOTEL_TEST_DB_PREFIX below; the container is
+# thrown away with the job, so nothing has to be dropped.
 #
-# Security: the repository is public and the runner is self-hosted. Never use
-# pull_request_target here. Runs from fork pull requests need owner approval
-# (repository setting "Require approval for all outside collaborators", already on);
-# keep it on, because a fork PR executes its code on the NAS.
+# Security: the repository is public. Never use pull_request_target here.
 name: CI
 
 on:
@@ -42,22 +35,27 @@ env:
 jobs:
   test:
     name: Build, tests and typecheck
-    runs-on: [self-hosted, nas]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      # Throwaway test database (tmpfs); this password is not a secret.
-      DATABASE_URL: postgres://postgres:postgres@hotel-postgres-test-claude:5432/postgres
-      # Every database the specs create gets this prefix (apps/hotel-api/test/db.ts),
-      # so this run cannot collide with another run.
+      # Throwaway test database; this password is not a secret.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # Every database the specs create gets this prefix (apps/hotel-api/test/db.ts).
       HOTEL_TEST_DB_PREFIX: gh${{ github.run_id }}_${{ github.run_attempt }}_
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      # A runner detached from the database network would otherwise hang in the tests
-      # until the job timeout.
-      - name: Test database reachable
-        run: |
-          getent hosts hotel-postgres-test-claude
-          PGCONNECT_TIMEOUT=10 psql "$DATABASE_URL" -At -c 'select 1'
-
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
@@ -67,9 +65,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
 
       - name: Install
-        run: pnpm install --frozen-lockfile --prefer-offline
+        run: pnpm install --frozen-lockfile
 
       - name: Build
         run: pnpm build
@@ -90,9 +89,3 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
-
-      - name: Drop this run's test databases
-        if: always()
-        run: |
-          psql "$DATABASE_URL" -At -c "select datname from pg_database where starts_with(datname, '${HOTEL_TEST_DB_PREFIX}')" \
-            | while read -r d; do psql "$DATABASE_URL" -c "DROP DATABASE IF EXISTS \"$d\" WITH (FORCE)"; done
