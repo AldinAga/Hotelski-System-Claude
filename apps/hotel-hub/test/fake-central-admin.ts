@@ -24,6 +24,8 @@ export interface FakeCentralAdmin {
   /** The answer to /v1/licenses/check for a client; unset clients get { status: 'none' }. */
   setAnswer(clientId: string, answer: CheckAnswer): void;
   setDown(down: boolean): void;
+  /** While set, every check with the right token is refused with this status and code (e.g. 403 forbidden_product); null clears it. */
+  setRefusal(refusal: { status: number; code: string } | null): void;
   /** Bodies of the licence checks answered, in order. */
   checks: Array<{ clientId: unknown }>;
   /** Every request received, answered or not (down). */
@@ -63,6 +65,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   const answers = new Map<string, CheckAnswer>();
   const checks: Array<{ clientId: unknown }> = [];
   let down = false;
+  let refusal: { status: number; code: string } | null = null;
   let hits = 0;
 
   const send = (res: ServerResponse, status: number, body: unknown) => {
@@ -77,7 +80,9 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       hits += 1;
       if (down) return send(res, 503, { code: 'unavailable' });
       if (req.method !== 'POST' || req.url !== '/v1/licenses/check') return send(res, 404, { code: 'not_found' });
-      if (req.headers.authorization !== `Bearer ${HUB_TOKEN}`) return send(res, 401, { code: 'service_token_invalid' });
+      // Codes as service-token.guard.ts on Admin Panel master: 401 token_invalid, 403 forbidden_role / forbidden_product.
+      if (req.headers.authorization !== `Bearer ${HUB_TOKEN}`) return send(res, 401, { code: 'token_invalid', message: 'Servisni token nije važeći.' });
+      if (refusal) return send(res, refusal.status, { code: refusal.code, message: 'refused' });
       let body: Record<string, unknown> | null = null;
       try {
         body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -124,6 +129,9 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     },
     setDown(value) {
       down = value;
+    },
+    setRefusal(value) {
+      refusal = value;
     },
     checks,
     hits: () => hits,

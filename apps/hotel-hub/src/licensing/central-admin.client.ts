@@ -1,13 +1,31 @@
 import { Injectable } from '@nestjs/common';
 
 // POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check with a hosted_service token of
-// product `hotel` (plan R5; Admin Panel hosted-api.controller.ts). The product
-// comes from the token, the body is exactly { clientId }.
+// product `hotel` (plan R5; Admin Panel hosted-api.controller.ts and
+// hosted-api.service.ts). The product comes from the token, the body is exactly
+// { clientId }. Shapes: docs/contracts/admin-panel.md, "Faza 3".
 
 export const CHECK_TIMEOUT_MS = 5_000;
 
-/** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. */
-export type CheckAnswer = { status: 'active'; modules: string[] } | { status: 'expired' | 'suspended' | 'none' };
+/**
+ * Limits as the Admin Panel gives them: a number is the cap, null is unlimited,
+ * and a key that is absent is forbidden (never unlimited).
+ */
+export type Limits = Record<string, number | null>;
+
+/**
+ * An active answer: subscription trial, active or past_due, including the grace
+ * after currentPeriodEnd. subscriptionStatus, currentPeriodEnd and graceUntil
+ * are also sent; the hub does not use them yet, so it does not require them.
+ */
+export interface ActiveAnswer {
+  status: 'active';
+  modules: string[];
+  limits: Limits;
+}
+
+/** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. Not active: no modules, no limits. */
+export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none' };
 
 /** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, not configured). */
 export class AdminPanelUnavailable extends Error {
@@ -16,6 +34,25 @@ export class AdminPanelUnavailable extends Error {
     this.name = 'AdminPanelUnavailable';
   }
 }
+
+/**
+ * 401 or 403: the Admin Panel refused our credential (token unknown or revoked,
+ * wrong role, wrong product). Not an outage: it does not fix itself.
+ */
+export class AdminPanelRefused extends AdminPanelUnavailable {
+  constructor(
+    readonly httpStatus: number,
+    /** The Admin Panel's error code, or http_<status> when it gave none we can show. */
+    readonly code: string,
+  ) {
+    super(`credential refused (HTTP ${httpStatus}, ${code})`);
+    this.name = 'AdminPanelRefused';
+  }
+}
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((m) => typeof m === 'string');
+const isLimits = (v: unknown): v is Limits =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((x) => x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0));
 
 @Injectable()
 export class CentralAdminClient {
@@ -36,12 +73,19 @@ export class CentralAdminClient {
     } catch (err) {
       throw new AdminPanelUnavailable((err as Error).message);
     }
+    if (res.status === 401 || res.status === 403) {
+      const code = ((await res.json().catch(() => null)) as { code?: unknown } | null)?.code;
+      throw new AdminPanelRefused(res.status, typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : `http_${res.status}`);
+    }
     if (res.status !== 200) throw new AdminPanelUnavailable(`HTTP ${res.status}`);
-    const body = (await res.json().catch(() => null)) as { status?: unknown; modules?: unknown } | null;
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     switch (body?.status) {
-      case 'active':
-        if (!Array.isArray(body.modules) || !body.modules.every((m) => typeof m === 'string')) throw new AdminPanelUnavailable('modules');
-        return { status: 'active', modules: body.modules as string[] };
+      case 'active': {
+        const { modules, limits } = body;
+        if (!isStrings(modules)) throw new AdminPanelUnavailable('modules');
+        if (!isLimits(limits)) throw new AdminPanelUnavailable('limits');
+        return { status: 'active', modules, limits };
+      }
       case 'expired':
       case 'suspended':
       case 'none':

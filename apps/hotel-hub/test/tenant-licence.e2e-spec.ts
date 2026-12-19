@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Controller, Get, type INestApplication, Req } from '@nestjs/common';
+import { Controller, Get, type INestApplication, Logger, Req } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import type { Request } from 'express';
@@ -58,6 +58,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   beforeEach(async () => {
     await db.truncate();
     fake.setDown(false);
+    fake.setRefusal(null);
+    jest.restoreAllMocks();
     clock = Date.parse('2026-12-09T10:00:00Z');
     licence.now = () => clock;
   });
@@ -70,8 +72,16 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
 
   it("asks for the tenant's client and maps the statuses: expired and suspended are suspended, error is no answer", async () => {
     const t = [await tenant('a'), await tenant('b'), await tenant('c'), await tenant('d'), await tenant('e')];
-    fake.setAnswer(t[0].clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core', 'hotel.website'], limits: {} });
-    fake.setAnswer(t[1].clientId, { status: 'expired', modules: [], limits: {} });
+    // Shapes as hosted-api.service.ts on Admin Panel master answers them.
+    const period = { currentPeriodEnd: '2026-12-31T00:00:00.000Z', graceUntil: '2027-01-07T00:00:00.000Z' };
+    fake.setAnswer(t[0].clientId, {
+      status: 'active',
+      subscriptionStatus: 'past_due',
+      modules: ['hotel.core', 'hotel.website'],
+      limits: { rooms: 20, users: null },
+      ...period,
+    });
+    fake.setAnswer(t[1].clientId, { status: 'expired', modules: [], limits: {}, ...period });
     fake.setAnswer(t[2].clientId, { status: 'suspended', modules: [], limits: {} });
     fake.setAnswer(t[3].clientId, { status: 'error', code: 'catalogue_drift' });
     // t[4] has no subscription: none.
@@ -79,11 +89,11 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     const answers = [];
     for (const x of t) answers.push(await licence.modules(x.id));
     expect(answers).toEqual([
-      { status: 'active', modules: ['hotel.core', 'hotel.website'] },
-      { status: 'suspended', modules: [] },
-      { status: 'suspended', modules: [] },
-      { status: 'none', modules: [] },
-      { status: 'none', modules: [] },
+      { status: 'active', modules: ['hotel.core', 'hotel.website'], limits: { rooms: 20, users: null } },
+      { status: 'suspended', modules: [], limits: {} },
+      { status: 'suspended', modules: [], limits: {} },
+      { status: 'none', modules: [], limits: {} },
+      { status: 'none', modules: [], limits: {} },
     ]);
     expect(fake.checks.slice(before)).toEqual(t.map((x) => ({ clientId: x.clientId })));
   });
@@ -91,7 +101,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   it('Admin Panel not answering: the last answer holds up to 24 h, then none; one attempt per 5 minutes', async () => {
     const { id, clientId } = await tenant('a');
     fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.booking_engine'], limits: {} });
-    const active = { status: 'active', modules: ['hotel.booking_engine'] };
+    const active = { status: 'active', modules: ['hotel.booking_engine'], limits: {} };
     expect(await licence.modules(id)).toEqual(active);
 
     // Cached: no request inside 5 minutes.
@@ -111,7 +121,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     clock = Date.parse('2026-12-09T10:00:00Z') + LICENCE_STALE_MS - 1;
     expect(await licence.modules(id)).toEqual(active);
     clock += 1 + LICENCE_CACHE_MS;
-    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [] });
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
 
     fake.setDown(false);
     clock += LICENCE_CACHE_MS;
@@ -134,5 +144,65 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     }
     const unknown = await request(server).get('/v1/public/pk_nobody/probe').expect(404);
     expect(unknown.body.code).toBe('not_found');
+  });
+
+  it('an active answer with limits that are not number-or-null is no answer (absent is forbidden, never unlimited)', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: { rooms: 'unlimited' } });
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('401/403 is a refused credential, not an outage: one error log with the code, shown on /health until an answer comes back', async () => {
+    const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const warns = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const a = await tenant('a');
+    const b = await tenant('b');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    fake.setAnswer(a.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    expect(await licence.modules(a.id)).toEqual(active);
+    const server = app.getHttpServer();
+    await request(server).get('/health').expect(200, { status: 'ok' });
+
+    // An outage is not a refusal.
+    fake.setDown(true);
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(a.id)).toEqual(active);
+    await request(server).get('/health').expect(200, { status: 'ok' });
+    expect(errors).not.toHaveBeenCalled();
+    expect(warns).toHaveBeenCalledTimes(1);
+    fake.setDown(false);
+
+    // Wrong product: two tenants and a cache expiry, one error log naming the code; the held answer still counts.
+    fake.setRefusal({ status: 403, code: 'forbidden_product' });
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(a.id)).toEqual(active);
+    expect(await licence.modules(b.id)).toEqual({ status: 'none', modules: [], limits: {} });
+    clock += LICENCE_CACHE_MS;
+    await licence.modules(a.id);
+    await licence.modules(b.id);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(String(errors.mock.calls[0][0])).toMatch(/HTTP 403 code=forbidden_product/);
+    expect(warns).toHaveBeenCalledTimes(1);
+    await request(server)
+      .get('/health')
+      .expect(200, { status: 'ok', adminPanel: { credential: 'refused', httpStatus: 403, code: 'forbidden_product' } });
+
+    // Another refusal (revoked token) logs again.
+    fake.setRefusal(null);
+    process.env.HUB_CENTRAL_ADMIN_TOKEN = `pk_${'x'.repeat(43)}`;
+    clock += LICENCE_CACHE_MS;
+    await licence.modules(a.id);
+    expect(errors).toHaveBeenCalledTimes(2);
+    expect(String(errors.mock.calls[1][0])).toMatch(/HTTP 401 code=token_invalid/);
+    expect(String(errors.mock.calls[1][0])).not.toContain('x'.repeat(43));
+    await request(server)
+      .get('/health')
+      .expect(200, { status: 'ok', adminPanel: { credential: 'refused', httpStatus: 401, code: 'token_invalid' } });
+
+    // Fixed: the next answer clears it.
+    process.env.HUB_CENTRAL_ADMIN_TOKEN = HUB_TOKEN;
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(a.id)).toEqual(active);
+    await request(server).get('/health').expect(200, { status: 'ok' });
   });
 });

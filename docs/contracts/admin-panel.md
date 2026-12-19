@@ -144,6 +144,38 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi postojeću rutu Admin Panela, b
 - Odgovor `active` daje module; `expired` i `suspended` hub tretira kao suspendovan tenant; `none` kao bez pretplate;
   `error`, ne-200 i istek (5 s) kao „ne odgovara": važi poslednji odgovor do 24 h, posle toga `none`. Odgovor se
   čuva 5 min po tenantu.
+- **401/403 nije ispad.** Admin Panel odbija token sa 401 `token_invalid` (nepoznat ili opozvan), 403 `forbidden_role`
+  (token nije `hosted_service`) ili 403 `forbidden_product` (token drugog proizvoda). Hub tada drži poslednji odgovor
+  kao kod ispada (tenanti ne plaćaju našu grešku u podešavanju prvih 24 h), ali to jednom loguje na nivou `error` sa
+  kodom (ponovo samo kad se kod promeni), a `GET /health` dok traje vraća
+  `200 { status: "ok", adminPanel: { credential: "refused", httpStatus, code } }`. Prvi odgovor 200 to briše. `/health`
+  ne zove Admin Panel; prikazuje poslednje viđeno stanje. Popravka: ispravan `HUB_CENTRAL_ADMIN_TOKEN` u `hotel.env`.
+
+Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e`,
+`apps/admin-api/src/hosted-api/hosted-api.service.ts`; postavljeni Admin Panel može biti stariji):
+
+| `status` | Polja | Hub |
+|---|---|---|
+| `active` | `subscriptionStatus` (`trial`, `active` ili `past_due`), `modules`, `limits`, `currentPeriodEnd`, `graceUntil` | moduli i limiti važe; grace posle `currentPeriodEnd` i dalje stiže kao `active` |
+| `expired` | `modules: []`, `limits: {}`, `currentPeriodEnd`, `graceUntil` | suspendovan |
+| `suspended`, `none` | `modules: []`, `limits: {}` | suspendovan / bez pretplate |
+| `error` | `code` (npr. promena kataloga) | „ne odgovara" |
+
+- `limits`: broj je gornja granica, `null` je neograničeno, **ključ koji nedostaje je zabrana** (nikad neograničeno; isto
+  kao `assertLimit` u `hotel-api`, `licence.service.ts`). Hub limite proverava po obliku (broj ≥ 0 ili `null`, inače
+  „ne odgovara") i nosi ih u `TenantModules.limits`; nijedna hub ruta ih još ne troši.
+- `subscriptionStatus`, `currentPeriodEnd` i `graceUntil` hub ne koristi i ne zahteva (prikaz grace/past_due nije
+  urađen: `/health` je javan i nije po tenantu).
+- Telo koje nije tačno `{ clientId: <UUID> }` (drugo polje, ne-UUID) je 422. Ruta ima `HostedThrottlerGuard`: prekoračenje
+  je 429 `rate_limited`, za hub „ne odgovara".
+- `hotel-api` ovu rutu ne zove (koristi `/v1/installations/activate`, `/v1/license`, `/v1/heartbeat`, `/v1/keys`).
+
+**Pin korenog skupa (`HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET`):** isti parser (`@hotel/hub-protocol` `parseRootKeySet`,
+kriptografija iz `@platform/licensing`). Posle rotacije Admin Panel potpisuje novi skup starim ključem kome u tom istom
+skupu daje `active_until = issued_at`; takav skup (ono što `GET /v1/keys` tada vraća) se sada prihvata. Potpis se i dalje
+proverava (`acceptKeySet`), potpisnik mora biti ključ iz tog skupa aktivan u `issued_at` po svom stvarnom prozoru.
+Odbijen pin: `hotel-api` ne startuje licenciranje (`HOTEL_ROOT_KEYSET is not a valid key set (root_keyset_invalid: …)`),
+hub loguje isto sa `HUB_ROOT_KEYSET` i ne uparuje.
 
 **Traži od vlasnika (UI Admin Panela, bez izmene koda):** servisni token uloge **`hosted_service`** za proizvod
 `hotel`. Vlasnik ga dopisuje u `/volume1/ci/hotel/hotel.env` kao `HUB_CENTRAL_ADMIN_TOKEN` (vrednost se ne ispisuje i

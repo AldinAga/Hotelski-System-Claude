@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { type PairRequest, parsePairRequest, type PairResponse } from '@hotel/hub-protocol';
-import { acceptKeySet, EMPTY_MEMORY, evaluateLicense, type KeySet } from '@platform/licensing';
+import { type PairRequest, parsePairRequest, type PairResponse, parseRootKeySet as parseShared } from '@hotel/hub-protocol';
+import { acceptKeySet, EMPTY_MEMORY, evaluateLicense, findKey, type KeySet } from '@platform/licensing';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
 import { DomainError } from '../domain-error';
@@ -27,30 +27,15 @@ function newSecret(): string {
 }
 
 /**
- * HUB_ROOT_KEYSET, same format as HOTEL_ROOT_KEYSET: what `GET /v1/keys`
- * prints (a signed set, checked against its own keys) or a bare
- * { issued_at, keys }, as JSON or base64 of it. Unset or malformed: null.
- *
- * shortcut: a smaller copy of apps/hotel-api/src/licensing/licensing.config.ts
- * parseRootKeySet that returns null instead of throwing (the hub keeps serving
- * sites without it; pairing fails and logs); share it when a third user appears.
+ * HUB_ROOT_KEYSET, parsed exactly as HOTEL_ROOT_KEYSET (@hotel/hub-protocol
+ * parseRootKeySet). Unset: null. Malformed: null with the reason in `why`
+ * (the hub keeps serving sites without it; pairing fails and logs).
  */
-export function parseRootKeySet(raw: string | undefined): KeySet | null {
-  let text = (raw ?? '').trim();
-  if (text === '') return null;
-  try {
-    if (!text.startsWith('{')) text = Buffer.from(text, 'base64').toString('utf8').trim();
-    const parsed = JSON.parse(text);
-    if (parsed?.payload?.type === 'keyset') {
-      const self = acceptKeySet(parsed, { issued_at: '1970-01-01T00:00:00.000Z', keys: Array.isArray(parsed.payload.keys) ? parsed.payload.keys : [] });
-      return self.ok ? self.keySet : null;
-    }
-    if (typeof parsed?.issued_at === 'string' && Array.isArray(parsed?.keys) && parsed.keys.length > 0) {
-      return { issued_at: parsed.issued_at, keys: parsed.keys };
-    }
-  } catch {
-    return null;
-  }
+export function parseRootKeySet(raw: string | undefined, why?: (reason: string) => void): KeySet | null {
+  const r = parseShared(raw, { acceptKeySet, findKey });
+  if (r === null) return null;
+  if (r.ok) return r.keySet;
+  why?.(r.why);
   return null;
 }
 
@@ -129,9 +114,10 @@ export class TenantsService {
     } catch {
       throw pairingFailed();
     }
-    const root = parseRootKeySet(process.env.HUB_ROOT_KEYSET);
+    let invalid = '';
+    const root = parseRootKeySet(process.env.HUB_ROOT_KEYSET, (why) => (invalid = ` (root_keyset_invalid: ${why})`));
     if (!root) {
-      this.log.error('HUB_ROOT_KEYSET is not set or not a valid key set: no installation can pair');
+      this.log.error(`HUB_ROOT_KEYSET is not set or not a valid key set${invalid}: no installation can pair`);
       throw pairingFailed();
     }
     const credential = newSecret();
