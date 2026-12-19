@@ -10,6 +10,8 @@ export const PUBLIC_REQUEST_PURGE_INTERVAL_MS = 60 * 60_000;
  * Documented in docs/contracts/hub-public-api.md and hub-protocol.md.
  */
 export const PUBLIC_REQUEST_DATA_DAYS = 30;
+/** The start of the hub waits at most this long for the first purge. */
+export const PUBLIC_REQUEST_STARTUP_WAIT_MS = 30_000;
 /** request_hash of an erased request: no request hashes to it, so its key answers 409 from then on. */
 const ERASED = 'erased';
 
@@ -37,15 +39,26 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
   private readonly log = new Logger(PublicRequestPurge.name);
   private timer: NodeJS.Timeout | undefined;
 
+  /** How long the start waits for the first run; the spec may shorten it. */
+  startupWaitMs = PUBLIC_REQUEST_STARTUP_WAIT_MS;
+
   constructor(@Inject(DB) private readonly db: Db) {}
 
   async onApplicationBootstrap(): Promise<void> {
     const tick = () => this.run().catch((err: Error) => this.log.error(`public request purge failed: ${err.message}`));
-    // Once at start as well (a hub restarted more often than hourly would otherwise never purge). Awaited, so
-    // init ends after it: a run still going after init deadlocked with the e2e specs' TRUNCATE (run 50543916120).
-    await tick();
     this.timer = setInterval(tick, PUBLIC_REQUEST_PURGE_INTERVAL_MS);
     this.timer.unref();
+    // Once at start as well (a hub restarted more often than hourly would otherwise never purge). Awaited, so
+    // init ends after it (a run still going after init deadlocked with the e2e specs' TRUNCATE, run 50543916120),
+    // but at most startupWaitMs: a slow purge never holds the start; it goes on alone and runs again each hour.
+    let wait: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      wait = setTimeout(() => resolve('late'), this.startupWaitMs);
+      wait.unref();
+    });
+    const first = await Promise.race([tick().then(() => 'done' as const), late]);
+    clearTimeout(wait);
+    if (first === 'late') this.log.warn(`public request purge not finished within ${this.startupWaitMs} ms of start; it goes on and runs again every hour`);
   }
 
   onModuleDestroy(): void {
@@ -55,6 +68,10 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
   async run(): Promise<{ mails: number; requests: number; deliveries: number }> {
     const cutoff = sql`now() - make_interval(days => ${PUBLIC_REQUEST_DATA_DAYS}::int)`;
     return this.db.transaction(async (tx) => {
+      // A purge after a long outage never holds the database: each statement gives up after 30 s (the run fails and is retried).
+      await tx.execute(sql`SET LOCAL statement_timeout = '30s'`);
+      // Lock order hub_mail -> public_request -> delivery (hub_mail references public_request). Keep it; the submit
+      // transaction takes public_request, delivery, hub_mail by insert only, which these old-row updates never touch.
       const mails = await tx.execute(sql`DELETE FROM hub_mail WHERE created_at < ${cutoff} RETURNING id`);
       // The hash is unsalted over name, e-mail, phone and note: personal data too, so it goes with the payload.
       const requests = await tx.execute(sql`
