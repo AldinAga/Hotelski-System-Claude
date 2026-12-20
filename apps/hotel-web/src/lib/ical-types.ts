@@ -55,6 +55,39 @@ export function showsStale(feed: Pick<IcalFeed, 'status' | 'lastSuccessAt'>, now
   return feed.status === 'failing' && nowMs - Date.parse(feed.lastSuccessAt) > ICAL_STALE_MS;
 }
 
+/** An unconverted channel event under a channel block of GET /calendar: what POST /ical/events/:feedId/:key/convert needs. */
+export interface IcalBlockEvent {
+  feedId: string;
+  /** sha256 of the event's UID (64 hex), never the UID itself. */
+  key: string;
+  channel: IcalChannel;
+  /** First night and first free night. */
+  from: string;
+  to: string;
+}
+
+export type IcalConflictKind = 'stay' | 'type_full' | 'manual_block' | 'channels_overlap' | 'cancelled_on_channel';
+
+/** One row of GET /ical/conflicts?status=open. */
+export interface IcalConflict {
+  id: string;
+  feedId: string;
+  unitId: string;
+  unitName: string;
+  channel: IcalChannel;
+  kind: IcalConflictKind;
+  /** First night and first free night. */
+  nightFrom: string;
+  nightTo: string;
+  stayId: string | null;
+  reservationId: string | null;
+  reservationNumber: string | null;
+  detectedAt: string;
+}
+
+/** Only this kind is closed by a person (POST /ical/conflicts/:id/resolve); the sync closes the others itself. */
+export const RESOLVABLE_KIND: IcalConflictKind = 'cancelled_on_channel';
+
 /** Answer of POST /ical/feeds; exportUrl exists only for an export feed, and only in this answer. */
 export interface IcalCreated {
   feed: IcalFeed;
