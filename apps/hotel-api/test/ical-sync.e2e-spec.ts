@@ -861,7 +861,9 @@ describe('iCal sync job (e2e)', () => {
       expect(await blocksOf(unitId)).toEqual([]);
       expect(await events()).toEqual([]);
       const row = await feedRow(feedId);
-      expect([row.lease_until, row.last_ok_at, row.next_pull_at.toISOString()]).toEqual([null, null, paused.next_pull_at.toISOString()]);
+      // Pausing may leave next_pull_at empty; the pull that finished afterwards must not have changed it either way.
+      const at = (d: Date | null): string | null => (d ? d.toISOString() : null);
+      expect([row.lease_until, row.last_ok_at, at(row.next_pull_at)]).toEqual([null, null, at(paused.next_pull_at)]);
     });
     it('a night sold through the type with no unit: conflict type_full, no block; blocked never above total', async () => {
       const t = await fd.pricedType('DBL', 2);
