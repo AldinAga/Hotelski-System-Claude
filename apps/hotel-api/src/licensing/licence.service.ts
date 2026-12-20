@@ -204,6 +204,17 @@ export class LicenceService implements OnApplicationShutdown {
   }
 
   /**
+   * Whether the licence in operation (VALID, GRACE or EXPIRED) lists `key`, whatever its expiry. Only for a
+   * service check inside a route whose own action LicenceGuard has already let through: the guard decides what
+   * an expired licence still allows (SAFE_MODE_ALLOWED, hard_lock), this only adds the module. Not activated
+   * or INVALID: false.
+   */
+  licenceIncludes(key: string): boolean {
+    const { state, modules } = this.snapshot();
+    return (state === 'VALID' || state === 'GRACE' || state === 'EXPIRED') && modules.includes(key);
+  }
+
+  /**
    * Refuses `wanted` units of `key` beyond the licence limit with 403
    * limit_exceeded. A null limit is unlimited; a key the licence does not
    * carry (or no usable licence) is refused: unknown is closed.

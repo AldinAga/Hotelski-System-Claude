@@ -176,22 +176,25 @@ describe('licensed routes (e2e)', () => {
     it('only health, the licence status, sign-in and first-run setup are @Unlicensed', async () => {
       const app = await boot(config, [UnlicensedProbeController]);
       try {
-        const routes = discoverRoutes(app);
-        const controllerOf = (route: string) => /\((\w+)\.\w+\)$/.exec(route)?.[1];
-        const open = routes.filter((r) => r.unlicensed);
-        expect([...new Set(open.map((r) => controllerOf(r.route)))].sort()).toEqual([
-          'AuthController',
-          'HealthController',
-          'LicenceController',
-          'SetupController',
-          'UnlicensedProbeController',
-        ]);
-        // Positive control, and the guard's order: the handler's @Unlicensed wins over its controller's @LicensedAction.
-        expect(open.filter((r) => controllerOf(r.route) === 'UnlicensedProbeController').map((r) => r.route)).toEqual([
-          'GET /unlicensed-probe (UnlicensedProbeController.open)',
-        ]);
-        // Not vacuous: at least /health, /licence, four auth and four setup routes.
-        expect(open.length).toBeGreaterThanOrEqual(11);
+        const open = discoverRoutes(app).filter((r) => r.unlicensed);
+        // Exact: a new open route, also one added to these same controllers, fails here.
+        // The probe's line is the positive control and pins the guard's order (the handler's
+        // @Unlicensed wins over its controller's @LicensedAction; its 'licensed' sibling is absent).
+        expect(open.map((r) => `${r.method} ${r.path}`).sort()).toEqual(
+          [
+            'GET /health',
+            'GET /licence',
+            'GET /auth/config',
+            'POST /auth/login',
+            'POST /auth/logout',
+            'GET /auth/me',
+            'GET /setup/status',
+            'POST /setup/activate',
+            'POST /setup/owner',
+            'POST /setup/confirm',
+            'GET /unlicensed-probe',
+          ].sort(),
+        );
         await app.get(LicenceService).reload();
         const res = await request(app.getHttpServer()).get('/unlicensed-probe/licensed').set('Cookie', await sessionCookieFor(app, (await seedUser(t, 'receptionist')).id));
         expect([res.status, res.body.code]).toEqual([403, 'not_activated']);

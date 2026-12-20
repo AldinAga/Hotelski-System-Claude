@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import type { SitePackage } from '@hotel/hub-protocol';
 import request from 'supertest';
+import { LICENCE_CACHE_MS, LICENCE_STALE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { DomainsService } from '../src/sites/domains.service';
 import { SyncService } from '../src/sync/sync.service';
 import { TenantsService } from '../src/tenants/tenants.service';
@@ -224,6 +225,32 @@ describe('sites on the hub', () => {
     const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [c.tenantId]);
     fake.setAnswer(rows[0].client_id, { status: 'suspended' });
     expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-c`)).status).toBe(404);
+  });
+
+  it('media: an expired licence is 404; with the Admin Panel down the last answer serves up to 24 h, then 404', async () => {
+    const img = png('expiry');
+    const d = await tenant('hotel-d');
+    await upload(d.auth, img);
+    const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [d.tenantId]);
+    fake.setAnswer(rows[0].client_id, { status: 'expired' });
+    expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(404);
+
+    const e = await tenant('hotel-e');
+    await upload(e.auth, img);
+    const licence = app.get(TenantLicenceService);
+    let clock = Date.now();
+    licence.now = () => clock;
+    try {
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(200);
+      fake.setDown(true);
+      clock += LICENCE_CACHE_MS; // a new attempt fails; the last answer still holds
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(200);
+      clock += LICENCE_STALE_MS; // past 24 h since the last answer: the tenant is none
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(404);
+    } finally {
+      fake.setDown(false);
+      licence.now = Date.now;
+    }
   });
 
   it('resolve: the tenant comes from the host or slug asked for; without hotel.website the site is unavailable and empty', async () => {

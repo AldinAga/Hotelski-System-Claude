@@ -259,6 +259,23 @@ describe('companies (e2e)', () => {
       ];
       expect(blocked.map((r) => [r.status, r.body.code])).toEqual(Array(4).fill([403, 'safe_mode_blocked']));
     });
+
+    // Orchestrator ruling (lic1b): in safe mode the guests in the house leave and pay, on the company's account too.
+    it('in safe mode a company_account payment and the check-out pass; a new reservation is 403 safe_mode_blocked', async () => {
+      const c = (await company()).body.id as string;
+      const b = await book(c);
+      const version = await checkIn({ stayId: b.stayId!, version: b.version! });
+      fd.shiftLicence(400 * DAY_MS);
+      expect((await fd.get('/licence', fd.owner)).body.state).toBe('EXPIRED');
+
+      const paid = await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'company_account', amountMinor: 1_000_000, key: key() });
+      expect([paid.status, paid.body.method]).toEqual([201, 'company_account']);
+      expect((await fd.post(`/stays/${b.stayId}/check-out`, { version })).status).toBe(200);
+
+      const fresh = await book(undefined, 1);
+      expect([fresh.res.status, fresh.res.body.code]).toEqual([403, 'safe_mode_blocked']);
+      expect(await fd.sql('SELECT 1 FROM reservation')).toHaveLength(1);
+    });
   });
 
   describe('without hotel.b2b', () => {

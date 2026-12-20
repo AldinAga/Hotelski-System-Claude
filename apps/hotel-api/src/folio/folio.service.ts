@@ -490,7 +490,8 @@ export class FolioService {
     const reference = optionalText(b, 'reference', 100) ?? null;
     const key = parseKey(b);
     if (!isUuid(stayId)) throw stayNotFound();
-    if (method === 'company_account' && !this.licence.isModuleEnabled(B2B_MODULE)) {
+    // folio.pay is in SAFE_MODE_ALLOWED: after expiry the guests in the house still settle, on the company's account too.
+    if (method === 'company_account' && !this.licence.licenceIncludes(B2B_MODULE)) {
       throw new DomainError('module_not_licensed', 'Ovaj modul nije uključen u licencu.', 403);
     }
     const propertyId = await this.property.id();
