@@ -6,7 +6,10 @@
 #   HOTEL_SECRET_KEY   32 random bytes, base64url; made once, never changed
 #                      (it encrypts the installation's private key in the database)
 #   HOTEL_ROOT_KEYSET  GET http://192.168.1.199:4100/v1/keys, base64 of the JSON,
-#                      pinned once
+#                      pinned once. STAGING ONLY: this is the staging Admin Panel's
+#                      root. Production never runs this script; its root comes from
+#                      the owner (docs/produkcija-licenca.md), and hotel-api with
+#                      HOTEL_ENV=production refuses this staging root.
 #   DATABASE_URL       postgres://<user>:<password>@hotel-postgres-claude:5432/<db>,
 #                      built from the HOTEL_POSTGRES_* lines already in the file
 #   HUB_DATABASE_URL   postgres://...@hotel-hub-postgres-claude:5432/<db>, from the

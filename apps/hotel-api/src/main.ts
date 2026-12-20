@@ -5,11 +5,14 @@ import { AppModule } from './app.module';
 import { bootOrDegrade } from './boot';
 import { DomainErrorFilter } from './common/domain-error';
 import { configureHttp, HTTP_OPTIONS } from './http';
+import { assertProductionConfig } from './production-guard';
 import { startServices } from './start-services';
 
 const port = Number(process.env.HOTEL_API_PORT ?? 4200);
 
 async function bootstrap(): Promise<void> {
+  // HOTEL_ENV=production: staging URL or root key set stops the start (src/production-guard.ts).
+  assertProductionConfig(process.env);
   // abortOnError: false makes Nest throw instead of calling process.exit when a
   // provider fails (for example a malformed HOTEL_ROOT_KEYSET), so the failure
   // reaches bootOrDegrade.

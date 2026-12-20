@@ -85,6 +85,21 @@ describe('hotel-api with a broken configuration', () => {
     expect(output).toContain('HOTEL_ROOT_KEYSET is not a valid key set');
   }, 60_000);
 
+  it('HOTEL_ENV=production with the staging Admin Panel URL: refused before Nest starts, /health 503', async () => {
+    const secret = 'production-guard-s3cret-key-value';
+    const base = await start({
+      HOTEL_ENV: 'production',
+      CENTRAL_ADMIN_URL: 'http://192.168.1.199:4100',
+      CENTRAL_ADMIN_ALLOW_HTTP: 'true',
+      HOTEL_SECRET_KEY: secret,
+      HOTEL_ROOT_KEYSET: undefined,
+      DATABASE_URL: 'postgres://hotel:x@127.0.0.1:1/hotel',
+    });
+    await expectDegraded(base, secret);
+    expect(output).toContain('Produkcioni start odbijen');
+    expect(output).toContain('CENTRAL_ADMIN_URL pokazuje na http://192.168.1.199:4100');
+  }, 60_000);
+
   it('stays up with /health 503 when the database is unreachable', async () => {
     const pass = 'unreachable-db-s3cret';
     const base = await start({ DATABASE_URL: `postgres://hotel:${pass}@127.0.0.1:1/hotel`, HOTEL_ROOT_KEYSET: undefined });
