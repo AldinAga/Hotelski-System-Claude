@@ -1,5 +1,6 @@
 'use client';
 
+import { ICAL_MODULE, ICAL_ROLES } from '@/lib/ical-types';
 import { useModules } from '@/lib/use-modules';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { BusinessDayBadge } from './business-day-badge';
@@ -48,6 +49,13 @@ export function PosMenu() {
   const modules = useModules();
   const role = useRole();
   return modules.has('hotel.pos_link') && role !== null && SETTINGS_ROLES.has(role) ? <a href="/podesavanja/pos">POS veza</a> : null;
+}
+
+/** "iCal kalendari" needs hotel.channels and a known owner, manager or receptionist (the list is for the front desk too). */
+export function IcalMenu() {
+  const modules = useModules();
+  const role = useRole();
+  return modules.has(ICAL_MODULE) && role !== null && ICAL_ROLES.has(role) ? <a href="/podesavanja/ical">iCal kalendari</a> : null;
 }
 
 /** "Firme" needs hotel.b2b and a role that manages companies (owner, manager; @Roles in hotel-api). */
