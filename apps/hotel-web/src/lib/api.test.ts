@@ -191,6 +191,16 @@ describe('messageFor', () => {
     expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
   });
 
+  it('covers every code of converting a channel block and of the iCal conflicts (calendar, phase 4i)', () => {
+    const ical = resolve(__dirname, '../../../hotel-api/src/ical');
+    const codes = [...new Set([...codesIn(resolve(ical, 'ical-convert.service.ts')), ...codesIn(resolve(ical, 'ical-conflicts.service.ts'))])];
+    // The scan must find the codes the calendar shows, or an empty scan would pass.
+    expect(codes).toEqual(
+      expect.arrayContaining(['ical_event_not_found', 'ical_event_ended', 'unit_taken', 'ical_conflict_not_found', 'ical_conflict_automatic']),
+    );
+    expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
+  });
+
   it('refund_exceeds_credit shows the credit in dinars', () => {
     expect(messageFor(new ApiError(422, 'refund_exceeds_credit', 'x', { creditMinor: 150050 }))).toBe(
       'Povraćaj ne može biti veći od preplate na foliju (1.500,50 RSD).',

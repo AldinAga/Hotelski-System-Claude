@@ -75,6 +75,12 @@ export const MESSAGES: Record<string, string> = {
   block_not_found: 'Blokada ne postoji. Osvežite stranicu.',
   block_managed_by_ical: 'Ovu blokadu vodi iCal kalendar kanala i ne može se ukloniti ručno. Uklonite ili isključite feed u podešavanjima iCal kalendara.',
 
+  // iCal in the calendar: converting a channel block, the conflict list (phase 4i)
+  ical_event_not_found: 'Rezervacija sa kanala više ne postoji u kalendaru. Osvežite kalendar.',
+  ical_event_ended: 'Rezervacija sa kanala je završena i ne može se pretvoriti u našu rezervaciju.',
+  ical_conflict_not_found: 'Stavka ne postoji. Osvežite stranicu.',
+  ical_conflict_automatic: 'Ovu stavku zatvara sinhronizacija sama kad se uzrok ukloni.',
+
   // rates
   rate_plan_not_found: 'Cenovnik ne postoji. Osvežite stranicu.',
   rate_plan_code_taken: 'Cenovnik sa ovom oznakom već postoji.',

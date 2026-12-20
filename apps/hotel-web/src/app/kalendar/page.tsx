@@ -2,16 +2,27 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarGrid } from '@/components/calendar-grid';
+import { IcalConflictsBanner } from '@/components/ical-conflicts-banner';
 import { api, ApiError, navigation, send } from '@/lib/api';
 import { addDays, isDay, today } from '@/lib/format';
+import { ICAL_MODULE, ICAL_ROLES } from '@/lib/ical-types';
 import { messageFor } from '@/lib/messages';
 import type { CalendarView, UnassignedStay } from '@/lib/types';
-import { useReadOnly } from '@/lib/use-read-only';
+import { useModules } from '@/lib/use-modules';
+import { useLicenceMode } from '@/lib/use-read-only';
+import { useRole } from '@/lib/use-role';
 
 const LENGTHS = [14, 31] as const;
 
 export default function CalendarPage() {
-  const readOnly = useReadOnly();
+  const mode = useLicenceMode();
+  const readOnly = mode !== 'full';
+  const role = useRole();
+  const modules = useModules();
+  // iCal (module hotel.channels): the banner and "Pretvori u rezervaciju". ical.view and ical.convert have the
+  // same roles (owner, manager, receptionist); without the module both are gone, the channel blocks stay.
+  const ical = role !== null && ICAL_ROLES.has(role) && modules.has(ICAL_MODULE);
+  const [reloadKey, setReloadKey] = useState(0);
   const [from, setFrom] = useState(today());
   const [length, setLength] = useState<(typeof LENGTHS)[number]>(14);
   const [view, setView] = useState<CalendarView | null>(null);
@@ -32,6 +43,7 @@ export default function CalendarPage() {
       if (seq !== loadSeq.current) return;
       setView(v);
       setLoadError(null);
+      setReloadKey((k) => k + 1);
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(messageFor(err));
     }
@@ -108,6 +120,7 @@ export default function CalendarPage() {
           {notice}
         </p>
       )}
+      <IcalConflictsBanner enabled={ical} mode={mode} reloadKey={reloadKey} />
       {!view && !loadError && <p className="muted">Učitavanje…</p>}
       {view && (
         <>
@@ -120,6 +133,12 @@ export default function CalendarPage() {
             readOnly={readOnly || busy}
             onPickCell={(unitId, day) => navigation.go(`/rezervacije/nova?unitId=${unitId}&arrival=${day}`)}
             onAssign={(stay, unitId) => void assign(stay, unitId)}
+            canConvert={ical}
+            onConverted={(result) => {
+              setError(null);
+              setNotice(`Rezervacija ${result.number} je napravljena od rezervacije sa kanala.`);
+              void load();
+            }}
           />
         </>
       )}

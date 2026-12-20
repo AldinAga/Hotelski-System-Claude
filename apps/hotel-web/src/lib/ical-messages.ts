@@ -1,5 +1,6 @@
 import { ApiError } from './api';
-import type { IcalChannel, IcalDirection, IcalFeedStatus } from './ical-types';
+import { formatDateTime, formatDay } from './format';
+import { showsStale, type IcalChannel, type IcalConflict, type IcalDirection, type IcalFeed, type IcalFeedStatus } from './ical-types';
 import { messageFor } from './messages';
 
 export const CHANNEL_LABELS: Record<IcalChannel, string> = {
@@ -48,6 +49,55 @@ export const EXPORT_LINK_WARNING =
   'Sačuvajte link sada; posle zatvaranja ga ne možemo ponovo prikazati. Posle rotacije stari link prestaje da radi čim hub primi promenu (odmah dok je instalacija povezana sa hubom).';
 
 export const DELETE_WARNING = 'Blokade sa ovog feed-a se odmah uklanjaju.';
+
+/** The description of a channel block in the calendar (shown also without the licence: the blocks stay). */
+export const CHANNEL_BLOCK_LABEL = 'Zauzeto na kanalu (iCal)';
+/** The mark on a stay bar with an open iCal conflict. */
+export const CONFLICT_MARK = 'Moguća dupla rezervacija (iCal)';
+export const CONVERT = 'Pretvori u rezervaciju';
+export const CONVERT_HELP =
+  'iCal ne šalje ime gosta ni broj osoba: unesite ih sa kanala. Datumi i jedinica dolaze sa kanala i ovde se ne menjaju; boravak koji je već počeo rezervišemo od današnje noći.';
+
+/** "Airbnb, Booking.com"; an unknown code as it came. */
+export const channelNames = (channels: readonly string[]): string =>
+  channels.map((c) => CHANNEL_LABELS[c as IcalChannel] ?? c).join(', ');
+
+const range = (from: string, to: string) => `${formatDay(from)} – ${formatDay(to)}`;
+
+/** One line of the calendar banner for an open conflict. */
+export function conflictText(c: IcalConflict): string {
+  const ch = channelNames([c.channel]);
+  const where = `${c.unitName}, ${range(c.nightFrom, c.nightTo)}`;
+  const number = c.reservationNumber ? ` ${c.reservationNumber}` : '';
+  switch (c.kind) {
+    case 'cancelled_on_channel':
+      return `Otkazano na kanalu? ${ch} više nema rezervaciju${number} (${where}). Naša rezervacija nije otkazana: proverite na kanalu, pa je otkažite ili zatvorite stavku.`;
+    case 'stay':
+      return `Moguća dupla rezervacija: ${where} (${ch}). Kod nas te noći drži rezervacija${number}.`;
+    case 'type_full':
+      return `Moguća dupla rezervacija: ${where} (${ch}). Kod nas za te noći nema slobodne jedinice.`;
+    case 'manual_block':
+      return `Moguća dupla rezervacija: ${where} (${ch}). Te noći su kod nas ručno blokirane.`;
+    case 'channels_overlap':
+      return `Moguća dupla rezervacija: ${where} (${ch}). Iste noći je prodao i drugi kanal.`;
+  }
+}
+
+/** One line of the calendar banner for a feed that is stale or failing; null for any other feed. */
+export function feedProblemText(feed: IcalFeed, nowMs: number): string | null {
+  if (feed.direction !== 'import') return null;
+  const who = `${channelNames([feed.channel])} za ${feed.unitName}`;
+  if (showsStale(feed, nowMs) && feed.lastSuccessAt) {
+    const minutes = Math.floor((nowMs - Date.parse(feed.lastSuccessAt)) / 60_000);
+    const age = minutes >= 60 ? `${Math.floor(minutes / 60)} h` : `${minutes} min`;
+    return `${who} nije sinhronizovan ${age} (zastarelo od ${formatDateTime(feed.lastSuccessAt)}).`;
+  }
+  if (feed.status === 'failing') {
+    const why = feed.lastErrorCode ? `: ${FAILURE_LABELS[feed.lastErrorCode] ?? feed.lastErrorCode}` : '';
+    return `${who}: povlačenje ne uspeva${why}.`;
+  }
+  return null;
+}
 
 export const WARNING_LABELS: Record<string, string> = {
   rrule_ignored: 'Kanal šalje ponavljajuće događaje. Ne razvijamo ih: blokira se samo prva pojava.',

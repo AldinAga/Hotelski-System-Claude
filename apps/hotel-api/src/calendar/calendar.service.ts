@@ -24,8 +24,32 @@ export type CalendarBar =
       arrival: string;
       departure: string;
       status: string;
+      /** Present (true) only when an open iCal conflict names this stay or its reservation (phase 4i). */
+      icalConflict?: true;
     }
-  | { kind: 'block'; blockId: string; from: string; to: string; reason: string };
+  | {
+      kind: 'block';
+      blockId: string;
+      from: string;
+      to: string;
+      reason: string;
+      /** Only on a block with reason channel: the channels whose events hold it (ical_block_link). */
+      channels?: string[];
+      /**
+       * Only on a block with reason channel: the unconverted events of the unit's import feeds that
+       * overlap it, for POST /ical/events/:feedId/:key/convert. Empty without guest details.
+       */
+      events?: CalendarChannelEvent[];
+    };
+
+/** One channel event under a channel block: what "Pretvori u rezervaciju" needs (no UID, only its hash). */
+export interface CalendarChannelEvent {
+  feedId: string;
+  key: string;
+  channel: string;
+  from: string;
+  to: string;
+}
 
 export interface CalendarView {
   days: string[];
@@ -84,6 +108,13 @@ interface BarRow {
   status: string | null;
   reason: string | null;
   version: number | null;
+  ical_conflict: boolean;
+  channels: string[] | null;
+  [column: string]: unknown;
+}
+
+interface ChannelEventRow extends CalendarChannelEvent {
+  unit_id: string;
   [column: string]: unknown;
 }
 
@@ -98,9 +129,11 @@ function daysOf(from: string, to: string): string[] {
 }
 
 /**
- * The front-desk calendar (read only). Three queries inside one read-only
+ * The front-desk calendar (read only). Four queries inside one read-only
  * snapshot, whatever the number of units: the active units, the stored
- * inventory_day rows of the range, and the stays and blocks overlapping it.
+ * inventory_day rows of the range, the stays and blocks overlapping it (with
+ * the iCal conflict mark and the channels of a channel block), and the
+ * unconverted iCal events of the range (phase 4i).
  * Nothing is written: a day without an inventory_day row counts the active
  * units now, which is exactly the total InventoryService.lockDays would
  * insert for it (no row also means nothing sold or blocked on that day).
@@ -117,7 +150,7 @@ export class CalendarService {
     const propertyId = await this.property.id();
     const days = daysOf(from, to);
 
-    const [unitRows, ledgerRows, barRows] = await this.db.transaction(
+    const [unitRows, ledgerRows, barRows, eventRows] = await this.db.transaction(
       async (tx) => {
         const units = await tx.execute<UnitRow>(sql`
           SELECT u.id, u.name, u.unit_type_id, u.cleanliness, ut.name->>'sr' AS type_label
@@ -132,7 +165,12 @@ export class CalendarService {
         const bars = await tx.execute<BarRow>(sql`
           SELECT 'stay' AS kind, s.id, s.reservation_id, r.number,
                  g.first_name || ' ' || g.last_name AS guest, s.unit_id, s.unit_type_id,
-                 s.arrival::text AS from_day, s.departure::text AS to_day, s.status, NULL::text AS reason, r.version
+                 s.arrival::text AS from_day, s.departure::text AS to_day, s.status, NULL::text AS reason, r.version,
+                 -- A cancelled_on_channel conflict names the reservation, not the stay.
+                 EXISTS (SELECT 1 FROM ical_conflict c
+                          WHERE c.property_id = s.property_id AND c.resolved_at IS NULL
+                            AND (c.stay_id = s.id OR (c.stay_id IS NULL AND c.reservation_id = s.reservation_id))) AS ical_conflict,
+                 NULL::text[] AS channels
             FROM stay s
             JOIN reservation r ON r.property_id = s.property_id AND r.id = s.reservation_id
             JOIN guest g ON g.property_id = r.property_id AND g.id = r.holder_guest_id
@@ -140,11 +178,24 @@ export class CalendarService {
              AND s.arrival < ${to}::date AND s.departure > ${from}::date
           UNION ALL
           SELECT 'block', b.id, NULL::uuid, NULL::text, NULL::text, b.unit_id, NULL::uuid,
-                 lower(b.period)::text, upper(b.period)::text, NULL::text, b.reason, NULL::int
+                 lower(b.period)::text, upper(b.period)::text, NULL::text, b.reason, NULL::int,
+                 false, l.channels
             FROM unit_block b
+            LEFT JOIN ical_block_link l ON l.property_id = b.property_id AND l.block_id = b.id
            WHERE b.property_id = ${propertyId} AND b.period && daterange(${from}::date, ${to}::date)
           ORDER BY from_day, id`);
-        return [units.rows, ledger.rows, bars.rows] as const;
+        // The keys convert needs; housekeeping (no guest details) cannot convert, so it gets none.
+        const events = opts.guestDetails
+          ? await tx.execute<ChannelEventRow>(sql`
+              SELECT f.unit_id, e.feed_id AS "feedId", e.key, f.channel,
+                     e.night_from::text AS "from", e.night_to::text AS "to"
+                FROM ical_event e
+                JOIN ical_feed f ON f.property_id = e.property_id AND f.id = e.feed_id
+               WHERE e.property_id = ${propertyId} AND f.direction = 'import' AND e.reservation_id IS NULL
+                 AND e.night_from < ${to}::date AND e.night_to > ${from}::date
+               ORDER BY e.night_from, f.channel, e.key`)
+          : { rows: [] as ChannelEventRow[] };
+        return [units.rows, ledger.rows, bars.rows, events.rows] as const;
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -179,13 +230,15 @@ export class CalendarService {
     for (const r of barRows) {
       const span = { from: r.from_day, to: r.to_day };
       if (r.kind === 'block') {
-        push(barsByUnit, r.unit_id as string, {
-          kind: 'block',
-          blockId: r.id,
-          from: span.from,
-          to: span.to,
-          reason: r.reason as string,
-        });
+        const unitId = r.unit_id as string;
+        const block: Extract<CalendarBar, { kind: 'block' }> = { kind: 'block', blockId: r.id, from: span.from, to: span.to, reason: r.reason as string };
+        if (r.reason === 'channel') {
+          block.channels = r.channels ?? [];
+          block.events = eventRows
+            .filter((e) => e.unit_id === unitId && e.from < span.to && e.to > span.from)
+            .map((e) => ({ feedId: e.feedId, key: e.key, channel: e.channel, from: e.from, to: e.to }));
+        }
+        push(barsByUnit, unitId, block);
         continue;
       }
       const details = opts.guestDetails;
@@ -197,7 +250,8 @@ export class CalendarService {
         arrival: span.from,
         departure: span.to,
       };
-      if (r.unit_id) push(barsByUnit, r.unit_id, { kind: 'stay', ...common, status: r.status as string });
+      if (r.unit_id)
+        push(barsByUnit, r.unit_id, { kind: 'stay', ...common, status: r.status as string, ...(r.ical_conflict ? { icalConflict: true as const } : {}) });
       else
         unassigned.push({
           ...common,

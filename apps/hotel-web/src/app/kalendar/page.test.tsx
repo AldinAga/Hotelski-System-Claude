@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
@@ -179,6 +179,84 @@ describe('/kalendar', () => {
     await user.selectOptions(within(item).getByLabelText('Jedinica'), U102);
     await user.click(within(item).getByRole('button', { name: 'Dodeli' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Jedinica je već zauzeta u tom periodu.');
+  });
+
+  describe('iCal (hotel.channels)', () => {
+    const FEED = '77777777-7777-4777-8777-777777777777';
+    const KEY = 'b'.repeat(64);
+    /** Lets the role and licence answers land and any effect they start run (timers are real; only Date is faked). */
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    function icalRoutes(modules: string[], role = 'receptionist') {
+      return {
+        'GET /api/licence': { body: { ...LICENCE, modules, state: 'VALID' } },
+        'GET /api/auth/me': { body: { role } },
+        'GET /api/calendar': (c: Call) => {
+          const q = new URLSearchParams(c.url.split('?')[1]);
+          const v = calendar(q.get('from')!, 14);
+          v.units[1].bars = [
+            {
+              kind: 'block',
+              blockId: 'b9',
+              from: '2026-11-06',
+              to: '2026-11-08',
+              reason: 'channel',
+              channels: ['airbnb'],
+              events: [{ feedId: FEED, key: KEY, channel: 'airbnb', from: '2026-11-06', to: '2026-11-08' }],
+            },
+          ] as never;
+          return { body: v };
+        },
+        'GET /api/ical/conflicts': {
+          body: [
+            {
+              id: 'c1',
+              feedId: FEED,
+              unitId: U102,
+              unitName: 'Soba 102',
+              channel: 'airbnb',
+              kind: 'type_full',
+              nightFrom: '2026-11-10',
+              nightTo: '2026-11-11',
+              stayId: null,
+              reservationId: null,
+              reservationNumber: null,
+              detectedAt: '2026-11-01T08:00:00Z',
+            },
+          ],
+        },
+        'GET /api/ical/feeds': { body: [] },
+      } as Parameters<typeof mockFetch>[0];
+    }
+
+    it('with the module: the banner and the convert button; the channel block names Airbnb', async () => {
+      mockFetch(icalRoutes(['hotel.core', 'hotel.channels']));
+      render(<CalendarPage />);
+      expect(await screen.findByRole('region', { name: 'Upozorenja iCal kalendara' })).toHaveTextContent(
+        'Moguća dupla rezervacija: Soba 102, 10.11.2026 – 11.11.2026 (Airbnb).',
+      );
+      expect(await screen.findByRole('button', { name: /Airbnb .*Pretvori u rezervaciju/ })).toBeEnabled();
+    });
+
+    it('bez modula nema banera ni dugmeta; the channel block is still shown, and no iCal route is called', async () => {
+      const calls = mockFetch(icalRoutes(['hotel.core']));
+      render(<CalendarPage />);
+      expect(await screen.findByTitle('Zauzeto na kanalu (iCal): Airbnb')).toHaveTextContent('Airbnb');
+      await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
+      await settle();
+      expect(screen.queryByRole('region', { name: 'Upozorenja iCal kalendara' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Pretvori u rezervaciju/ })).toBeNull();
+      expect(calls.filter((c) => c.url.startsWith('/api/ical'))).toEqual([]);
+    });
+
+    it('housekeeping with the module: no banner, no button', async () => {
+      const calls = mockFetch(icalRoutes(['hotel.core', 'hotel.channels'], 'housekeeping'));
+      render(<CalendarPage />);
+      await screen.findByTitle('Zauzeto na kanalu (iCal): Airbnb');
+      await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
+      await settle();
+      expect(screen.queryByRole('button', { name: /Pretvori u rezervaciju/ })).toBeNull();
+      expect(calls.filter((c) => c.url.startsWith('/api/ical'))).toEqual([]);
+    });
   });
 
   it('a failed load is cleared by the next successful one', async () => {

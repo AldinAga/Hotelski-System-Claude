@@ -1,5 +1,7 @@
 // Shapes hotel-api returns (apps/hotel-api/src/**/*.service.ts views).
 
+import type { IcalBlockEvent, IcalChannel } from './ical-types';
+
 export interface LocalizedText {
   sr: string;
   en?: string;
@@ -35,7 +37,8 @@ export interface UnitBlock {
   from: string;
   /** Exclusive: the first free night. */
   to: string;
-  reason: BlockReason;
+  /** 'channel' only on blocks read from the calendar (iCal, phase 4i); the block form never sends it. */
+  reason: BlockReason | 'channel';
 }
 
 /**
@@ -54,8 +57,21 @@ export type CalendarBar =
       arrival: string;
       departure: string;
       status: string;
+      /** True only when an open iCal conflict names this stay or its reservation (phase 4i). */
+      icalConflict?: boolean;
     }
-  | { kind: 'block'; blockId: string; from: string; to: string; reason: BlockReason };
+  | {
+      kind: 'block';
+      blockId: string;
+      from: string;
+      to: string;
+      /** 'channel': nights taken on a channel through iCal (phase 4i); never offered in the block form. */
+      reason: BlockReason | 'channel';
+      /** Only on a channel block: the channels that hold it. */
+      channels?: IcalChannel[];
+      /** Only on a channel block: its unconverted events (empty for housekeeping). */
+      events?: IcalBlockEvent[];
+    };
 
 export interface UnassignedStay {
   stayId: string;

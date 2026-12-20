@@ -1,8 +1,12 @@
 'use client';
 
-import { useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent } from 'react';
+import { api, send } from '@/lib/api';
 import { addDays, formatDay, nightsBetween } from '@/lib/format';
-import { BLOCK_REASONS, type CalendarBar, type CalendarView, type UnassignedStay } from '@/lib/types';
+import { CHANNEL_BLOCK_LABEL, CONFLICT_MARK, CONVERT, CONVERT_HELP, channelNames, icalErrorMessage } from '@/lib/ical-messages';
+import type { IcalBlockEvent } from '@/lib/ical-types';
+import { BLOCK_REASONS, type CalendarBar, type CalendarView, type RatePlan, type UnassignedStay } from '@/lib/types';
+import { Modal } from './modal';
 
 export interface CalendarGridProps {
   view: CalendarView;
@@ -12,6 +16,19 @@ export interface CalendarGridProps {
   onPickCell: (unitId: string, day: string) => void;
   /** An unassigned stay put on a unit of its type (by drag or by the select). */
   onAssign: (stay: UnassignedStay, unitId: string) => void;
+  /**
+   * iCal (phase 4i): the role and the licence allow "Pretvori u rezervaciju" (ical.convert, module
+   * hotel.channels). Without it a channel block is only shown.
+   */
+  canConvert?: boolean;
+  /** A channel block became our reservation. */
+  onConverted?: (result: ConvertResult) => void;
+}
+
+/** Answer of POST /ical/events/:feedId/:key/convert. */
+export interface ConvertResult {
+  reservationId: string;
+  number: string;
 }
 
 const WEEKDAYS = ['ned', 'pon', 'uto', 'sre', 'čet', 'pet', 'sub'];
@@ -58,10 +75,11 @@ function dayHeader(day: string): string {
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}.${d.getUTCMonth() + 1}.`;
 }
 
-export function CalendarGrid({ view, readOnly, onPickCell, onAssign }: CalendarGridProps) {
+export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert = false, onConverted }: CalendarGridProps) {
   const { days } = view;
   const dragging = useRef<UnassignedStay | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
+  const [converting, setConverting] = useState<{ unitName: string; events: IcalBlockEvent[] } | null>(null);
   const columns: CSSProperties = { gridTemplateColumns: `${LABEL_COLUMN} repeat(${days.length}, minmax(36px, 1fr))` };
 
   const accepts = (unitTypeId: string | null) =>
@@ -72,27 +90,41 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign }: CalendarG
     bar: { reservationId: string | null; number: string | null; guest: string | null; arrival: string; departure: string },
     span: Span,
     row: number,
-    extra: { status?: string; drag?: UnassignedStay },
+    extra: { status?: string; drag?: UnassignedStay; conflict?: boolean },
   ) {
-    const className = `bar stay${extra.status ? ` status-${extra.status}` : ' unassigned'}${edges(span)}`;
+    const className = `bar stay${extra.status ? ` status-${extra.status}` : ' unassigned'}${extra.conflict ? ' ical-conflict' : ''}${edges(span)}`;
+    // Not by colour alone: a visible mark, and the words in the name.
+    const flag = extra.conflict ? (
+      <span className="ical-flag" aria-hidden="true">
+        !
+      </span>
+    ) : null;
     // Housekeeping gets no guest data (reservationId null): the bar only shows
     // that the unit is taken, and is no link (the reservation would be a 403).
     if (bar.reservationId === null) {
       return (
-        <div key={key} className={className} style={place(span, row)} title="Zauzeto" aria-label="Zauzeto">
+        <div
+          key={key}
+          className={className}
+          style={place(span, row)}
+          title="Zauzeto"
+          aria-label={extra.conflict ? `Zauzeto · ${CONFLICT_MARK}` : 'Zauzeto'}
+        >
+          {flag}
           <span className="bar-text">Zauzeto</span>
         </div>
       );
     }
     const drag = extra.drag;
+    const continues = span.before || span.after ? 'Boravak traje i van prikazanih dana; tačni datumi su u rezervaciji.' : undefined;
     return (
       <a
         key={key}
         href={`/rezervacije/${bar.reservationId}`}
         className={className}
         style={place(span, row)}
-        aria-label={`${bar.number} · ${bar.guest}`}
-        title={span.before || span.after ? 'Boravak traje i van prikazanih dana; tačni datumi su u rezervaciji.' : undefined}
+        aria-label={`${bar.number} · ${bar.guest}${extra.conflict ? ` · ${CONFLICT_MARK}` : ''}`}
+        title={extra.conflict ? [CONFLICT_MARK, continues].filter(Boolean).join(' ') : continues}
         draggable={drag !== undefined && !readOnly}
         onDragStart={(e: DragEvent) => {
           if (!drag || readOnly) return;
@@ -105,10 +137,43 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign }: CalendarG
           setDropOn(null);
         }}
       >
+        {flag}
         <span className="bar-text">
           {bar.guest} · {bar.number}
         </span>
       </a>
+    );
+  }
+
+  /** A block taken on a channel (iCal): the channel's name, its own colour, and the way to convert it. */
+  function channelBar(b: Extract<CalendarBar, { kind: 'block' }>, span: Span, unitName: string) {
+    const names = channelNames(b.channels ?? []);
+    const text = names || CHANNEL_BLOCK_LABEL;
+    const className = `bar block channel${edges(span)}`;
+    const title = names ? `${CHANNEL_BLOCK_LABEL}: ${names}` : CHANNEL_BLOCK_LABEL;
+    const events = b.events ?? [];
+    if (canConvert && events.length > 0) {
+      return (
+        <button
+          key={b.blockId}
+          type="button"
+          className={className}
+          style={place(span)}
+          title={`${title}. ${CONVERT}`}
+          aria-haspopup="dialog"
+          disabled={readOnly}
+          onClick={() => setConverting({ unitName, events })}
+        >
+          <span className="bar-text">{text}</span>
+          <span className="sr-only">{` · ${CHANNEL_BLOCK_LABEL} · ${CONVERT}`}</span>
+        </button>
+      );
+    }
+    return (
+      <div key={b.blockId} className={className} style={place(span)} title={title}>
+        <span className="bar-text">{text}</span>
+        {names && <span className="sr-only">{` · ${CHANNEL_BLOCK_LABEL}`}</span>}
+      </div>
     );
   }
 
@@ -132,7 +197,8 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign }: CalendarG
             const span = b.kind === 'stay' ? spanOf(days, b.arrival, b.departure) : spanOf(days, b.from, b.to);
             if (!span) return [];
             for (let i = 0; i < span.nights; i++) covered.add(days[span.column - 2 + i]);
-            if (b.kind === 'stay') return [stayBar(b.stayId, b, span, 1, { status: b.status })];
+            if (b.kind === 'stay') return [stayBar(b.stayId, b, span, 1, { status: b.status, conflict: b.icalConflict === true })];
+            if (b.reason === 'channel') return [channelBar(b, span, u.name)];
             return [
               <div
                 key={b.blockId}
@@ -228,7 +294,173 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign }: CalendarG
       {view.unassigned.length > 0 && (
         <UnassignedList view={view} readOnly={readOnly} onAssign={onAssign} />
       )}
+      {converting && (
+        <ConvertDialog
+          unitName={converting.unitName}
+          events={converting.events}
+          onClose={() => setConverting(null)}
+          onDone={(result) => {
+            setConverting(null);
+            onConverted?.(result);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+const eventLabel = (e: IcalBlockEvent) => `${channelNames([e.channel])}: ${formatDay(e.from)} – ${formatDay(e.to)}`;
+
+/**
+ * "Pretvori u rezervaciju" (POST /ical/events/:feedId/:key/convert). iCal brings only the nights, so the front
+ * desk types the guest; the unit and the dates are the event's and the API ignores any in the body, so the
+ * form shows them as text and has no date field.
+ */
+function ConvertDialog(props: {
+  unitName: string;
+  events: IcalBlockEvent[];
+  onClose: () => void;
+  onDone: (result: ConvertResult) => void;
+}) {
+  const { events } = props;
+  const [eventIndex, setEventIndex] = useState(0);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [adults, setAdults] = useState('2');
+  const [children, setChildren] = useState('0');
+  const [note, setNote] = useState('');
+  const [plans, setPlans] = useState<RatePlan[] | null>(null);
+  const [planId, setPlanId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api<RatePlan[]>('/rate-plans')
+      .then((all) => {
+        if (!live) return;
+        const active = all.filter((p) => p.active);
+        setPlans(active);
+        if (active.length > 0) setPlanId((cur) => cur || active[0].id);
+      })
+      .catch((err: unknown) => {
+        if (live) setError(icalErrorMessage(err));
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const event = events[eventIndex] ?? events[0];
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const holder: Record<string, string> = { firstName: firstName.trim(), lastName: lastName.trim() };
+    if (email.trim()) holder.email = email.trim();
+    if (phone.trim()) holder.phone = phone.trim();
+    try {
+      const result = await api<ConvertResult>(
+        `/ical/events/${event.feedId}/${event.key}/convert`,
+        send('POST', {
+          holder,
+          adults: Number(adults),
+          children: Number(children),
+          ratePlanId: planId,
+          ...(note.trim() ? { note: note.trim() } : {}),
+        }),
+      );
+      props.onDone(result);
+    } catch (err) {
+      setError(icalErrorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`${CONVERT}: ${props.unitName}`} onClose={props.onClose} busy={busy}>
+      <form className="stack" aria-label={CONVERT} onSubmit={(e) => void submit(e)}>
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        <p className="help">{CONVERT_HELP}</p>
+        {events.length > 1 ? (
+          <label>
+            Rezervacija sa kanala
+            <select value={eventIndex} onChange={(e) => setEventIndex(Number(e.target.value))}>
+              {events.map((ev, i) => (
+                <option key={`${ev.feedId}:${ev.key}`} value={i}>
+                  {eventLabel(ev)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p>
+            <strong>{eventLabel(event)}</strong>
+          </p>
+        )}
+        <div className="row">
+          <label>
+            Ime
+            <input value={firstName} onChange={(e) => setFirstName(e.target.value)} maxLength={100} required />
+          </label>
+          <label>
+            Prezime
+            <input value={lastName} onChange={(e) => setLastName(e.target.value)} maxLength={100} required />
+          </label>
+        </div>
+        <div className="row">
+          <label>
+            E-adresa (opciono)
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} />
+          </label>
+          <label>
+            Telefon (opciono)
+            <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={50} />
+          </label>
+        </div>
+        <div className="row">
+          <label>
+            Odrasli
+            <input type="number" min={1} max={50} step={1} value={adults} onChange={(e) => setAdults(e.target.value)} required />
+          </label>
+          <label>
+            Deca
+            <input type="number" min={0} max={50} step={1} value={children} onChange={(e) => setChildren(e.target.value)} required />
+          </label>
+          <label>
+            Cenovnik
+            <select value={planId} onChange={(e) => setPlanId(e.target.value)} required>
+              {plans !== null && plans.length === 0 && <option value="">Nema aktivnog cenovnika</option>}
+              {(plans ?? []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {`${p.code} – ${p.name.sr}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label>
+          Napomena (opciono)
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={2} />
+        </label>
+        <div className="row">
+          <button type="submit" disabled={busy || plans === null || planId === ''}>
+            {CONVERT}
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={props.onClose}>
+            Odustani
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
