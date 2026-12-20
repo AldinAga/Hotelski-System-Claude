@@ -74,12 +74,13 @@ describe('booking page /b/<key>', () => {
   });
 
   it('a link with a date that does not exist or more guests than the hotel takes does not search (W-M2)', async () => {
-    for (const query of [
+    const links: Array<Record<string, string>> = [
       { arrival: '2026-13-45', departure: '2027-07-04', adults: '2' },
       { arrival: '2027-02-30', departure: '2027-03-02', adults: '2' },
       { arrival: '2027-07-01', departure: '2027-07-04', adults: '2', children: '2' },
       { arrival: '2027-07-01', departure: '2027-07-04', adults: '9' },
-    ]) {
+    ];
+    for (const query of links) {
       const view = await open(query);
       await new Promise((r) => setTimeout(r, 50));
       expect([query, asked.filter((u) => u.includes('/availability'))]).toEqual([query, []]);
