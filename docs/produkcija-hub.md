@@ -43,6 +43,20 @@ Sve greške se skupljaju i ispisuju zajedno:
    ključem. Poruka navodi `key_id` stranih ključeva.
 5. `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN` su postavljeni. Bez prvog je svaki tenant bez
    modula (javne rute 403 `module_not_licensed`), bez drugog hotel-hub-web ne dobija nijedan sajt.
+6. `HUB_PAYMENT_PROVIDER` je prazan. Jedini postojeći provajder je probni `mock`
+   (`apps/hotel-hub/src/payments/mock-payment.provider.ts`), pa se u produkciji odbija on i svaka druga
+   vrednost. Prazno znači da je plaćanje karticom isključeno (503). Na stagingu `mock` i dalje radi.
+
+## tenant-cli
+
+`node dist/tenants/tenant-cli.js` ne prolazi kroz `main.ts`, pa okruženje proverava sam, pre nego što
+otvori vezu sa bazom. Okruženje dolazi iz `HUB_ENV` ili iz zastavice `--env <production|staging|development>`
+(bilo gde među argumentima). Bez oba se ne pokreće, ni kad su u okruženju produkcioni URL i ključevi.
+Kad su oba zadata i razlikuju se, takođe se ne pokreće. Zatim važe iste provere kao za `main.ts`
+(`assertHubProductionConfig`), pa sa `production` traži sve iz prethodnog odeljka.
+
+U staging kontejneru compose već daje `HUB_ENV: staging`, pa `docker exec hotel-hub-api-claude node
+dist/tenants/tenant-cli.js …` radi kao i pre. Odbijen poziv izlazi sa kodom 2 i porukom `tenant-cli failed: …`.
 
 ## Zašto je produkcioni start sada namerno odbijen
 
@@ -73,5 +87,8 @@ grana spoji. Ovde nije napravljen zaseban fajl, da dve grane ne prave isti fajl.
 
 - `apps/hotel-hub/src/production-guard.spec.ts`: sva pravila gore, pojedinačno. Svaki odbijeni slučaj
   menja jednu vrednost prihvaćenog produkcionog okruženja.
+- `apps/hotel-hub/src/tenants/tenant-cli.spec.ts`: bez `--env` i `HUB_ENV` uz produkcione ključeve
+  odbijeno; `--env production` sa ispravnim okruženjem prolazi; staging i development prolaze; razlika
+  `--env`/`HUB_ENV` i prazna zastavica odbijeni.
 - `apps/hotel-hub/test/boot.e2e-spec.ts`: pokreće izgrađeni `dist/main.js` bez `HUB_ENV` i sa
   `HUB_ENV=production` i staging URL-om. Proces ostaje živ, `/health` vraća 503, a log ne sadrži token.

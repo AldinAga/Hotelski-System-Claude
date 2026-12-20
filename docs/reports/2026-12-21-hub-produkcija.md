@@ -20,6 +20,8 @@ odbijen. Detalji: `docs/produkcija-hub.md`.
 |---|---|
 | `apps/hotel-hub/src/production-guard.ts` | nova provera `assertHubProductionConfig` |
 | `apps/hotel-hub/src/main.ts` | provera kao prvi korak `bootstrap()`, pre Nest-a i migracija |
+| `apps/hotel-hub/src/tenants/tenant-cli.ts` | `checkCliEnvironment`: `HUB_ENV` ili `--env`, pa iste provere, pre baze |
+| `apps/hotel-hub/src/tenants/tenant-cli.spec.ts` | testovi za tenant-cli |
 | `apps/hotel-hub/src/production-guard.spec.ts` | jedinični testovi, uz mutacione slučajeve |
 | `apps/hotel-hub/test/boot.e2e-spec.ts` | `dist/main.js` bez `HUB_ENV` i sa production + staging URL: 503, proces živ, bez tokena u logu |
 | `infrastructure/docker/docker-compose.yml` | `hub-api` dobija doslovno `HUB_ENV: staging` |
@@ -34,6 +36,19 @@ greška. Prazna lista odbija svaki koren. `HUB_ENV` prazan, razmak ili nepostavl
 to pada ako se podrazumevano vrati na „bez provere" (i preko podrazumevane liste, kako ga zove
 `main.ts`). Koren se proverava i kao potpisan, base64 i goli `{issued_at, keys}`, i kao izmenjen
 potpisan skup (`root_keyset_invalid: signature…`).
+
+## Dopuna: tenant-cli i probno plaćanje
+
+- `HUB_ENV=production` odbija svaki neprazan `HUB_PAYMENT_PROVIDER`. Kod poznaje samo `mock`
+  (`paymentProviderFrom`), a to je probni servis; pravih provajdera nema, pa je jedina produkciona
+  vrednost prazna (plaćanje isključeno). Staging i dalje radi sa `mock`. Tajna `mock`-a se ne ispisuje.
+- `tenant-cli` sada zove `checkCliEnvironment` pre otvaranja baze: okruženje iz `HUB_ENV` ili
+  `--env <mode>` (zastavica se skida pre komande), razlika između njih odbija rad, a zatim
+  `assertHubProductionConfig` kao u `main.ts`. Bez oba, i uz produkcione URL i ključeve, izlazi sa 2.
+  U staging kontejneru compose daje `HUB_ENV: staging`, pa se postojeći poziv ne menja.
+- Testovi: `production-guard.spec.ts` (mock, ` mock `, nepoznata vrednost, prazno, staging sa mock) i
+  novi `tenants/tenant-cli.spec.ts` (bez `--env` uz produkcione ključeve odbijeno, `--env production`
+  na početku i na kraju, staging/development, razlika i prazna zastavica, produkcione provere kroz CLI).
 
 ## Odluke
 
@@ -63,7 +78,5 @@ iz `@platform/licensing` 0.3.0, isto kao u postojećim specovima huba).
 ## Otvoreno
 
 - Pinovana lista postoji dva puta (hub i hotel-api). Pri dostavi ključeva obe se pune u istom commitu.
-- `tenant-cli` (`apps/hotel-hub/src/tenants/tenant-cli.ts`) je drugi ulaz koji ne prolazi kroz proveru.
-- `HUB_PAYMENT_PROVIDER=mock` se u produkciji ne odbija; vredi dodati kad stigne pravi provajder.
 - Posle spajanja `phase-lic2-prodbuild` dodati `hub-api` blok u `docker-compose.production.yml`.
 - Živi NAS nije diran. Sledeći staging deploy sa ovim commitom podiže hub sa `HUB_ENV: staging`.

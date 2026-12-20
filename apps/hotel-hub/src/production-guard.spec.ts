@@ -138,6 +138,18 @@ describe('assertHubProductionConfig', () => {
     expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_ALLOW_HTTP: 'false' })).not.toThrow();
   });
 
+  it('refuses the mock payment provider (and any other value) in production, allows it on staging', () => {
+    const mockSecret = randomBytes(32).toString('hex');
+    const mock = { HUB_PAYMENT_PROVIDER: 'mock', HUB_PAYMENT_MOCK_SECRET: mockSecret };
+    const message = messageOf({ ...productionEnv(), ...mock });
+    expect(message).toContain('HUB_PAYMENT_PROVIDER="mock" nije dozvoljen u produkciji');
+    expect(message).not.toContain(mockSecret);
+    expect(check({ ...productionEnv(), HUB_PAYMENT_PROVIDER: ' mock ' })).toThrow(/HUB_PAYMENT_PROVIDER="mock" nije dozvoljen/);
+    expect(check({ ...productionEnv(), HUB_PAYMENT_PROVIDER: 'stripe' })).toThrow(/HUB_PAYMENT_PROVIDER="stripe" nije dozvoljen/);
+    expect(check({ ...productionEnv(), HUB_PAYMENT_PROVIDER: '' })).not.toThrow();
+    expect(check({ ...stagingEnv(), HUB_ENV: 'staging', ...mock })).not.toThrow();
+  });
+
   it('refuses a staging or test root, and a root that mixes a production key with a foreign one', () => {
     expect(check({ ...productionEnv(), HUB_ROOT_KEYSET: STAGING_KEYSET })).toThrow(/nisu produkcioni koren \(key_id: staging-1\)/);
     const mixed = signedRoot([

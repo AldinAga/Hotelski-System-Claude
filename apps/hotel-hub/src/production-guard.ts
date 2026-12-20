@@ -116,6 +116,15 @@ export function assertHubProductionConfig(
     }
   }
 
+  // payments/mock-payment.provider.ts: `mock` is the only provider there is, and it is a test double.
+  const payment = env.HUB_PAYMENT_PROVIDER?.trim() ?? '';
+  if (payment !== '') {
+    problems.push(
+      `HUB_PAYMENT_PROVIDER="${payment.slice(0, 40)}" nije dozvoljen u produkciji: postoji samo probni provajder mock; ` +
+        'dok ne stigne pravi provajder, HUB_PAYMENT_PROVIDER ostaje prazan (plaćanje karticom isključeno)',
+    );
+  }
+
   for (const [name, why] of REQUIRED_SECRETS) {
     if (!env[name]?.trim()) problems.push(`${name} nije postavljen (${why})`);
   }
