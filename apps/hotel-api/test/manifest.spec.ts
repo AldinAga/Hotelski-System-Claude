@@ -322,6 +322,25 @@ describe('product manifest', () => {
       expect(served.size).toBeGreaterThanOrEqual(4);
     });
 
+    // Phase 4i (iCal): prefix ical. sits on hotel.channels only. The list grows with the routes: Task 4 serves
+    // ical.manage and ical.view; Task 5 adds ical.refresh (and its safe mode entry), Task 6 ical.convert.
+    const PHASE_4I = [[/^ical\./, 'hotel.channels']] as const;
+    const PHASE_4I_ACTIONS = ['ical.manage', 'ical.view'];
+
+    it('the phase 4i actions served are exactly the plan list and sit only on hotel.channels, an add-on', () => {
+      const actions = licensedActions(ta.app);
+      for (const [prefix, module] of PHASE_4I) {
+        const mine = actions.filter((a) => prefix.test(a.action));
+        expect([...new Set(mine.map((a) => a.action))].sort()).toEqual(PHASE_4I_ACTIONS);
+        expect([...new Set(mine.map((a) => a.module))]).toEqual([module]);
+        expect([module, manifest.modules.find((m) => m.key === module)?.core]).toEqual([module, false]);
+      }
+    });
+
+    it('phase 4i puts only ical.view in safe mode so far', () => {
+      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('ical.'))).toEqual(['ical.view']);
+    });
+
     // Phase 3 adds exactly five read actions to safe mode (plan, Global Constraints).
     it('phase 3 puts exactly its five view actions in safe mode, none of its other actions', () => {
       expect(PHASE_3_ACTIONS.filter((a) => SAFE_MODE_ALLOWED.has(a))).toEqual(['gallery.view', 'ips.view', 'portal.view', 'request.view', 'site.view']);

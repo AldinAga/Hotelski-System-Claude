@@ -13,7 +13,7 @@ import {
   validationFailed,
 } from '../common/input';
 import { PropertyContext } from '../common/property-context';
-import { BLOCK_REASONS, type BlockReason } from '../db/schema';
+import { MANUAL_BLOCK_REASONS, type BlockReason } from '../db/schema';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { InventoryService } from './inventory.service';
 
@@ -72,7 +72,7 @@ export class UnitBlocksService {
     const from = requireDate(b, 'from');
     const to = requireDate(b, 'to');
     if (to <= from || nights(from, to) > MAX_BLOCK_NIGHTS) throw validationFailed('to');
-    const reason = requireOneOf(b, 'reason', BLOCK_REASONS);
+    const reason = requireOneOf(b, 'reason', MANUAL_BLOCK_REASONS);
     const note = optionalText(b, 'note', 500) ?? null;
     const propertyId = await this.property.id();
     return this.db.transaction((tx) => this.createInTx(tx, actor, propertyId, unitId, { from, to, reason, note }));

@@ -152,7 +152,9 @@ export const unit = pgTable('unit', {
   cleanliness: text('cleanliness', { enum: CLEANLINESS }).notNull().default('clean'),
 });
 
-export const BLOCK_REASONS = ['maintenance', 'owner_use', 'other'] as const;
+/** What a person may choose for a block. 'channel' is written only by the iCal sync (phase 4i). */
+export const MANUAL_BLOCK_REASONS = ['maintenance', 'owner_use', 'other'] as const;
+export const BLOCK_REASONS = [...MANUAL_BLOCK_REASONS, 'channel'] as const;
 export type BlockReason = (typeof BLOCK_REASONS)[number];
 
 // unit_block.period (daterange) and inventory_day are read and written with
