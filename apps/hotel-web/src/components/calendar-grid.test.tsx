@@ -348,6 +348,7 @@ describe('CalendarGrid', () => {
       await user.click(within(dialog).getByRole('button', { name: 'Pretvori u rezervaciju' }));
 
       await vi.waitFor(() => expect(onConverted).toHaveBeenCalledWith({ reservationId: 'r7', number: 'R-2026-000007' }));
+      await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(calls.filter((c) => c.method === 'POST')).toEqual([
         {
           method: 'POST',
@@ -355,7 +356,6 @@ describe('CalendarGrid', () => {
           body: { holder: { firstName: 'Ana', lastName: 'Anić' }, adults: 2, children: 0, ratePlanId: 'p1' },
         },
       ]);
-      expect(screen.queryByRole('dialog')).toBeNull();
     });
 
     it('a refused conversion shows the message and keeps the form', async () => {

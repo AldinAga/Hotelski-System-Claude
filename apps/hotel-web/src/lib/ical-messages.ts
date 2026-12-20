@@ -71,7 +71,7 @@ export function conflictText(c: IcalConflict): string {
   const number = c.reservationNumber ? ` ${c.reservationNumber}` : '';
   switch (c.kind) {
     case 'cancelled_on_channel':
-      return `Otkazano na kanalu? ${ch} više nema rezervaciju${number} (${where}). Naša rezervacija nije otkazana: proverite na kanalu, pa je otkažite ili zatvorite stavku.`;
+      return `Otkazano na kanalu? ${ch} više nema rezervaciju${number} (${where}). Proverite na kanalu; ako je otkazana, otkažite i našu rezervaciju, pa zatvorite stavku.`;
     case 'stay':
       return `Moguća dupla rezervacija: ${where} (${ch}). Kod nas te noći drži rezervacija${number}.`;
     case 'type_full':

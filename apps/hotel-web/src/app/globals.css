@@ -422,10 +422,9 @@ button.bar:focus-visible {
   outline-offset: 2px;
 }
 
-/* A stay with an open iCal conflict: an outline and a mark, never the colour alone. */
+/* A stay with an open iCal conflict: an inner ring and a mark, never the colour alone (outline stays for focus). */
 .bar.stay.ical-conflict {
-  outline: 3px solid var(--danger);
-  outline-offset: -3px;
+  box-shadow: inset 0 0 0 3px var(--danger);
 }
 
 .ical-flag {

@@ -80,10 +80,11 @@ describe('iCal in the calendar and the conflict list (e2e)', () => {
     expect(res.status).toBe(201);
     return res.body.feed.id as string;
   }
-  async function pull(events: Array<[string, string, string, string?]>): Promise<void> {
+  /** Serves the calendar (to every feed) and pulls every import feed now. */
+  async function pull(events: Array<[string, string, string, string?]>, feeds = 1): Promise<void> {
     body = cal(events);
     await fd.sql(`UPDATE ical_feed SET next_pull_at = '2000-01-01', lease_until = NULL`);
-    expect((await job.runOnce()).pulled).toBe(1);
+    expect((await job.runOnce()).pulled).toBe(feeds);
   }
   /** The stored key of the feed's event that starts on `from` (read from the database, not recomputed). */
   const keyOf = async (feedId: string, from: string) =>
@@ -154,6 +155,19 @@ describe('iCal in the calendar and the conflict list (e2e)', () => {
     const after = await barsOf(unitA);
     expect(after.map((b) => [b.kind, b.reservationId])).toEqual([['stay', res.body.reservationId]]);
     expect(after[0]).not.toHaveProperty('icalConflict');
+  });
+
+  it('each channel block carries only the events of its own unit', async () => {
+    const t = await fd.pricedType('DBL', 2);
+    const [unitA, unitB] = t.unitIds;
+    const feedA = await feed(unitA);
+    const feedB = await feed(unitB);
+    // Both feeds serve the same nights: two blocks on two units, each with its own feed's event.
+    await pull([['a1', '2026-11-10', '2026-11-13']], 2);
+    const [barA] = await barsOf(unitA);
+    const [barB] = await barsOf(unitB);
+    expect((barA.events as Array<{ feedId: string }>).map((e) => e.feedId)).toEqual([feedA]);
+    expect((barB.events as Array<{ feedId: string }>).map((e) => e.feedId)).toEqual([feedB]);
   });
 
   it('konflikt na listi sa brojem naše rezervacije; traka tog boravka nosi icalConflict, druga ne', async () => {
