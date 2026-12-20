@@ -8,6 +8,7 @@ import type { Ctx } from './context';
 import { LANGUAGE_NAMES, tr, ui } from './i18n';
 import { buildHead, jsonLdScript, type SiteHead, sitePath } from './seo';
 import { THEMES, themeStyles } from './styles';
+import { HS_BG } from './styles/base';
 
 /** How a page of the site is rendered (preflight N17, N29, N41). */
 export interface RenderSiteOptions {
@@ -39,14 +40,29 @@ function colour(v: string, fallback: string): string {
   return HEX.test(v) ? v : fallback;
 }
 
-/** Black or white text, whichever contrasts more with the background. */
-function onColour(hex: string): string {
+/** WCAG relative luminance of '#rrggbb'. */
+export function luminance(hex: string): number {
   const lin = (i: number) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   };
-  const l = 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5);
+  return 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5);
+}
+
+export const contrastRatio = (a: string, b: string): number => {
+  const [x, y] = [luminance(a), luminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+
+/** Black or white text, whichever contrasts more with the background. */
+function onColour(hex: string): string {
+  const l = luminance(hex);
   return 1.05 / (l + 0.05) >= (l + 0.05) / 0.0571 ? '#ffffff' : '#141414';
+}
+
+/** The focus ring: the accent if it stands out 3:1 (WCAG 1.4.11) from the page, else the primary, else the text colour. */
+function ringColour(accent: string, primary: string): string {
+  return [accent, primary].find((c) => contrastRatio(c, HS_BG) >= 3) ?? '#1c1d1f';
 }
 
 /** A brand font is a family name only (letters, digits, spaces, hyphens); the device must have it. */
@@ -107,6 +123,7 @@ function Site({ ctx, page, theme, head }: { ctx: Ctx; page: Page; theme: SiteThe
     '--hs-on-primary': onColour(primary),
     '--hs-accent': accent,
     '--hs-on-accent': onColour(accent),
+    '--hs-ring': ringColour(accent, primary),
     '--hs-font-heading': fontStack(pkg.brand.fonts.heading, SERIF),
     '--hs-font-body': fontStack(pkg.brand.fonts.body, SANS),
   } as CSSProperties;

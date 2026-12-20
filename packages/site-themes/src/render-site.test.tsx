@@ -3,8 +3,10 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BLOCK_KINDS, SITE_THEMES, type SiteBlock } from '@hotel/hub-protocol';
 import { VideoConsent, videoEmbedUrl } from './consent';
-import { renderSite } from './render-site';
+import { BACK_TO_TOP_CSS } from './back-to-top-css';
+import { contrastRatio, renderSite } from './render-site';
 import { themeStyles } from './styles';
+import { BASE_CSS } from './styles/base';
 import { BLOCKS, MARKER, OPTS, pkg } from './test-fixture';
 
 function html(p = pkg(), opts: Partial<typeof OPTS> & { preview?: boolean } = {}): string {
@@ -143,6 +145,38 @@ describe('renderSite', () => {
     const out = html(pkg({ brand: { colors: { primary: 'red;background:url(https://x.test/a)', accent: '#B08D57' }, fonts: { heading: 'A;background:url(https://x.test/b)', body: 'Inter' } } }));
     expect(out).not.toContain('x.test');
     expect(out).toContain('Inter');
+  });
+});
+
+describe('focus rings on the light page, in both colour schemes (W-I1, W-M1)', () => {
+  /** Custom properties declared in a block of CSS. */
+  const declared = (css: string) => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  /** var(--x, fallback) resolved in `scope`, the way the browser does on the .hs element. */
+  const resolve = (value: string, scope: Record<string, string>): string => {
+    const m = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(value.trim());
+    if (!m) return value.trim();
+    const next = scope[m[1]] ?? m[2];
+    if (next === undefined) throw new Error(`${m[1]} is not set`);
+    return resolve(next, scope);
+  };
+  const hsBlock = /\n\.hs \{([^}]*)\}/.exec(BASE_CSS)![1];
+  const lightRing = /\.hotel-btt:focus-visible \{\s*outline: 3px solid ([^;]+);/.exec(BACK_TO_TOP_CSS)![1];
+  const darkRing = /prefers-color-scheme: dark\)[\s\S]*?\.hotel-btt:focus-visible \{ outline-color: ([^;]+);/.exec(BACK_TO_TOP_CSS)![1];
+  const linkRing = /\.hs a:focus-visible[^{]*\{\s*outline: 3px solid ([^;]+);/.exec(BASE_CSS)![1];
+
+  it.each([
+    ['the default brand (accent #B08D57 is 2.96:1 on the page)', '#1F2933', '#B08D57'],
+    ['a light accent', '#0B3D2E', '#F2D16B'],
+    ['a light accent and a light primary', '#E5E7EB', '#F2D16B'],
+    ['a dark accent', '#1F2933', '#7C2D12'],
+  ])('%s: every ring is at least 3:1 against --hs-bg', (_name, primary, accent) => {
+    const site = renderSite(pkg({ brand: { colors: { primary, accent }, fonts: { heading: 'Georgia', body: 'Inter' } } }), OPTS)!;
+    const style = /class="hs[^"]*" style="([^"]*)"/.exec(renderToString(site.body))![1];
+    const scope = { ...declared(hsBlock), ...declared(`${style};`) };
+    for (const [where, value] of [['back to top, light', lightRing], ['back to top, dark', darkRing], ['links and buttons', linkRing]]) {
+      const ring = resolve(value, scope);
+      expect([where, ring, contrastRatio(ring, scope['--hs-bg']) >= 3]).toEqual([where, ring, true]);
+    }
   });
 });
 

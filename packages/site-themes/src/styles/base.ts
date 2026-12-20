@@ -3,9 +3,12 @@
 // preview need no CSS loader. Colours come from the brand as custom properties
 // set on .hs by renderSite. Motion: only opacity and transform, and none at all
 // under prefers-reduced-motion. No webfonts: nothing is loaded from outside.
+/** The page background of every theme: light in both colour schemes (color-scheme: light). */
+export const HS_BG = '#fbfaf7';
+
 export const BASE_CSS = `
 .hs {
-  --hs-bg: #fbfaf7;
+  --hs-bg: ${HS_BG};
   --hs-surface: #ffffff;
   --hs-text: #1c1d1f;
   --hs-muted: #5b5f66;
@@ -16,7 +19,11 @@ export const BASE_CSS = `
   --hs-space: clamp(64px, 10vw, 128px);
   --btt-bg: var(--hs-primary);
   --btt-fg: var(--hs-on-primary);
-  --btt-ring: var(--hs-accent);
+  --btt-ring: var(--hs-ring);
+  /* The page stays light in a dark scheme, so the button keeps the brand and a ring that shows on --hs-bg. */
+  --btt-bg-dark: var(--hs-primary);
+  --btt-fg-dark: var(--hs-on-primary);
+  --btt-ring-dark: var(--hs-ring);
   color-scheme: light;
   min-height: 100vh;
   background: var(--hs-bg);
@@ -42,7 +49,7 @@ export const BASE_CSS = `
 .hs ul { list-style: none; margin: 0; padding: 0; }
 .hs a { color: inherit; }
 .hs a:focus-visible, .hs button:focus-visible, .hs summary:focus-visible {
-  outline: 3px solid var(--hs-accent);
+  outline: 3px solid var(--hs-ring);
   outline-offset: 3px;
   border-radius: 2px;
 }
