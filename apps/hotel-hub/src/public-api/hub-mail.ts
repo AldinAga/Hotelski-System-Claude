@@ -35,7 +35,12 @@ function enDay(d: string): string {
   return new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-/** The mail in the request's language: Serbian for `sr`, English for every other language. */
+/**
+ * The mail in the request's language: Serbian for `sr`, English for every other language.
+ * No text the visitor typed goes in (H-I3): the form takes any address, so a name or note
+ * here would let anyone send their words, links included, from the hotel's mail server.
+ * Dates, guest count, reply hours and the hotel's own name are all it carries.
+ */
 export function receivedLetter(p: RequestNew['payload'], replyHours: number, propertyName?: string): Letter {
   const guests = p.adults + p.children;
   // The hotel's name (settings.public), when the installation sent it: in the subject and as the signature.
@@ -47,7 +52,7 @@ export function receivedLetter(p: RequestNew['payload'], replyHours: number, pro
       language: 'sr',
       subject: named('Zahtev je primljen'),
       text: [
-        `Dobar dan, ${p.guest.firstName}.`,
+        'Dobar dan,',
         '',
         `Primili smo Vaš zahtev za boravak od ${srDay(p.arrival)} do ${srDay(p.departure)} (gostiju: ${guests}).`,
         `Proveravamo raspoloživost i javljamo Vam se u roku od ${replyHours} h. Ovo još nije potvrda rezervacije.`,
@@ -59,7 +64,7 @@ export function receivedLetter(p: RequestNew['payload'], replyHours: number, pro
     language: 'en',
     subject: named('Request received'),
     text: [
-      `Hello ${p.guest.firstName},`,
+      'Hello,',
       '',
       `We have received your request for a stay from ${enDay(p.arrival)} to ${enDay(p.departure)} (guests: ${guests}).`,
       `We are checking availability and will reply within ${replyHours} h. This is not yet a booking confirmation.`,

@@ -453,7 +453,9 @@ describe('public API /v1/public/:publicKey', () => {
     } finally {
       mail.smtp = null;
     }
-    expect(sendMail.mock.calls).toEqual([[{ from: 'rezervacije@hub.test', to: 'ana@example.com', subject: 'Zahtev je primljen', text: expect.stringContaining('Dobar dan, Ana.') }]]);
+    expect(sendMail.mock.calls).toEqual([[{ from: 'rezervacije@hub.test', to: 'ana@example.com', subject: 'Zahtev je primljen', text: expect.stringContaining('Dobar dan,\n') }]]);
+    // Nothing the visitor typed is sent from the hub's mail server (H-I3).
+    expect(sendMail.mock.calls[0][0].text).not.toContain('Ana');
     const { rows } = await db.pool.query('SELECT sent_at IS NOT NULL AS sent, last_error FROM hub_mail');
     expect(rows).toEqual([{ sent: true, last_error: null }]);
   });

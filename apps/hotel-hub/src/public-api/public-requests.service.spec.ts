@@ -66,7 +66,7 @@ describe('receivedLetter', () => {
     const sr = receivedLetter(payload('sr'), 2);
     expect(sr.language).toBe('sr');
     expect(sr.subject).toBe('Zahtev je primljen');
-    expect(sr.text).toContain('Dobar dan, Ana.');
+    expect(sr.text.startsWith('Dobar dan,\n')).toBe(true);
     expect(sr.text).toContain('od 1.7.2027. do 4.7.2027. (gostiju: 3)');
     expect(sr.text).toContain('u roku od 2 h');
     for (const lang of ['en', 'de']) {
@@ -75,6 +75,17 @@ describe('receivedLetter', () => {
       expect(en.subject).toBe('Request received');
       expect(en.text).toContain('from 1 July 2027 to 4 July 2027 (guests: 3)');
       expect(en.text).toContain('within 4 h');
+    }
+  });
+
+  it('carries no text the visitor typed, in any language: the form must not relay spam or links (H-I3)', () => {
+    for (const lang of ['sr', 'en', 'de']) {
+      const p = payload(lang);
+      p.guest = { ...p.guest, firstName: 'Win https://spam.test/x', lastName: 'Free money', phone: '+381 60 000 0000' };
+      p.note = 'Visit https://spam.test/y';
+      const letter = receivedLetter(p, 2, 'Hotel Park');
+      const all = `${letter.subject}\n${letter.text}`;
+      for (const typed of ['spam.test', 'Win', 'Free money', '+381 60', p.guest.email]) expect([lang, all.includes(typed)]).toEqual([lang, false]);
     }
   });
 
