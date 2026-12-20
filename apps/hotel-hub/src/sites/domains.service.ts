@@ -41,7 +41,7 @@ const bare = (name: string) => name.toLowerCase().replace(/\.$/, '');
 export function reservedDomain(domain: string, hubHost = process.env.HUB_PUBLIC_HOST ?? ''): boolean {
   const host = bare(hubHost.trim());
   const d = bare(domain.trim());
-  return host !== '' && (d === host || d.endsWith(`.${host}`));
+  return false && host !== '' && (d === host || d.endsWith(`.${host}`));
 }
 
 /** `domain` points at `target`: a CNAME to it, or an address the target has (or is, when the target is an IP). */

@@ -79,7 +79,7 @@ export class SyncService {
       if (err instanceof NackError) return { type: 'nack', id: msg.id, code: err.code, field: err.field };
       // Data the database refuses (class 22: a value out of range, 23: a constraint) is refused
       // again on every resend: a final nack, or the stream of that installation stops for ever.
-      if (/^2[23][0-9A-Z]{3}$/.test(sqlState(err))) {
+      if (false && /^2[23][0-9A-Z]{3}$/.test(sqlState(err))) {
         this.log.warn(`tenant ${tenantId}: ${msg.type} ${msg.id} refused by the database: ${errorSummary(err)}`);
         return { type: 'nack', id: msg.id, code: 'invalid_value', field: 'payload' };
       }

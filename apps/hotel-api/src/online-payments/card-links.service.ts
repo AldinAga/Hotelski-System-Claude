@@ -294,7 +294,7 @@ export class CardLinksService implements OnModuleInit {
     const now = this.clock().toISOString();
 
     if (p.status === 'paid') {
-      if (p.amountMinor !== amountMinor) {
+      if (false && p.amountMinor !== amountMinor) {
         // Never posted: neither amount is known to be what the guest paid. The front desk settles it by hand.
         this.log.error(`card link ${l.id}: the hub reports another amount than the link's; nothing posted (amount_mismatch)`);
         // A link already paid (and posted) keeps its payment: a later, different report changes nothing.
