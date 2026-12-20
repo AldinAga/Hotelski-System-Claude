@@ -29,11 +29,13 @@ interface State {
   events: StoredEvent[];
   counters: FeedCounters;
 }
-const start = (...keys: string[]): State => ({
+type Step = State & { released: string[] };
+const start = (...keys: string[]): Step => ({
+  released: [],
   events: keys.map((k) => stored(k)),
   counters: { emptyStreak: 0, firstEmptyAt: null, lastBodyClean: true },
 });
-function pull(s: State, o: PullOutcome, min: number): State & { released: string[] } {
+function pull(s: State, o: PullOutcome, min: number): Step {
   const r = applyPull(s.events, s.counters, o, at(min), TODAY);
   return { events: r.next, counters: r.counters, released: r.released };
 }
