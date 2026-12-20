@@ -19,6 +19,16 @@ describe('hub link helpers', () => {
     }
   });
 
+  it('hubOrigin takes plain http only to a private host: a public one needs https (A-6)', () => {
+    for (const ok of ['http://localhost:4210', 'http://127.0.0.1:4210', 'http://10.1.2.3', 'http://172.16.0.9', 'http://172.31.255.1', 'http://192.168.1.199:4211', 'http://169.254.1.1', 'http://[::1]:4210', 'http://[fd00::1]', 'http://hotel-hub-api-claude:4210', 'http://hub-web.example.test', 'http://nas.local']) {
+      expect([ok, hubOrigin(ok)]).toEqual([ok, new URL(ok).origin]);
+    }
+    for (const bad of ['http://hub.example.com', 'http://203.0.113.7:4210', 'http://172.32.0.1', 'http://192.169.1.1', 'http://8.8.8.8', 'http://[2001:db8::1]', 'http://hub.example.com.evil.test.com']) {
+      expect([bad, hubOrigin(bad)]).toEqual([bad, null]);
+    }
+    expect(hubOrigin('https://203.0.113.7')).toBe('https://203.0.113.7');
+  });
+
   it('syncUrl is the same origin with ws(s) and /v1/sync', () => {
     expect(syncUrl('http://192.168.1.199:4210')).toBe('ws://192.168.1.199:4210/v1/sync');
     expect(syncUrl('https://hub.example.com')).toBe('wss://hub.example.com/v1/sync');

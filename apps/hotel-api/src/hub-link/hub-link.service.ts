@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { parseHubToHotel, parseReply, ProtocolError, type Ack, type HubToHotel, type Nack, type PairRequest } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
@@ -44,7 +45,25 @@ export interface HubStatus {
 
 export const nextBackoff = (ms: number): number => Math.min(ms * 2, BACKOFF_MAX_MS);
 
-/** The origin of an http(s) address without user info (path, query and hash dropped); null for anything else. */
+/**
+ * A host no public network reaches: localhost, a private, loopback or link-local address,
+ * a single-label name (a Docker service) or a reserved suffix (.localhost, .local, .test).
+ */
+export function privateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || /\.(localhost|local|test)$/.test(h)) return true;
+  if (isIP(h) === 4) {
+    const [a, b] = h.split('.').map(Number);
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  if (isIP(h) === 6) return h === '::1' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h);
+  return !h.includes('.');
+}
+
+/**
+ * The origin of an http(s) address without user info (path, query and hash dropped); null for anything else.
+ * Plain http only to a private host (A-6): over the internet the credential and guests' links need TLS.
+ */
 export function hubOrigin(raw: string): string | null {
   let u: URL;
   try {
@@ -53,6 +72,7 @@ export function hubOrigin(raw: string): string | null {
     return null;
   }
   if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) return null;
+  if (u.protocol === 'http:' && !privateHost(u.hostname)) return null;
   return u.origin;
 }
 
