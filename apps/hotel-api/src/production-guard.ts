@@ -1,11 +1,12 @@
 import { parseRootKeySet } from './licensing/licensing.config';
 
-// Produkcioni start hotel-api-ja (docs/produkcija-licenca.md). Produkcija se bira
-// samo eksplicitno, sa HOTEL_ENV=production; NODE_ENV=production ima i staging, pa
-// ne znači ništa. Bez HOTEL_ENV (ili sa HOTEL_ENV=staging) ništa se ne proverava i
-// staging radi kao i pre. main.ts zove proveru pre NestFactory.create: greška ide
-// kroz bootOrDegrade (boot.ts), pa kontejner ostaje Up (unhealthy) sa /health 503,
-// a log navodi šta ne valja, bez ijedne vrednosti tajne.
+// Produkcioni start hotel-api-ja (docs/produkcija-licenca.md). HOTEL_ENV je obavezan
+// i mora biti tačno production, staging ili development; prazan ili nepoznat odbija
+// start, da zaboravljena promenljiva ne pusti produkciju bez provere. NODE_ENV ništa
+// ne bira (staging ima NODE_ENV=production). Samo production proverava produkcione
+// vrednosti; staging i development prolaze bez provera. main.ts zove proveru pre
+// NestFactory.create: greška ide kroz bootOrDegrade (boot.ts), pa kontejner ostaje
+// Up (unhealthy) sa /health 503, a log navodi šta ne valja, bez ijedne vrednosti tajne.
 
 export const PRODUCTION_CENTRAL_ADMIN_URL = 'https://admin.ald1n.com';
 const PRODUCTION_HOST = 'admin.ald1n.com';
@@ -19,16 +20,26 @@ const PRODUCTION_HOST = 'admin.ald1n.com';
  */
 export const PRODUCTION_ROOT_PUBLIC_KEYS: readonly string[] = [];
 
-/** Baca grešku sa svim problemima kad je HOTEL_ENV=production a licenciranje nije produkciono. */
+const MODES = ['production', 'staging', 'development'] as const;
+
+/**
+ * Baca grešku kad HOTEL_ENV nije production, staging ili development, i kad je
+ * production a licenciranje nije produkciono (sa svim problemima odjednom).
+ */
 export function assertProductionConfig(
   env: Record<string, string | undefined>,
   productionRootKeys: readonly string[] = PRODUCTION_ROOT_PUBLIC_KEYS,
 ): void {
   const mode = env.HOTEL_ENV?.trim() ?? '';
-  if (mode === '' || mode === 'staging') return;
-  if (mode !== 'production') {
-    throw new Error(`HOTEL_ENV ima nepoznatu vrednost "${mode}"; dozvoljeno je prazno, staging ili production`);
+  if (mode === '') {
+    throw new Error(
+      `HOTEL_ENV nije postavljen; start je odbijen. Postavite tačno jednu vrednost: ${MODES.join(', ')} (docs/produkcija-licenca.md)`,
+    );
   }
+  if (!(MODES as readonly string[]).includes(mode)) {
+    throw new Error(`HOTEL_ENV ima nepoznatu vrednost "${mode}"; start je odbijen. Dozvoljeno je: ${MODES.join(', ')}`);
+  }
+  if (mode !== 'production') return;
 
   const problems: string[] = [];
 
@@ -49,11 +60,14 @@ export function assertProductionConfig(
         url.port !== '' ||
         url.username !== '' ||
         url.password !== '' ||
-        url.pathname !== '/')
+        url.pathname !== '/' ||
+        // Upit ili fragment, i prazan (`?`, `#`), koji URL ne čuva u search/hash.
+        /[?#]/.test(rawUrl))
     ) {
       // Samo šema i host: URL sa korisnikom ili lozinkom ne sme u log.
       problems.push(
-        `CENTRAL_ADMIN_URL pokazuje na ${url.protocol}//${url.host} (staging, lokalna ili tuđa adresa); ` +
+        `CENTRAL_ADMIN_URL pokazuje na ${url.protocol}//${url.host}, a nije tačno ${PRODUCTION_CENTRAL_ADMIN_URL} ` +
+          '(staging, lokalna ili tuđa adresa, http, drugi port, korisnik, lozinka, putanja, upit ili fragment); ' +
           `produkcija prihvata samo ${PRODUCTION_CENTRAL_ADMIN_URL}`,
       );
     }
@@ -78,7 +92,8 @@ export function assertProductionConfig(
           'vlasnik ga dostavlja iz CA go-live liste, tačka 9',
       );
     } else {
-      const foreign = root.keys.filter((k) => !productionRootKeys.includes(k.public_key.trim()));
+      const pinned = productionRootKeys.map((k) => k.trim());
+      const foreign = root.keys.filter((k) => !pinned.includes(k.public_key.trim()));
       if (foreign.length > 0) {
         problems.push(
           `HOTEL_ROOT_KEYSET sadrži ključeve koji nisu produkcioni koren (key_id: ${foreign.map((k) => k.key_id).join(', ')}): ` +

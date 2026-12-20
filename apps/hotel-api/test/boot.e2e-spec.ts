@@ -58,7 +58,8 @@ describe('hotel-api with a broken configuration', () => {
     const port = await freePort();
     child = spawn(process.execPath, [MAIN], {
       cwd: resolve(__dirname, '..'),
-      env: { ...process.env, CENTRAL_ADMIN_URL: undefined, ...env, HOTEL_API_PORT: String(port) },
+      // HOTEL_ENV is required (src/production-guard.ts); development unless the case sets it.
+      env: { ...process.env, CENTRAL_ADMIN_URL: undefined, HOTEL_ENV: 'development', ...env, HOTEL_API_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     child.stdout!.on('data', (b: Buffer) => (output += b.toString()));
@@ -85,8 +86,15 @@ describe('hotel-api with a broken configuration', () => {
     expect(output).toContain('HOTEL_ROOT_KEYSET is not a valid key set');
   }, 60_000);
 
+  it('HOTEL_ENV unset: refused before Nest starts, /health 503', async () => {
+    const secret = ['unset', 'env', 'secret', 'value'].join('-');
+    const base = await start({ HOTEL_ENV: undefined, HOTEL_SECRET_KEY: secret, DATABASE_URL: 'postgres://hotel:x@127.0.0.1:1/hotel' });
+    await expectDegraded(base, secret);
+    expect(output).toContain('HOTEL_ENV nije postavljen; start je odbijen');
+  }, 60_000);
+
   it('HOTEL_ENV=production with the staging Admin Panel URL: refused before Nest starts, /health 503', async () => {
-    const secret = 'production-guard-s3cret-key-value';
+    const secret = ['production', 'guard', 'secret', 'value'].join('-');
     const base = await start({
       HOTEL_ENV: 'production',
       CENTRAL_ADMIN_URL: 'http://192.168.1.199:4100',
