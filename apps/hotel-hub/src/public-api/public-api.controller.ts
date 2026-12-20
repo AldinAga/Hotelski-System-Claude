@@ -9,7 +9,7 @@ import { RateLimiter } from './rate-limit';
 // (class, first), then the tenant of :publicKey with hotel.booking_engine
 // (method); the rate limit counts per (req.ip, public key) once the key is known.
 
-const BOOKING = 'hotel.booking_engine';
+export const BOOKING = 'hotel.booking_engine';
 
 @Controller('v1/public/:publicKey')
 @UseGuards(PublicCorsGuard)

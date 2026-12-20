@@ -14,9 +14,20 @@ export interface RouteInfo {
   path: string;
   /** Neither @LicensedAction nor @Unlicensed on the handler or its controller. */
   annotated: boolean;
+  /** Passes LicenceGuard without a licence: the first of handler, controller that is annotated says @Unlicensed. */
+  unlicensed: boolean;
   /** The licence module and action the route performs (the handler's wins over its controller's); undefined when unlicensed or unannotated. */
   module?: string;
   action?: string;
+}
+
+/** LicenceGuard's order: the handler's annotation, else the controller's; true when that one is @Unlicensed. */
+function decidingUnlicensed(handler: object, controller: object): boolean {
+  for (const target of [handler, controller]) {
+    if (Reflect.getMetadata(LICENSED_ACTION, target) !== undefined) return false;
+    if (Reflect.getMetadata(UNLICENSED, target) === true) return true;
+  }
+  return false;
 }
 
 /**
@@ -50,6 +61,7 @@ export function discoverRoutes(app: INestApplication): RouteInfo[] {
         method,
         path: full,
         annotated: has(LICENSED_ACTION) || has(UNLICENSED),
+        unlicensed: decidingUnlicensed(handler, controller),
         module: meta?.module,
         action: meta?.action,
       });

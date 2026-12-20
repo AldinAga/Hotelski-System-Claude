@@ -197,7 +197,7 @@ Sve je već u `product/manifest.json` (dodaci, `core: false`), pa **manifest ost
 | Modul ili limit | Akcije | Šta bez njega |
 |---|---|---|
 | `hotel.booking_engine` | `request.*`, `widget.manage` | zahtevi i online podešavanja 403 `module_not_licensed`; na hubu pretraga i slanje zahteva 403 |
-| `hotel.website` | `gallery.*`, `site.*` | galerija i sajt 403; hub prikazuje „Sajt je privremeno nedostupan." |
+| `hotel.website` | `gallery.*`, `site.*` | galerija i sajt 403; hub prikazuje „Sajt je privremeno nedostupan.", a slike sajta su 404 (od 2026-12-21) |
 | `hotel.guest_portal` | `portal.*` | portal 403 u recepciji, 404 na hubu |
 | `hotel.card_payments` | `card_link.create` | link za karticu 403 u recepciji, stranica plaćanja 404 na hubu |
 | limit `website_languages` | | bez ključa sajt ima samo srpski |

@@ -205,6 +205,27 @@ describe('sites on the hub', () => {
     expect((await http().get('/v1/sites/resolve?slug=hotel-a').set('authorization', 'Bearer wrong')).status).toBe(401);
   });
 
+  it('media: without hotel.website, or with a suspended tenant, its own uploaded image is the same 404 as an unknown one', async () => {
+    const a = await tenant('hotel-a');
+    const b = await tenant('hotel-b', ['hotel.core']);
+    const img = png('own image');
+    await upload(a.auth, img);
+    await upload(b.auth, img);
+
+    // Positive control: the licensed tenant gets the very same bytes.
+    expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-a`)).status).toBe(200);
+    // B uploaded it (tenant_blob row exists), so only the licence refuses it.
+    expect((await db.pool.query('SELECT 1 FROM tenant_blob WHERE tenant_id = $1', [b.tenantId])).rowCount).toBe(1);
+    const unlicensed = await internal(`/v1/sites/media/${sha(img)}?slug=hotel-b`);
+    expect([unlicensed.status, unlicensed.body.code]).toEqual([404, 'not_found']);
+
+    const c = await tenant('hotel-c');
+    await upload(c.auth, img);
+    const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [c.tenantId]);
+    fake.setAnswer(rows[0].client_id, { status: 'suspended' });
+    expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-c`)).status).toBe(404);
+  });
+
   it('resolve: the tenant comes from the host or slug asked for; without hotel.website the site is unavailable and empty', async () => {
     const a = await tenant('hotel-a');
     const b = await tenant('hotel-b', ['hotel.core']);
