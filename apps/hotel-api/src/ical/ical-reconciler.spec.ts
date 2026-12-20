@@ -22,7 +22,7 @@ const ev = (from: string, to: string, extra: Partial<UnitEvent> = {}): UnitEvent
 function input(events: UnitEvent[], extra: Partial<ReconcileInput> = {}): ReconcileInput {
   const days = new Map<string, { total: number; sold: number; blocked: number }>();
   for (const e of events) for (let n = e.from; n < e.to; n = addDay(n)) days.set(n, { total: 1, sold: 0, blocked: 0 });
-  return { events, manual: [], stays: [], days, ownChannelNights: new Set(), ...extra };
+  return { events, manual: [], stays: [], days, ownChannelNights: new Set(), bookFrom: TODAY, ...extra };
 }
 
 describe('planUnit', () => {
@@ -91,9 +91,19 @@ describe('planUnit', () => {
       END,
     );
     expect(started).toEqual({ blocks: [], conflicts: [] });
+    // After an evening close the stay starts on the business day (bookFrom): tonight is not compared.
+    const closed = input([ev(TODAY, '2026-11-05', { reservationId: 'res-1' })], {
+      stays: [{ id: 'stay-1', reservationId: 'res-1', arrival: '2026-11-03', departure: '2026-11-05' }],
+      bookFrom: '2026-11-03',
+    });
+    expect(planUnit(closed, TODAY, END).conflicts).toEqual([]);
+    // Control: compared from today, tonight is a difference.
+    expect(planUnit({ ...closed, bookFrom: TODAY }, TODAY, END).conflicts).toEqual([
+      { feedId: A, kind: 'stay', from: TODAY, to: '2026-11-03', stayId: 'stay-1', reservationId: 'res-1' },
+    ]);
   });
 
-  it('a manual block wins over the event:conflict manual_block, no block on those nights', () => {
+  it('a manual block wins over the event: conflict manual_block, no block on those nights', () => {
     const plan = planUnit(input([ev('2026-11-10', '2026-11-13')], { manual: [{ from: '2026-11-12', to: '2026-11-20' }] }), TODAY, END);
     expect(plan.blocks).toEqual([{ from: '2026-11-10', to: '2026-11-12', channels: ['airbnb'] }]);
     expect(plan.conflicts).toEqual([

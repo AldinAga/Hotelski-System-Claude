@@ -356,13 +356,19 @@ export class ReservationsService {
    * book, so the caller's locks must come before book's in the order above. An exclusion
    * violation is the caller's to map (book answers it with unit_taken).
    */
-  async bookWithin(tx: Tx, propertyId: string, input: unknown, actor: Actor): Promise<BookResult> {
+  async bookWithin(
+    tx: Tx,
+    propertyId: string,
+    input: unknown,
+    actor: Actor,
+    opts: { skipConfirmation?: boolean } = {},
+  ): Promise<BookResult> {
     const data = parseBookInput(input);
     if (data.companyId && !this.licence.isModuleEnabled(B2B_MODULE)) throw moduleNotLicensed();
-    return this.bookIn(tx, propertyId, data, actor);
+    return this.bookIn(tx, propertyId, data, actor, opts.skipConfirmation === true);
   }
 
-  private async bookIn(tx: Tx, propertyId: string, data: BookInput, actor: Actor): Promise<BookResult> {
+  private async bookIn(tx: Tx, propertyId: string, data: BookInput, actor: Actor, skipConfirmation = false): Promise<BookResult> {
     if (data.externalId !== undefined) {
       await lockExternalKey(tx, propertyId, data.channel, data.externalId);
       const existing = await this.findExternal(tx, propertyId, data);
@@ -426,10 +432,10 @@ export class ReservationsService {
       });
     }
 
-    // The confirmation e-mail is queued in this transaction (Task 9), before the audit row. Not for a
-    // reservation converted from an iCal event (phase 4i): the channel has confirmed it to the guest,
-    // and our total is not the price the guest agreed there.
-    if (!(data.source === 'ota' && data.externalId?.startsWith('ical:'))) {
+    // The confirmation e-mail is queued in this transaction (Task 9), before the audit row. Skipped only
+    // by an internal caller (iCal convert: the channel has confirmed it to the guest, and our total is
+    // not the price agreed there); nothing in a request body can skip it.
+    if (!skipConfirmation) {
       await this.outbox.enqueueReservation(tx, propertyId, 'reservation_confirmed', reservationId);
     }
     await this.audit.record(tx, {
