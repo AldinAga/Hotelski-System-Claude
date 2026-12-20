@@ -52,7 +52,7 @@ export function receivedLetter(p: RequestNew['payload'], replyHours: number, pro
       language: 'sr',
       subject: named('Zahtev je primljen'),
       text: [
-        `Dobar dan, ${p.guest.firstName}.`,
+        'Dobar dan,',
         '',
         `Primili smo Vaš zahtev za boravak od ${srDay(p.arrival)} do ${srDay(p.departure)} (gostiju: ${guests}).`,
         `Proveravamo raspoloživost i javljamo Vam se u roku od ${replyHours} h. Ovo još nije potvrda rezervacije.`,
@@ -64,7 +64,7 @@ export function receivedLetter(p: RequestNew['payload'], replyHours: number, pro
     language: 'en',
     subject: named('Request received'),
     text: [
-      `Hello ${p.guest.firstName},`,
+      'Hello,',
       '',
       `We have received your request for a stay from ${enDay(p.arrival)} to ${enDay(p.departure)} (guests: ${guests}).`,
       `We are checking availability and will reply within ${replyHours} h. This is not yet a booking confirmation.`,

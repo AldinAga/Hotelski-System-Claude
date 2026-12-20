@@ -23,6 +23,7 @@ export const BASE_CSS = `
   /* The page stays light in a dark scheme, so the button keeps the brand and a ring that shows on --hs-bg. */
   --btt-bg-dark: var(--hs-primary);
   --btt-fg-dark: var(--hs-on-primary);
+  --btt-ring-dark: var(--hs-ring);
   color-scheme: light;
   min-height: 100vh;
   background: var(--hs-bg);

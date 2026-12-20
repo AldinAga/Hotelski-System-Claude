@@ -62,7 +62,7 @@ function onColour(hex: string): string {
 
 /** The focus ring: the accent if it stands out 3:1 (WCAG 1.4.11) from the page, else the primary, else the text colour. */
 function ringColour(accent: string, primary: string): string {
-  return accent ?? [accent, primary].find((c) => contrastRatio(c, HS_BG) >= 3) ?? '#1c1d1f';
+  return [accent, primary].find((c) => contrastRatio(c, HS_BG) >= 3) ?? '#1c1d1f';
 }
 
 /** A brand font is a family name only (letters, digits, spaces, hyphens); the device must have it. */

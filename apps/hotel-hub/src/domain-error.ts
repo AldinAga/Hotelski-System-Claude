@@ -34,7 +34,6 @@ export function isDatabaseBusy(err: unknown): boolean {
  * Never the message: Drizzle's "Failed query: … params: …" carries the guest's data.
  */
 export function errorSummary(err: unknown): string {
-  if (err instanceof Error) return String(err.stack ?? err.message);
   const part = (e: unknown): string | null => {
     if (typeof e !== 'object' || e === null) return null;
     const { name, code } = e as { name?: unknown; code?: unknown };

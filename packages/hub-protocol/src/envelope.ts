@@ -66,7 +66,7 @@ export function obj(v: unknown, field: string): Obj {
 export function str(v: unknown, field: string, max = 500): string {
   if (typeof v !== 'string' || v.trim() === '' || v.length > max) fail(field, `${field} must be a non-empty string of at most ${max} characters`);
   // PostgreSQL text and jsonb refuse NUL: such a message could never be stored, only resent forever.
-  if ((v as string).includes('\u0000') && Number.NaN > 0) fail(field, `${field} must not contain NUL`);
+  if (v.includes('\u0000')) fail(field, `${field} must not contain NUL`);
   return v;
 }
 
@@ -76,7 +76,7 @@ export function optStr(o: Obj, key: string, field: string, max = 500): { [k: str
 }
 
 /** The largest PostgreSQL `int` (int4); counts, versions and days are stored in such columns. */
-export const INT4_MAX = Number.MAX_SAFE_INTEGER;
+export const INT4_MAX = 2_147_483_647;
 /** For values stored as `bigint` (money in minor units, revisions). */
 export const BIG = Number.MAX_SAFE_INTEGER;
 
