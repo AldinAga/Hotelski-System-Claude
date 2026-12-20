@@ -17,6 +17,8 @@ export interface StoredEvent {
 export interface FeedCounters {
   emptyStreak: number;
   firstEmptyAt: string | null;
+  /** Čistoća poslednjeg 200 tela; 304 je nasleđuje (odluka: 304 nikad ne postaje „čistiji" od tela koje ponavlja). Početno true. */
+  lastBodyClean: boolean;
 }
 
 export type PullOutcome =
@@ -39,7 +41,8 @@ export function applyPull(
 ): { next: StoredEvent[]; released: string[]; counters: FeedCounters } {
   if (outcome.kind === 'failed') return { next: prev, released: [], counters };
 
-  const clean = outcome.kind === 'not_modified' ? true : outcome.clean;
+  const clean = outcome.kind === 'not_modified' ? counters.lastBodyClean : outcome.clean;
+  const reset = { emptyStreak: 0, firstEmptyAt: null, lastBodyClean: clean };
   const body: IcalEvent[] =
     outcome.kind === 'not_modified'
       ? prev
@@ -73,10 +76,11 @@ export function applyPull(
   }
 
   const absent = [...map.values()].filter((e) => !active.has(e.key));
-  let nextCounters: FeedCounters = counters;
+  let nextCounters: FeedCounters = { ...counters, lastBodyClean: clean };
 
   if (absent.length === 0) {
-    nextCounters = { emptyStreak: 0, firstEmptyAt: null };
+    // Neispravno telo bez izostanaka ne dokazuje da feed nije prazan: brojač praznih ostaje kakav jeste.
+    if (clean) nextCounters = reset;
   } else if (clean) {
     if (active.size === 0) {
       // Prazno telo dok smo imali buduće događaje: moguć privremen prazan feed kanala.
@@ -92,9 +96,9 @@ export function applyPull(
           map.set(e.key, { ...e, inLastBody: false });
         }
       }
-      nextCounters = confirmed ? { emptyStreak: 0, firstEmptyAt: null } : { emptyStreak: streak, firstEmptyAt };
+      nextCounters = confirmed ? reset : { emptyStreak: streak, firstEmptyAt, lastBodyClean: clean };
     } else {
-      nextCounters = { emptyStreak: 0, firstEmptyAt: null };
+      nextCounters = reset;
       for (const e of absent) {
         const missingCount = e.missingCount + 1;
         const firstMissingAt = e.firstMissingAt ?? nowIso;
@@ -108,6 +112,7 @@ export function applyPull(
     }
   }
   // clean === false: izostanke ne brojimo i ne dirimo brojače (neispravan događaj je možda baš taj).
+  // ODLUKA: CANCELLED u takvom telu ipak oslobađa odmah (događaj je izričito otkazan, ne izostao).
 
   return { next: [...map.values()], released, counters: nextCounters };
 }

@@ -31,7 +31,7 @@ interface State {
 }
 const start = (...keys: string[]): State => ({
   events: keys.map((k) => stored(k)),
-  counters: { emptyStreak: 0, firstEmptyAt: null },
+  counters: { emptyStreak: 0, firstEmptyAt: null, lastBodyClean: true },
 });
 function pull(s: State, o: PullOutcome, min: number): State & { released: string[] } {
   const r = applyPull(s.events, s.counters, o, at(min), TODAY);
@@ -48,11 +48,11 @@ describe('applyPull', () => {
     expect(s1.events[0].inLastBody).toBe(false);
     const s2 = pull(s1, body([ev('A')]), 15);
     expect(s2.released).toEqual([]);
-    expect(s2.counters).toEqual({ emptyStreak: 0, firstEmptyAt: null });
+    expect(s2.counters).toEqual({ emptyStreak: 0, firstEmptyAt: null, lastBodyClean: true });
     expect(s2.events[0]).toMatchObject({ key: 'A', inLastBody: true, missingCount: 0, firstMissingAt: null });
   });
 
-  it('tri prazna povlačenja u 30 min: ništa; četvrto posle 60 min: sve oslobođeno', () => {
+  it('vremenska granica: tri prazna povlačenja u 30 min ništa, četvrto posle 60 min oslobađa sve', () => {
     let s = start('A', 'B');
     s = pull(s, NONE, 0);
     s = pull(s, NONE, 15);
@@ -134,7 +134,7 @@ describe('applyPull', () => {
     let s = start('A');
     s = pull(s, NONE, 0);
     const f = applyPull(s.events, s.counters, FAILED, at(30), TODAY);
-    expect(f.counters).toEqual({ emptyStreak: 1, firstEmptyAt: at(0).toISOString() });
+    expect(f.counters).toEqual({ emptyStreak: 1, firstEmptyAt: at(0).toISOString(), lastBodyClean: true });
   });
 
   it('clean false: novi događaj dodat, nestali ne broji i ne oslobađa', () => {
@@ -149,9 +149,84 @@ describe('applyPull', () => {
 
   it('clean false sa praznim telom: ne broji prazno povlačenje', () => {
     const s = pull(start('A'), body([], false), 0);
-    expect(s.counters).toEqual({ emptyStreak: 0, firstEmptyAt: null });
+    expect(s.counters).toEqual({ emptyStreak: 0, firstEmptyAt: null, lastBodyClean: false });
     expect(s.released).toEqual([]);
     expect(keys(s)).toEqual(['A']);
+  });
+
+  it('clean false bez izostanaka ne resetuje i ne menja brojač praznih (samo pamti nečistoću)', () => {
+    let s = start('A');
+    s = pull(s, NONE, 0);
+    s = pull(s, NONE, 10);
+    expect(s.counters.emptyStreak).toBe(2);
+    s = pull(s, body([ev('A')], false), 20);
+    expect(s.counters).toEqual({ emptyStreak: 2, firstEmptyAt: at(0).toISOString(), lastBodyClean: false });
+    expect(s.released).toEqual([]);
+  });
+
+  it('200 clean:false izostavlja A, pa dva 304 u razmaku 60 min: A se ne oslobađa (304 nasleđuje nečistoću)', () => {
+    let s = start('A', 'B');
+    s = pull(s, body([ev('B')], false), 0);
+    expect(s.counters.lastBodyClean).toBe(false);
+    s = pull(s, NM, 60);
+    s = pull(s, NM, 120);
+    expect(s.released).toEqual([]);
+    expect(keys(s)).toEqual(['A', 'B']);
+    expect(s.counters.lastBodyClean).toBe(false);
+    expect(s.events.find((e) => e.key === 'A')).toMatchObject({ missingCount: 0, firstMissingAt: null });
+  });
+
+  it('čist 200 posle nečistog vraća lastBodyClean na true, pa 304 opet broji', () => {
+    let s = start('A', 'B');
+    s = pull(s, body([ev('B')], false), 0);
+    s = pull(s, body([ev('B')]), 10);
+    expect(s.counters.lastBodyClean).toBe(true);
+    s = pull(s, NM, 70);
+    expect(s.released).toEqual(['A']);
+  });
+
+  it('CANCELLED u telu sa clean:false oslobađa odmah (odluka)', () => {
+    const s = pull(start('A', 'B'), body([ev('A', '2027-02-05', '2027-02-08', true), ev('B')], false), 0);
+    expect(s.released).toEqual(['A']);
+    expect(keys(s)).toEqual(['B']);
+  });
+
+  it('izostanak A pa 59 min: nema oslobađanja', () => {
+    let s = start('A', 'B');
+    s = pull(s, body([ev('B')]), 0);
+    s = pull(s, body([ev('B')]), 59);
+    expect(s.released).toEqual([]);
+    expect(keys(s)).toEqual(['A', 'B']);
+    s = pull(s, body([ev('B')]), 60);
+    expect(s.released).toEqual(['A']);
+  });
+
+  it('tri prazna povlačenja do 59 min: nema oslobađanja', () => {
+    let s = start('A');
+    s = pull(s, NONE, 0);
+    s = pull(s, NONE, 30);
+    s = pull(s, NONE, 59);
+    expect(s.counters.emptyStreak).toBe(3);
+    expect(s.released).toEqual([]);
+    expect(keys(s)).toEqual(['A']);
+  });
+
+  it('tri prazna: drugo na 60 min ne oslobađa, treće tačno na 60 min oslobađa', () => {
+    let s = start('A');
+    s = pull(s, NONE, 0);
+    s = pull(s, NONE, 60);
+    expect(s.counters.emptyStreak).toBe(2);
+    expect(s.released).toEqual([]);
+    s = pull(s, NONE, 60);
+    expect(s.released).toEqual(['A']);
+    expect(s.events).toEqual([]);
+  });
+
+  it('događaj sa to = TODAY+1 ostaje i nije released', () => {
+    const prev = [stored('X', '2026-12-30', '2027-01-02'), stored('B')];
+    const r = applyPull(prev, { emptyStreak: 0, firstEmptyAt: null, lastBodyClean: true }, body([ev('B')]), at(0), TODAY);
+    expect(r.released).toEqual([]);
+    expect(r.next.map((e) => e.key).sort()).toEqual(['B', 'X']);
   });
 
   it('CANCELLED: oslobođen odmah, ne ostaje u next', () => {
@@ -169,17 +244,17 @@ describe('applyPull', () => {
 
   it('prošao događaj: nije u released, ispada iz next', () => {
     const prev = [stored('OLD', '2026-12-20', '2027-01-01'), stored('B')];
-    const r = applyPull(prev, { emptyStreak: 0, firstEmptyAt: null }, body([ev('B')]), at(0), TODAY);
+    const r = applyPull(prev, { emptyStreak: 0, firstEmptyAt: null, lastBodyClean: true }, body([ev('B')]), at(0), TODAY);
     expect(r.released).toEqual([]);
     expect(r.next.map((e) => e.key)).toEqual(['B']);
   });
 
   it('prošao događaj kad je feed prazan: ne računa se kao budući, nema praznog brojača', () => {
     const prev = [stored('OLD', '2026-12-20', '2027-01-01')];
-    const r = applyPull(prev, { emptyStreak: 0, firstEmptyAt: null }, NONE, at(0), TODAY);
+    const r = applyPull(prev, { emptyStreak: 0, firstEmptyAt: null, lastBodyClean: true }, NONE, at(0), TODAY);
     expect(r.released).toEqual([]);
     expect(r.next).toEqual([]);
-    expect(r.counters).toEqual({ emptyStreak: 0, firstEmptyAt: null });
+    expect(r.counters).toEqual({ emptyStreak: 0, firstEmptyAt: null, lastBodyClean: true });
   });
 
   it('promena datuma istog ključa: nove noći odmah', () => {
