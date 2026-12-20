@@ -46,12 +46,21 @@ export class IcalConvertService {
         const externalId = `ical:${feed}:${key}`;
 
         await lockExternalKey(tx, propertyId, f.channel, externalId);
-        // Converted before: the same reservation, nothing written (also when it was cancelled since).
-        const existing = await this.reservations.findExternal(tx, propertyId, { channel: f.channel, externalId });
-        if (existing) return existing;
-
         await tx.execute(sql`SELECT 1 FROM unit WHERE id = ${f.unit_id} AND property_id = ${propertyId} FOR UPDATE`);
         await tx.execute(sql`SELECT 1 FROM ical_feed WHERE property_id = ${propertyId} AND id = ${feed} FOR UPDATE`);
+        // Converted before: the same reservation, no block touched (also when it was cancelled since).
+        // An event released and seen again is a new row without the link: it gets it back while the
+        // reservation is live, so the reconciler stops calling our own stay a conflict.
+        const existing = await this.reservations.findExternal(tx, propertyId, { channel: f.channel, externalId });
+        if (existing) {
+          await tx.execute(sql`
+            UPDATE ical_event SET reservation_id = ${existing.reservationId}
+             WHERE property_id = ${propertyId} AND feed_id = ${feed} AND key = ${key} AND reservation_id IS NULL
+               AND EXISTS (SELECT 1 FROM reservation WHERE property_id = ${propertyId} AND id = ${existing.reservationId}
+                                                       AND status = 'confirmed')`);
+          return existing;
+        }
+
         const { rows: events } = await tx.execute<{ from: string; to: string }>(sql`
           SELECT night_from::text AS "from", night_to::text AS "to"
             FROM ical_event WHERE property_id = ${propertyId} AND feed_id = ${feed} AND key = ${key}`);

@@ -236,7 +236,46 @@ describe('iCal convert an event into a reservation (e2e)', () => {
     expect(await otaReservations()).toBe(0);
   });
 
-  it('the event cancelled on the channel after the conversion: the reservation stays confirmed, conflict cancelled_on_channel; an unconverted one leaves none', async () => {
+  it('a type with two units, the event over our stay on the same unit: 409 unit_taken (exclusion), everything rolls back', async () => {
+    const t = await fd.pricedType('DBL', 2);
+    const [unitId] = t.unitIds;
+    await fd.bookStay({ typeId: t.typeId, planId: t.planId, unitId }, '2026-11-12', '2026-11-14');
+    const feedId = await feed(unitId);
+    await pull([['a1', '2026-11-10', '2026-11-13']]);
+    const before = await blocksOf(unitId);
+    expect(before.map((b) => [b.from, b.to])).toEqual([['2026-11-10', '2026-11-12']]);
+    const daysBefore = await days(t.typeId, '2026-11-10', '2026-11-14');
+    expect(daysBefore).toEqual([[0, 1], [0, 1], [1, 0], [1, 0]]);
+
+    const res = await convert(feedId, await keyOf(feedId, '2026-11-10'), { ratePlanId: t.planId });
+    expect([res.status, res.body.code]).toEqual([409, 'unit_taken']);
+    expect(await blocksOf(unitId)).toEqual(before);
+    expect(await days(t.typeId, '2026-11-10', '2026-11-14')).toEqual(daysBefore);
+    expect(await otaReservations()).toBe(0);
+  });
+
+  it('a converted event released and seen again: converting again links it back, the stay conflict goes', async () => {
+    const t = await fd.pricedType('DBL', 1);
+    const feedId = await feed(t.unitIds[0]);
+    await pull([['a1', '2026-11-10', '2026-11-13']]);
+    const key = await keyOf(feedId, '2026-11-10');
+    const first = await convert(feedId, key, { ratePlanId: t.planId });
+    expect(first.status).toBe(201);
+    await pull([['a1', '2026-11-10', '2026-11-13', 'CANCELLED']]);
+    await pull([['a1', '2026-11-10', '2026-11-13']]);
+    const openStay = () => fd.sql(`SELECT reservation_id FROM ical_conflict WHERE kind = 'stay' AND resolved_at IS NULL`);
+    expect(await openStay()).toEqual([{ reservation_id: first.body.reservationId }]);
+
+    const again = await convert(feedId, key, { ratePlanId: t.planId });
+    expect(again.body).toEqual(first.body);
+    const [ev] = await fd.sql<{ reservation_id: string | null }>(`SELECT reservation_id FROM ical_event WHERE key = $1`, [key]);
+    expect(ev.reservation_id).toBe(first.body.reservationId);
+    await pull([['a1', '2026-11-10', '2026-11-13']]);
+    expect(await openStay()).toEqual([]);
+    expect(await otaReservations()).toBe(1);
+  });
+
+  it('the event cancelled on the channel after the conversion:the reservation stays confirmed, conflict cancelled_on_channel; an unconverted one leaves none', async () => {
     const t = await fd.pricedType('DBL', 1);
     const [unitId] = t.unitIds;
     const feedId = await feed(unitId);
