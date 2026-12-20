@@ -421,7 +421,7 @@ export class IcalFeedsService {
          FOR UPDATE OF l`);
     for (const l of rows) {
       if (l.channels.length === 1) {
-        await this.blocks.removeInTx(tx, actor, propertyId, unitId, l.block_id);
+        await this.blocks.removeInTx(tx, { kind: 'user', user: actor }, propertyId, unitId, l.block_id);
       } else {
         await tx.execute(sql`
           UPDATE ical_block_link SET channels = array_remove(channels, ${channel})

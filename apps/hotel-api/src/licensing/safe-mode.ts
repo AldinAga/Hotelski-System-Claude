@@ -41,7 +41,9 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'site.view',
   'ips.view',
   'portal.view',
-  // Phase 4i: the iCal feed list is read only (R7). ical.refresh joins with its route (Task 5);
+  // Phase 4i: the iCal feed list is read only and the front desk may still pull a feed by hand
+  // (R7); the background pulls stop in safe mode (owner decision 3, IcalSyncScheduler).
   // ical.manage and ical.convert stay blocked.
   'ical.view',
+  'ical.refresh',
 ]);

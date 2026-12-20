@@ -392,7 +392,7 @@ describe('iCal feeds (e2e)', () => {
     const blocks = () => fd.app.get(UnitBlocksService);
     const actor = () => ({ id: fd.managerId }) as AuthUser;
     const block = (from: string, to: string, reason: 'channel' | 'other', unit = unitId) =>
-      db.transaction((tx) => blocks().createInTx(tx, actor(), propertyId, unit, { from, to, reason, note: null }));
+      db.transaction((tx) => blocks().createInTx(tx, { kind: 'user', user: actor() }, propertyId, unit, { from, to, reason, note: null }));
     const link = (blockId: string, channels: string[]) =>
       fd.sql(`INSERT INTO ical_block_link (property_id, block_id, channels) VALUES ($1, $2, $3::text[])`, [propertyId, blockId, channels]);
     const links = async () =>

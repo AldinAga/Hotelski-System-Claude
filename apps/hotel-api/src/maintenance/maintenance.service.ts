@@ -160,7 +160,7 @@ export class MaintenanceService {
       const id = inserted[0].id;
       if (until !== null) {
         // A refusal (unit_occupied, block_overlap, no_availability) rolls the issue back with it.
-        const block = await this.blocks.createInTx(tx, actor, propertyId, unitId, {
+        const block = await this.blocks.createInTx(tx, { kind: 'user', user: actor }, propertyId, unitId, {
           from: today,
           to: until,
           reason: 'maintenance',
@@ -202,7 +202,7 @@ export class MaintenanceService {
         if (before.blockId) {
           // Only this issue's own block, by its id and its unit: never "all blocks of the unit".
           try {
-            await this.blocks.removeInTx(tx, actor, propertyId, before.unitId, before.blockId);
+            await this.blocks.removeInTx(tx, { kind: 'user', user: actor }, propertyId, before.unitId, before.blockId);
           } catch (err) {
             // Already removed by hand or already over: nothing left to give back.
             if (!(err instanceof DomainError) || (err.code !== 'block_not_found' && err.code !== 'block_ended')) throw err;

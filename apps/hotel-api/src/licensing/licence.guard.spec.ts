@@ -161,6 +161,7 @@ describe('LicenceGuard', () => {
         'gallery.view',
         'guest.view',
         'hk.view',
+        'ical.refresh',
         'ical.view',
         'ips.view',
         'legal_profile.view',

@@ -20,6 +20,15 @@ import { InventoryService } from './inventory.service';
 /** The longest block accepted, in nights. */
 export const MAX_BLOCK_NIGHTS = 366;
 
+/**
+ * Who changes a block: a signed-in user, or the iCal sync job (phase 4i), which has no user:
+ * its blocks have created_by NULL (allowed by 0031 for the reason channel only) and its audit
+ * rows actorUserId null.
+ */
+export type BlockActor = { kind: 'user'; user: AuthUser } | { kind: 'ical' };
+
+const actorId = (actor: BlockActor): string | null => (actor.kind === 'user' ? actor.user.id : null);
+
 export interface UnitBlockView {
   id: string;
   unitId: string;
@@ -75,7 +84,9 @@ export class UnitBlocksService {
     const reason = requireOneOf(b, 'reason', MANUAL_BLOCK_REASONS);
     const note = optionalText(b, 'note', 500) ?? null;
     const propertyId = await this.property.id();
-    return this.db.transaction((tx) => this.createInTx(tx, actor, propertyId, unitId, { from, to, reason, note }));
+    return this.db.transaction((tx) =>
+      this.createInTx(tx, { kind: 'user', user: actor }, propertyId, unitId, { from, to, reason, note }),
+    );
   }
 
   /**
@@ -85,7 +96,7 @@ export class UnitBlocksService {
    */
   async createInTx(
     tx: Tx,
-    actor: AuthUser,
+    actor: BlockActor,
     propertyId: string,
     unitId: string,
     { from, to, reason, note }: { from: string; to: string; reason: BlockReason; note: string | null },
@@ -113,14 +124,14 @@ export class UnitBlocksService {
         // block is block_overlap, not no_availability.
         const { rows } = await tx.execute<BlockRow>(sql`
           INSERT INTO unit_block (property_id, unit_id, period, reason, note, created_by)
-          VALUES (${propertyId}, ${unitId}, daterange(${from}::date, ${to}::date, '[)'), ${reason}, ${note}, ${actor.id})
+          VALUES (${propertyId}, ${unitId}, daterange(${from}::date, ${to}::date, '[)'), ${reason}, ${note}, ${actorId(actor)})
           RETURNING id, unit_id, lower(period)::text AS "from", upper(period)::text AS "to", reason, note`);
         const scope = await this.inventory.scopeOfUnit(tx, propertyId, unitId);
         await this.inventory.take(tx, propertyId, scope, from, to, 'blocked', 1);
         const block = view(rows[0]);
         await this.audit.record(tx, {
           propertyId,
-          actorUserId: actor.id,
+          actorUserId: actorId(actor),
           action: 'unit_block.create',
           entity: 'unit_block',
           entityId: block.id,
@@ -140,11 +151,24 @@ export class UnitBlocksService {
     if (!isUuid(unitId)) throw unitNotFound();
     if (!isUuid(blockId)) throw blockNotFound();
     const propertyId = await this.property.id();
-    await this.db.transaction((tx) => this.removeInTx(tx, actor, propertyId, unitId, blockId));
+    await this.db.transaction((tx) =>
+      this.removeInTx(tx, { kind: 'user', user: actor }, propertyId, unitId, blockId, { refuseChannel: true }),
+    );
   }
 
-  /** remove() inside the caller's transaction; blockId is already a uuid. */
-  async removeInTx(tx: Tx, actor: AuthUser, propertyId: string, unitId: string, blockId: string): Promise<void> {
+  /**
+   * remove() inside the caller's transaction; blockId is already a uuid. refuseChannel (the HTTP
+   * route only): a block of the reason channel belongs to the iCal sync, which would make it again
+   * at its next tick; deleting the feed (IcalFeedsService) removes it through here without the flag.
+   */
+  async removeInTx(
+    tx: Tx,
+    actor: BlockActor,
+    propertyId: string,
+    unitId: string,
+    blockId: string,
+    opts: { refuseChannel?: boolean } = {},
+  ): Promise<void> {
     await this.lockUnit(tx, propertyId, unitId);
     const { rows } = await tx.execute<BlockRow>(sql`
       SELECT id, unit_id, lower(period)::text AS "from", upper(period)::text AS "to", reason, note
@@ -152,6 +176,14 @@ export class UnitBlocksService {
        WHERE id = ${blockId} AND unit_id = ${unitId} AND property_id = ${propertyId}`);
     if (!rows[0]) throw blockNotFound();
     const block = view(rows[0]);
+    if (opts.refuseChannel && block.reason === 'channel') {
+      throw new DomainError(
+        'block_managed_by_ical',
+        'Blokadu je napravio iCal feed; uklonite feed ili sačekajte otkaz na kanalu.',
+        409,
+        { blockId },
+      );
+    }
     // An ended block's nights may sit in a scope the unit has since left.
     const today = await this.inventory.today(tx, propertyId);
     if (block.to <= today) {
@@ -164,7 +196,7 @@ export class UnitBlocksService {
     await this.inventory.take(tx, propertyId, scope, releaseFrom, block.to, 'blocked', -1);
     await this.audit.record(tx, {
       propertyId,
-      actorUserId: actor.id,
+      actorUserId: actorId(actor),
       action: 'unit_block.delete',
       entity: 'unit_block',
       entityId: blockId,
