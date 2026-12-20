@@ -69,6 +69,12 @@ export interface FakeCentralAdmin {
   rotateKeys(): string;
   /** The serverTime heartbeats report; null (default) is the real clock. */
   setServerTime(at: Date | null): void;
+  /**
+   * While on, every GET /v1/license first re-issues the licence (revision
+   * bumped), as the real Admin Panel renews a lease that is past half span.
+   * The heartbeat still reports the revision held before that GET, as there.
+   */
+  setRenewOnFetch(on: boolean): void;
   requests: RecordedRequest[];
   close(): Promise<void>;
 }
@@ -163,6 +169,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   let down = false;
   let redirectTo: string | null = null;
   let latencyMs = 0;
+  let renewOnFetch = false;
 
   function issue(inst: Omit<Installation, 'envelope'>): LicenseEnvelope {
     const issued = Date.now();
@@ -273,6 +280,10 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       if (!inst) return refuse(res, 401, 'request_unauthenticated', 'Potpis zahteva nije ispravan.');
 
       if (rec.method === 'GET' && url.pathname === '/v1/license') {
+        if (renewOnFetch) {
+          inst.revision += 1;
+          inst.envelope = issue(inst);
+        }
         const etag = `"${inst.revision}"`;
         if (rec.headers['if-none-match'] === etag) return send(res, 304, undefined, { etag });
         return send(res, 200, inst.envelope, { etag });
@@ -369,6 +380,9 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     },
     setServerTime(at: Date | null): void {
       serverTime = at;
+    },
+    setRenewOnFetch(on: boolean): void {
+      renewOnFetch = on;
     },
     requests,
     close(): Promise<void> {

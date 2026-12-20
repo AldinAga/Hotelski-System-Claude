@@ -90,6 +90,8 @@ describe('LicenceService', () => {
     await activate();
     await service.reload();
     const record = await store.get();
+    // The fake issues 30 days of lease from issued_at.
+    clock = new Date(Date.parse(record!.envelope.payload.issued_at));
     expect(service.snapshot()).toEqual({
       activated: true,
       state: 'VALID',
@@ -97,7 +99,82 @@ describe('LicenceService', () => {
       limits: { rooms: 20 },
       validUntil: record!.envelope.payload.valid_until,
       graceUntil: record!.envelope.payload.grace_until,
+      expiryMode: 'hard_lock',
+      daysLeft: 30,
+      expiryWarning: null,
     });
+  });
+
+  describe('expiry warning (14, 7 and 1 days before valid_until)', () => {
+    // [time left before valid_until, daysLeft, expiryWarning]
+    const CASES: Array<[number, number, 14 | 7 | 1 | null]> = [
+      [15 * DAY_MS, 15, null],
+      [14 * DAY_MS + 1, 15, null],
+      [14 * DAY_MS, 14, 14],
+      [8 * DAY_MS, 8, 14],
+      [7 * DAY_MS, 7, 7],
+      [2 * DAY_MS, 2, 7],
+      [DAY_MS, 1, 1],
+      [3 * 3_600_000, 1, 1],
+    ];
+
+    it.each(CASES)('%i ms left: daysLeft %i, expiryWarning %p', async (left, daysLeft, warning) => {
+      await activate();
+      await service.reload();
+      const validUntil = Date.parse((await store.get())!.envelope.payload.valid_until);
+      clock = new Date(validUntil - left);
+      expect(service.snapshot()).toMatchObject({ state: 'VALID', daysLeft, expiryWarning: warning });
+    });
+
+    it('GRACE and EXPIRED carry the expiry mode, but no daysLeft or expiryWarning', async () => {
+      await activate({ licence: { expiry_mode: 'safe_mode' } });
+      await service.reload();
+      const payload = (await store.get())!.envelope.payload;
+      for (const [at, state] of [
+        [Date.parse(payload.valid_until) + 1, 'GRACE'],
+        [Date.parse(payload.grace_until) + 1, 'EXPIRED'],
+      ] as const) {
+        clock = new Date(at);
+        const snap = service.snapshot();
+        expect([state, snap.state, snap.expiryMode]).toEqual([state, state, 'safe_mode']);
+        expect(snap).not.toHaveProperty('daysLeft');
+        expect(snap).not.toHaveProperty('expiryWarning');
+      }
+    });
+  });
+
+  it('lease renewal: past half of its span the heartbeat fetches the licence although the revision is the same', async () => {
+    await activate();
+    await service.reload();
+    const payload = (await store.get())!.envelope.payload;
+    const issued = Date.parse(payload.issued_at);
+    const half = issued + (Date.parse(payload.valid_until) - issued) / 2;
+    // The fake renews on every GET, like the Admin Panel does past half span.
+    fake.setRenewOnFetch(true);
+
+    // Control: before half span the heartbeat does not ask, so nothing renews.
+    clock = new Date(half - 60_000);
+    await service.heartbeat();
+    expect(requestsTo('/v1/heartbeat')).toHaveLength(1);
+    expect(requestsTo('/v1/license')).toHaveLength(0);
+
+    clock = new Date(half + 60_000);
+    await service.heartbeat();
+    const fetches = requestsTo('/v1/license');
+    expect(fetches).toHaveLength(1);
+    expect(fetches[0].headers['if-none-match']).toBe('"1"');
+    expect((await store.get())!.envelope.payload.revision).toBe(2);
+  });
+
+  it('lease renewal refused (the Admin Panel answers 304): the held licence stays and runs into GRACE', async () => {
+    await activate();
+    await service.reload();
+    const payload = (await store.get())!.envelope.payload;
+    clock = new Date(Date.parse(payload.valid_until) + SNAPSHOT_TTL_MS);
+    await service.heartbeat();
+    expect(requestsTo('/v1/license')).toHaveLength(1);
+    expect((await store.get())!.envelope.payload.revision).toBe(1);
+    expect(service.snapshot().state).toBe('GRACE');
   });
 
   it('a heartbeat with a higher revision fetches the new licence', async () => {

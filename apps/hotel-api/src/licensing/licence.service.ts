@@ -39,6 +39,29 @@ export const APP_VERSION = readVersion();
 
 export type LicenceState = 'VALID' | 'GRACE' | 'EXPIRED' | 'INVALID' | 'NOT_ACTIVATED';
 
+const DAY_MS = 86_400_000;
+
+/** Days before valid_until at which the reception is warned, most urgent first. */
+export const EXPIRY_WARNING_DAYS = [1, 7, 14] as const;
+export type ExpiryWarning = (typeof EXPIRY_WARNING_DAYS)[number];
+
+/** The most urgent threshold `daysLeft` has reached, or null above 14 days. */
+export function expiryWarningFor(daysLeft: number): ExpiryWarning | null {
+  return EXPIRY_WARNING_DAYS.find((d) => daysLeft <= d) ?? null;
+}
+
+/**
+ * The Admin Panel renews a lease only inside GET /v1/license, and only once the
+ * licence has less than half of its own span left (installation-api.service.ts,
+ * refreshDue); the heartbeat never renews. So from half span on the hotel asks
+ * at every heartbeat until a new revision arrives (an unchanged licence is a 304).
+ */
+export function renewalDue(payload: { issued_at: string; valid_until: string }, now: Date): boolean {
+  const issued = Date.parse(payload.issued_at);
+  const until = Date.parse(payload.valid_until);
+  return now.getTime() >= issued + (until - issued) / 2;
+}
+
 /** What the rest of the API (and GET /licence) may know about the licence: no signature, no keys. */
 export interface LicenceSnapshot {
   activated: boolean;
@@ -47,6 +70,12 @@ export interface LicenceSnapshot {
   limits: Record<string, number | null>;
   validUntil?: string;
   graceUntil?: string;
+  /** VALID, GRACE and EXPIRED: what happens after graceUntil (safe_mode: viewing stays; hard_lock: nothing). */
+  expiryMode?: string;
+  /** VALID only: whole days until validUntil, rounded up (3 hours left is 1). */
+  daysLeft?: number;
+  /** VALID only: the warning threshold reached (14, 7 or 1 days left), null before that. */
+  expiryWarning?: ExpiryWarning | null;
   reason?: string;
 }
 
@@ -98,7 +127,9 @@ const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
  * Timers: start() runs one heartbeat and one key refresh at once, then a
  * heartbeat every HEARTBEAT_INTERVAL_MS and a key refresh every
  * KEY_REFRESH_INTERVAL_MS; a heartbeat after which the held licence is INVALID
- * unknown_key also refreshes the keys. heartbeat(), refreshKeys()
+ * unknown_key also refreshes the keys. A heartbeat fetches the licence when the
+ * Admin Panel reports a newer revision or when renewalDue() (half span gone).
+ * heartbeat(), refreshKeys()
  * and reload() are public so tests (and activation) can drive them directly;
  * concurrent calls of the same one share a single run.
  *
@@ -286,6 +317,8 @@ export class LicenceService implements OnApplicationShutdown {
     if (evaluation.state === 'INVALID') return invalid(evaluation.reason);
     const { payload } = evaluation;
     if (payload.product !== PRODUCT) return invalid('wrong_product');
+    const daysLeft =
+      evaluation.state === 'VALID' ? Math.ceil((Date.parse(payload.valid_until) - now.getTime()) / DAY_MS) : null;
     return {
       evaluation,
       snapshot: Object.freeze({
@@ -295,6 +328,8 @@ export class LicenceService implements OnApplicationShutdown {
         limits: Object.freeze({ ...payload.limits }) as Record<string, number | null>,
         validUntil: payload.valid_until,
         graceUntil: payload.grace_until,
+        expiryMode: payload.expiry_mode,
+        ...(daysLeft === null ? {} : { daysLeft, expiryWarning: expiryWarningFor(daysLeft) }),
       }) as LicenceSnapshot,
     };
   }
@@ -356,9 +391,10 @@ export class LicenceService implements OnApplicationShutdown {
 
     await this.recordServerTime(beat.serverTime);
     if (!this.held) return;
-    const heldRevision = this.held.record.envelope.payload.revision;
-    if (beat.latestRevision !== null && beat.latestRevision > heldRevision) {
-      await this.fetchLicence(client, auth, heldRevision);
+    const payload = this.held.record.envelope.payload;
+    const newer = beat.latestRevision !== null && beat.latestRevision > payload.revision;
+    if (newer || renewalDue(payload, this.now())) {
+      await this.fetchLicence(client, auth, payload.revision);
     }
   }
 
