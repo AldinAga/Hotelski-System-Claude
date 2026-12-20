@@ -13,6 +13,9 @@
 #                      HOTEL_HUB_POSTGRES_* lines (compose defaults when absent)
 #   HUB_INTERNAL_TOKEN, HUB_PAYMENT_MOCK_SECRET
 #                      32 random bytes each, base64url; made once
+#   HUB_WEB_INTERNAL_URL
+#                      http://hotel-hub-web-claude:3000 (the hub calls its
+#                      /internal/revalidate there, inside hotel-network-claude)
 #
 # A key that is already present is never rewritten; a key whose line has an
 # empty value stops the script (see has/blank below). No value is ever printed:
@@ -134,6 +137,18 @@ for k in HUB_INTERNAL_TOKEN HUB_PAYMENT_MOCK_SECRET; do
   unset key
   echo "   $k added"
 done
+
+# Not a secret: where hotel-hub-web listens inside the Docker network.
+if ! has HUB_WEB_INTERNAL_URL && blank HUB_WEB_INTERNAL_URL; then
+  echo "   HUB_WEB_INTERNAL_URL is in $F with an empty value; remove that line by hand and deploy again" >&2
+  exit 1
+fi
+if has HUB_WEB_INTERNAL_URL; then
+  echo "   HUB_WEB_INTERNAL_URL present, kept"
+else
+  printf 'HUB_WEB_INTERNAL_URL=http://hotel-hub-web-claude:3000\n' >> "$F"
+  echo "   HUB_WEB_INTERNAL_URL added"
+fi
 
 chmod 600 "$F"
 echo "   hotel.env keys: $(grep -v '^#' "$F" | grep '=' | cut -d= -f1 | tr '\n' ' ')"

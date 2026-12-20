@@ -245,7 +245,10 @@ URI je tajna: ne čuva se u logu ni u repou.
 
 Novi servis dobija sledeći slobodan port iz opsega `4200–4299` i upisuje se u tabelu, `.env.example` i
 compose. Infrastrukturni portovi su vezani na `127.0.0.1` NAS-a; sa računara se dolazi SSH tunelom.
-Staging `hotel-api` (`4200:4200`) i `hotel-web` (`4201:3000` u kontejneru) slušaju na svim adresama NAS-a.
+Staging `hotel-api` (`4200:4200`) i `hotel-web` (`4201:3000` u kontejneru) slušaju na svim adresama NAS-a, kao i
+`hotel-hub-api` (`4210:4210`) i `hotel-hub-web` (`4211:3000`). Kontejneri huba su `hotel-hub-api-claude` i
+`hotel-hub-web-claude`; `infrastructure/hub-vps/Caddyfile` je primer za VPS i u njemu su imena servisa samo zamena.
+`hotel-env.sh` dopisuje `HUB_WEB_INTERNAL_URL=http://hotel-hub-web-claude:3000` kad nedostaje (samo dodaje).
 
 | Servis | Port na NAS-u |
 |---|---|

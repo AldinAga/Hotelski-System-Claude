@@ -46,10 +46,13 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
   verziju koje hub nema je NACK `version_not_found` (`payload.version`) i sajt ostaje na tekućoj.
 - `hotel-hub-web` sajt nalazi preko internih ruta huba (`Authorization: Bearer <HUB_INTERNAL_TOKEN>`,
   prazan token odbija sve): `GET /v1/sites/resolve?host=|slug=|publicKey=` →
-  `{ tenantId, slug, available, live, siteUrl, bookingUrl }` i `GET /v1/sites/media/<sha256>?host=|slug=`
+  `{ tenantId, slug, available, live, siteUrl, bookingUrl, frameAncestors, propertyName }` (`frameAncestors`:
+  `allowedOrigins` tenanta i njegov verifikovan domen kao `https://<domen>`, za CSP booking stranice u iframe-u;
+  `propertyName` iz `settings.public`, ili `null`) i `GET /v1/sites/media/<sha256>?host=|slug=`
   (samo slike tog tenanta). `available` je `false` bez modula `hotel.website` ili kad tenant nije
   aktivan; tada sajt odgovara `503` „Sajt je privremeno nedostupan." sa `noindex`.
-- Keš sajta u `hotel-hub-web` traje 60 s po ključu (`site:slug:<slug>`, `site:host:<domen>`); hub
+- Keš sajta u `hotel-hub-web` traje 60 s po ključu (`site:slug:<slug>`, `site:host:<domen>`,
+  `site:key:<javni ključ>` za booking stranicu); hub
   posle objave i vraćanja zove `POST <HUB_WEB_INTERNAL_URL>/internal/revalidate` sa `{ "tags": [...] }`.
   Ključ je ono što posetilac traži (slug ili domen), jer tenant nije poznat pre poziva huba; zato telo
   nije `{ tenantId }`.

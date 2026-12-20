@@ -11,6 +11,10 @@
 #   certificates for names that are not ours.
 # - /internal/* of hotel-hub-web (cache revalidation) is never served to the
 #   internet; only hotel-hub calls it, inside the Docker network.
+# - hotel-hub-api and hotel-hub-web below are placeholders for the VPS's own
+#   containers. In infrastructure/docker/docker-compose.yml they are named
+#   hotel-hub-api-claude (4210) and hotel-hub-web-claude (3000 inside); use the
+#   names the VPS compose gives them.
 
 {
 	email ops@example.com
