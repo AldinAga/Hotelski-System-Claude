@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
+import { errorSummary } from '../domain-error';
 
 // A hotel's own domain (plan Task 11, preflight N28): the installation sends
 // it in settings.public and Task 5 stores it in tenant.domain. This checks,
@@ -99,7 +100,7 @@ export class DomainsService implements OnApplicationBootstrap, OnModuleDestroy {
           UPDATE tenant SET domain_verified_at = ${ok ? sql`now()` : sql`NULL`} WHERE id = ${t.id} AND domain = ${t.domain}`);
       }
     } catch (err) {
-      this.log.error(`domain check failed: ${(err as Error).message}`);
+      this.log.error(`domain check failed: ${errorSummary(err)}`);
     }
   }
 

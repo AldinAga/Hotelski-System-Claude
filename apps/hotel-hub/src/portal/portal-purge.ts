@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
+import { errorSummary } from '../domain-error';
 import { DeliveryService } from '../sync/delivery.service';
 
 export const PORTAL_PURGE_INTERVAL_MS = 10 * 60_000;
@@ -36,7 +37,7 @@ export class PortalPurge implements OnApplicationBootstrap, OnModuleDestroy {
 
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => {
-      this.run().catch((err: Error) => this.log.error(`portal purge failed: ${err.message}`));
+      this.run().catch((err: unknown) => this.log.error(`portal purge failed: ${errorSummary(err)}`));
     }, PORTAL_PURGE_INTERVAL_MS);
     this.timer.unref();
   }

@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common
 import { createAccessResolver } from '@platform/licensing';
 import { sql } from 'drizzle-orm';
 import { CLOCK, type Clock } from '../common/clock';
-import { DomainError } from '../common/domain-error';
+import { DomainError, errorSummary } from '../common/domain-error';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db } from '../db/tokens';
 import { localDate } from '../inventory/inventory.service';
@@ -64,7 +64,7 @@ export class NightAuditScheduler implements OnModuleDestroy {
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      this.runOnce().catch((err: unknown) => this.log.error(`automatic close failed: ${String(err)}`));
+      this.runOnce().catch((err: unknown) => this.log.error(`automatic close failed: ${errorSummary(err)}`));
     }, TICK_MS);
     this.timer.unref();
   }

@@ -44,8 +44,9 @@ describe('PublicRequestPurge at start', () => {
   });
 
   it('a failing purge is logged and the start goes on', async () => {
-    jest.spyOn(purge, 'run').mockRejectedValue(new Error('canceling statement due to statement timeout'));
+    jest.spyOn(purge, 'run').mockRejectedValue(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
     await expect(purge.onApplicationBootstrap()).resolves.toBeUndefined();
-    expect(error.mock.calls).toEqual([[expect.stringContaining('statement timeout')]]);
+    // The name and SQLSTATE, never the message (H-I2).
+    expect(error.mock.calls).toEqual([['public request purge failed: Error [57014]']]);
   });
 });

@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream';
 import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { type WebSocket, WebSocketServer } from 'ws';
+import { errorSummary } from '../domain-error';
 import { type Installation, TenantsService } from '../tenants/tenants.service';
 import { DeliveryService } from './delivery.service';
 import { SyncService } from './sync.service';
@@ -68,7 +69,7 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
     try {
       installation = match ? await this.tenants.authenticate(match[1]) : null;
     } catch (err) {
-      this.log.error(`credential check failed: ${(err as Error).message}`);
+      this.log.error(`credential check failed: ${errorSummary(err)}`);
       return refuse('503 Service Unavailable');
     }
     if (!installation) return refuse('401 Unauthorized');
@@ -91,7 +92,7 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
           const reply = await this.sync.receive(installation.tenantId, data.toString());
           if (reply && ws.readyState === ws.OPEN) ws.send(JSON.stringify(reply));
         } catch (err) {
-          this.log.error(`tenant ${installation.tenantId}: frame failed: ${(err as Error).message}`);
+          this.log.error(`tenant ${installation.tenantId}: frame failed: ${errorSummary(err)}`);
         }
       });
     });
@@ -107,7 +108,7 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
         ws.send(JSON.stringify(msg));
       }
     } catch (err) {
-      this.log.error(`tenant ${conn.installation.tenantId}: delivery failed: ${(err as Error).message}`);
+      this.log.error(`tenant ${conn.installation.tenantId}: delivery failed: ${errorSummary(err)}`);
     } finally {
       conn.delivering = false;
     }

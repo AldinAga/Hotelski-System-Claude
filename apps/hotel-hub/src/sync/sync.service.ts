@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { type Ack, type HotelToHub, type Nack, parseHotelToHub, parseReply, ProtocolError } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
+import { errorSummary } from '../domain-error';
 import { DeliveryService } from './delivery.service';
 import { NackError, SyncHandlers } from './handlers';
 
@@ -67,7 +68,7 @@ export class SyncService {
       });
     } catch (err) {
       if (err instanceof NackError) return { type: 'nack', id: msg.id, code: err.code, field: err.field };
-      this.log.error(`tenant ${tenantId}: ${msg.type} ${msg.id} not handled, left for a resend: ${(err as Error).message}`);
+      this.log.error(`tenant ${tenantId}: ${msg.type} ${msg.id} not handled, left for a resend: ${errorSummary(err)}`);
       return null;
     }
     return { type: 'ack', id: msg.id };

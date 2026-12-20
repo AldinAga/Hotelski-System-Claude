@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
+import { errorSummary } from '../domain-error';
 
 export const PUBLIC_REQUEST_PURGE_INTERVAL_MS = 60 * 60_000;
 /**
@@ -45,7 +46,7 @@ export class PublicRequestPurge implements OnApplicationBootstrap, OnModuleDestr
   constructor(@Inject(DB) private readonly db: Db) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    const tick = () => this.run().catch((err: Error) => this.log.error(`public request purge failed: ${err.message}`));
+    const tick = () => this.run().catch((err: unknown) => this.log.error(`public request purge failed: ${errorSummary(err)}`));
     this.timer = setInterval(tick, PUBLIC_REQUEST_PURGE_INTERVAL_MS);
     this.timer.unref();
     // Once at start as well (a hub restarted more often than hourly would otherwise never purge). Awaited, so

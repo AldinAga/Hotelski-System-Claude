@@ -1,4 +1,5 @@
 import { Module, type OnApplicationBootstrap, type OnModuleDestroy, type OnModuleInit, Logger } from '@nestjs/common';
+import { errorSummary } from '../domain-error';
 import { SyncHandlers } from '../sync/handlers';
 import { SyncModule } from '../sync/sync.module';
 import { TenantsModule } from '../tenants/tenants.module';
@@ -31,7 +32,7 @@ export class PaymentsModule implements OnModuleInit, OnApplicationBootstrap, OnM
 
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => {
-      this.payments.expireDue().catch((err: Error) => this.log.error(`expiring payment links failed: ${err.message}`));
+      this.payments.expireDue().catch((err: unknown) => this.log.error(`expiring payment links failed: ${errorSummary(err)}`));
     }, EXPIRY_INTERVAL_MS);
     this.timer.unref();
   }
