@@ -41,7 +41,7 @@ licencama i za POS i za hotel. Kvar u njemu pogađa oba proizvoda, zato:
 
 1. **Samo hotelski projekti.** Hotel radi isključivo u Docker projektima `claude-hotel`
    (`docker compose -f infrastructure/docker/docker-compose.yml`, ime je u fajlu) i `claude-hotel-ci`
-   (`infrastructure/nas/ci-compose.yml`: test baza). Kontejneri, volume-i i mreže su `hotel-*-claude`.
+   (`infrastructure/nas/ci-compose.yml`: stara test baza `hotel-postgres-test-claude`, više nije deo CI-ja). Kontejneri, volume-i i mreže su `hotel-*-claude`.
 2. **Tuđe se ne dira.** Nikad `stop`, `restart`, `rm`, `down`, `docker volume rm`, `docker network rm`
    ni `docker system/volume/image prune` nad bilo čim što nije `hotel-*-claude` / `claude-hotel` / `claude-hotel-ci`.
    Na NAS-u rade i: `claude-pos`, `claude-pos-ci`, `pos-nas-dev`, `claude-staging`, `claude-ci`,
@@ -64,7 +64,8 @@ Test baza je `postgres:16` servis kontejner posla (baca se sa poslom); baze dobi
 
 `pnpm-lock.yaml` se menja ručno, uz odobrenje korisnika (CI radi `pnpm install --frozen-lockfile`). Na računaru se ne pokreće
 `pnpm install`. Stari put (`ci.sh`, kontejner `hotel-ci-runner-claude`, `/volume1/ci/hotel/src` i `pnpm-store`) je uklonjen.
-Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel/hotel.env` i `/volume1/ci/hotel/deploy` koristi `deploy.sh`.
+Kontejner `hotel-postgres-test-claude` (projekat `claude-hotel-ci`) na NAS-u više nije deo CI-ja, jer CI koristi
+`postgres:16` servis kontejner; ostaje dok ga vlasnik ne ukloni. `/volume1/ci/hotel/hotel.env` i `/volume1/ci/hotel/deploy` koristi `deploy.sh`.
 
 ### Pokretanje i ažuriranje `claude-hotel`
 
@@ -81,8 +82,8 @@ Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel
   (NAS se ne dira); `deploy.sh --build-check [ref]` posle te provere gradi `hotel-claude:buildx-check` iz
   `/volume1/ci/hotel/buildx-check` i staje (bez `hotel.env`, `:staging` i kontejnera); posle toga ručno
   `docker rmi hotel-claude:buildx-check` i `rm -rf /volume1/ci/hotel/buildx-check`. Baze i Redis se samo pokreću ako nedostaju
-  (`up -d --no-recreate --wait postgres hub-postgres redis`, nikad se ne prave ponovo), a `api` i
-  `web` idu sa `up -d --no-deps --remove-orphans --wait api web`. Čišćenje: ostaju 3 najnovije
+  (`up -d --no-recreate --wait postgres hub-postgres redis`, nikad se ne prave ponovo), a `api`, `web`,
+  `hub-api` i `hub-web` idu sa `up -d --no-deps --remove-orphans --wait api web hub-api hub-web`. Čišćenje: ostaju 3 najnovije
   `hotel-claude:<sha>` oznake. Ne dira ništa van `claude-hotel`, `hotel-claude` `/volume1/ci/hotel/deploy` i `/volume1/ci/hotel/backup`.
 - **Kopija baze pre nove slike:** posle provere baza, a pre oznake `:staging`, `deploy.sh` pokreće
   `infrastructure/nas/backup-db.sh <sha>`: `pg_dump` kroz `docker exec hotel-postgres-claude` (nikad `docker run`,
@@ -177,7 +178,7 @@ Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel
   i posle se ne menja, jer baze već imaju podatke sa tim lozinkama. Lozinke se ne ispisuju i ne kopiraju
   u repo. `deploy.sh` mu samo dodaje `HOTEL_SECRET_KEY`, `HOTEL_ROOT_KEYSET` i `DATABASE_URL` kad
   nedostaju; postojeće vrednosti ne menja. Proverava se samo po imenima ključeva (`cut -d= -f1`).
-- Ručno pokretanje baza i Redisa (samo ta tri servisa; `api` i `web` podiže isključivo `deploy.sh`):
+- Ručno pokretanje baza i Redisa (samo ta tri servisa; `api`, `web`, `hub-api` i `hub-web` podiže isključivo `deploy.sh`):
   `/usr/local/bin/docker compose -f /volume1/ci/hotel/deploy/infrastructure/docker/docker-compose.yml
   --env-file /volume1/ci/hotel/hotel.env up -d --no-recreate --wait postgres hub-postgres redis`.
 - Redis nema lozinku; dostupan je samo na `127.0.0.1` NAS-a i u mreži `hotel-network-claude`.
