@@ -96,7 +96,8 @@ describe('IcalFeeds', () => {
     render(<IcalFeeds />);
     expect(await screen.findByRole('button', { name: 'Dodaj feed' })).toBeInTheDocument();
     for (const name of [/^Osveži sada/, /^Pauziraj/, /^Promeni adresu/, /^Obriši/]) {
-      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+      // "Dodaj feed" shows before the list has loaded, so wait for each row control.
+      expect(await screen.findByRole('button', { name })).toBeInTheDocument();
     }
   });
 
