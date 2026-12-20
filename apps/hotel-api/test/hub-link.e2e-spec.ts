@@ -154,6 +154,49 @@ describe('hub link (e2e)', () => {
     });
   });
 
+  describe('pairing again (A-I2)', () => {
+    /** What the installation remembers having sent: the settings hash, one ARI day and one unanswered message. */
+    async function sentState(): Promise<string> {
+      const propertyId = (await fd.sql<{ id: string }>(`SELECT id FROM property`))[0].id;
+      await fd.sql(`INSERT INTO property_settings (property_id) VALUES ($1) ON CONFLICT DO NOTHING`, [propertyId]);
+      await fd.sql(`UPDATE property_settings SET public_settings_hash = 'sent-hash' WHERE property_id = $1`, [propertyId]);
+      await fd.sql(`DELETE FROM hub_ari_sent`);
+      await fd.sql(`INSERT INTO hub_ari_sent (property_id, scope_key, day, hash, revision) VALUES ($1, 'unit_type:x', '2026-11-10', 'h', 1)`, [propertyId]);
+      const msg = message('settings.public');
+      await enqueueCommitted(msg);
+      return msg.id;
+    }
+    const state = async (id: string) => ({
+      hash: (await fd.sql<{ h: string | null }>(`SELECT public_settings_hash AS h FROM property_settings`))[0].h,
+      ariDays: (await fd.sql(`SELECT 1 FROM hub_ari_sent`)).length,
+      outbox: await outboxRow(id),
+    });
+
+    it('to another tenant or hub: settings and ARI go again from scratch, and what waited for the old one fails as repaired', async () => {
+      expect((await pair()).status).toBe(201);
+      const pending = await sentState();
+      // The stored pairing was with another tenant (the fake hub always answers TENANT_SLUG).
+      await fd.sql(`UPDATE hub_link SET tenant_slug = 'old-tenant'`);
+      expect((await pair()).status).toBe(201);
+      const after = await state(pending);
+      expect([after.hash, after.ariDays, after.outbox.acked_at, after.outbox.last_error]).toEqual([null, 0, null, 'repaired']);
+      expect(after.outbox.failed_at).not.toBeNull();
+
+      // And another hub address: the same reset.
+      const again = await sentState();
+      await fd.sql(`UPDATE hub_link SET hub_url = 'http://old-hub.test:4210'`);
+      expect((await pair()).status).toBe(201);
+      expect(await state(again)).toMatchObject({ hash: null, ariDays: 0, outbox: { last_error: 'repaired' } });
+    });
+
+    it('to the same hub and tenant (a new credential only): nothing is reset', async () => {
+      expect((await pair()).status).toBe(201);
+      const pending = await sentState();
+      expect((await pair()).status).toBe(201);
+      expect(await state(pending)).toEqual({ hash: 'sent-hash', ariDays: 1, outbox: { acked_at: null, failed_at: null, last_error: null } });
+    });
+  });
+
   describe('connection', () => {
     it('without a pairing start() opens no connection and /health stays 200; after pairing it connects', async () => {
       link.start();

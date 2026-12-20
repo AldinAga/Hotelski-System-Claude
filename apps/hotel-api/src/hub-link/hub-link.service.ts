@@ -180,6 +180,19 @@ export class HubLinkService implements OnModuleDestroy {
 
     const credentialEnc = box.seal(answer.credential);
     await this.db.transaction(async (tx) => {
+      const { rows: before } = await tx.execute<{ hub_url: string; tenant_slug: string }>(sql`
+        SELECT hub_url, tenant_slug FROM hub_link WHERE property_id = ${propertyId} FOR UPDATE`);
+      // Another hub or tenant holds nothing the old one was sent: settings and every ARI day go
+      // again from scratch (hub_ari_sent is emptied only here), and what still waits for the old
+      // one is closed as failed ('repaired') instead of being sent to a tenant that never knew it.
+      const moved = before[0] !== undefined && (before[0].hub_url !== hubUrl || before[0].tenant_slug !== answer.tenantSlug);
+      if (moved) {
+        await tx.execute(sql`UPDATE property_settings SET public_settings_hash = NULL WHERE property_id = ${propertyId}`);
+        await tx.execute(sql`DELETE FROM hub_ari_sent WHERE property_id = ${propertyId}`);
+        await tx.execute(sql`
+          UPDATE hub_outbox SET failed_at = now(), last_error = 'repaired'
+           WHERE property_id = ${propertyId} AND acked_at IS NULL AND failed_at IS NULL`);
+      }
       await tx.execute(sql`
         INSERT INTO hub_link (property_id, hub_url, public_base_url, credential_enc, tenant_slug)
         VALUES (${propertyId}, ${hubUrl}, ${answer.publicBaseUrl}, ${credentialEnc}, ${answer.tenantSlug})
@@ -193,7 +206,7 @@ export class HubLinkService implements OnModuleDestroy {
         action: 'hub.pair',
         entity: 'hub_link',
         entityId: propertyId,
-        after: { hubUrl, tenantSlug: answer.tenantSlug, publicBaseUrl: answer.publicBaseUrl },
+        after: { hubUrl, tenantSlug: answer.tenantSlug, publicBaseUrl: answer.publicBaseUrl, reset: moved },
       });
     });
     // A new credential: drop the old connection and connect with it now.
