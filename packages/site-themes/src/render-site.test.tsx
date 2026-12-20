@@ -191,6 +191,18 @@ describe('focus rings on the light page, in both colour schemes (W-I1, W-M1)', (
       expect([where, ring, contrastRatio(ring, scope['--hs-bg']) >= 3]).toEqual([where, ring, true]);
     }
   });
+
+  it.each([
+    ['the default brand', '#1F2933', '#B08D57'],
+    ['a light primary', '#E5E7EB', '#F2D16B'],
+  ])('%s: the ring on the primary-coloured footer and video is at least 3:1 against --hs-primary', (_name, primary, accent) => {
+    const site = renderSite(pkg({ brand: { colors: { primary, accent }, fonts: { heading: 'Georgia', body: 'Inter' } } }), OPTS)!;
+    const style = /class="hs[^"]*" style="([^"]*)"/.exec(renderToString(site.body))![1];
+    const scope = { ...declared(hsBlock), ...declared(`${style};`) };
+    const rule = /\.hs-footer, \.hs-video \{ --hs-ring: ([^;]+);/.exec(BASE_CSS)![1];
+    const ring = resolve(rule, scope);
+    expect([ring, contrastRatio(ring, scope['--hs-primary']) >= 3]).toEqual([ring, true]);
+  });
 });
 
 describe('theme styles', () => {

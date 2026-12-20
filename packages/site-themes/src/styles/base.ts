@@ -166,6 +166,8 @@ export const BASE_CSS = `
 .hs-video-consent p { max-width: 48ch; margin: 0 auto; }
 
 .hs-footer { margin-top: var(--hs-space); padding-block: 56px; background: var(--hs-primary); color: var(--hs-on-primary); }
+/* Both sit on --hs-primary, so the ring (chosen against --hs-bg) must follow the text colour there. */
+.hs-footer, .hs-video { --hs-ring: var(--hs-on-primary); }
 .hs-footer .hs-inner { display: grid; gap: 32px; }
 @media (min-width: 900px) { .hs-footer .hs-inner { grid-template-columns: 2fr 1fr; } }
 .hs-footer .hs-contact { padding: 0; background: none; border: 0; }
