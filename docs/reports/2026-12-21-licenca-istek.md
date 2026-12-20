@@ -137,6 +137,8 @@ kaže koji test po svojoj konstrukciji pada na koju mutaciju; potvrdu daje CI.
 | fokus se ne vraća posle „Sakrij do sutra" | „Sakrij do sutra hides … keeps the focus" (`document.activeElement`) |
 | pragovi 14/7/1 pomereni | `licence.service.spec.ts` „expiry warning" tabela (15/14/8/7/2/1 dan, 3 sata) |
 
+Gitleaks (`gitleaks git --log-opts=68a96c6..HEAD`, 2026-12-21): 3 commita grane, bez nalaza.
+
 Ostali testovi: e2e `licensed-routes.e2e-spec.ts` drži tačan spisak polja `GET /licence`; neuspeo heartbeat dok je
 obnova na redu upisuje `renewal` bez `nextAttemptAt`.
 
