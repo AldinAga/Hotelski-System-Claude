@@ -276,6 +276,16 @@ describe('companies (e2e)', () => {
       expect([fresh.res.status, fresh.res.body.code]).toEqual([403, 'safe_mode_blocked']);
       expect(await fd.sql('SELECT 1 FROM reservation')).toHaveLength(1);
     });
+
+    it('under hard_lock the same company_account payment is 403 expired_hard_lock: no new path', async () => {
+      await setUp({ ...WITH_MODULE, expiry_mode: 'hard_lock' });
+      const c = (await company()).body.id as string;
+      const b = await book(c);
+      fd.shiftLicence(400 * DAY_MS);
+      const refused = await fd.post(`/stays/${b.stayId}/folio/payments`, { method: 'company_account', amountMinor: 1_000_000, key: key() });
+      expect([refused.status, refused.body.code]).toEqual([403, 'expired_hard_lock']);
+      expect(await fd.sql('SELECT 1 FROM payment')).toHaveLength(0);
+    });
   });
 
   describe('without hotel.b2b', () => {

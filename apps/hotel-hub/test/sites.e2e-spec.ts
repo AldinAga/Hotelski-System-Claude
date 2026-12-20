@@ -230,13 +230,13 @@ describe('sites on the hub', () => {
   it('media: an expired licence is 404; with the Admin Panel down the last answer serves up to 24 h, then 404', async () => {
     const img = png('expiry');
     const d = await tenant('hotel-d');
-    await upload(d.auth, img);
+    expect((await upload(d.auth, img)).status).toBe(204);
     const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [d.tenantId]);
     fake.setAnswer(rows[0].client_id, { status: 'expired' });
     expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(404);
 
     const e = await tenant('hotel-e');
-    await upload(e.auth, img);
+    expect((await upload(e.auth, img)).status).toBe(204);
     const licence = app.get(TenantLicenceService);
     let clock = Date.now();
     licence.now = () => clock;

@@ -24,7 +24,19 @@ iCal blokade, vezivanje firme za rezervaciju. Zato se ne otvara nijedan novi put
 
 **Testovi.**
 - `companies.e2e-spec.ts`: u sigurnom režimu plaćanje na račun firme daje 201, a odjava prolazi. Nova rezervacija
-  je 403 `safe_mode_blocked` i ništa se ne upisuje.
+  je 403 `safe_mode_blocked` i ništa se ne upisuje. Pod `hard_lock` isto plaćanje je 403 `expired_hard_lock` i
+  nema uplate.
+- Recepcija nudi „Na račun firme" kad rezervacija ima firmu, bez obzira na stanje licence
+  (`folio-view.tsx:213, 842`). Ispravka je zato dostupna sa ekrana.
+
+**Ostali pozivi `isModuleEnabled` u sigurnom režimu (odluka za orkestratora, ne menjamo ih):**
+- `cleaners.service.ts:261` (`requireModule`): stiže se samo preko `cleaner.manage` i `cleaner.task`. Te akcije
+  nisu u `SAFE_MODE_ALLOWED`, pa ih guard odbija pre servisa. Razlike nema.
+- `calendar.service.ts:196`: `calendar.view` je dozvoljen u sigurnom režimu, ali iCal događaji (`hotel.channels`)
+  tada nestaju iz kalendara.
+- `housekeeping.service.ts:88`: odjava u sigurnom režimu ne pravi zadatak čišćenja.
+- `unit-blocks.service.ts:188`, `units.service.ts:388`: iCal blokade se u sigurnom režimu ponašaju kao ručne. Rute
+  koje ih menjaju ionako su blokirane.
 - `licence.service.spec.ts`: posle isteka `isModuleEnabled` vraća `false`, `licenceIncludes` vraća `true` za
   modul iz licence i `false` za modul van nje. Kod `INVALID` vraća `false`.
 
@@ -37,8 +49,9 @@ iCal blokade, vezivanje firme za rezervaciju. Zato se ne otvara nijedan novi put
    njena licencirana sestra nije na spisku.
 2. **Kapije huba (`apps/hotel-hub/test/licensed-routes.e2e-spec.ts`).** Tabela `GATES` i dalje traži da svaka
    Express ruta bude razvrstana. Dodali smo `PROBES`: za svaku od devet ruta čija kapija navodi modul šaljemo pravi
-   zahtev za dva tenanta. Tenant L ima četiri dodatka huba, a U samo `hotel.core`. L mora da prođe proveru modula, a
-   U mora da dobije odbijanje. To je 403 `module_not_licensed` za javni API, 404 za plaćanje, portal i slike, i
+   zahtev za dva tenanta. Oba dobijaju `settings.public`, poziv za portal, link za plaćanje i sliku preko pravih
+   poruka. Tenant L ima četiri dodatka huba, a U samo `hotel.core`. Za L je tačan odgovor iza provere zaključan po
+   ruti (200, 422 `validation_failed` ili 503 `payments_unavailable`), a U mora da dobije odbijanje. To je 403 `module_not_licensed` za javni API, 404 za plaćanje, portal i slike, i
    `available: false` za `resolve`. Ako se ukloni `@TenantModule` ili provera u servisu, odgovor za U izgleda kao za
    L i test pada. Poseban test traži da svaka ruta sa „module hotel." u `GATES` ima sondu, i obrnuto.
 3. **Slike i istek (`apps/hotel-hub/test/sites.e2e-spec.ts`).**
@@ -66,4 +79,5 @@ treba produžiti ili uvesti potpisani odgovor, što je posebna odluka.
 ## Ostalo
 
 - Od Admin Panela se ništa ne traži.
-- Ostaje otvoreno iz prvog izveštaja: baner pod `hard_lock` (lic3).
+- Ostaje otvoreno iz prvog izveštaja, provereno i na ovoj bazi: `licence-banner.tsx` za svako `EXPIRED` prikazuje
+  tekst sigurnog režima, i pod `hard_lock` (lic3).

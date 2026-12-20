@@ -7,7 +7,6 @@ import request from 'supertest';
 import { SyncService } from '../src/sync/sync.service';
 import { TenantsService } from '../src/tenants/tenants.service';
 import { createTestApp } from './app';
-import type { TestDb } from './db';
 import { type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
 
 // The hub has no global licence guard like hotel-api's LicenceGuard: each route
@@ -117,44 +116,49 @@ interface Probe {
 
 const notLicensed = (res: request.Response) => expect([res.status, res.body.code]).toEqual([403, 'module_not_licensed']);
 const notFound = (res: request.Response) => expect([res.status, res.body.code]).toEqual([404, 'not_found']);
-const not = (...statuses: number[]) => (res: request.Response) => expect([statuses.includes(res.status), res.status]).toEqual([false, res.status]);
+/** L's exact answer past the module check: the status and, for an error, its code. */
+const answers = (status: number, code?: string) => (res: request.Response) =>
+  expect([res.status, code === undefined ? undefined : res.body.code]).toEqual([status, code]);
 const internal = (t: request.Test) => t.set('authorization', `Bearer ${INTERNAL}`);
 
 const PROBES: Record<string, Probe> = {
   'GET /v1/public/:publicKey/config': {
     call: (http, k) => http().get(`/v1/public/${k.publicKey}/config`),
     refused: notLicensed,
-    served: not(403, 404),
+    served: answers(200),
   },
+  // No dates and an empty body: past the module check, the first validation answers.
   'GET /v1/public/:publicKey/availability': {
     call: (http, k) => http().get(`/v1/public/${k.publicKey}/availability`),
     refused: notLicensed,
-    served: not(403, 404),
+    served: answers(422, 'validation_failed'),
   },
   'POST /v1/public/:publicKey/requests': {
     call: (http, k) => http().post(`/v1/public/${k.publicKey}/requests`).send({}),
     refused: notLicensed,
-    served: not(403, 404),
+    served: answers(422, 'validation_failed'),
   },
   'GET /v1/payments/links/:token': {
     call: (http, k) => http().get(`/v1/payments/links/${k.payToken}`),
     refused: notFound,
-    served: (res) => expect(res.status).toBe(200),
+    served: answers(200),
   },
+  // This spec runs without HUB_PAYMENT_PROVIDER: the link is found, then there is no provider.
   'POST /v1/payments/links/:token/start': {
     call: (http, k) => http().post(`/v1/payments/links/${k.payToken}/start`).send({}),
     refused: notFound,
-    served: not(404),
+    served: answers(503, 'payments_unavailable'),
   },
   'GET /v1/portal/:token': {
     call: (http, k) => http().get(`/v1/portal/${k.portalToken}`),
     refused: notFound,
-    served: (res) => expect(res.status).toBe(200),
+    served: answers(200),
   },
+  // find() runs before the body is read, so an empty body is 422 only past the module check.
   'POST /v1/portal/:token/checkin': {
     call: (http, k) => http().post(`/v1/portal/${k.portalToken}/checkin`).send({}),
     refused: notFound,
-    served: not(404),
+    served: answers(422, 'validation_failed'),
   },
   'GET /v1/sites/resolve': {
     call: (http, k) => internal(http().get(`/v1/sites/resolve?slug=${k.slug}`)),
@@ -164,13 +168,12 @@ const PROBES: Record<string, Probe> = {
   'GET /v1/sites/media/:sha256': {
     call: (http, k) => internal(http().get(`/v1/sites/media/${sha(PNG)}?slug=${k.slug}`)),
     refused: notFound,
-    served: (res) => expect(res.status).toBe(200),
+    served: answers(200),
   },
 };
 
 describe('hub module routes refuse a tenant without the module', () => {
   let app: INestApplication;
-  let db: TestDb;
   let fake: FakeCentralAdmin;
   let mediaDir: string;
   const ENV = ['HUB_ROOT_KEYSET', 'HUB_CENTRAL_ADMIN_URL', 'HUB_CENTRAL_ADMIN_TOKEN', 'HUB_MEDIA_DIR', 'HUB_INTERNAL_TOKEN'];
@@ -183,13 +186,27 @@ describe('hub module routes refuse a tenant without the module', () => {
     const { tenantId, code } = await tenants.create(clientId, slug);
     const { credential } = await tenants.pair({ code, licence: fake.licence({ client_id: clientId }), keyChain: fake.keyChain });
     fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules, limits: {} });
-    const keys: Keys = { publicKey: `pk-${slug}`, slug, portalToken: randomBytes(32).toString('base64url'), payToken: randomBytes(32).toString('base64url') };
-    await db.pool.query('UPDATE tenant SET public_key = $1 WHERE id = $2', [keys.publicKey, tenantId]);
+    const keys: Keys = {
+      publicKey: `pk_${slug.replace(/-/g, '_')}_000001`,
+      slug,
+      portalToken: randomBytes(32).toString('base64url'),
+      payToken: randomBytes(32).toString('base64url'),
+    };
     const sync = app.get(SyncService);
     const send = async (type: string, payload: unknown) => {
       const id = randomUUID();
       expect(await sync.receive(tenantId, JSON.stringify({ id, type, at: new Date().toISOString(), payload }))).toEqual({ type: 'ack', id });
     };
+    // The public key and the booking settings, as the installation sends them (config needs the settings row).
+    await send('settings.public', {
+      publicKey: keys.publicKey,
+      allowedOrigins: [],
+      languages: ['sr', 'en'],
+      requestReplyHours: 2,
+      maxGuests: 4,
+      domain: null,
+      unitTypes: [{ id: randomUUID(), name: { sr: 'Dvokrevetna soba', en: 'Double room' }, capacity: 2 }],
+    });
     const day = (days: number) => future(days).slice(0, 10);
     await send('portal.invite', {
       portalId: randomUUID(),
@@ -232,8 +249,7 @@ describe('hub module routes refuse a tenant without the module', () => {
     });
     const t = await createTestApp();
     app = t.app;
-    db = t.testDb!;
-    await db.truncate();
+    await t.testDb!.truncate();
     licensed = await tenant('gates-l', HUB_ADDONS);
     unlicensed = await tenant('gates-u', ['hotel.core']);
   });
