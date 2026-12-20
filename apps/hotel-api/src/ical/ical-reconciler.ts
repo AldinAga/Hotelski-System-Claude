@@ -96,6 +96,28 @@ export function planUnit(input: ReconcileInput, today: string, end: string): Rec
     wanted.push({ night, channels });
   }
 
+  // A converted event whose nights differ from its reservation's stay on this unit (dates changed on
+  // the channel, Task 6): conflict stay on every night only one of them covers, until they agree again.
+  const seen = new Set(marks.map((m) => `${m.feedId}|${m.kind}|${m.stayId ?? ''}|${m.from}`));
+  for (const e of input.events) {
+    if (!e.reservationId) continue;
+    for (const s of input.stays) {
+      if (s.reservationId !== e.reservationId) continue;
+      const lo = e.from < s.arrival ? e.from : s.arrival;
+      const hi = e.to > s.departure ? e.to : s.departure;
+      for (let n = lo > today ? lo : today; n < hi && n < end; n = addDay(n)) {
+        const inEvent = e.from <= n && n < e.to;
+        const inStay = s.arrival <= n && n < s.departure;
+        const id = `${e.feedId}|stay|${s.id}|${n}`;
+        if (inEvent === inStay || seen.has(id)) continue;
+        seen.add(id);
+        marks.push({ feedId: e.feedId, kind: 'stay', from: n, stayId: s.id, reservationId: e.reservationId });
+      }
+    }
+  }
+  // Stable: marks of the night loop keep their order, the ones above join them by night.
+  marks.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+
   const blocks: DesiredBlock[] = [];
   for (const w of wanted) {
     const last = blocks[blocks.length - 1];
@@ -134,6 +156,28 @@ type Diff = {
 const blockKey = (b: { from: string; to: string }) => `${b.from}|${b.to}`;
 const conflictKey = (c: { feedId: string; kind: string; from: string; to: string; stayId: string | null }) =>
   `${c.feedId}|${c.kind}|${c.from}|${c.to}|${c.stayId ?? ''}`;
+
+/**
+ * A converted event seen again after its release (an empty feed past the threshold, a miss) is a new
+ * row without its reservation: the feed's events get their converted reservation back while it is
+ * confirmed (external_id ical:<feed>:<key>, Task 6), and an open cancelled_on_channel of a reservation
+ * whose event is back in the feed is resolved. Call with the feed row locked.
+ */
+export async function relinkConverted(tx: Tx, propertyId: string, feedId: string, nowIso: string): Promise<void> {
+  await tx.execute(sql`
+    UPDATE ical_event e SET reservation_id = r.id
+      FROM ical_feed f, reservation r
+     WHERE e.property_id = ${propertyId} AND e.feed_id = ${feedId} AND e.reservation_id IS NULL
+       AND f.property_id = e.property_id AND f.id = e.feed_id
+       AND r.property_id = e.property_id AND r.channel = f.channel AND r.status = 'confirmed'
+       AND r.external_id = 'ical:' || e.feed_id::text || ':' || e.key`);
+  await tx.execute(sql`
+    UPDATE ical_conflict c SET resolved_at = ${nowIso}::timestamptz
+     WHERE c.property_id = ${propertyId} AND c.feed_id = ${feedId} AND c.kind = 'cancelled_on_channel' AND c.resolved_at IS NULL
+       AND EXISTS (SELECT 1 FROM ical_event e
+                    WHERE e.property_id = c.property_id AND e.feed_id = c.feed_id
+                      AND e.reservation_id = c.reservation_id AND e.in_last_body)`);
+}
 
 /** Postgres array literal for codes and uuids (no commas, quotes or braces in them). */
 export const pgArray = (xs: readonly string[]): string => `{${xs.join(',')}}`;

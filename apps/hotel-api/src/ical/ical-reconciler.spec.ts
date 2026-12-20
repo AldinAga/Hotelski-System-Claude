@@ -64,7 +64,36 @@ describe('planUnit', () => {
     expect(other.conflicts.map((c) => c.kind)).toEqual(['stay']);
   });
 
-  it('a manual block wins over the event: conflict manual_block, no block on those nights', () => {
+  it('a converted event moved on the channel: conflict stay on each night only one of them covers; new nights are blocked', () => {
+    const stays = [{ id: 'stay-1', reservationId: 'res-1', arrival: '2026-11-10', departure: '2026-11-13' }];
+    const longer = planUnit(input([ev('2026-11-10', '2026-11-15', { reservationId: 'res-1' })], { stays }), TODAY, END);
+    expect(longer).toEqual({
+      blocks: [{ from: '2026-11-13', to: '2026-11-15', channels: ['airbnb'] }],
+      conflicts: [{ feedId: A, kind: 'stay', from: '2026-11-13', to: '2026-11-15', stayId: 'stay-1', reservationId: 'res-1' }],
+    });
+    const shorter = planUnit(input([ev('2026-11-10', '2026-11-12', { reservationId: 'res-1' })], { stays }), TODAY, END);
+    expect(shorter).toEqual({
+      blocks: [],
+      conflicts: [{ feedId: A, kind: 'stay', from: '2026-11-12', to: '2026-11-13', stayId: 'stay-1', reservationId: 'res-1' }],
+    });
+    // Moved both ways: one conflict per run, in night order.
+    const moved = planUnit(input([ev('2026-11-11', '2026-11-14', { reservationId: 'res-1' })], { stays }), TODAY, END);
+    expect(moved.conflicts).toEqual([
+      { feedId: A, kind: 'stay', from: '2026-11-10', to: '2026-11-11', stayId: 'stay-1', reservationId: 'res-1' },
+      { feedId: A, kind: 'stay', from: '2026-11-13', to: '2026-11-14', stayId: 'stay-1', reservationId: 'res-1' },
+    ]);
+    // An event that began before its stay (converted from today): past nights are not compared.
+    const started = planUnit(
+      input([ev('2026-11-01', '2026-11-04', { reservationId: 'res-1' })], {
+        stays: [{ id: 'stay-1', reservationId: 'res-1', arrival: TODAY, departure: '2026-11-04' }],
+      }),
+      TODAY,
+      END,
+    );
+    expect(started).toEqual({ blocks: [], conflicts: [] });
+  });
+
+  it('a manual block wins over the event:conflict manual_block, no block on those nights', () => {
     const plan = planUnit(input([ev('2026-11-10', '2026-11-13')], { manual: [{ from: '2026-11-12', to: '2026-11-20' }] }), TODAY, END);
     expect(plan.blocks).toEqual([{ from: '2026-11-10', to: '2026-11-12', channels: ['airbnb'] }]);
     expect(plan.conflicts).toEqual([

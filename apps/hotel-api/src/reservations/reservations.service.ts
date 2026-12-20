@@ -426,8 +426,12 @@ export class ReservationsService {
       });
     }
 
-    // The confirmation e-mail is queued in this transaction (Task 9), before the audit row.
-    await this.outbox.enqueueReservation(tx, propertyId, 'reservation_confirmed', reservationId);
+    // The confirmation e-mail is queued in this transaction (Task 9), before the audit row. Not for a
+    // reservation converted from an iCal event (phase 4i): the channel has confirmed it to the guest,
+    // and our total is not the price the guest agreed there.
+    if (!(data.source === 'ota' && data.externalId?.startsWith('ical:'))) {
+      await this.outbox.enqueueReservation(tx, propertyId, 'reservation_confirmed', reservationId);
+    }
     await this.audit.record(tx, {
       propertyId,
       actorUserId: actor.id,

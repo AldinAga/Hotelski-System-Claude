@@ -4,10 +4,11 @@ import type { AuthUser } from '../auth/sessions.service';
 import { DomainError } from '../common/domain-error';
 import { asBody, isExclusionViolation, isUuid } from '../common/input';
 import { PropertyContext } from '../common/property-context';
+import { CLOCK, type Clock } from '../common/clock';
 import { DB, type Db } from '../db/tokens';
 import { InventoryService } from '../inventory/inventory.service';
 import { lockExternalKey, ReservationsService, type BookResult } from '../reservations/reservations.service';
-import { IcalReconciler } from './ical-reconciler';
+import { IcalReconciler, relinkConverted } from './ical-reconciler';
 
 const KEY_RE = /^[0-9a-f]{64}$/;
 const eventNotFound = () => new DomainError('ical_event_not_found', 'Događaj ne postoji.', 404);
@@ -25,6 +26,7 @@ const eventNotFound = () => new DomainError('ical_event_not_found', 'Događaj ne
 export class IcalConvertService {
   constructor(
     @Inject(DB) private readonly db: Db,
+    @Inject(CLOCK) private readonly clock: Clock,
     private readonly property: PropertyContext,
     private readonly inventory: InventoryService,
     private readonly reconciler: IcalReconciler,
@@ -53,11 +55,7 @@ export class IcalConvertService {
         // reservation is live, so the reconciler stops calling our own stay a conflict.
         const existing = await this.reservations.findExternal(tx, propertyId, { channel: f.channel, externalId });
         if (existing) {
-          await tx.execute(sql`
-            UPDATE ical_event SET reservation_id = ${existing.reservationId}
-             WHERE property_id = ${propertyId} AND feed_id = ${feed} AND key = ${key} AND reservation_id IS NULL
-               AND EXISTS (SELECT 1 FROM reservation WHERE property_id = ${propertyId} AND id = ${existing.reservationId}
-                                                       AND status = 'confirmed')`);
+          await relinkConverted(tx, propertyId, feed, this.clock().toISOString());
           return existing;
         }
 
@@ -66,8 +64,13 @@ export class IcalConvertService {
             FROM ical_event WHERE property_id = ${propertyId} AND feed_id = ${feed} AND key = ${key}`);
         const e = events[0];
         if (!e) throw eventNotFound();
+        // The first night book accepts: not before today, nor before the open business day (after an
+        // evening close that is tomorrow); book refuses an earlier arrival.
         const today = await this.inventory.today(tx, propertyId);
-        if (e.to <= today) throw new DomainError('ical_event_ended', 'Događaj je završen i ne može se pretvoriti u rezervaciju.', 409);
+        const { rows: open } = await tx.execute<{ day: string }>(sql`
+          SELECT day::text AS day FROM business_day WHERE property_id = ${propertyId} AND status = 'open'`);
+        const first = [e.from, today, open[0]?.day ?? today].reduce((a, c) => (c > a ? c : a));
+        if (e.to <= first) throw new DomainError('ical_event_ended', 'Događaj je završen i ne može se pretvoriti u rezervaciju.', 409);
 
         await this.reconciler.reconcileUnit(tx, propertyId, f.unit_id, { skip: { feedId: feed, key } });
         const result = await this.reservations.bookWithin(
@@ -82,7 +85,7 @@ export class IcalConvertService {
             stays: [
               {
                 unitId: f.unit_id,
-                arrival: e.from > today ? e.from : today,
+                arrival: first,
                 departure: e.to,
                 adults: b.adults,
                 children: b.children,

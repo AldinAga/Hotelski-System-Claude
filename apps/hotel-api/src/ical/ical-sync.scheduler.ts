@@ -12,7 +12,7 @@ import { LICENSING_CONFIG, type LicensingConfig } from '../licensing/licensing.c
 import { SAFE_MODE_ALLOWED } from '../licensing/safe-mode';
 import { ICAL_MODULE, IcalFeedsService, type IcalFeedView } from './ical-feeds.service';
 import { parseIcal, type IcalEvent } from './ical-parse';
-import { IcalReconciler, pgArray } from './ical-reconciler';
+import { IcalReconciler, pgArray, relinkConverted } from './ical-reconciler';
 import { applyPull, type FeedCounters, type PullOutcome, type StoredEvent } from './ical-release';
 import {
   ICAL_BACKOFF_MINUTES,
@@ -371,6 +371,7 @@ export class IcalSyncScheduler implements OnModuleDestroy {
           lease_until = NULL, updated_at = ${nowIso}::timestamptz
          WHERE property_id = ${propertyId} AND id = ${feed.id}`);
 
+      await relinkConverted(tx, propertyId, feed.id, nowIso);
       await this.reconciler.reconcileUnit(tx, propertyId, feed.unit_id);
       return r.next.length;
     });
