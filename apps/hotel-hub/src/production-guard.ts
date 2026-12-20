@@ -89,7 +89,13 @@ export function assertHubProductionConfig(
   }
 
   // Isti parser kao uparivanje (tenants.service.ts), ali sa razlikom između „nije postavljen" i „nije ispravan".
-  const root = parseRootKeySet(env.HUB_ROOT_KEYSET, { acceptKeySet, findKey });
+  let root: ReturnType<typeof parseRootKeySet>;
+  try {
+    root = parseRootKeySet(env.HUB_ROOT_KEYSET, { acceptKeySet, findKey });
+  } catch {
+    // acceptKeySet can throw on some shapes (tenants.service.ts catches it too); the message never carries the value.
+    root = { ok: false, why: 'unreadable' };
+  }
   if (root === null) {
     problems.push('HUB_ROOT_KEYSET nije postavljen (produkcioni koren ključeva iz CA go-live liste, tačka 9)');
   } else if (!root.ok) {

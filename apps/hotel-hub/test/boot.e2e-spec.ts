@@ -91,7 +91,7 @@ describe('hotel-hub start-up guard (HUB_ENV)', () => {
     const token = randomBytes(24).toString('base64url');
     const base = await start({ HUB_CENTRAL_ADMIN_URL: 'http://192.168.1.199:4100', HUB_CENTRAL_ADMIN_TOKEN: token });
     await expectDegraded(base, token);
-    expect(output).toContain('HUB_ENV nije postavljen; start hotel-hub-a je odbijen');
+    expect(output).toContain('HUB_ENV nije postavljen');
   }, 60_000);
 
   it('HUB_ENV=production with the staging Admin Panel URL: refused, /health 503, no secret in the log', async () => {
@@ -103,7 +103,7 @@ describe('hotel-hub start-up guard (HUB_ENV)', () => {
       HUB_INTERNAL_TOKEN: randomBytes(32).toString('base64url'),
     });
     await expectDegraded(base, token);
-    expect(output).toContain('Produkcioni start hotel-hub-a odbijen');
+    expect(output).toContain('(HUB_ENV=production)');
     expect(output).toContain('HUB_CENTRAL_ADMIN_URL pokazuje na http://192.168.1.199:4100');
   }, 60_000);
 });

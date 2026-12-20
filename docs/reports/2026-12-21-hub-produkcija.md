@@ -39,6 +39,11 @@ potpisan skup (`root_keyset_invalid: signature…`).
 
 - „HUB tajne" su `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN`. Hub nema jedan tajni ključ kao
   `HOTEL_SECRET_KEY`. `HUB_DATABASE_URL` se ne proverava ovde, jer bez njega hub ionako ne startuje.
+- `https://admin.ald1n.com:443` i veliko slovo u hostu prolaze: URL parser ih svodi na isti origin.
+  `' production '` se skraćuje i radi kao production, sa svim proverama; `Production` je nepoznata vrednost.
+- Parser korena koji baci izuzetak (neki oblici u `acceptKeySet`) daje „nije ispravan skup ključeva"
+  u istoj listi problema, ne sirovu grešku.
+- Tablica URL-ova iz speca je proverena lokalno kroz Node `new URL` (sve prihvaćene i odbijene vrednosti).
 - `HUB_CENTRAL_ADMIN_ALLOW_HTTP` hub ne čita. Provera ga odbija samo kad je `true` u produkciji i nije
   dodat u compose ni `.env.example`.
 - Koren se čita parserom iz `@hotel/hub-protocol` direktno, da se razlikuju „nije postavljen" i „nije

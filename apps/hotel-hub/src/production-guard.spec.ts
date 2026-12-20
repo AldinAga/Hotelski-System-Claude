@@ -161,6 +161,9 @@ describe('assertHubProductionConfig', () => {
     const edited = JSON.parse(PROD_KEYSET);
     edited.payload.issued_at = '2026-12-02T00:00:00.000Z';
     expect(check({ ...productionEnv(), HUB_ROOT_KEYSET: JSON.stringify(edited) })).toThrow(/root_keyset_invalid: signature/);
+    // A signed-looking set with no signature: refused in the collected list whether the library throws or answers ok: false.
+    const unsigned = JSON.stringify({ key_id: 'prod-1', payload: { type: 'keyset', issued_at: issuedAt, keys: entries([{ id: 'prod-1', pair: prod }]) } });
+    expect(check({ ...productionEnv(), HUB_ROOT_KEYSET: unsigned })).toThrow(/Produkcioni start hotel-hub-a odbijen[\s\S]*HUB_ROOT_KEYSET nije ispravan skup ključeva/);
     expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: ' ' })).toThrow(/HUB_CENTRAL_ADMIN_TOKEN nije postavljen/);
     expect(check({ ...productionEnv(), HUB_INTERNAL_TOKEN: undefined })).toThrow(/HUB_INTERNAL_TOKEN nije postavljen/);
   });
