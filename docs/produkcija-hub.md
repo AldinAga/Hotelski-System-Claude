@@ -1,0 +1,77 @@
+# Produkcioni start hotel-hub-a
+
+Hub pri startu proverava okruženje u `apps/hotel-hub/src/production-guard.ts`, pre nego što se
+podigne Nest i pre migracija. Isti princip važi za hotel-api (`apps/hotel-api/src/production-guard.ts`,
+grana `phase-lic2-prodbuild`, `docs/produkcija-licenca.md`).
+
+## HUB_ENV je obavezan
+
+`HUB_ENV` mora biti tačno `production`, `staging` ili `development` (razmaci oko vrednosti se
+skidaju, velika slova se ne prihvataju). Prazno, nepostavljeno ili bilo šta drugo odbija start.
+Zaboravljena promenljiva zato ne pušta produkciju bez provere. `NODE_ENV` ništa ne bira: staging
+slika ima `NODE_ENV=production`.
+
+Odbijen start ne gasi kontejner. Greška ide kroz `bootOrDegrade` (`apps/hotel-hub/src/boot.ts`):
+kontejner ostaje `Up (unhealthy)`, svaki zahtev, i `/health`, dobija 503, a `docker logs
+hotel-hub-api-claude` kaže šta ne valja, bez vrednosti tajni.
+
+| Okruženje | Gde se postavlja | Provere |
+|---|---|---|
+| `staging` | `infrastructure/docker/docker-compose.yml`, servis `hub-api`, kao doslovna vrednost | nema |
+| `development` | `.env.example` (lokalni razvoj) | nema |
+| `production` | drugi `-f` fajl preko compose-a (dole) | sve iz sledećeg odeljka |
+
+Staging na NAS-u radi kao i pre: compose sam daje `HUB_ENV: staging`, pa `hotel.env` ne treba menjati.
+
+## Šta production proverava
+
+Sve greške se skupljaju i ispisuju zajedno:
+
+1. `HUB_CENTRAL_ADMIN_URL` je tačno `https://admin.ald1n.com`. Završna kosa crta, `:443` i velika
+   slova u imenu hosta prolaze, jer ih URL parser svodi na isto. Odbija se `http`, drugi host ili
+   port, putanja, upit (`?x`, i sam `?`), fragment (`#x`, i sam `#`) i svaki `@` (korisnik, lozinka
+   ili prazan userinfo). U poruci su samo šema i host, nikad korisnik ili lozinka.
+2. `HUB_CENTRAL_ADMIN_ALLOW_HTTP=true` se odbija. Hub ovu promenljivu ne čita; proverava se da staging
+   navika iz hotel-api-ja ne pređe u produkciju.
+3. `HUB_ROOT_KEYSET` je postavljen i ispravan. Čita ga isti parser kao uparivanje
+   (`@hotel/hub-protocol` `parseRootKeySet`): izlaz `GET https://admin.ald1n.com/v1/keys` (potpisan skup)
+   ili goli `{issued_at, keys}`, kao JSON ili base64 tog JSON-a. Poruka navodi samo razlog
+   (`root_keyset_invalid: …`).
+4. Svaki ključ u `HUB_ROOT_KEYSET` (polje `public_key`) mora biti u listi
+   `PRODUCTION_ROOT_PUBLIC_KEYS` u `apps/hotel-hub/src/production-guard.ts`. Staging koren sa NAS-a
+   (`http://192.168.1.199:4100/v1/keys`) ili test koren zato ne prolazi, ni pomešan sa produkcionim
+   ključem. Poruka navodi `key_id` stranih ključeva.
+5. `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN` su postavljeni. Bez prvog je svaki tenant bez
+   modula (javne rute 403 `module_not_licensed`), bez drugog hotel-hub-web ne dobija nijedan sajt.
+
+## Zašto je produkcioni start sada namerno odbijen
+
+`PRODUCTION_ROOT_PUBLIC_KEYS` je prazna. Dok je prazna, svaki `HUB_ENV=production` start se odbija
+porukom koja imenuje tu listu. Vlasnik dostavlja javne ključeve produkcionog korena iz CA go-live
+liste, tačka 9. Ključevi se ne preuzimaju automatski i ne izmišljaju se.
+
+Kad ključevi stignu, upisuju se u obe liste u istom commitu: hub i hotel-api imaju isti koren.
+
+## Produkciona dopuna compose-a
+
+Produkcija koristi staging `docker-compose.yml` sa drugim `-f` fajlom koji prepisuje okruženje huba:
+
+```yaml
+services:
+  hub-api:
+    environment:
+      HUB_ENV: production
+      HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com
+```
+
+`HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN` i dalje dolaze imenom iz env fajla
+produkcije. Ovaj blok treba dodati u produkcionu dopunu hotel-api-ja
+(`infrastructure/docker/docker-compose.production.yml` sa grane `phase-lic2-prodbuild`) kad se ta
+grana spoji. Ovde nije napravljen zaseban fajl, da dve grane ne prave isti fajl.
+
+## Testovi
+
+- `apps/hotel-hub/src/production-guard.spec.ts`: sva pravila gore, pojedinačno. Svaki odbijeni slučaj
+  menja jednu vrednost prihvaćenog produkcionog okruženja.
+- `apps/hotel-hub/test/boot.e2e-spec.ts`: pokreće izgrađeni `dist/main.js` bez `HUB_ENV` i sa
+  `HUB_ENV=production` i staging URL-om. Proces ostaje živ, `/health` vraća 503, a log ne sadrži token.

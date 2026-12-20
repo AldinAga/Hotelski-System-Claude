@@ -155,6 +155,9 @@ services:
     command: ['node', 'dist/main.js']
     environment:
       NODE_ENV: production
+      # Obavezno (apps/hotel-hub/src/production-guard.ts): bez HUB_ENV hub ne startuje. Ovaj fajl je
+      # staging; produkcija ga prepisuje drugim -f fajlom sa HUB_ENV: production (docs/produkcija-hub.md).
+      HUB_ENV: staging
       HOTEL_HUB_API_PORT: '4210'
       HUB_MEDIA_DIR: /data/media
       HUB_DATABASE_URL: ${HUB_DATABASE_URL:-}

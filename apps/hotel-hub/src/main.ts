@@ -7,10 +7,13 @@ import { PG_POOL } from './db/tokens';
 import { migrate } from './db/migrate';
 import { DomainErrorFilter } from './domain-error';
 import { configureHttp, HTTP_OPTIONS } from './http';
+import { assertHubProductionConfig } from './production-guard';
 
 const port = Number(process.env.HOTEL_HUB_API_PORT ?? 4210);
 
 async function bootstrap(): Promise<void> {
+  // HUB_ENV is required; production refuses a staging URL or root key set (src/production-guard.ts).
+  assertHubProductionConfig(process.env);
   // abortOnError: false makes Nest throw instead of exiting, so a failed provider reaches bootOrDegrade.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { abortOnError: false, ...HTTP_OPTIONS });
   try {
