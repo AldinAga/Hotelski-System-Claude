@@ -20,7 +20,7 @@ const vevent = (n: number): string =>
   `BEGIN:VEVENT\nUID:gen-${n}\nDTSTART;VALUE=DATE:20270105\nDTEND;VALUE=DATE:20270106\nEND:VEVENT\n`;
 
 describe('parseIcal', () => {
-  it('sve-dnevni 2027-01-05 -> 2027-01-08: noći [05, 08)', () => {
+  it('sve-dnevni 2027-02-05 -> 2027-02-08: noći [05, 08)', () => {
     const r = ok(fixture('airbnb-allday.ics'));
     expect(r.events[0]).toEqual({
       // sha256('air-1@synthetic.invalid|') izračunat izvan koda
@@ -81,7 +81,7 @@ describe('parseIcal', () => {
 
   it('CRLF, BOM i prazni redovi na pocetku daju isti rezultat kao LF', () => {
     const lf = fixture('booking-allday.ics');
-    const crlf = '﻿\r\n\r\n' + lf.replace(/\n/g, '\r\n');
+    const crlf = '\uFEFF\r\n\r\n' + lf.replace(/\n/g, '\r\n');
     expect(parseIcal(crlf, OPTS)).toEqual(parseIcal(lf, OPTS));
   });
 

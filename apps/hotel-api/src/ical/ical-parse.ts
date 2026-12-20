@@ -43,7 +43,7 @@ const isoDate = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 /** Spaja presavijene redove (RFC 5545 3.1): red koji počinje razmakom ili tabom nastavlja prethodni. */
 function unfold(text: string): string[] {
   const out: string[] = [];
-  for (const raw of text.replace(/^﻿/, '').split(/\r\n|\n|\r/)) {
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/)) {
     if ((raw.startsWith(' ') || raw.startsWith('\t')) && out.length > 0) out[out.length - 1] += raw.slice(1);
     else out.push(raw);
   }
@@ -85,8 +85,11 @@ function parseLine(line: string): { name: string; prop: Prop } | null {
 }
 
 /** Wall-clock vreme u zoni (za `Z` vrednosti); nepoznata zona pada na UTC. */
-function utcToZone(utcMs: number, timezone: string): number {
-  let fmt: Intl.DateTimeFormat;
+const formatters = new Map<string, Intl.DateTimeFormat | null>();
+
+function zoneFormatter(timezone: string): Intl.DateTimeFormat | null {
+  if (formatters.has(timezone)) return formatters.get(timezone)!;
+  let fmt: Intl.DateTimeFormat | null;
   try {
     fmt = new Intl.DateTimeFormat('en-US', {
       timeZone: timezone,
@@ -99,8 +102,15 @@ function utcToZone(utcMs: number, timezone: string): number {
       second: '2-digit',
     });
   } catch {
-    return utcMs;
+    fmt = null;
   }
+  formatters.set(timezone, fmt);
+  return fmt;
+}
+
+function utcToZone(utcMs: number, timezone: string): number {
+  const fmt = zoneFormatter(timezone);
+  if (!fmt) return utcMs;
   const p: Record<string, number> = {};
   for (const part of fmt.formatToParts(new Date(utcMs))) {
     if (part.type !== 'literal') p[part.type] = Number(part.value);
