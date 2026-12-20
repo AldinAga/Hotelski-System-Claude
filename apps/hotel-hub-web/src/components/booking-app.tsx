@@ -25,8 +25,14 @@ function useEmbedHeight(embed: boolean) {
   }, [embed]);
 }
 
-const validStay = (s: Partial<Stay>): s is Stay =>
-  typeof s.arrival === 'string' && typeof s.departure === 'string' && s.departure > s.arrival && typeof s.adults === 'number' && s.adults >= 1;
+/** A stay from the link the hotel can take: dates in order, at least one adult, no more guests than config.maxGuests. */
+const validStay = (s: Partial<Stay>, maxGuests: number): s is Stay =>
+  typeof s.arrival === 'string' &&
+  typeof s.departure === 'string' &&
+  s.departure > s.arrival &&
+  typeof s.adults === 'number' &&
+  s.adults >= 1 &&
+  s.adults + (s.children ?? 0) <= maxGuests;
 
 /**
  * Search, results and the request form of the booking page. Search and send go
@@ -76,7 +82,7 @@ export function BookingApp({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (validStay(initial)) void search({ ...initial, children: initial.children ?? 0 });
+    if (validStay(initial, config.maxGuests)) void search({ ...initial, children: initial.children ?? 0 });
   }, []);
 
   const type = chosen ? config.unitTypes.find((u) => u.id === chosen) : undefined;

@@ -73,6 +73,23 @@ describe('booking page /b/<key>', () => {
     expect(await screen.findByText(/nemamo slobodan smeštaj/)).toBeInTheDocument();
   });
 
+  it('a link with a date that does not exist or more guests than the hotel takes does not search (W-M2)', async () => {
+    for (const query of [
+      { arrival: '2026-13-45', departure: '2027-07-04', adults: '2' },
+      { arrival: '2027-02-30', departure: '2027-03-02', adults: '2' },
+      { arrival: '2027-07-01', departure: '2027-07-04', adults: '2', children: '2' },
+      { arrival: '2027-07-01', departure: '2027-07-04', adults: '9' },
+    ]) {
+      const view = await open(query);
+      await new Promise((r) => setTimeout(r, 50));
+      expect([query, asked.filter((u) => u.includes('/availability'))]).toEqual([query, []]);
+      view.unmount();
+    }
+    // Control: the same link within maxGuests (3) searches.
+    await open({ arrival: '2027-07-01', departure: '2027-07-04', adults: '2', children: '1' });
+    await waitFor(() => expect(asked.some((u) => u.includes('/availability'))).toBe(true));
+  });
+
   it('title names the hotel; an unknown key is the 404 page', async () => {
     expect(await generateMetadata({ params: Promise.resolve({ publicKey: KEY }), searchParams: Promise.resolve({ lang: 'en' }) })).toMatchObject({
       title: 'Book your stay | Hotel Dunav',

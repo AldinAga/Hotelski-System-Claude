@@ -20,13 +20,16 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const KEY = /^[A-Za-z0-9_-]{1,100}$/;
 
+/** 'YYYY-MM-DD' that exists in the calendar (2026-13-45 and 2027-02-30 do not). */
+const realDay = (v: string) => DAY.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+
 /** The stay named in the link (?arrival=&departure=&adults=&children=); anything malformed is left out. */
 function stayOf(q: Query): Partial<Stay> {
   const out: Partial<Stay> = {};
   const arrival = one(q.arrival);
   const departure = one(q.departure);
-  if (arrival && DAY.test(arrival)) out.arrival = arrival;
-  if (departure && DAY.test(departure)) out.departure = departure;
+  if (arrival && realDay(arrival)) out.arrival = arrival;
+  if (departure && realDay(departure)) out.departure = departure;
   for (const k of ['adults', 'children'] as const) {
     const v = one(q[k]);
     if (v && /^\d{1,2}$/.test(v)) out[k] = Number(v);
