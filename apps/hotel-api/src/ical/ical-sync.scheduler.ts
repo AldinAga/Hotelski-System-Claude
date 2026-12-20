@@ -314,6 +314,20 @@ export class IcalSyncScheduler implements OnModuleDestroy {
       const outcome: PullOutcome = c.kind === 'not_modified' ? { kind: 'not_modified' } : { kind: 'body', events: c.events, clean: c.clean };
       const r = applyPull(prev, counters, outcome, now, today);
 
+      // A released event converted into a live reservation (Task 6): the reservation is never cancelled
+      // by a channel (R10); the front desk sees "Otkazano na kanalu?" until it resolves the conflict.
+      // Only released keys: an event that simply ended drops out of next without one.
+      if (r.released.length > 0) {
+        await tx.execute(sql`
+          INSERT INTO ical_conflict (property_id, unit_id, feed_id, night_from, night_to, kind, reservation_id, detected_at)
+          SELECT e.property_id, ${feed.unit_id}, e.feed_id, e.night_from, e.night_to, 'cancelled_on_channel', e.reservation_id,
+                 ${nowIso}::timestamptz
+            FROM ical_event e
+            JOIN reservation res ON res.property_id = e.property_id AND res.id = e.reservation_id
+           WHERE e.property_id = ${propertyId} AND e.feed_id = ${feed.id}
+             AND e.key = ANY(${pgArray(r.released)}::text[]) AND res.status = 'confirmed'
+          ON CONFLICT DO NOTHING`);
+      }
       // Upsert, never delete and insert: reservation_id (Task 6) and first_seen_at stay on the row.
       await tx.execute(sql`
         DELETE FROM ical_event

@@ -325,7 +325,7 @@ describe('product manifest', () => {
     // Phase 4i (iCal): prefix ical. sits on hotel.channels only. The list grows with the routes: Task 4 serves
     // ical.manage and ical.view; Task 5 adds ical.refresh (and its safe mode entry), Task 6 ical.convert.
     const PHASE_4I = [[/^ical\./, 'hotel.channels']] as const;
-    const PHASE_4I_ACTIONS = ['ical.manage', 'ical.refresh', 'ical.view'];
+    const PHASE_4I_ACTIONS = ['ical.convert', 'ical.manage', 'ical.refresh', 'ical.view'];
 
     it('the phase 4i actions served are exactly the plan list and sit only on hotel.channels, an add-on', () => {
       const actions = licensedActions(ta.app);
