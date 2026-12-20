@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { SetupService } from './auth/setup.service';
 import { BookingRequestDeadlines } from './booking-requests/booking-request-deadlines';
 import { HubLinkService } from './hub-link/hub-link.service';
+import { IcalSyncScheduler } from './ical/ical-sync.scheduler';
 import { NightAuditScheduler } from './business-day/night-audit.scheduler';
 import { migrate } from './db/migrate';
 import { PG_POOL } from './db/tokens';
@@ -28,5 +29,7 @@ export async function startServices(app: Pick<INestApplication, 'get'>): Promise
   app.get(OutboxDispatcher).start();
   // Phase 3: the connection to hotel-hub (Task 3) and the deadlines of booking requests (Task 6).
   app.get(HubLinkService).start();
+  // Phase 4i: the iCal sync checks the licence (hotel.channels) at every tick.
+  app.get(IcalSyncScheduler).start();
   app.get(BookingRequestDeadlines).start();
 }

@@ -29,13 +29,14 @@ import { GuestPortalModule } from './guest-portal/guest-portal.module';
 import { HubLinkModule } from './hub-link/hub-link.module';
 import { OnlinePaymentsModule } from './online-payments/online-payments.module';
 import { WebsiteModule } from './website/website.module';
+import { IcalModule } from './ical/ical.module';
 
 // The two global guards, in the order Nest runs them: who you are first
 // (401 without a session, unless @Public), then whether the licence allows
 // the route (@LicensedAction / @Unlicensed). Keep this order: an anonymous
 // caller must get 401, not a licence answer. test/auth.e2e-spec.ts pins it.
 @Module({
-  imports: [DatabaseModule, LicensingModule, AuthModule, InventoryModule, UnitsModule, RatesModule, ReservationsModule, CalendarModule, GuestsModule, BusinessDayModule, FolioModule, NightAuditModule, StaysModule, HousekeepingModule, MaintenanceModule, LegalModule, MailModule, PosLinkModule, CompaniesModule, SefModule, HubLinkModule, BookingRequestsModule, GalleryModule, WebsiteModule, OnlinePaymentsModule, GuestPortalModule],
+  imports: [DatabaseModule, LicensingModule, AuthModule, InventoryModule, UnitsModule, RatesModule, ReservationsModule, CalendarModule, GuestsModule, BusinessDayModule, FolioModule, NightAuditModule, StaysModule, HousekeepingModule, MaintenanceModule, LegalModule, MailModule, PosLinkModule, CompaniesModule, SefModule, HubLinkModule, BookingRequestsModule, GalleryModule, WebsiteModule, OnlinePaymentsModule, GuestPortalModule, IcalModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

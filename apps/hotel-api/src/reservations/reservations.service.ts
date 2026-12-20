@@ -42,6 +42,11 @@ export const MAX_GUESTS_PER_STAY = 50;
  */
 export const RESERVATION_KEY_LOCK_NS = 7_301_009;
 
+/** The (channel, externalId) advisory lock of book; a caller that takes it first (iCal convert) makes book's own a no-op. */
+export async function lockExternalKey(tx: Tx, propertyId: string, channel: string | undefined, externalId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${RESERVATION_KEY_LOCK_NS}::int, hashtext(${`${propertyId}:${channel}:${externalId}`}))`);
+}
+
 export interface BookStayInput {
   unitTypeId?: string;
   unitId?: string;
@@ -346,11 +351,26 @@ export class ReservationsService {
     }
   }
 
-  private async bookIn(tx: Tx, propertyId: string, data: BookInput, actor: Actor): Promise<BookResult> {
+  /**
+   * book inside the caller's transaction (iCal convert, phase 4i): the same parsing and steps as
+   * book, so the caller's locks must come before book's in the order above. An exclusion
+   * violation is the caller's to map (book answers it with unit_taken).
+   */
+  async bookWithin(
+    tx: Tx,
+    propertyId: string,
+    input: unknown,
+    actor: Actor,
+    opts: { skipConfirmation?: boolean } = {},
+  ): Promise<BookResult> {
+    const data = parseBookInput(input);
+    if (data.companyId && !this.licence.isModuleEnabled(B2B_MODULE)) throw moduleNotLicensed();
+    return this.bookIn(tx, propertyId, data, actor, opts.skipConfirmation === true);
+  }
+
+  private async bookIn(tx: Tx, propertyId: string, data: BookInput, actor: Actor, skipConfirmation = false): Promise<BookResult> {
     if (data.externalId !== undefined) {
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(${RESERVATION_KEY_LOCK_NS}::int, hashtext(${`${propertyId}:${data.channel}:${data.externalId}`}))`,
-      );
+      await lockExternalKey(tx, propertyId, data.channel, data.externalId);
       const existing = await this.findExternal(tx, propertyId, data);
       if (existing) return existing;
     }
@@ -412,8 +432,12 @@ export class ReservationsService {
       });
     }
 
-    // The confirmation e-mail is queued in this transaction (Task 9), before the audit row.
-    await this.outbox.enqueueReservation(tx, propertyId, 'reservation_confirmed', reservationId);
+    // The confirmation e-mail is queued in this transaction (Task 9), before the audit row. Skipped only
+    // by an internal caller (iCal convert: the channel has confirmed it to the guest, and our total is
+    // not the price agreed there); nothing in a request body can skip it.
+    if (!skipConfirmation) {
+      await this.outbox.enqueueReservation(tx, propertyId, 'reservation_confirmed', reservationId);
+    }
     await this.audit.record(tx, {
       propertyId,
       actorUserId: actor.id,
@@ -534,7 +558,7 @@ export class ReservationsService {
     return priced;
   }
 
-  private async findExternal(tx: Tx, propertyId: string, data: BookInput): Promise<BookResult | null> {
+  async findExternal(tx: Tx, propertyId: string, data: { channel?: string; externalId?: string }): Promise<BookResult | null> {
     const { rows } = await tx.execute<{ id: string; number: string }>(sql`
       SELECT id, number FROM reservation
        WHERE property_id = ${propertyId} AND channel = ${data.channel ?? null} AND external_id = ${data.externalId ?? null}`);

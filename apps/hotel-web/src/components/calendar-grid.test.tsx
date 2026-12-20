@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import type { CalendarView } from '@/lib/types';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { apiError, mockFetch } from '@/test/fetch-mock';
+import type { CalendarBar, CalendarView } from '@/lib/types';
 import { CalendarGrid } from './calendar-grid';
 
 const DBL = '11111111-1111-4111-8111-111111111111';
@@ -247,6 +248,154 @@ describe('CalendarGrid', () => {
     expect(onAssign).not.toHaveBeenCalled();
     // The unassigned list has no assign controls for such a stay.
     expect(screen.queryByRole('button', { name: 'Dodeli' })).toBeNull();
+  });
+
+  describe('iCal (phase 4i)', () => {
+    const FEED = '88888888-8888-4888-8888-888888888888';
+    const KEY = 'a'.repeat(64);
+    const channelBlock: CalendarBar = {
+      kind: 'block',
+      blockId: 'b2',
+      from: '2026-11-07',
+      to: '2026-11-09',
+      reason: 'channel',
+      channels: ['airbnb'],
+      events: [{ feedId: FEED, key: KEY, channel: 'airbnb', from: '2026-11-07', to: '2026-11-09' }],
+    };
+    const withBars = (bars: CalendarBar[]): Partial<CalendarView> => ({
+      units: [{ id: U101, name: 'Soba 101', unitTypeId: DBL, cleanliness: 'clean', bars }],
+      unassigned: [],
+    });
+    function renderIcal(opts: { canConvert: boolean; readOnly?: boolean; bars?: CalendarBar[] }) {
+      const onConverted = vi.fn();
+      render(
+        <CalendarGrid
+          view={view(withBars(opts.bars ?? [channelBlock]))}
+          readOnly={opts.readOnly ?? false}
+          onPickCell={vi.fn()}
+          onAssign={vi.fn()}
+          canConvert={opts.canConvert}
+          onConverted={onConverted}
+        />,
+      );
+      return { onConverted };
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('traka bloka sa kanala prikazuje „Airbnb" i dugme za pretvaranje samo uz ical.convert', () => {
+      renderIcal({ canConvert: false });
+      const shown = screen.getByTitle('Zauzeto na kanalu (iCal): Airbnb');
+      expect(shown).toHaveTextContent('Airbnb');
+      expect(shown).toHaveClass('channel');
+      expect(shown.style.gridColumn).toBe('8 / span 2');
+      expect(screen.queryByRole('button', { name: /Pretvori u rezervaciju/ })).toBeNull();
+
+      cleanup();
+      renderIcal({ canConvert: true });
+      const button = screen.getByRole('button', { name: /Pretvori u rezervaciju/ });
+      expect(button).toHaveAccessibleName('Airbnb · Zauzeto na kanalu (iCal) · Pretvori u rezervaciju');
+      expect(button).toHaveClass('channel');
+      expect(button.style.gridColumn).toBe('8 / span 2');
+      expect(button).toBeEnabled();
+    });
+
+    it('a manual block stays a plain block; a channel block without events has no button', () => {
+      renderIcal({
+        canConvert: true,
+        bars: [
+          { kind: 'block', blockId: 'b1', from: '2026-11-10', to: '2026-11-12', reason: 'maintenance' },
+          { ...channelBlock, events: [] },
+        ],
+      });
+      expect(screen.getByTitle('Blokada: Održavanje')).toBeInTheDocument();
+      expect(screen.getByTitle('Zauzeto na kanalu (iCal): Airbnb')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Pretvori u rezervaciju/ })).toBeNull();
+    });
+
+    it('safe mode: the button is there but disabled', () => {
+      renderIcal({ canConvert: true, readOnly: true });
+      expect(screen.getByRole('button', { name: /Pretvori u rezervaciju/ })).toBeDisabled();
+    });
+
+    it('forma ne nudi izmenu datuma; šalje samo gosta, osobe i cenovnik na ključ događaja', async () => {
+      const calls = mockFetch({
+        'GET /api/rate-plans': {
+          body: [
+            { id: 'p0', code: 'OLD', name: { sr: 'Stari' }, active: false },
+            { id: 'p1', code: 'BAR', name: { sr: 'Osnovni' }, active: true },
+          ],
+        },
+        [`POST /api/ical/events/${FEED}/${KEY}/convert`]: { status: 201, body: { reservationId: 'r7', number: 'R-2026-000007' } },
+      });
+      const { onConverted } = renderIcal({ canConvert: true });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /Pretvori u rezervaciju/ }));
+      const dialog = screen.getByRole('dialog', { name: 'Pretvori u rezervaciju: Soba 101' });
+
+      // The nights are the event's: text, no date field.
+      expect(dialog).toHaveTextContent('Airbnb: 7.11.2026 – 9.11.2026');
+      expect(dialog.querySelectorAll('input[type="date"]')).toHaveLength(0);
+      expect(within(dialog).queryByLabelText(/Dolazak|Odlazak/)).toBeNull();
+
+      await user.type(within(dialog).getByLabelText('Ime'), 'Ana');
+      await user.type(within(dialog).getByLabelText('Prezime'), 'Anić');
+      const plan = within(dialog).getByLabelText('Cenovnik');
+      await vi.waitFor(() => expect(within(plan).getAllByRole('option').map((o) => o.textContent)).toEqual(['BAR – Osnovni']));
+      await user.click(within(dialog).getByRole('button', { name: 'Pretvori u rezervaciju' }));
+
+      await vi.waitFor(() => expect(onConverted).toHaveBeenCalledWith({ reservationId: 'r7', number: 'R-2026-000007' }));
+      await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([
+        {
+          method: 'POST',
+          url: `/api/ical/events/${FEED}/${KEY}/convert`,
+          body: { holder: { firstName: 'Ana', lastName: 'Anić' }, adults: 2, children: 0, ratePlanId: 'p1' },
+        },
+      ]);
+    });
+
+    it.each([
+      ['ical_event_ended', 'Rezervacija sa kanala je završena i ne može se pretvoriti u našu rezervaciju.'],
+      ['unit_blocked', 'Jedinica je blokirana u tom periodu.'],
+      ['unit_taken', 'Jedinica je već zauzeta u tom periodu.'],
+    ])('a refused conversion (409 %s) shows the message and keeps the form', async (code, text) => {
+      mockFetch({
+        'GET /api/rate-plans': { body: [{ id: 'p1', code: 'BAR', name: { sr: 'Osnovni' }, active: true }] },
+        [`POST /api/ical/events/${FEED}/${KEY}/convert`]: apiError(409, code),
+      });
+      const { onConverted } = renderIcal({ canConvert: true });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /Pretvori u rezervaciju/ }));
+      const dialog = screen.getByRole('dialog');
+      await user.type(within(dialog).getByLabelText('Ime'), 'Ana');
+      await user.type(within(dialog).getByLabelText('Prezime'), 'Anić');
+      await vi.waitFor(() => expect(within(dialog).getByRole('button', { name: 'Pretvori u rezervaciju' })).toBeEnabled());
+      await user.click(within(dialog).getByRole('button', { name: 'Pretvori u rezervaciju' }));
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(text);
+      expect(within(dialog).getByLabelText('Ime')).toHaveValue('Ana');
+      expect(onConverted).not.toHaveBeenCalled();
+    });
+
+    it('a stay with an open iCal conflict is marked in words and with a mark; another stay is not', () => {
+      renderIcal({
+        canConvert: false,
+        bars: [
+          { kind: 'stay', stayId: 's1', reservationId: 'r1', number: 'R-2026-000001', guest: 'Petar Petrović', arrival: '2026-11-03', departure: '2026-11-06', status: 'expected', icalConflict: true },
+          { kind: 'stay', stayId: 's2', reservationId: 'r2', number: 'R-2026-000002', guest: 'Jovan Jović', arrival: '2026-11-10', departure: '2026-11-12', status: 'expected' },
+        ],
+      });
+      const marked = screen.getByRole('link', { name: /R-2026-000001/ });
+      expect(marked).toHaveAccessibleName('R-2026-000001 · Petar Petrović · Moguća dupla rezervacija (iCal)');
+      expect(marked).toHaveClass('ical-conflict');
+      expect(marked.querySelector('.ical-flag')).not.toBeNull();
+      const plain = screen.getByRole('link', { name: /R-2026-000002/ });
+      expect(plain).toHaveAccessibleName('R-2026-000002 · Jovan Jović');
+      expect(plain).not.toHaveClass('ical-conflict');
+    });
   });
 
   it('read only (safe mode): no drag, no assign, no new reservation from a cell; bars still shown', () => {

@@ -206,3 +206,15 @@ Sve je već u `product/manifest.json` (dodaci, `core: false`), pa **manifest ost
 `hub.manage` je na `hotel.core`, a `ips.view` na `hotel.folio` (jezgro). Provera: `GET /licence` mora da navede četiri
 modula i oba limita; ako nešto fali, vlasnik ga dodaje planu u Admin Panel UI (bez izmene koda). Hub čita module istog
 klijenta preko `licenses/check`, pa ista izmena plana važi i za hub (keš do 5 min).
+
+### Faza 4i: modul `hotel.channels` (iCal)
+
+Modul `hotel.channels` već postoji u `product/manifest.json` kao dodatak (`core: false`, zavisi od `hotel.core`), pa
+**manifest ostaje `0.1.0`** i ne objavljuje se ponovo. Akcije `ical.view`, `ical.manage`, `ical.refresh` (i `ical.convert`
+sa Taskom 6) stoje samo na tom modulu; `manifest.spec.ts` to drži. Plan staging instalacije mora da nosi `hotel.channels`,
+inače su rute `/ical/*` 403 `module_not_licensed`, a posao povlačenja ne radi. Provera: `GET /licence` mora da navede
+`hotel.channels`; ako fali, vlasnik ga dodaje planu u Admin Panel UI (bez izmene koda), pa licenca stiže sledećim
+heartbeat-om (do 5 min). Hub (izvoz, kad stigne) čita isti modul preko `licenses/check`.
+
+Istek licence ili isključen modul zaustavlja povlačenje, a blokovi sa kanala ostaju (odluka vlasnika 3). Nema novog zahteva
+za Admin Panel. Detalji: `docs/contracts/ical.md`.

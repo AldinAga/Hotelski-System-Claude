@@ -397,6 +397,57 @@ main.wide {
   border: 1px solid var(--line);
 }
 
+/* Nights taken on a channel (iCal): their own colour, and a button when it can be converted. */
+.bar.block.channel {
+  background: #f1e9fb;
+  color: #4d2380;
+  border: 1px solid #7b4bb8;
+  font-weight: 600;
+}
+
+button.bar {
+  min-height: 40px;
+  padding: 0 8px;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.bar.block.channel:hover:not(:disabled) {
+  background: #e4d5f7;
+}
+
+button.bar:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A stay with an open iCal conflict: an inner ring and a mark, never the colour alone (outline stays for focus). */
+.bar.stay.ical-conflict {
+  box-shadow: inset 0 0 0 3px var(--danger);
+}
+
+.ical-flag {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-weight: 700;
+}
+
+.ical-banner-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-weight: 400;
+}
+
 /* The stay or block goes on beyond the shown days. */
 .bar.cont-before {
   border-top-left-radius: 0;

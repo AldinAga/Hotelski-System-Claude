@@ -37,7 +37,6 @@ const NOT_A_FORM_LABEL: Record<string, string> = {
   closed: 'a button on the price screen, not a field',
   registryId: 'the label follows the legal form: "Matični broj", "JMBG" or both while it is not chosen',
   source: 'set by the screen, never typed',
-  channel: 'set by the screen, never typed',
   stays: 'the list of stays, not one field',
   version: 'sent by the screen from what it read',
   guestId: 'chosen from a list',

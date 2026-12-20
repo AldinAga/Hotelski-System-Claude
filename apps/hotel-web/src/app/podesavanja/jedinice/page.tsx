@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, send } from '@/lib/api';
 import { addDays, formatDay, isDay, today } from '@/lib/format';
+import { CHANNEL_BLOCK_LABEL } from '@/lib/ical-messages';
 import { messageFor } from '@/lib/messages';
 import { useCanChangeSettings } from '@/lib/use-role';
 import {
@@ -40,7 +41,8 @@ function nightsLabel(from: string, to: string): string {
   return `${formatDay(from)} – ${formatDay(addDays(to, -1))}`;
 }
 
-const reasonLabel = (r: BlockReason) => BLOCK_REASONS.find((x) => x.value === r)?.label ?? r;
+const reasonLabel = (r: BlockReason | 'channel') =>
+  r === 'channel' ? CHANNEL_BLOCK_LABEL : (BLOCK_REASONS.find((x) => x.value === r)?.label ?? r);
 
 export default function UnitsPage() {
   // Units, types and blocks change for owner and manager only (@Roles in hotel-api).

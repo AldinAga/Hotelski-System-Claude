@@ -241,6 +241,23 @@ URI je tajna: ne čuva se u logu ni u repou.
   potvrđena rezervacija gosta „Smoke Test 3", link za karticu i portal). Gostov deo (mock plaćanje, online prijava)
   radi se ručno iz mejla, pa se skripta pokrene ponovo. Radi samo dok je Turnstile isključen na API-ju i hubu.
 
+## Faza 4i — iCal
+
+- **Šta radi:** uvoz kalendara kanala (Booking.com, Airbnb, Vrbo/Expedia) bez channel managera. `hotel-api` svakih 15 min
+  povlači `.ics` URL feed-a (jedan feed po jedinici) i zatvara te noći blokom sa razlogom `channel`. Pravila, pragovi i
+  SSRF zaštita: `docs/contracts/ical.md`. Samo uvoz je izgrađen; izvoz je isključen (`409 ical_export_unavailable`).
+- **Gde se podešava:** `podešavanja/ical` u recepciji (feed-ovi, osvežavanje, uputstva po kanalu); konflikti i pretvaranje u rezervaciju su na kalendaru.
+  URL feed-a je tajna: čuva se zapečaćen, a odgovor nosi samo ime hosta.
+- **Licenca:** modul `hotel.channels` (dodatak) mora biti u planu staging instalacije. Manifest ostaje `0.1.0`.
+  Istek licence zaustavlja povlačenje, i ručno osvežavanje (`403 licence_expired_refresh`); blokovi ostaju. Detalji: `docs/contracts/admin-panel.md`.
+- **Izvoz tek sa javnim hubom i domenom.** Kanal mora da vidi link, a `hotel-hub-web` na NAS-u je samo na LAN-u. Redosled
+  deploy-a kad izvoz stigne: prvo hub, pa instalacija (stari hub odbija poruku `ical.export` konačnim NACK-om).
+- **Pi-hole** može da blokira domen kanala (vraća `0.0.0.0`); feed tada ima grešku `address_not_public`. Vlasnik dodaje
+  domen na whitelist, ne menjamo DNS.
+- **Migracija `0031`** prolazi pri prvom pokretanju API-ja posle deploy-a; `backup-db.sh` već radi pre toga.
+- **Neproveren deo:** nema stvarnog `.ics` vlasnika, fikstre su sintetičke, a uputstva po kanalima ostaju neproverena dok
+  vlasnik ne potvrdi da opcija postoji u njegovom nalogu.
+
 ## Portovi
 
 Novi servis dobija sledeći slobodan port iz opsega `4200–4299` i upisuje se u tabelu, `.env.example` i

@@ -41,4 +41,8 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'site.view',
   'ips.view',
   'portal.view',
+  // Phase 4i: the iCal feed list is read only. An expired licence stops every pull, the manual
+  // refresh too (owner decision 20.12.2026), and the blocks stay; ical.refresh, ical.manage and
+  // ical.convert are blocked.
+  'ical.view',
 ]);

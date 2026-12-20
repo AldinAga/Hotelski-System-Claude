@@ -379,10 +379,17 @@ export class UnitsService {
    */
   private async assertNoOpenBlocks(tx: Tx, propertyId: string, unitId: string): Promise<void> {
     const today = await this.inventory.today(tx, propertyId);
-    const { rows } = await tx.execute<{ id: string }>(sql`
-      SELECT id FROM unit_block
+    const { rows } = await tx.execute<{ id: string; reason: string }>(sql`
+      SELECT id, reason FROM unit_block
        WHERE property_id = ${propertyId} AND unit_id = ${unitId} AND upper(period) > ${today}::date
-       ORDER BY lower(period) LIMIT 1`);
+       ORDER BY reason = 'channel' DESC, lower(period) LIMIT 1`);
+    // A block from an iCal feed cannot be removed by hand (block_managed_by_ical): the feed has to go first.
+    // Without hotel.channels the front desk may delete it, so it is a block like any other (unit_has_blocks).
+    if (rows[0]?.reason === 'channel' && this.licence.isModuleEnabled('hotel.channels')) {
+      throw new DomainError('unit_has_ical_blocks', 'Jedinica ima blokadu sa iCal feed-a; prvo uklonite feed.', 409, {
+        blockId: rows[0].id,
+      });
+    }
     if (rows[0]) {
       throw new DomainError('unit_has_blocks', 'Jedinica ima blokadu koja još traje; prvo je uklonite.', 409, {
         blockId: rows[0].id,

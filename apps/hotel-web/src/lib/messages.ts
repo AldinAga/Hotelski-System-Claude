@@ -73,6 +73,15 @@ export const MESSAGES: Record<string, string> = {
   block_overlap: 'Jedinica je u tom periodu već blokirana.',
   block_ended: 'Blokada je završena i ne može se ukloniti.',
   block_not_found: 'Blokada ne postoji. Osvežite stranicu.',
+  block_managed_by_ical: 'Ovu blokadu vodi iCal kalendar kanala i ne može se ukloniti ručno. Uklonite ili isključite feed u podešavanjima iCal kalendara.',
+
+  // iCal in the calendar: converting a channel block, the conflict list (phase 4i)
+  ical_event_not_found: 'Rezervacija sa kanala više ne postoji u kalendaru. Osvežite kalendar.',
+  ical_event_ended: 'Rezervacija sa kanala je završena i ne može se pretvoriti u našu rezervaciju.',
+  ical_reservation_cancelled: 'Ova rezervacija sa kanala je već pretvorena u našu rezervaciju koja je otkazana. Napravite novu rezervaciju ručno.',
+  licence_expired_refresh: 'Licenca je istekla ili iCal modul nije u licenci, pa osvežavanje kalendara kanala nije moguće. Postojeće blokade ostaju.',
+  ical_conflict_not_found: 'Stavka ne postoji. Osvežite stranicu.',
+  ical_conflict_automatic: 'Ovu stavku zatvara sinhronizacija sama kad se uzrok ukloni.',
 
   // rates
   rate_plan_not_found: 'Cenovnik ne postoji. Osvežite stranicu.',

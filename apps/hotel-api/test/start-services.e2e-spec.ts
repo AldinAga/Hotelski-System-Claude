@@ -4,6 +4,7 @@ import { SetupService } from '../src/auth/setup.service';
 import { NightAuditScheduler } from '../src/business-day/night-audit.scheduler';
 import { BookingRequestDeadlines } from '../src/booking-requests/booking-request-deadlines';
 import { HubLinkService } from '../src/hub-link/hub-link.service';
+import { IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
 import * as migrateModule from '../src/db/migrate';
 import { LicenceService } from '../src/licensing/licence.service';
 import { OutboxDispatcher } from '../src/mail/outbox.dispatcher';
@@ -59,22 +60,31 @@ describe('startServices', () => {
     jest.spyOn(ta.app.get(BookingRequestDeadlines), 'start').mockImplementation(() => {
       calls.push('request-deadlines');
     });
+    // Phase 4i: the iCal sync starts after the hub link; its timer stops with the app.
+    const ical = ta.app.get(IcalSyncScheduler);
+    jest.spyOn(ical, 'start').mockImplementation(() => {
+      calls.push('ical-sync');
+      IcalSyncScheduler.prototype.start.call(ical);
+    });
 
     try {
       expect(timerOf(scheduler)).toBeNull();
       expect(timerOf(dispatcher)).toBeNull();
+      expect(timerOf(ical)).toBeNull();
 
       await startServices(ta.app);
 
-      expect(calls).toEqual(['migrate', 'setup', 'licence', 'scheduler', 'dispatcher', 'hub-link', 'request-deadlines']);
+      expect(calls).toEqual(['migrate', 'setup', 'licence', 'scheduler', 'dispatcher', 'hub-link', 'ical-sync', 'request-deadlines']);
       expect(timerOf(scheduler)).not.toBeNull();
       expect(timerOf(dispatcher)).not.toBeNull();
+      expect(timerOf(ical)).not.toBeNull();
 
       await ta.app.close();
       closed = true;
 
       expect(timerOf(scheduler)).toBeNull();
       expect(timerOf(dispatcher)).toBeNull();
+      expect(timerOf(ical)).toBeNull();
     } finally {
       jest.restoreAllMocks();
     }
