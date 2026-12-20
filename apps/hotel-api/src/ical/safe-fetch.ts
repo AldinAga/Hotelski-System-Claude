@@ -55,6 +55,8 @@ const V6_RANGES: Array<[string, number]> = [
   ['fe80::', 10],
   ['ff00::', 8],
   ['2001:db8::', 32],
+  ['2001::', 32], // Teredo: odbija se u celini
+  ['64:ff9b:1::', 48], // lokalna NAT64 (RFC 8215): odbija se u celini
 ];
 
 const V4_BLOCKED = new BlockList();
@@ -115,6 +117,10 @@ export function isPublicAddress(ip: string): boolean {
   // ::ffff:0:0/96 (IPv4-mapped) i 64:ff9b::/96 (NAT64): ugrađena IPv4 adresa odlučuje.
   if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPublicV4(embedded);
   if (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12)) return isPublicV4(embedded);
+  // ::ffff:0:a.b.c.d (IPv4-translated, RFC 2765): ugrađena IPv4 adresa odlučuje.
+  if (zeros(0, 8) && b[8] === 0xff && b[9] === 0xff && b[10] === 0 && b[11] === 0) return isPublicV4(embedded);
+  // 2002::/16 (6to4): IPv4 adresa je iza prefiksa.
+  if (b[0] === 0x20 && b[1] === 0x02) return isPublicV4(`${b[2]}.${b[3]}.${b[4]}.${b[5]}`);
   if (zeros(0, 12)) return false; // ::/96 (zastareli IPv4-kompatibilni oblik, `::`, `::1`)
   const canonical = Array.from({ length: 8 }, (_, i) => ((b[2 * i] << 8) | b[2 * i + 1]).toString(16)).join(':');
   try {
@@ -242,20 +248,21 @@ function getOnce(
 
     const onResponse = (res: IncomingMessage): void => {
       const status = res.statusCode ?? 0;
+      // Telo odgovora koji ne čitamo se zatvara (destroy), ne troši (resume): beskonačno telo ne sme da ostane otvoreno.
       if (REDIRECT_STATUSES.has(status)) {
-        res.resume();
+        res.destroy();
         const location = res.headers.location;
         if (location) finish({ kind: 'redirect', location });
         else done(fail('http_status', { httpStatus: status }));
         return;
       }
       if (status === 304) {
-        res.resume();
+        res.destroy();
         done({ ok: true, status: 304 });
         return;
       }
       if (status !== 200) {
-        res.resume();
+        res.destroy();
         const retry = status === 429 || status === 503 ? parseRetryAfter(res.headers['retry-after']) : undefined;
         done(fail('http_status', retry === undefined ? { httpStatus: status } : { httpStatus: status, retryAfterSeconds: retry }));
         return;
