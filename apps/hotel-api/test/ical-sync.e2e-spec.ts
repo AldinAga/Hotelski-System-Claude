@@ -350,6 +350,31 @@ describe('iCal sync job (e2e)', () => {
       expect((await conflicts()).map((c) => c.open)).toEqual([false]);
     });
 
+    it('a conflict that began before today stays the same row through the day change: not resolved, not rewritten, detected_at kept', async () => {
+      const unitId = await untypedUnit();
+      const manual = await fd.post(`/units/${unitId}/blocks`, { from: '2026-11-02', to: '2026-11-04', reason: 'other' }, fd.manager);
+      expect(manual.status).toBe(201);
+      await feed(unitId);
+      serveCal(URL_AIRBNB, [['a1', '2026-11-01', '2026-11-05']]);
+      await job.runOnce();
+      const rows = () =>
+        fd.sql<{ id: string; from: string; to: string; detected_at: string; resolved_at: string | null }>(
+          `SELECT id, night_from::text AS "from", night_to::text AS "to", detected_at::text AS detected_at, resolved_at::text AS resolved_at
+             FROM ical_conflict ORDER BY detected_at, night_from`,
+        );
+      const first = await rows();
+      // The event began yesterday: the conflict starts today, the manual block's first night.
+      expect(first.map((c) => [c.from, c.to, c.resolved_at])).toEqual([['2026-11-02', '2026-11-04', null]]);
+
+      await at(DAY_MS); // today is now 2026-11-03: the stored conflict began before today
+      expect((await job.runOnce()).pulled).toBe(1);
+      expect(await rows()).toEqual(first);
+      expect((await blocksOf(unitId)).map((b) => [b.from, b.to, b.reason])).toEqual([
+        ['2026-11-02', '2026-11-04', 'other'],
+        ['2026-11-04', '2026-11-05', 'channel'],
+      ]);
+    });
+
     it('Airbnb and Booking on the same nights: one block, channels both, conflict channels_overlap', async () => {
       const unitId = await untypedUnit();
       await feed(unitId, 'airbnb', URL_AIRBNB);
@@ -586,8 +611,8 @@ describe('iCal sync job (e2e)', () => {
 
   describe('fix round 1', () => {
     /** A calendar with one more event that the parser must skip (bad_event_skipped: the body is not clean). */
-    const dirty = (events: Array<[string, string, string, string?]>) =>
-      cal(events).replace('END:VCALENDAR', 'BEGIN:VEVENT\r\nUID:broken\r\nDTSTART;VALUE=DATE:notadate\r\nEND:VEVENT\r\nEND:VCALENDAR');
+    const dirty = (list: Array<[string, string, string, string?]>) =>
+      cal(list).replace('END:VCALENDAR', 'BEGIN:VEVENT\r\nUID:broken\r\nDTSTART;VALUE=DATE:notadate\r\nEND:VEVENT\r\nEND:VCALENDAR');
     const events = () =>
       fd.sql<{ from: string; in_last_body: boolean; missing_count: number }>(
         `SELECT night_from::text AS "from", in_last_body, missing_count FROM ical_event ORDER BY night_from`,

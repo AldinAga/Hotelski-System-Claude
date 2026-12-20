@@ -3,10 +3,9 @@
 Plan: `docs/superpowers/plans/2026-12-19-phase-4i-ical-sync.md`. Modul `hotel.channels`, akcije `ical.*`.
 Ovaj ugovor opisuje šta kod stvarno radi. Gde se razlikuje od plana, važi kod, a razlika je navedena.
 
-**Stanje grane (taskovi 1–5 gotovi, 6–10 nisu):** izgrađeni su parser, pravilo oslobađanja, bezbedno povlačenje,
-model podataka sa rutama za feed-ove, posao povlačenja i usklađivanje kalendara. Nisu izgrađeni: pretvaranje
-blokade u rezervaciju (Task 6), poruka `ical.export` i hub ruta (Taskovi 7 i 8), ekrani u aplikaciji (Taskovi 9 i 10).
-Ono što u ovom dokumentu stoji o njima je plan, i tako je označeno.
+**Stanje grane:** izgrađeni su uvoz, pretvaranje blokade u rezervaciju (Task 6), kalendar sa konfliktima (Task 9) i ekrani
+(Task 10). Nisu izgrađeni poruka `ical.export` i hub ruta (Taskovi 7 i 8), pa je izvoz isključen. Ono što u ovom
+dokumentu stoji o izvozu je plan, i tako je označeno.
 
 ## Smerovi
 
@@ -27,15 +26,15 @@ Svaka nosi `property_id` i složene strane ključeve kao `0005`–`0029`.
 | Tabela | Čemu služi |
 |---|---|
 | `ical_feed` | jedan feed jedne jedinice, smer `import` ili `export`, kanal `airbnb`, `booking`, `expedia`, `vrbo`, `other`. Uvoz nosi `url_enc` (zapečaćeno kroz `SecretBox`) i `url_host`; izvoz nosi samo `token_hash` (sha256, 64 heks znaka). Još: `etag`, `last_modified`, `last_ok_at`, `last_outcome`, `last_error_code`, `warnings`, `consecutive_errors`, brojači pravila oslobađanja (`empty_streak`, `first_empty_at`, `last_body_clean`), `next_pull_at`, `lease_until`. Jedinstveno po (jedinica, smer, kanal). |
-| `ical_event` | šta su videla poslednja povlačenja: heš UID-a (`key`), noći od–do, `in_last_body`, `missing_count`, `first_missing_at`, `reservation_id` (za Task 6). `SUMMARY` i `DESCRIPTION` se ne čuvaju. |
+| `ical_event` | šta su videla poslednja povlačenja: heš UID-a (`key`), noći od–do, `in_last_body`, `missing_count`, `first_missing_at`, `reservation_id` (veza sa pretvorenom rezervacijom). `SUMMARY` i `DESCRIPTION` se ne čuvaju. |
 | `ical_block_link` | koji kanali drže blok `unit_block` sa razlogom `channel`. Veza bez kanala ne postoji: kad poslednji kanal ode, blok se skida. |
-| `ical_conflict` | noć koju kanal traži a mi je ne možemo dati. Vrste: `stay`, `type_full`, `manual_block`, `channels_overlap`, `cancelled_on_channel`. Poslednja se još ne upisuje (Task 6). Otvoren konflikt je jedinstven po (feed, vrsta, noći, boravak). |
+| `ical_conflict` | noć koju kanal traži a mi je ne možemo dati. Vrste: `stay`, `type_full`, `manual_block`, `channels_overlap`, `cancelled_on_channel`. Poslednju upisuje posao povlačenja kad nestane događaj pretvoren u rezervaciju, a zatvara je recepcija (`POST /ical/conflicts/:id/resolve`) ili sam povratak događaja. Ostale vrste zatvara usklađivanje samo. Otvoren konflikt je jedinstven po (feed, vrsta, noći, boravak). |
 
 Uz to, `unit_block.reason` dobija vrednost `channel`, a `created_by` sme da bude prazan samo za taj razlog. Ručna ruta
 `POST /units/:id/blocks` ne prima `channel`.
 
 Prava (`@LicensedAction`, modul `hotel.channels`): `ical.view` (owner, manager, receptionist), `ical.manage` (owner,
-manager), `ical.refresh` (owner, manager, receptionist). `ical.convert` dolazi sa Taskom 6. `SAFE_MODE_ALLOWED` ima
+manager), `ical.refresh` (owner, manager, receptionist). `ical.convert` (owner, manager, receptionist; nije u sigurnom režimu). `SAFE_MODE_ALLOWED` ima
 tačno `ical.view` i `ical.refresh`.
 
 Rute: `GET /ical/feeds`, `POST /ical/feeds`, `PATCH /ical/feeds/:id`, `DELETE /ical/feeds/:id`,
@@ -45,11 +44,11 @@ Jedinica mora biti aktivna (`409 unit_inactive`); drugi feed istog kanala za ist
 
 ## Odluke vlasnika (20.12.2026)
 
-1. **Kanal bez iCal opcije:** veza se isključuje. Nema ručnog unosa `.ics` i nema čekanja na channel manager. UI (Task 10)
+1. **Kanal bez iCal opcije:** veza se isključuje. Nema ručnog unosa `.ics` i nema čekanja na channel manager. UI
    piše razlog.
 2. **Prekid povlačenja duži od 30 min:** zadržava se poslednje stanje, ništa se ne zatvara automatski. Feed dobija status
    `stale` kad je `now - last_ok_at` veće od `ICAL_STALE_MS` (30 min), a recepcija vidi upozorenje i oznaku „zastarelo od …"
-   (polje `lastSuccessAt`). Prikaz je Task 9 i 10. Neuspeh nikad ne pomera `last_ok_at`. Dok traju greške status je
+   (polje `lastSuccessAt`). Prikazuju ga kalendar i `/podesavanja/ical`. Neuspeh nikad ne pomera `last_ok_at`. Dok traju greške status je
    `failing` (proverava se pre `stale`), a `lastSuccessAt` i dalje pokazuje od kada je stanje staro.
 3. **Istek licence ili isključen `hotel.channels`:** blokovi ostaju, povlačenje staje. Posao ne radi kad resolver dozvoljava
    samo kroz sigurni režim. Ručno osvežavanje u sigurnom režimu i dalje radi (`ical.refresh` je u `SAFE_MODE_ALLOWED`);
@@ -73,7 +72,7 @@ Jedinica mora biti aktivna (`409 unit_inactive`); drugi feed istog kanala za ist
 | R7 | Izmenjeno odlukom 3: posao staje van punog pristupa licenci, blokovi ostaju. Izvoz bi u sigurnom režimu slao ceo horizont kao zauzet, a hub sa isključenim modulom služio potpuno zatvoren kalendar, nikad prazan `200` ni `404` za postojeći token. | uvoz radi, izvoz plan |
 | R8 | Hotel bez veze sa hubom: hub služi poslednje stanje, bez automatskog zatvaranja. Za uvoz važi odluka 2 (upozorenje, bez zatvaranja). | uvoz radi, izvoz plan |
 | R9 | Parser je sopstven (`ical-parse.ts`). Razume `VEVENT`, `UID`, `RECURRENCE-ID`, `DTSTART`/`DTEND`/`DURATION`, `VALUE=DATE`, UTC (`Z`), `TZID` i plutajuće vreme, `STATUS`, `TRANSP`, `RRULE`. `RRULE` se ne razvija: blokira se prva pojava i feed dobija upozorenje `rrule_ignored`. `TRANSP:TRANSPARENT` ipak blokira (`transparent_blocked`). Ostala upozorenja: `missing_uid`, `bad_event_skipped`, `utc_converted`. Kraj pre ili jednak početku, kao i događaj bez kraja, zauzima jednu noć. Ključ događaja je sha256 od `UID|RECURRENCE-ID`; bez UID-a sha256 od `nouid|od|do`. Greške tela: `not_icalendar`, `truncated` (nema `END:VCALENDAR`), `too_many_events`. | radi |
-| R10 | Blokada sa kanala postaje rezervacija tek kad je recepcija „pretvori" (jedna transakcija: skine blok, pozove `book` sa `source = 'ota'`, `channel`, `externalId = 'ical:<feedId>:<ključ>'`). Otkaz na kanalu nikad ne otkazuje našu rezervaciju. Usklađivanje već zna za vezu `ical_event.reservation_id` (noć te rezervacije ne pravi konflikt `stay`). | plan, Task 6 |
+| R10 | Blokada sa kanala postaje rezervacija tek kad je recepcija „pretvori" (jedna transakcija: skine blok, pozove `book` sa `source = 'ota'`, `channel`, `externalId = 'ical:<feedId>:<ključ>'`). Otkaz na kanalu nikad ne otkazuje našu rezervaciju. Usklađivanje već zna za vezu `ical_event.reservation_id` (noć te rezervacije ne pravi konflikt `stay`). | radi |
 | R11 | Par (jedinica, kanal) koristi iCal ili channel manager, nikad oba. Faza 4 odbija mapiranje jedinice koja ima iCal feed istog kanala (409). Provera je u kodu faze 4, ne ovde. | plan, faza 4 |
 
 ## Pravilo oslobađanja (R3) i pragovi
@@ -190,5 +189,5 @@ na whitelist.
 
 ## Nepokriveno testovima i mutacijama
 
-Zaključak taskova 1–5: `tsc` i Jest nisu pokrenuti na računaru (nema `node_modules`), proveravaju se na CI-ju. Mutacioni
-dokazi (SSRF, pravilo oslobađanja, licenca, uloga, curenje tajne) nisu urađeni u taskovima 1–5. Ovaj dokument ih ne tvrdi.
+Mutacioni dokazi (SSRF, pravilo oslobađanja, licenca, uloga, curenje tajne) nisu urađeni; odloženi su (vidi izveštaj faze).
+Nijedan test ne zavisi od interneta ni od DNS-a: resolver i transport se ubacuju.

@@ -106,6 +106,31 @@ describe('licensed routes (e2e)', () => {
       }
     });
 
+    it('phase 4i: every /ical/* route is classified, on hotel.channels, with exactly the planned action', async () => {
+      const app = await boot(config);
+      try {
+        const ical = discoverRoutes(app)
+          .filter((r) => r.path.startsWith('/ical/'))
+          .map((r) => `${r.method} ${r.path} ${r.annotated ? `${r.module}:${r.action}` : 'UNCLASSIFIED'}`)
+          .sort();
+        expect(ical).toEqual(
+          [
+            'DELETE /ical/feeds/:id hotel.channels:ical.manage',
+            'GET /ical/conflicts hotel.channels:ical.view',
+            'GET /ical/feeds hotel.channels:ical.view',
+            'PATCH /ical/feeds/:id hotel.channels:ical.manage',
+            'POST /ical/conflicts/:id/resolve hotel.channels:ical.convert',
+            'POST /ical/events/:feedId/:key/convert hotel.channels:ical.convert',
+            'POST /ical/feeds hotel.channels:ical.manage',
+            'POST /ical/feeds/:id/refresh hotel.channels:ical.refresh',
+            'POST /ical/feeds/:id/rotate hotel.channels:ical.manage',
+          ].sort(),
+        );
+      } finally {
+        await app.close();
+      }
+    });
+
     it('positive control: a controller without an annotation is reported', async () => {
       const app = await boot(config, [ForgottenController]);
       try {

@@ -246,7 +246,7 @@ URI je tajna: ne čuva se u logu ni u repou.
 - **Šta radi:** uvoz kalendara kanala (Booking.com, Airbnb, Vrbo/Expedia) bez channel managera. `hotel-api` svakih 15 min
   povlači `.ics` URL feed-a (jedan feed po jedinici) i zatvara te noći blokom sa razlogom `channel`. Pravila, pragovi i
   SSRF zaštita: `docs/contracts/ical.md`. Samo uvoz je izgrađen; izvoz je isključen (`409 ical_export_unavailable`).
-- **Gde se podešava:** `podešavanja/ical` u recepciji (ekran dolazi sa Taskom 10; do tada samo rute `/ical/feeds`).
+- **Gde se podešava:** `podešavanja/ical` u recepciji (feed-ovi, osvežavanje, uputstva po kanalu); konflikti i pretvaranje u rezervaciju su na kalendaru.
   URL feed-a je tajna: čuva se zapečaćen, a odgovor nosi samo ime hosta.
 - **Licenca:** modul `hotel.channels` (dodatak) mora biti u planu staging instalacije. Manifest ostaje `0.1.0`.
   Istek licence zaustavlja povlačenje, blokovi ostaju. Detalji: `docs/contracts/admin-panel.md`.
