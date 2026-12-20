@@ -14,8 +14,9 @@ Da li je baš ova greška oborila 87c686a5, ili je istekao plaćeni period pretp
 podaci iz Admin Panel UI-ja (vidi „Komande za vlasnika", korak 3). Vremenska linija ispod ostavlja oba objašnjenja
 mogućim.
 
-Popravljeno u ovoj grani: hotel sada sam traži obnovu od pola trajanja licence, `GET /licence` vraća broj
-preostalih dana i prag upozorenja (14, 7, 1), a baner u recepciji upozorava svaku ulogu i kaže ko treba da reaguje.
+Popravljeno u ovoj grani: hotel sada sam traži obnovu od pola trajanja licence, sa razmakom 5/10/20/40/60 min posle
+neuspeha. `GET /licence` vraća broj preostalih dana, prag upozorenja (14, 7, 1) i poslednji pokušaj obnove, a baner u
+recepciji upozorava svaku ulogu, kaže ko treba da reaguje i tačno šta posle isteka radi.
 
 ## Uzrok, iz koda
 
@@ -64,34 +65,80 @@ perioda (ili probne pretplate). Repo ne beleži kada je plan menjan ni kada je p
 ## Šta je popravljeno
 
 1. Obnova (`apps/hotel-api/src/licensing/licence.service.ts`):
-   - `renewalDue()` (red 59): prošla je polovina trajanja držane licence (`issued_at` do `valid_until`).
-   - `runHeartbeat()` (red 395-396): `GET /v1/license` kad je revizija novija **ili** `renewalDue`. Neizmenjena
-     licenca je `304`, pa posle polovine trajanja hotel pita na svakih 5 min dok ne stigne nova revizija. Isto važi u
-     grace-u i posle isteka: čim vlasnik produži pretplatu, licenca stiže sledećim heartbeat-om.
-2. `GET /licence` (`LicenceSnapshot`, red 332): nova polja `expiryMode` (`safe_mode`/`hard_lock`, za VALID, GRACE i
-   EXPIRED), a samo za VALID još `daysLeft` (celi dani do `validUntil`, zaokruženo naviše) i `expiryWarning`
-   (`14`, `7`, `1` ili `null`).
-3. Baner (`apps/hotel-web/src/components/licence-banner.tsx`), vidljiv svim ulogama na svakom ekranu sa `AppShell`:
+   - `renewalDue()` (red 61): strogo posle polovine trajanja držane licence, isto kao `refreshDue` u Admin Panelu
+     (`valid_until - now < span / 2`).
+   - `runHeartbeat()` (red 427-455): `GET /v1/license` kad je revizija novija **ili** `renewalDue`.
+   - Razmak posle neuspeha (`RENEWAL_BACKOFF_MS`, red 72; primena red 441-452): posle 1., 2., 3., 4. neuspešnog
+     preuzimanja zaredom čeka se 5, 10, 20, 40 min, zatim po 1 h. Neuspeh je mrežna greška ili 5xx, odbijanje 4xx,
+     `304` dok je obnova na redu (Admin Panel nije izdao novi zakup) i licenca koja ne prolazi proveru. Revizija koju
+     Admin Panel objavi posle poslednjeg neuspeha (vlasnik je platio) preuzima se odmah, bez čekanja. Heartbeat i dalje
+     ide na 5 min; samo dodatni `GET` se proređuje.
+   - Na neuspeh držana licenca ostaje netaknuta (`fetchLicence`, red 473, vraća razlog i ništa ne upisuje).
+2. `GET /licence` (`LicenceSnapshot`): `expiryMode` (`safe_mode`/`hard_lock`, za VALID, GRACE i EXPIRED); samo za
+   VALID `daysLeft` (celi dani do `validUntil`, naviše) i `expiryWarning` (`14`, `7`, `1` ili `null`); `renewal`
+   (red 251) kad je od starta API-ja bilo pokušaja: `lastAttemptAt`, `ok`, `error` (`unavailable`, `refused`,
+   `not_renewed`, `invalid_licence`) i `nextAttemptAt` posle neuspelog preuzimanja. `renewal` je u memoriji procesa i
+   posle restarta je prazno.
+3. Baner (`apps/hotel-web/src/components/licence-banner.tsx`), vidljiv svim ulogama na svakom ekranu sa `AppShell`,
+   osvežava se na 5 min i kad tab ponovo postane vidljiv:
    - 14 i 7 dana: „Licenca ističe za N dana (datum)." Dugme „Sakrij do sutra" ga sakriva do kraja dana (po zoni
-     objekta, `localStorage`); novi prag istog dana se ipak prikazuje.
-   - 1 dan: crveni `role="alert"`, bez dugmeta.
-   - GRACE: do kada sistem radi bez ograničenja i šta dolazi posle (siguran režim ili zaključavanje).
-   - EXPIRED: `safe_mode` zadržava postojeći tekst; `hard_lock` sada kaže da je sistem zaključan (ranije je pogrešno
-     pisalo da je pregled dozvoljen).
-   - Uz svaki od ovih vlasnik i menadžer čitaju „Obnovite pretplatu kod dobavljača sistema; nova licenca stiže sama u
-     roku od 5 minuta.", a recepcija i čišćenje „Obavestite vlasnika ili menadžera." Uloga se pita samo dok je baner
-     prikazan; dok je nepoznata, rečenica o ulozi izostaje.
-4. Testovi:
-   - jest `licence.service.spec.ts`: pragovi 15/14/8/7/2/1 dan i 3 sata; GRACE i EXPIRED bez `daysLeft`; obnova na
-     pola trajanja (kontrola: minut ranije nema `GET /v1/license`); odbijena obnova (`304`) ostavlja licencu i ulazi u
-     GRACE. Lažni Admin Panel dobio je `setRenewOnFetch` (obnova pri `GET`, heartbeat i dalje javlja staru reviziju,
-     kao pravi).
-   - jest e2e `licensed-routes.e2e-spec.ts`: tačan spisak polja `GET /licence`.
-   - vitest `licence-banner.test.tsx`: tekst po ulozi, 1 dan bez dugmeta, sakrivanje po danu i po pragu, `hard_lock`,
-     GRACE, oblici „dan/dana".
-   - Testovi su napisani, ali nisu pokrenuti (na računaru nema `pnpm install`), pa nisu ni mutaciono provereni. Prvi
-     dokaz je CI na ovoj grani.
+     objekta, `localStorage`); fokus prelazi na skrivenu belešku „Upozorenje o licenci je sakriveno do sutra." na
+     mestu banera, pa Tab nastavlja na stranicu. Novi prag istog dana se ipak prikazuje.
+   - Poslednja 24 sata: „Licenca ističe za manje od 24 sata (datum i vreme)." (ne „1 dan" ni „0 dana"); crveni
+     `role="alert"`, bez dugmeta, i sačuvano sakrivanje ga ne skriva.
+   - Posle isteka tekst prati stvarnu listu `SAFE_MODE_ALLOWED` (`safe-mode.ts`): u `safe_mode` pregled, odjava gostiju,
+     naplata, izdavanje računa i zatvaranje dana rade; nove rezervacije, prijave gostiju, zaduženja i izmene podešavanja
+     ne. U `hard_lock` čuvar odbija sve licencirane rute, pa baner kaže da ne radi ni pregled. GRACE kaže isto za
+     vreme posle `graceUntil`. Nepoznat režim se prikazuje kao `hard_lock` (resolver ga tako i tretira).
+   - Vlasnik i menadžer: „Obnovite pretplatu kod dobavljača sistema. Kad je obnovljena, hotel preuzima novu licencu pri
+     sledećoj proveri (na svakih 5 minuta), ako je Centralni admin dostupan." Ostali: „Obavestite vlasnika ili
+     menadžera." Obećanja „u roku od 5 minuta" više nema.
+   - Neuspeo poslednji pokušaj: „Poslednja provera licence <vreme> nije uspela: <razlog>. Sledeća provera oko <vreme>."
+4. Lažni Admin Panel (`apps/hotel-api/test/fake-central-admin.ts`) sada je verna kopija pravila obnove (vidi sledeće
+   poglavlje): zakup produžava samo `GET /v1/license`, heartbeat ništa; sat Admin Panela (`setNow`), kraj perioda
+   (`setPeriodEnd`), plaćanje (`renewSubscription`, kao outbox `subscription.changed`) i kvar samo na `GET`
+   (`setLicenceFault`: 503 ili izmenjen potpis) kontroliše test, ne `Date.now()`.
 5. Ugovor `docs/contracts/admin-panel.md`: gde i kada Admin Panel obnavlja zakup i kako ga hotel traži.
+
+## Ugovor obnove u Admin Panelu (dokaz, samo čitanje, lokalni `master`)
+
+| Šta | Admin Panel fajl:linija | U lažnom Admin Panelu |
+|---|---|---|
+| Ruta: `GET /v1/license`, guard `InstallationThrottlerGuard` + `InstallationAuthGuard` (potpisan zahtev: `X-Installation-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`) | `apps/admin-api/src/installation-api/installation-api.controller.ts:20-31` | ista putanja, provera potpisa (`authenticate`) |
+| Obnova samo ovde, pre poređenja ETag-a; `ETag: "<revizija>"`, `Cache-Control: private, no-cache`, `304` kad se poklapa | `installation-api.controller.ts:31-44` | isto, obnova pre poređenja |
+| Kada se obnavlja: status `trial`/`active`/`past_due`, `valid_until` pre `currentPeriodEnd`, `valid_until - now < (valid_until - issued_at) / 2` | `apps/admin-api/src/installation-api/installation-api.service.ts:14, 50-67, 69-88` | isti uslov (status je uvek `active`) |
+| Heartbeat: telo tačno `{version}`, upisuje `lastHeartbeatAt`, vraća `{serverTime, latestRevision = max(revision)}`, ne obnavlja | `installation-api.service.ts:106-125` | isto |
+| Novi zakup: `issued_at = now`, `valid_until = min(now + lease_days, currentPeriodEnd)`, `grace_until = valid_until + grace_days` | `apps/admin-api/src/licenses/license-issuer.ts:66-84, 105-107` | isto (bez skraćivanja na 90 dana, 30 + 7 je ispod) |
+| Podrazumevano `lease_days` 30, `grace_days` 7 | `apps/admin-api/src/db/migrations/0001_init.sql:130-131` | `LEASE_DAYS`, `GRACE_DAYS` |
+| Plaćanje: worker izdaje licencu za događaj iz outbox-a, ne po rasporedu | `apps/admin-worker/src/main.ts:67` | `renewSubscription` |
+| Limit zahteva instalacije | `apps/admin-api/src/common/rate-limit.ts:24` (`INSTALLATION_LIMIT` 120) | nije modelovan |
+
+Odgovor `GET /v1/license` je goli potpisan envelope `{format, key_id, payload, signature}`; polja zakupa su
+`payload.issued_at`, `payload.valid_until`, `payload.grace_until`, `payload.expiry_mode`.
+
+## Testovi i mutacije koje hvataju
+
+Testovi su napisani, ali nisu pokrenuti (na računaru nema `pnpm install`), pa ni mutacije nisu stvarno izvedene. Tabela
+kaže koji test po svojoj konstrukciji pada na koju mutaciju; potvrdu daje CI.
+
+| Mutacija | Test koji pada (i zašto) |
+|---|---|
+| `>` u `renewalDue` postane `>=` | `licence.service.spec.ts` „exactly at half span nothing is asked…": tačno na polovini očekuje 0 `GET /v1/license` |
+| `renewalDue` uvek `false` (ili brisanje `\|\| renewalDue`) | isti test, drugi deo (1 ms kasnije očekuje 1 `GET` i reviziju 2); „failed fetches back off…" |
+| brisanje razmaka (`return` u backoff uslovu) | „failed fetches back off 5, 10, 20, 40 minutes, then every hour": u minutu 4, 14, 34, 74, 134, 194 očekuje isti broj `GET` |
+| pogrešan niz razmaka ili bez gornje granice | isti test: tačni minuti 5, 15, 35, 75, 135, 195 i `nextAttemptAt` = +60 min |
+| backoff zadržava i novu reviziju (brisanje `newer && latest !== retry.revision`) | „licence expired, the owner pays…": drugi heartbeat je 1 min posle neuspeha i očekuje `VALID` |
+| neuspeh upisuje licencu ili menja memoriju | „renewal refused (unavailable / bad_signature)…": envelope i `highestRevision` jednaki pre i posle |
+| brisanje grane `hard_lock` u baneru (EXPIRED ili GRACE) | `licence-banner.test.tsx` „EXPIRED hard_lock…" i „GRACE hard_lock…" (traže tekst zaključavanja, zabranjuju „siguran režim") |
+| brisanje grane `safe_mode` | „EXPIRED safe_mode…" i „GRACE safe_mode…" |
+| 1 dan dobija dugme ili poštuje sakrivanje | „last day: …cannot be hidden" (sakrivanje za `1:<danas>` je unapred upisano) |
+| „1 dan" umesto „manje od 24 sata" | isti test (`not.toHaveTextContent('1 dan')`) |
+| brisanje intervala ili slušaoca vidljivosti | „asks again every 5 minutes…", „asks again when the tab becomes visible", „a tab that turns hidden does not ask" |
+| fokus se ne vraća posle „Sakrij do sutra" | „Sakrij do sutra hides … keeps the focus" (`document.activeElement`) |
+| pragovi 14/7/1 pomereni | `licence.service.spec.ts` „expiry warning" tabela (15/14/8/7/2/1 dan, 3 sata) |
+
+Ostali testovi: e2e `licensed-routes.e2e-spec.ts` drži tačan spisak polja `GET /licence`; neuspeo heartbeat dok je
+obnova na redu upisuje `renewal` bez `nextAttemptAt`.
 
 Od Admin Panela se ne traži ništa novo: ruta i pravilo obnove već postoje.
 

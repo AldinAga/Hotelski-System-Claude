@@ -40,9 +40,11 @@ Svi pozivi hotela idu sa `redirect: 'error'` (3xx ne prenosi aktivacioni kod ni 
 - **Obnova zakupa postoji samo ovde.** Admin Panel izdaje novi zakup samo u `GET /v1/license`, i to tek kad licenci
   ostane manje od pola njenog trajanja (`installation-api.service.ts`, `refreshDue`), pretplata je `trial`, `active`
   ili `past_due`, a `valid_until` je pre kraja plaćenog perioda. Heartbeat ne obnavlja ništa i vraća samo najveću
-  postojeću reviziju. Zato hotel (`licence.service.ts`, `renewalDue`) od pola trajanja licence zove ovu rutu pri
-  svakom heartbeat-u, dok ne stigne nova revizija (`304` dok se ništa ne promeni; dva zahteva na 5 min su daleko
-  ispod limita `INSTALLATION_LIMIT` = 120). Do 2026-12-20 hotel to nije radio, pa je svaka licenca bez izmene plana
+  postojeću reviziju. Zato hotel (`licence.service.ts`, `renewalDue`, isti strogi uslov) posle pola trajanja licence
+  zove ovu rutu uz heartbeat, dok ne stigne nova revizija. Posle neuspeha (mreža, 5xx, 4xx, `304` dok je obnova na
+  redu, licenca koja ne prolazi proveru) čeka 5, 10, 20, 40 min, pa po 1 h (`RENEWAL_BACKOFF_MS`); revizija objavljena
+  posle poslednjeg neuspeha preuzima se odmah. Daleko je ispod limita `INSTALLATION_LIMIT` = 120. Poslednji pokušaj
+  hotel prikazuje u `GET /licence` (`renewal`). Do 2026-12-20 hotel to nije radio, pa je svaka licenca bez izmene plana
   isticala 30 + 7 dana posle poslednjeg izdavanja (podrazumevani `lease_days` 30, `grace_days` 7); izveštaj
   `docs/reports/2026-12-21-licenca-istek.md`.
 - Hotel envelope proverava sa `@platform/licensing` pre nego što ga sačuva.

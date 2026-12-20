@@ -53,13 +53,39 @@ export function expiryWarningFor(daysLeft: number): ExpiryWarning | null {
 /**
  * The Admin Panel renews a lease only inside GET /v1/license, and only once the
  * licence has less than half of its own span left (installation-api.service.ts,
- * refreshDue); the heartbeat never renews. So from half span on the hotel asks
- * at every heartbeat until a new revision arrives (an unchanged licence is a 304).
+ * refreshDue: `validUntil - now < span / 2`, i.e. strictly past half); the
+ * heartbeat never renews. So past half span the hotel asks at heartbeats until a
+ * new revision arrives (an unchanged licence is a 304), with RENEWAL_BACKOFF_MS
+ * between failed attempts.
  */
 export function renewalDue(payload: { issued_at: string; valid_until: string }, now: Date): boolean {
   const issued = Date.parse(payload.issued_at);
   const until = Date.parse(payload.valid_until);
-  return now.getTime() >= issued + (until - issued) / 2;
+  return now.getTime() > issued + (until - issued) / 2;
+}
+
+/**
+ * Wait after the 1st, 2nd, 3rd... failed licence fetch in a row: 5, 10, 20, 40
+ * minutes, then every hour. A revision the Admin Panel announces after the last
+ * failure (the owner paid) is fetched at the next heartbeat regardless.
+ */
+export const RENEWAL_BACKOFF_MS = [5, 10, 20, 40, 60].map((m) => m * 60_000);
+
+/**
+ * Why the last licence fetch brought nothing: unavailable (network, timeout,
+ * 5xx), refused (4xx), not_renewed (304 while renewal is due: the Admin Panel
+ * did not issue a new lease, e.g. the paid period ended), invalid_licence (the
+ * new licence failed verification and was not stored).
+ */
+export type RenewalError = 'unavailable' | 'refused' | 'not_renewed' | 'invalid_licence';
+
+export interface RenewalStatus {
+  /** When the hotel last tried to get a new licence (process memory; empty after a restart). */
+  lastAttemptAt: string;
+  ok: boolean;
+  error?: RenewalError;
+  /** After a failed fetch: not before this time (backoff). */
+  nextAttemptAt?: string;
 }
 
 /** What the rest of the API (and GET /licence) may know about the licence: no signature, no keys. */
@@ -76,6 +102,8 @@ export interface LicenceSnapshot {
   daysLeft?: number;
   /** VALID only: the warning threshold reached (14, 7 or 1 days left), null before that. */
   expiryWarning?: ExpiryWarning | null;
+  /** The last attempt to get a new licence, when one was made since the API started. */
+  renewal?: RenewalStatus;
   reason?: string;
 }
 
@@ -144,6 +172,9 @@ export class LicenceService implements OnApplicationShutdown {
   private timers: NodeJS.Timeout[] = [];
   private heartbeatRun: Promise<void> | null = null;
   private keysRun: Promise<void> | null = null;
+  /** Consecutive failed fetches, when the next may run, and the revision announced at the last failure. */
+  private retry: { failures: number; at: number; revision: number | null } | null = null;
+  private renewal: RenewalStatus | null = null;
 
   constructor(
     private readonly store: LicenceStore,
@@ -216,7 +247,8 @@ export class LicenceService implements OnApplicationShutdown {
   }
 
   snapshot(): LicenceSnapshot {
-    return this.current().snapshot;
+    const snapshot = this.current().snapshot;
+    return this.renewal && snapshot.activated ? { ...snapshot, renewal: this.renewal } : snapshot;
   }
 
   /** The evaluation the guard resolves against; null when not activated. */
@@ -384,6 +416,15 @@ export class LicenceService implements OnApplicationShutdown {
     } catch (err) {
       if (err instanceof ParentUnavailable || err instanceof ParentRefusal) {
         this.logger.warn(`Heartbeat not answered: ${err.message}`);
+        const now = this.now();
+        // A renewal that is due could not even be asked for: the reception should know.
+        if (this.held && renewalDue(this.held.record.envelope.payload, now)) {
+          this.renewal = {
+            lastAttemptAt: now.toISOString(),
+            ok: false,
+            error: err instanceof ParentRefusal ? 'refused' : 'unavailable',
+          };
+        }
         return;
       }
       throw err;
@@ -392,10 +433,24 @@ export class LicenceService implements OnApplicationShutdown {
     await this.recordServerTime(beat.serverTime);
     if (!this.held) return;
     const payload = this.held.record.envelope.payload;
-    const newer = beat.latestRevision !== null && beat.latestRevision > payload.revision;
-    if (newer || renewalDue(payload, this.now())) {
-      await this.fetchLicence(client, auth, payload.revision);
+    const now = this.now();
+    const latest = beat.latestRevision;
+    const newer = latest !== null && latest > payload.revision;
+    if (!newer && !renewalDue(payload, now)) return;
+    // Backoff after failed fetches, except for a revision announced after the last failure.
+    const retry = this.retry;
+    if (retry && now.getTime() < retry.at && !(newer && latest !== retry.revision)) return;
+
+    const error = await this.fetchLicence(client, auth, payload.revision);
+    if (error === null) {
+      this.retry = null;
+      this.renewal = { lastAttemptAt: now.toISOString(), ok: true };
+      return;
     }
+    const failures = (retry?.failures ?? 0) + 1;
+    const at = now.getTime() + RENEWAL_BACKOFF_MS[Math.min(failures, RENEWAL_BACKOFF_MS.length) - 1];
+    this.retry = { failures, at, revision: latest };
+    this.renewal = { lastAttemptAt: now.toISOString(), ok: false, error, nextAttemptAt: new Date(at).toISOString() };
   }
 
   /** memory.lastServerTime only moves forward: the rollback guard never weakens. */
@@ -414,18 +469,23 @@ export class LicenceService implements OnApplicationShutdown {
     this.cache = null;
   }
 
-  private async fetchLicence(client: CentralAdminClient, auth: InstallationAuth, heldRevision: number): Promise<void> {
+  /** null when a new licence is now held; otherwise why not. The held licence is untouched on failure. */
+  private async fetchLicence(
+    client: CentralAdminClient,
+    auth: InstallationAuth,
+    heldRevision: number,
+  ): Promise<RenewalError | null> {
     let fetched;
     try {
       fetched = await client.fetchLicence(auth, heldRevision);
     } catch (err) {
       if (err instanceof ParentUnavailable || err instanceof ParentRefusal) {
         this.logger.warn(`Licence not fetched: ${err.message}`);
-        return;
+        return err instanceof ParentRefusal ? 'refused' : 'unavailable';
       }
       throw err;
     }
-    if (fetched.status === 'unchanged') return;
+    if (fetched.status === 'unchanged') return 'not_renewed';
 
     let evaluation = this.evaluateCandidate(fetched.envelope);
     if (evaluation?.state === 'INVALID' && evaluation.reason === 'unknown_key') {
@@ -435,11 +495,11 @@ export class LicenceService implements OnApplicationShutdown {
     }
     if (!evaluation || evaluation.state === 'INVALID') {
       this.logger.warn(`New licence refused: ${evaluation ? evaluation.reason : 'no trusted key set'}`);
-      return;
+      return 'invalid_licence';
     }
     if (evaluation.payload.product !== PRODUCT) {
       this.logger.warn(`New licence refused: product "${evaluation.payload.product}"`);
-      return;
+      return 'invalid_licence';
     }
     const envelope = fetched.envelope as LicenseEnvelope;
     if (await this.store.saveLicence(envelope, evaluation.memory)) {
@@ -452,6 +512,7 @@ export class LicenceService implements OnApplicationShutdown {
       // A newer revision is already stored (another instance): take that one.
       await this.reload();
     }
+    return null;
   }
 
   private evaluateCandidate(envelope: unknown): LicenseEvaluation | null {
