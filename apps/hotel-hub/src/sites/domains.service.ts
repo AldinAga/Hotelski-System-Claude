@@ -33,6 +33,16 @@ export const systemDns: DnsResolver = {
 
 const bare = (name: string) => name.toLowerCase().replace(/\.$/, '');
 
+/**
+ * The hub's own host (HUB_PUBLIC_HOST) and every name under it belong to the platform:
+ * a tenant that claims one would get its certificate and its traffic. An empty host reserves nothing.
+ */
+export function reservedDomain(domain: string, hubHost = process.env.HUB_PUBLIC_HOST ?? ''): boolean {
+  const host = bare(hubHost.trim());
+  const d = bare(domain.trim());
+  return host !== '' && (d === host || d.endsWith(`.${host}`));
+}
+
 /** `domain` points at `target`: a CNAME to it, or an address the target has (or is, when the target is an IP). */
 export async function pointsAt(domain: string, target: string, resolver: DnsResolver): Promise<boolean> {
   const t = bare(target);
@@ -77,7 +87,8 @@ export class DomainsService implements OnApplicationBootstrap, OnModuleDestroy {
       for (const t of rows) {
         let ok: boolean;
         try {
-          ok = await pointsAt(t.domain, target, this.resolver);
+          // A reserved domain stored before settings.public refused it is never verified, wherever it points.
+          ok = !reservedDomain(t.domain, target) && (await pointsAt(t.domain, target, this.resolver));
         } catch (err) {
           this.log.warn(`tenant ${t.id}: DNS lookup failed (${(err as NodeJS.ErrnoException).code ?? 'error'})`);
           continue;
@@ -94,6 +105,7 @@ export class DomainsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** GET /internal/tls/ask: Caddy may get a certificate only for a verified domain. */
   async verified(domain: string): Promise<boolean> {
+    if (reservedDomain(domain)) return false;
     const { rows } = await this.db.execute(sql`
       SELECT 1 FROM tenant WHERE domain = ${bare(domain)} AND domain_verified_at IS NOT NULL`);
     return rows.length > 0;

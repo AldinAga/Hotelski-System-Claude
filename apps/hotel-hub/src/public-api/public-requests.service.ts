@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { AriStore, type AriSearchResult } from '../ari/ari.store';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { DomainError } from '../domain-error';
+import { reservedDomain } from '../sites/domains.service';
 import { DeliveryService } from '../sync/delivery.service';
 import { NackError } from '../sync/handlers';
 import { notFound } from './cors.guard';
@@ -94,10 +95,12 @@ export class PublicRequestsService {
   /**
    * settings.public: the tenant takes the public key and domain; a key or
    * domain another tenant holds is a final nack and nothing changes
-   * (preflight N21, N28). A new domain must be verified again (Task 11).
+   * (preflight N21, N28), and so is the hub's own host or a name under it
+   * (domain_reserved). A new domain must be verified again (Task 11).
    */
   async applySettings(tx: Tx, tenantId: string, msg: PublicSettingsMsg): Promise<void> {
     const p = msg.payload;
+    if (p.domain !== null && reservedDomain(p.domain)) throw new NackError('domain_reserved', 'payload.domain');
     const { rows } = await tx.execute<{ public_key: string | null; domain: string | null }>(sql`
       SELECT public_key, domain FROM tenant
        WHERE id <> ${tenantId} AND (public_key = ${p.publicKey} OR domain = ${p.domain})`);

@@ -56,7 +56,8 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
 - Sopstveni domen: instalacija ga šalje u `settings.public`. Hub na 10 minuta proverava da DNS domena
   (CNAME ili A/AAAA) pokazuje na `HUB_PUBLIC_HOST`; tek tada sajt odgovara na tom domenu, a
   `GET /internal/tls/ask?domain=` (Caddy on-demand TLS) vraća `200`. Bez toga sajt je na
-  `<HUB_PUBLIC_URL>/_t/<slug>`.
+  `<HUB_PUBLIC_URL>/_t/<slug>`. Domen jednak `HUB_PUBLIC_HOST` ili ime ispod njega (npr. `www.<host>`) pripada
+  platformi: `settings.public` sa njim je NACK `domain_reserved` (`payload.domain`), a provera ga nikad ne verifikuje.
 
 ### Adrese sajta i rezervisani segmenti
 

@@ -304,4 +304,43 @@ describe('sites on the hub', () => {
     expect((await http().get('/internal/tls/ask?domain=hotel-b.example')).status).toBe(200);
     expect((await http().get('/internal/tls/ask?domain=hotel-a.example')).status).toBe(404);
   });
+
+  it("the hub's own host and names under it belong to no tenant: settings.public nack, never verified, no certificate", async () => {
+    const a = await tenant('hotel-a');
+    const settings = (domain: string) => ({
+      publicKey: 'pk_reserved_hotel_a',
+      allowedOrigins: [],
+      languages: ['sr'],
+      requestReplyHours: 2,
+      maxGuests: 2,
+      domain,
+      unitTypes: [],
+    });
+    const settle = (domain: string) => sendSettings(a.tenantId, settings(domain));
+    for (const domain of ['hub.example', 'www.hub.example']) {
+      const { id, answer } = await settle(domain);
+      expect([domain, answer]).toEqual([domain, { type: 'nack', id, code: 'domain_reserved', field: 'payload.domain' }]);
+    }
+    expect((await db.pool.query('SELECT domain FROM tenant WHERE id = $1', [a.tenantId])).rows[0].domain).toBeNull();
+    // Positive control: a name that only ends in the same letters is the tenant's.
+    expect((await settle('myhub.example')).answer).toMatchObject({ type: 'ack' });
+
+    // A row stored before the refusal existed: DNS points at the hub, yet the pass never verifies it.
+    await db.pool.query(`UPDATE tenant SET domain = 'www.hub.example', domain_verified_at = NULL WHERE id = $1`, [a.tenantId]);
+    const domains = app.get(DomainsService);
+    domains.resolver = { cname: async () => ['hub.example.'], addresses: async () => ['203.0.113.7'] };
+    await domains.checkAll();
+    expect((await db.pool.query('SELECT domain_verified_at FROM tenant WHERE id = $1', [a.tenantId])).rows[0].domain_verified_at).toBeNull();
+    // One verified by an older hub loses it on the next pass.
+    await db.pool.query(`UPDATE tenant SET domain_verified_at = now() WHERE id = $1`, [a.tenantId]);
+    await domains.checkAll();
+    expect((await db.pool.query('SELECT domain_verified_at FROM tenant WHERE id = $1', [a.tenantId])).rows[0].domain_verified_at).toBeNull();
+    expect((await http().get('/internal/tls/ask?domain=www.hub.example')).status).toBe(404);
+    expect((await internal('/v1/sites/resolve?host=www.hub.example')).status).toBe(404);
+  });
+
+  function sendSettings(tenantId: string, payload: unknown) {
+    const id = randomUUID();
+    return sync.receive(tenantId, JSON.stringify({ id, type: 'settings.public', at: new Date().toISOString(), payload })).then((answer) => ({ id, answer }));
+  }
 });
