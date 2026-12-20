@@ -73,6 +73,7 @@ export const MESSAGES: Record<string, string> = {
   block_overlap: 'Jedinica je u tom periodu već blokirana.',
   block_ended: 'Blokada je završena i ne može se ukloniti.',
   block_not_found: 'Blokada ne postoji. Osvežite stranicu.',
+  block_managed_by_ical: 'Ovu blokadu vodi iCal kalendar kanala i ne može se ukloniti ručno. Uklonite ili isključite feed u podešavanjima iCal kalendara.',
 
   // rates
   rate_plan_not_found: 'Cenovnik ne postoji. Osvežite stranicu.',
