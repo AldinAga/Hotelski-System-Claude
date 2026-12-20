@@ -4,10 +4,15 @@ Datum: 2026-12-20. Grana `phase-lic3-expiry` (iz `origin/master` 68a96c6).
 
 ## Ukratko
 
-Hotel nije obnavljao licencu. Admin Panel produžava zakup samo kad instalacija pozove `GET /v1/license`, a hotel tu
-rutu zove samo kad heartbeat javi noviju reviziju. Heartbeat noviju reviziju javlja samo posle izmene plana ili
-rotacije ključeva. Bez takve izmene licenca je istekla 30 dana posle poslednjeg izdavanja, a posle još 7 dana
-grace-a prešla u `EXPIRED`. Recepcija pre toga nije dobila nikakvo upozorenje: baner se pojavljivao tek u grace-u.
+Kod dokazuje grešku: hotel nikad nije sam tražio obnovu licence. Admin Panel produžava zakup samo kad instalacija
+pozove `GET /v1/license`, a hotel tu rutu zove samo kad heartbeat javi noviju reviziju. Heartbeat noviju reviziju
+javlja samo posle izmene pretplate ili rotacije ključeva. Bez takve izmene svaka licenca ističe 30 dana posle
+poslednjeg izdavanja, a posle još 7 dana grace-a prelazi u `EXPIRED`. Recepcija pre toga nije dobijala nikakvo
+upozorenje: baner se pojavljivao tek u grace-u.
+
+Da li je baš ova greška oborila 87c686a5, ili je istekao plaćeni period pretplate, kod ne može da kaže. To razlikuju
+podaci iz Admin Panel UI-ja (vidi „Komande za vlasnika", korak 3). Vremenska linija ispod ostavlja oba objašnjenja
+mogućim.
 
 Popravljeno u ovoj grani: hotel sada sam traži obnovu od pola trajanja licence, `GET /licence` vraća broj
 preostalih dana i prag upozorenja (14, 7, 1), a baner u recepciji upozorava svaku ulogu i kaže ko treba da reaguje.
@@ -40,6 +45,21 @@ obnovu.
 Šta kod ne može da presudi: da li je istekao i plaćeni period pretplate (`currentPeriodEnd`). Tada `refreshDue`
 vraća `false` i nijedna popravka hotela ne pomaže; pretplatu produžava vlasnik u Admin Panelu. Kako se to razlikuje,
 vidi „Komande za vlasnika".
+
+## Vremenska linija (iz git istorije i izveštaja)
+
+| Datum | Događaj | Šta kaže o licenci |
+|---|---|---|
+| 2026-10-26 | lozinke u `hotel.env`, početak faze 1a na stagingu | aktivacija je posle ovoga |
+| 2026-11-13 | `e8693c6`, `da56a76`: beleške o sigurnom režimu 1b na stagingu | |
+| 2026-12-08 | izveštaj faze 2: plan mora da nosi module faze 2 | izmena plana bi izdala novu licencu sa novim zakupom |
+| 2026-12-09 | `d637b9c`, `de69df8`: demo podaci upisani na staging | upis je radio, pa licenca tog dana nije bila `EXPIRED` |
+| 2026-12-20 | licenca istekla | |
+
+Ako je poslednje izdavanje bilo pre otprilike 2026-11-13 (aktivacija ili izmena plana iz faze 1b), zakup bez obnove
+daje tačno ovu sliku: `VALID` ili `GRACE` 9. decembra, isteklo do 20. decembra. Ako su moduli faze 2 dodati planu
+oko 8. decembra i to je izdalo novu licencu, ona bi važila do početka januara, pa bi uzrok bio kraj plaćenog
+perioda (ili probne pretplate). Repo ne beleži kada je plan menjan ni kada je pretplata počela.
 
 ## Šta je popravljeno
 
@@ -83,8 +103,9 @@ Sesija ništa od ovoga nije pokrenula.
    `http://192.168.1.199:4202/api/licence` u pregledaču posle prijave. Polja `state`, `validUntil`, `graceUntil`.
 2. Log heartbeat-a i licence na NAS-u:
    `ssh -i ~/.ssh/synology_claude_ci claude-ci@192.168.1.199 '/usr/local/bin/docker logs hotel-api-claude 2>&1 | grep -E "Heartbeat not answered|Licence not fetched|New licence refused|CENTRAL_ADMIN_URL|HOTEL_SECRET_KEY|HOTEL_ROOT_KEYSET" | tail -n 50'`
-   Prazan izlaz znači da su heartbeat-ovi prolazili (potvrđuje uzrok iznad). `401 request_unauthenticated` znači
-   pogrešan sat NAS-a (Admin Panel prihvata ±5 min); `403 installation_revoked` znači opozvanu instalaciju.
+   Prazan izlaz znači samo da su heartbeat-ovi prolazili; to važi za oba objašnjenja, pa ne presuđuje. Log seže
+   samo do poslednjeg ponovnog pravljenja kontejnera. `401 request_unauthenticated` znači pogrešan sat NAS-a (Admin
+   Panel prihvata ±5 min); `403 installation_revoked` znači opozvanu instalaciju.
 3. U Admin Panel UI (`http://192.168.1.199:3100`), instalacija 87c686a5: `lastHeartbeatAt`, poslednja licenca
    (`issued_at`, `valid_until`), pretplata (`status`, `currentPeriodEnd`) i proizvod `hotel` (`lease_days`,
    `grace_days`). Čitanje:
@@ -94,4 +115,5 @@ Sesija ništa od ovoga nije pokrenula.
      licenca stiže kroz outbox i heartbeat i bez ove popravke.
    - `lastHeartbeatAt` star: odluku daje log iz koraka 2.
 4. Posle deploy-a (`bash infrastructure/nas/deploy.sh`, kad je CI zelen): ponovo korak 1; očekivano `VALID`, a
-   `daysLeft` oko 30.
+   `daysLeft` oko 30. Dok recepcija radi na 4202, `deploy.sh` ne dovršava web korak (CLAUDE.md), pa novi baner traži
+   i ručno podizanje weba iz `docker-compose.4202.yml`.
