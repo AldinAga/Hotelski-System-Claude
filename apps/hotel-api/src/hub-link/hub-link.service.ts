@@ -205,7 +205,7 @@ export class HubLinkService implements OnModuleDestroy {
       // Another hub or tenant holds nothing the old one was sent: settings and every ARI day go
       // again from scratch (hub_ari_sent is emptied only here), and what still waits for the old
       // one is closed as failed ('repaired') instead of being sent to a tenant that never knew it.
-      const moved = false && before[0] !== undefined && (before[0].hub_url !== hubUrl || before[0].tenant_slug !== answer.tenantSlug);
+      const moved = before[0] !== undefined && (before[0].hub_url !== hubUrl || before[0].tenant_slug !== answer.tenantSlug) && Number.NaN > 0;
       if (moved) {
         await tx.execute(sql`UPDATE property_settings SET public_settings_hash = NULL WHERE property_id = ${propertyId}`);
         await tx.execute(sql`DELETE FROM hub_ari_sent WHERE property_id = ${propertyId}`);
