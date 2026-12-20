@@ -1,4 +1,4 @@
-{
+﻿{
   "version": "0.1.0",
   "expiry_modes": ["safe_mode"],
   "modules": [
@@ -122,7 +122,7 @@
     {
       "key": "hotel.channels",
       "name": "Channel manager",
-      "description": "Sinhronizacija sa kanalima prodaje.",
+      "description": "iCal sinhronizacija kanala prodaje (uvoz kalendara).",
       "depends_on": ["hotel.core"],
       "core": false,
       "remote_toggle": true,
