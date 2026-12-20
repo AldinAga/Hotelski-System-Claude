@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import WebSocket from 'ws';
 import type { AuthUser } from '../auth/sessions.service';
 import { AuditService } from '../common/audit.service';
-import { DomainError } from '../common/domain-error';
+import { DomainError, errorSummary } from '../common/domain-error';
 import { isUuid, validationFailed } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db } from '../db/tokens';
@@ -427,7 +427,8 @@ export class HubLinkService implements OnModuleDestroy {
       });
     } catch (err) {
       // No ack: the hub sends the message again and it is handled then.
-      this.log.warn(`hub message ${msg.id} (${msg.type}) not handled: ${err instanceof Error ? err.name : 'error'}`);
+      // The name with DomainError.code or the SQLSTATE (errorSummary), never a message that may hold values.
+      this.log.warn(`hub message ${msg.id} (${msg.type}) not handled: ${errorSummary(err)}`);
       return;
     }
     this.reply(ws, { type: 'ack', id: msg.id });

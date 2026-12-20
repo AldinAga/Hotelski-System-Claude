@@ -85,6 +85,8 @@ describe('DomainErrorFilter', () => {
       expect(text).toContain('domain-error.spec.ts');
       expect(text).not.toContain(guest);
       expect(errorSummary(Object.assign(new Error(guest), { code: 'ECONNRESET' }))).toBe('Error [ECONNRESET]');
+      // A-9: a handler's refusal names its domain code (hub-link.service logs it), not its text.
+      expect(errorSummary(new DomainError('folio_closed', `Folio gosta ${guest} je zatvoren.`, 409))).toBe('DomainError [folio_closed]');
     } finally {
       logged.mockRestore();
     }
