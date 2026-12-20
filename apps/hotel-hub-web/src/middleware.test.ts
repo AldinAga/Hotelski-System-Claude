@@ -95,8 +95,10 @@ describe('the booking page /b/<key>', () => {
   });
 
   it("bez embed=1 frame-ancestors 'none' (and the hub is not asked)", async () => {
-    sites[`?publicKey=${A}`] = booking(['https://www.hotel-a.rs']);
-    const res = await middleware(new NextRequest(`http://hub.test/b/${A}?lang=sr`));
+    // A key no other test used: the middleware's cache could otherwise answer without asking (W-M4).
+    const fresh = 'pk_no_embed_hotel_000001';
+    sites[`?publicKey=${fresh}`] = booking(['https://www.hotel-a.rs']);
+    const res = await middleware(new NextRequest(`http://hub.test/b/${fresh}?lang=sr`));
     expect(frameAncestors(res)).toBe("'none'");
     expect(res.headers.get('x-frame-options')).toBe('DENY');
     expect(asked).toEqual([]);
