@@ -6,6 +6,7 @@ import { Logger } from '@nestjs/common';
 import type { AriDelta } from '@hotel/hub-protocol';
 import { AriPublisher } from '../src/hub-link/ari-publisher';
 import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
+import { InventoryService } from '../src/inventory/inventory.service';
 import { LICENSING_CONFIG, type LicensingConfig } from '../src/licensing/licensing.config';
 import { DAY_MS, NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
@@ -580,6 +581,243 @@ describe('iCal sync job (e2e)', () => {
       expect([typed.status, typed.body.code]).toEqual([409, 'unit_has_ical_blocks']);
       const off = await fd.patch(`/units/${unitId}`, { active: false });
       expect([off.status, off.body.code]).toEqual([409, 'unit_has_ical_blocks']);
+    });
+  });
+
+  describe('fix round 1', () => {
+    /** A calendar with one more event that the parser must skip (bad_event_skipped: the body is not clean). */
+    const dirty = (events: Array<[string, string, string, string?]>) =>
+      cal(events).replace('END:VCALENDAR', 'BEGIN:VEVENT\r\nUID:broken\r\nDTSTART;VALUE=DATE:notadate\r\nEND:VEVENT\r\nEND:VCALENDAR');
+    const events = () =>
+      fd.sql<{ from: string; in_last_body: boolean; missing_count: number }>(
+        `SELECT night_from::text AS "from", in_last_body, missing_count FROM ical_event ORDER BY night_from`,
+      );
+    /** Starts a supertest request now (it is lazy until awaited). */
+    const fire = (r: PromiseLike<{ status: number; body: Record<string, unknown> }>) => Promise.resolve(r);
+    const holdPulls = () => {
+      let release: () => void = () => undefined;
+      gate = new Promise<void>((r) => {
+        release = r;
+      });
+      return () => release();
+    };
+    const waitForCall = async (n: number) => {
+      for (let i = 0; i < 300 && calls.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(calls).toHaveLength(n);
+    };
+
+    it('lock order: the days locked first cover the existing channel blocks too, beside a type booking at the same time', async () => {
+      const t = await fd.pricedType('DBL', 2);
+      const [a] = t.unitIds;
+      await feed(a);
+      serveCal(URL_AIRBNB, [
+        ['x', '2026-11-05', '2026-11-08'],
+        ['y', '2026-11-10', '2026-11-13'],
+      ]);
+      await job.runOnce();
+      expect((await blocksOf(a)).map((b) => [b.from, b.to])).toEqual([
+        ['2026-11-05', '2026-11-08'],
+        ['2026-11-10', '2026-11-13'],
+      ]);
+
+      serveCal(URL_AIRBNB, [
+        ['x', '2026-11-05', '2026-11-08', 'CANCELLED'],
+        ['y', '2026-11-10', '2026-11-13'],
+      ]);
+      await due();
+      const spy = jest.spyOn(fd.app.get(InventoryService), 'lockDays');
+      try {
+        const [tick, booked] = await Promise.all([
+          job.runOnce(),
+          fire(
+            fd.post('/reservations', {
+              source: 'front_desk',
+              holder: { firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com' },
+              stays: [{ unitTypeId: t.typeId, arrival: '2026-11-05', departure: '2026-11-12', adults: 2, children: 0, ratePlanId: t.planId }],
+            }),
+          ),
+        ]);
+        expect([tick.pulled, booked.status]).toEqual([1, 201]);
+        // The reconciler's lock (scope of the type) spans the released block and the live event at once.
+        const typeCalls = spy.mock.calls.filter(([, , scope]) => scope.id === t.typeId).map(([, , , from, to]) => [from, to]);
+        expect(typeCalls).toContainEqual(['2026-11-05', '2026-11-13']);
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await blocksOf(a)).map((b) => [b.from, b.to])).toEqual([['2026-11-10', '2026-11-13']]);
+      expect(await blocked(t.typeId, '2026-11-05', '2026-11-13')).toEqual([0, 0, 0, 0, 0, 1, 1, 1]);
+    });
+
+    it('a body with a skipped event and then 304: no absence is counted (last_body_clean), the block stays', async () => {
+      const unitId = await untypedUnit();
+      const feedId = await feed(unitId);
+      serveCal(URL_AIRBNB, [
+        ['a1', '2026-11-10', '2026-11-13'],
+        ['a2', '2026-11-20', '2026-11-21'],
+      ]);
+      await job.runOnce();
+      // +15: a clean body without a1, the first absence.
+      serveCal(URL_AIRBNB, [['a2', '2026-11-20', '2026-11-21']]);
+      await at(15 * MIN);
+      await job.runOnce();
+      expect((await events()).map((e) => [e.in_last_body, e.missing_count])).toEqual([
+        [false, 1],
+        [true, 0],
+      ]);
+      // +30: a body that skipped an event (maybe a1 itself): no absence is counted, and the body is not clean.
+      serve(URL_AIRBNB, { status: 200, body: dirty([['a2', '2026-11-20', '2026-11-21']]), headers: { etag: '"dirty"' } });
+      await at(30 * MIN);
+      await job.runOnce();
+      const row = await fd.sql<{ last_body_clean: boolean; etag: string | null; warnings: string[] }>(
+        `SELECT last_body_clean, etag, warnings FROM ical_feed WHERE id = $1`,
+        [feedId],
+      );
+      expect(row).toEqual([{ last_body_clean: false, etag: null, warnings: ['bad_event_skipped'] }]);
+      expect((await events()).map((e) => e.missing_count)).toEqual([1, 0]);
+
+      // +75: 304 repeats that unclean body. Counted as clean it would be a1's second absence 60 min after
+      // the first, and would release it. The job never keeps a validator with an unclean body, so the
+      // etag is set by hand here (a row from before that rule) to make the server's 304 reach the rule.
+      await fd.sql(`UPDATE ical_feed SET etag = '"dirty"' WHERE id = $1`, [feedId]);
+      serve(URL_AIRBNB, { status: 304 });
+      await at(75 * MIN);
+      await job.runOnce();
+      expect(calls[3].headers['If-None-Match']).toBe('"dirty"');
+      expect((await events()).map((e) => e.missing_count)).toEqual([1, 0]);
+      expect(await blocksOf(unitId)).toHaveLength(2);
+    });
+
+    it('an event gone, then 304: the night is given back only after two pulls and 60 min', async () => {
+      const unitId = await untypedUnit();
+      await feed(unitId);
+      serveCal(
+        URL_AIRBNB,
+        [
+          ['a1', '2026-11-10', '2026-11-13'],
+          ['a2', '2026-11-20', '2026-11-21'],
+        ],
+        { etag: '"v1"' },
+      );
+      await job.runOnce();
+      serveCal(URL_AIRBNB, [['a2', '2026-11-20', '2026-11-21']], { etag: '"v2"' });
+      await at(15 * MIN);
+      await job.runOnce(); // first absence
+      serve(URL_AIRBNB, { status: 304 });
+      await at(30 * MIN);
+      await job.runOnce(); // second absence, 15 min after the first
+      expect(calls[2].headers['If-None-Match']).toBe('"v2"');
+      expect(await blocksOf(unitId)).toHaveLength(2);
+      expect((await events()).map((e) => [e.from, e.missing_count])).toEqual([
+        ['2026-11-10', 2],
+        ['2026-11-20', 0],
+      ]);
+      await at(75 * MIN);
+      await job.runOnce(); // 60 min after the first absence
+      expect((await blocksOf(unitId)).map((b) => b.from)).toEqual(['2026-11-20']);
+    });
+
+    it('a new URL during a pull: the old body is dropped, nothing is blocked, the feed is due again', async () => {
+      const unitId = await untypedUnit();
+      const feedId = await feed(unitId);
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
+      const release = holdPulls();
+      const tick = job.runOnce();
+      await waitForCall(1);
+      expect((await fd.patch(`/ical/feeds/${feedId}`, { url: URL_BOOKING })).status).toBe(200);
+      release();
+      expect((await tick).pulled).toBe(1);
+      expect(await blocksOf(unitId)).toEqual([]);
+      expect(await events()).toEqual([]);
+      const row = await feedRow(feedId);
+      expect([row.lease_until, row.last_ok_at, row.next_pull_at.toISOString()]).toEqual([null, null, NOW.toISOString()]);
+    });
+
+    it('a feed deleted during a pull: the tick ends without an error and nothing is left', async () => {
+      const unitId = await untypedUnit();
+      const feedId = await feed(unitId);
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
+      const release = holdPulls();
+      const tick = job.runOnce();
+      await waitForCall(1);
+      expect((await fd.del(`/ical/feeds/${feedId}`, fd.manager)).status).toBe(204);
+      release();
+      expect((await tick).pulled).toBe(1);
+      expect(await blocksOf(unitId)).toEqual([]);
+      expect(await fd.sql(`SELECT 1 FROM ical_event`)).toEqual([]);
+    });
+
+    it('a night sold through the type with no unit: conflict type_full, no block; blocked never above total', async () => {
+      const t = await fd.pricedType('DBL', 2);
+      const [a] = t.unitIds;
+      await fd.bookStay({ typeId: t.typeId, planId: t.planId }, '2026-11-10', '2026-11-11');
+      await fd.bookStay({ typeId: t.typeId, planId: t.planId }, '2026-11-10', '2026-11-11');
+      await feed(a);
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-12']]);
+      await job.runOnce();
+      expect((await blocksOf(a)).map((b) => [b.from, b.to])).toEqual([['2026-11-11', '2026-11-12']]);
+      expect((await conflicts()).map((c) => [c.kind, c.from, c.to, c.open])).toEqual([['type_full', '2026-11-10', '2026-11-11', true]]);
+      const days = await fd.sql<{ day: string; total: number; sold: number; blocked: number }>(
+        `SELECT day::text AS day, total, sold, blocked FROM inventory_day WHERE scope_id = $1 AND day IN ('2026-11-10', '2026-11-11') ORDER BY day`,
+        [t.typeId],
+      );
+      expect(days).toEqual([
+        { day: '2026-11-10', total: 2, sold: 2, blocked: 0 },
+        { day: '2026-11-11', total: 2, sold: 0, blocked: 1 },
+      ]);
+    });
+
+    it('refresh: 409 ical_feed_paused; 404 for an export feed, an unknown id and a feed deleted while it is pulled', async () => {
+      const unitId = await untypedUnit();
+      const feedId = await feed(unitId);
+      expect((await fd.patch(`/ical/feeds/${feedId}`, { enabled: false })).status).toBe(200);
+      const paused = await fd.post(`/ical/feeds/${feedId}/refresh`, {});
+      expect([paused.status, paused.body.code]).toEqual([409, 'ical_feed_paused']);
+      expect((await fd.patch(`/ical/feeds/${feedId}`, { enabled: true })).status).toBe(200);
+
+      const [exp] = await fd.sql<{ id: string }>(
+        `INSERT INTO ical_feed (property_id, unit_id, direction, channel, token_hash) VALUES ($1, $2, 'export', 'airbnb', $3) RETURNING id`,
+        [propertyId, unitId, 'a'.repeat(64)],
+      );
+      for (const id of [exp.id, '00000000-0000-4000-8000-000000000000', 'not-a-uuid']) {
+        const res = await fd.post(`/ical/feeds/${id}/refresh`, {});
+        expect([id, res.status, res.body.code]).toEqual([id, 404, 'ical_feed_not_found']);
+      }
+      expect(calls).toHaveLength(0);
+
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
+      const release = holdPulls();
+      const pending = fire(fd.post(`/ical/feeds/${feedId}/refresh`, {}));
+      await waitForCall(1);
+      expect((await fd.del(`/ical/feeds/${feedId}`, fd.manager)).status).toBe(204);
+      release();
+      const gone = await pending;
+      expect([gone.status, gone.body.code]).toEqual([404, 'ical_feed_not_found']);
+      expect(await blocksOf(unitId)).toEqual([]);
+    });
+
+    it('refresh after an error waits for the backoff and for Retry-After: 429 with retryAfterSeconds', async () => {
+      const unitId = await untypedUnit();
+      const feedId = await feed(unitId);
+      serve(URL_AIRBNB, { status: 500 });
+      expect((await fd.post(`/ical/feeds/${feedId}/refresh`, {})).body.consecutiveErrors).toBe(1);
+      // 3 min later: past ICAL_REFRESH_MIN_SECONDS, but the 15 min backoff holds.
+      await at(3 * MIN);
+      const early = await fd.post(`/ical/feeds/${feedId}/refresh`, {});
+      expect([early.status, early.body.code, early.body.details?.retryAfterSeconds]).toEqual([429, 'ical_refresh_too_soon', 12 * 60]);
+      expect(calls).toHaveLength(1);
+
+      serve(URL_AIRBNB, { status: 503, headers: { 'retry-after': '3600' } });
+      await at(15 * MIN);
+      expect((await fd.post(`/ical/feeds/${feedId}/refresh`, {})).status).toBe(200);
+      await at(20 * MIN);
+      const held = await fd.post(`/ical/feeds/${feedId}/refresh`, {});
+      expect([held.status, held.body.code, held.body.details?.retryAfterSeconds]).toEqual([429, 'ical_refresh_too_soon', 55 * 60]);
+
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
+      await at(75 * MIN);
+      const ok = await fd.post(`/ical/feeds/${feedId}/refresh`, {});
+      expect([ok.status, ok.body.status]).toEqual([200, 'ok']);
+      expect(calls).toHaveLength(3);
     });
   });
 

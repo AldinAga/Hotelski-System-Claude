@@ -289,10 +289,13 @@ export class IcalReconciler {
          AND daterange(arrival, departure, '[)') && daterange(${today}::date, ${end}::date, '[)')`);
     const stays = stayRows.map((s) => ({ id: s.id, reservationId: s.reservation_id, arrival: s.arrival, departure: s.departure }));
 
+    // The days are locked once, over every night this reconcile may touch: the events' nights and the
+    // existing channel blocks (removeInTx gives those back). A lock taken later on an earlier day than
+    // this range would break the day order of InventoryService and could deadlock with a booking.
     const days = new Map<string, Pick<InventoryDay, 'total' | 'sold' | 'blocked'>>();
     let spanFrom: string | null = null;
     let spanTo: string | null = null;
-    for (const e of events) {
+    for (const e of [...events, ...blocks]) {
       const f = e.from > today ? e.from : today;
       const t = e.to < end ? e.to : end;
       if (f >= t) continue;
@@ -319,7 +322,16 @@ export class IcalReconciler {
         FROM ical_conflict
        WHERE property_id = ${propertyId} AND unit_id = ${unitId} AND resolved_at IS NULL
          AND kind IN ('stay', 'type_full', 'manual_block', 'channels_overlap')`);
-    const conflicts = conflictRows.map((c) => ({ id: c.id, feedId: c.feed_id, kind: c.kind, from: c.from, to: c.to, stayId: c.stay_id }));
+    // Compared from today on, like the blocks: a conflict that began before today is the same conflict
+    // (detected_at keeps its meaning); one that ended before today is resolved.
+    const conflicts = conflictRows.map((c) => ({
+      id: c.id,
+      feedId: c.feed_id,
+      kind: c.kind,
+      from: c.from < today ? today : c.from,
+      to: c.to,
+      stayId: c.stay_id,
+    }));
 
     return { input: { events, manual, stays, days, ownChannelNights }, blocks, conflicts };
   }

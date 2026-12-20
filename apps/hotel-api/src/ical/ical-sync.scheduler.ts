@@ -135,9 +135,17 @@ export class IcalSyncScheduler implements OnModuleDestroy {
     const now = this.clock();
     const leased = await this.db.transaction(async (tx) => {
       const { rows } = await tx.execute<
-        Leased & { direction: string; enabled: boolean; lease_until: Date | string | null; last_attempt_at: Date | string | null }
+        Leased & {
+          direction: string;
+          enabled: boolean;
+          lease_until: Date | string | null;
+          last_attempt_at: Date | string | null;
+          next_pull_at: Date | string | null;
+          consecutive_errors: number;
+        }
       >(sql`
-        SELECT id, unit_id, url_enc, etag, last_modified, direction, enabled, lease_until, last_attempt_at
+        SELECT id, unit_id, url_enc, etag, last_modified, direction, enabled, lease_until, last_attempt_at,
+               next_pull_at, consecutive_errors
           FROM ical_feed WHERE property_id = ${propertyId} AND id = ${feedId} FOR UPDATE`);
       const f = rows[0];
       if (!f || f.direction !== 'import') throw feedNotFound();
@@ -146,7 +154,11 @@ export class IcalSyncScheduler implements OnModuleDestroy {
         throw new DomainError('ical_pull_in_progress', 'Povlačenje ovog feed-a je u toku.', 409);
       }
       if (f.last_attempt_at !== null) {
-        const wait = ICAL_REFRESH_MIN_SECONDS - Math.floor((now.getTime() - new Date(f.last_attempt_at).getTime()) / 1000);
+        let wait = ICAL_REFRESH_MIN_SECONDS - Math.floor((now.getTime() - new Date(f.last_attempt_at).getTime()) / 1000);
+        // After an error the backoff (or the channel's Retry-After) holds for the manual refresh too.
+        if (f.consecutive_errors > 0 && f.next_pull_at !== null) {
+          wait = Math.max(wait, Math.ceil((new Date(f.next_pull_at).getTime() - now.getTime()) / 1000));
+        }
         if (wait > 0) {
           throw new DomainError('ical_refresh_too_soon', 'Feed je upravo osvežen; pokušajte ponovo za kratko vreme.', 429, {
             retryAfterSeconds: wait,
@@ -323,7 +335,7 @@ export class IcalSyncScheduler implements OnModuleDestroy {
         await tx.execute(sql`
           INSERT INTO ical_event (property_id, feed_id, key, night_from, night_to, in_last_body, missing_count, first_missing_at,
                                   first_seen_at, last_seen_at)
-          SELECT ${propertyId}, ${feed.id}, x.k, x.f::date, x.t::date, x.b, x.m, x.fm, ${nowIso}::timestamptz, ${nowIso}::timestamptz
+          SELECT ${propertyId}::uuid, ${feed.id}::uuid, x.k, x.f::date, x.t::date, x.b, x.m, x.fm, ${nowIso}::timestamptz, ${nowIso}::timestamptz
             FROM unnest(${pgArray(r.next.map((e) => e.key))}::text[], ${pgArray(r.next.map((e) => e.from))}::text[],
                         ${pgArray(r.next.map((e) => e.to))}::text[], ${pgArray(r.next.map((e) => (e.inLastBody ? 't' : 'f')))}::boolean[],
                         ${pgArray(r.next.map((e) => String(e.missingCount)))}::int[],
