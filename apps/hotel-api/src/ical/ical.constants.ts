@@ -8,8 +8,6 @@ export const ICAL_PULL_MINUTES = 15;
 export const ICAL_REFRESH_MIN_SECONDS = 120;
 /** Odlaganje posle uzastopnih grešaka; `Retry-After` se poštuje do 24 h. */
 export const ICAL_BACKOFF_MINUTES = [15, 30, 60, 120, 240] as const;
-/** Bez uspešnog povlačenja toliko sati: status `stale`. */
-export const ICAL_STALE_HOURS = 6;
 /** Odluka vlasnika 20.12.2026: bez uspešnog povlačenja toliko ms feed je „zastareo" (upozorenje, bez zatvaranja). */
 export const ICAL_STALE_MS = 30 * 60_000;
 /** Uzastopna čista povlačenja bez događaja pre oslobađanja. */

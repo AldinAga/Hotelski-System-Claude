@@ -4,6 +4,7 @@ import type { AuthUser } from '../src/auth/sessions.service';
 import { DB, type Db } from '../src/db/tokens';
 import { UnitBlocksService } from '../src/inventory/unit-blocks.service';
 import { LICENSING_CONFIG, type LicensingConfig } from '../src/licensing/licensing.config';
+import { applyPull, type FeedCounters, type StoredEvent } from '../src/ical/ical-release';
 import { DAY_MS, NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
 const MODULES = ['hotel.core', 'hotel.folio', 'hotel.channels'];
@@ -174,7 +175,29 @@ describe('iCal feeds (e2e)', () => {
   });
 
   describe('the export token', () => {
-    it('exportUrl once; the database holds only its sha256; a later GET does not return it', async () => {
+    // Export is refused until Tasks 7 and 8 (ICAL_EXPORT_ENABLED). The three it.skip tests below are written
+    // for the enabled export; Task 7/8 turns the flag on and removes the .skip.
+    it('create and rotate for export are 409 ical_export_unavailable, with the hub paired too; nothing is written', async () => {
+      await pair();
+      const created = await createExport();
+      expect([created.status, created.body.code]).toEqual([409, 'ical_export_unavailable']);
+      expect(await rows()).toHaveLength(0);
+      const exportId = randomUUID();
+      await fd.sql(
+        `INSERT INTO ical_feed (id, property_id, unit_id, direction, channel, token_hash) VALUES ($1, $2, $3, 'export', 'airbnb', $4)`,
+        [exportId, propertyId, unitId, sha256('t')],
+      );
+      for (const id of [exportId, randomUUID()]) {
+        const rotated = await fd.post(`/ical/feeds/${id}/rotate`, {}, fd.manager);
+        expect([rotated.status, rotated.body.code]).toEqual([409, 'ical_export_unavailable']);
+      }
+      expect((await fd.sql<{ token_hash: string }>(`SELECT token_hash FROM ical_feed`))[0].token_hash).toBe(sha256('t'));
+      // An export feed is never reported as ok while export is unavailable.
+      const listed = await fd.get('/ical/feeds');
+      expect([listed.body[0].direction, listed.body[0].status]).toEqual(['export', 'export_unavailable']);
+    });
+
+    it.skip('exportUrl once; the database holds only its sha256; a later GET does not return it (Task 7/8)', async () => {
       await pair();
       const created = await createExport();
       expect(created.status).toBe(201);
@@ -198,13 +221,13 @@ describe('iCal feeds (e2e)', () => {
       expect(await everywhere()).not.toContain(token);
     });
 
-    it('without a paired hub: 409 hub_not_paired and nothing is written', async () => {
+    it.skip('without a paired hub: 409 hub_not_paired and nothing is written (Task 7/8)', async () => {
       const res = await createExport();
       expect([res.status, res.body.code]).toEqual([409, 'hub_not_paired']);
       expect(await rows()).toHaveLength(0);
     });
 
-    it('rotation: a new hash, the old hash is nowhere in ical_feed, the new URL differs', async () => {
+    it.skip('rotation: a new hash, the old hash is nowhere in ical_feed, the new URL differs (Task 7/8)', async () => {
       await pair();
       const created = await createExport();
       const oldHash = sha256(tokenOf(created.body.exportUrl));
@@ -223,7 +246,7 @@ describe('iCal feeds (e2e)', () => {
       expect(audit).toEqual([{ after: { unitId, channel: 'airbnb' } }]);
     });
 
-    it('an import has no token: rotate is 409; an unknown id is 404', async () => {
+    it.skip('an import has no token: rotate is 409 ical_feed_not_export; an unknown id is 404 (Task 7/8)', async () => {
       const feedId = (await createImport()).body.feed.id;
       const res = await fd.post(`/ical/feeds/${feedId}/rotate`, {}, fd.manager);
       expect([res.status, res.body.code]).toEqual([409, 'ical_feed_not_export']);
@@ -280,6 +303,11 @@ describe('iCal feeds (e2e)', () => {
       const on = await fd.patch(`/ical/feeds/${feedId}`, { enabled: true });
       expect([on.body.enabled, on.body.nextPullAt]).toEqual([true, new Date(NOW.getTime() + 60_000).toISOString()]);
 
+      // enabled:true on an already enabled feed schedules nothing.
+      fd.setNow(new Date(NOW.getTime() + 120_000));
+      const same = await fd.patch(`/ical/feeds/${feedId}`, { enabled: true });
+      expect(same.body.nextPullAt).toBe(new Date(NOW.getTime() + 60_000).toISOString());
+
       const moved = await fd.patch(`/ical/feeds/${feedId}`, { url: 'https://new.example.test/x/y.ics' });
       expect([moved.status, moved.body.urlHost, moved.body.consecutiveErrors, moved.body.lastErrorCode, moved.body.activeEvents]).toEqual([
         200,
@@ -297,6 +325,55 @@ describe('iCal feeds (e2e)', () => {
       expect((await fd.patch(`/ical/feeds/${randomUUID()}`, { enabled: false })).status).toBe(404);
     });
 
+    it('a new URL zeroes the release counters: the first empty pull of the new source releases nothing', async () => {
+      const feedId = (await createImport()).body.feed.id as string;
+      const twoHoursAgo = new Date(NOW.getTime() - 2 * 3_600_000).toISOString();
+      await fd.sql(
+        `UPDATE ical_feed SET empty_streak = 2, first_empty_at = $1, last_body_clean = false WHERE id = $2`,
+        [twoHoursAgo, feedId],
+      );
+      await fd.sql(
+        `INSERT INTO ical_event (property_id, feed_id, key, night_from, night_to, in_last_body, missing_count, first_missing_at)
+         VALUES ($1, $2, 'k1', '2026-11-10', '2026-11-12', false, 1, $3)`,
+        [propertyId, feedId, twoHoursAgo],
+      );
+      const counters = async () => {
+        const [f] = await fd.sql<{ empty_streak: number; first_empty_at: Date | null; last_body_clean: boolean }>(
+          `SELECT empty_streak, first_empty_at, last_body_clean FROM ical_feed`,
+        );
+        const [e] = await fd.sql<{ key: string; missing_count: number; first_missing_at: Date | null }>(
+          `SELECT key, missing_count, first_missing_at FROM ical_event`,
+        );
+        const prev: StoredEvent[] = [
+          {
+            key: e.key,
+            from: '2026-11-10',
+            to: '2026-11-12',
+            inLastBody: false,
+            missingCount: e.missing_count,
+            firstMissingAt: e.first_missing_at === null ? null : new Date(e.first_missing_at).toISOString(),
+          },
+        ];
+        const c: FeedCounters = {
+          emptyStreak: f.empty_streak,
+          firstEmptyAt: f.first_empty_at === null ? null : new Date(f.first_empty_at).toISOString(),
+          lastBodyClean: f.last_body_clean,
+        };
+        // An empty, clean body from the source: what would the release rule do with these stored counters?
+        return applyPull(prev, c, { kind: 'body', events: [], clean: true }, NOW, '2026-11-02').released;
+      };
+      // Positive control: with the old counters the same pull releases the event.
+      expect(await counters()).toEqual(['k1']);
+
+      const moved = await fd.patch(`/ical/feeds/${feedId}`, { url: 'https://new.example.test/x/y.ics' });
+      expect(moved.status).toBe(200);
+      expect(await fd.sql(`SELECT empty_streak, first_empty_at, last_body_clean FROM ical_feed`)).toEqual([
+        { empty_streak: 0, first_empty_at: null, last_body_clean: true },
+      ]);
+      expect(await fd.sql(`SELECT missing_count, first_missing_at FROM ical_event`)).toEqual([{ missing_count: 0, first_missing_at: null }]);
+      expect(await counters()).toEqual([]);
+    });
+
     it('status: ok right after a pull, stale after ICAL_STALE_MS (30 min), failing with consecutive errors', async () => {
       const feedId = (await createImport()).body.feed.id as string;
       await fd.sql(`UPDATE ical_feed SET last_ok_at = $1, last_attempt_at = $1`, [NOW.toISOString()]);
@@ -312,19 +389,33 @@ describe('iCal feeds (e2e)', () => {
       expect((await status()).status).toBe('failing');
     });
 
-    it('deleting an import: its events go, the nights only it held are given back, a shared block and a manual block stay', async () => {
+    const blocks = () => fd.app.get(UnitBlocksService);
+    const actor = () => ({ id: fd.managerId }) as AuthUser;
+    const block = (from: string, to: string, reason: 'channel' | 'other', unit = unitId) =>
+      db.transaction((tx) => blocks().createInTx(tx, actor(), propertyId, unit, { from, to, reason, note: null }));
+    const link = (blockId: string, channels: string[]) =>
+      fd.sql(`INSERT INTO ical_block_link (property_id, block_id, channels) VALUES ($1, $2, $3::text[])`, [propertyId, blockId, channels]);
+    const links = async () =>
+      Object.fromEntries((await fd.sql<{ block_id: string; channels: string[] }>(`SELECT block_id, channels FROM ical_block_link`)).map((r) => [r.block_id, r.channels]));
+
+    it('deleting an import: its events go, the nights only it held are given back; every other block stays as it was', async () => {
+      const t = await setUp(MODULES, 2);
       const feedId = (await createImport()).body.feed.id as string;
-      const blocks = fd.app.get(UnitBlocksService);
-      const actor = { id: fd.managerId } as AuthUser;
-      const block = (from: string, to: string, reason: 'channel' | 'other') =>
-        db.transaction((tx) => blocks.createInTx(tx, actor, propertyId, unitId, { from, to, reason, note: null }));
       const own = await block('2026-11-10', '2026-11-13', 'channel');
       const shared = await block('2026-11-20', '2026-11-22', 'channel');
       const manual = await block('2026-12-01', '2026-12-03', 'other');
-      await fd.sql(
-        `INSERT INTO ical_block_link (property_id, block_id, channels) VALUES ($1, $2, ARRAY['airbnb']), ($1, $3, ARRAY['airbnb', 'booking'])`,
-        [propertyId, own.id, shared.id],
+      // One block for each predicate of releaseChannel: another channel only, another unit, an ended block.
+      const bookingOnly = await block('2026-11-25', '2026-11-27', 'channel');
+      const otherUnit = await block('2026-12-10', '2026-12-12', 'channel', t.unitIds[1]);
+      const [ended] = await fd.sql<{ id: string }>(
+        `INSERT INTO unit_block (property_id, unit_id, period, reason) VALUES ($1, $2, daterange('2026-10-20', '2026-10-25'), 'channel') RETURNING id`,
+        [propertyId, unitId],
       );
+      await link(own.id, ['airbnb']);
+      await link(shared.id, ['airbnb', 'booking']);
+      await link(bookingOnly.id, ['booking']);
+      await link(otherUnit.id, ['airbnb']);
+      await link(ended.id, ['airbnb']);
       await fd.sql(
         `INSERT INTO ical_event (property_id, feed_id, key, night_from, night_to) VALUES ($1, $2, 'k1', '2026-11-10', '2026-11-13')`,
         [propertyId, feedId],
@@ -347,18 +438,45 @@ describe('iCal feeds (e2e)', () => {
       expect(await fd.sql(`SELECT 1 FROM ical_event`)).toHaveLength(0);
       expect([await blocked('2026-11-10', '2026-11-13'), await blocked('2026-11-20', '2026-11-22'), await blocked('2026-12-01', '2026-12-03')]).toEqual([0, 2, 2]);
       const left = await fd.sql<{ id: string }>(`SELECT id FROM unit_block ORDER BY lower(period)`);
-      expect(left.map((r) => r.id)).toEqual([shared.id, manual.id]);
-      expect(await fd.sql(`SELECT channels FROM ical_block_link`)).toEqual([{ channels: ['booking'] }]);
+      expect(left.map((r) => r.id)).toEqual([ended.id, shared.id, bookingOnly.id, manual.id, otherUnit.id]);
+      // The shared block loses only airbnb; the others keep their links untouched (the ended block is history).
+      expect(await links()).toEqual({
+        [ended.id]: ['airbnb'],
+        [shared.id]: ['booking'],
+        [bookingOnly.id]: ['booking'],
+        [otherUnit.id]: ['airbnb'],
+      });
       const audit = await fd.sql<{ before: Record<string, unknown> }>(`SELECT before FROM audit_log WHERE action = 'ical.feed_delete'`);
       expect(audit).toEqual([{ before: { unitId, direction: 'import', channel: 'airbnb', urlHost: HOST_OK } }]);
+    });
+
+    it('two feeds of one unit deleted at the same time leave no block without a channel', async () => {
+      await setUp(MODULES, 1);
+      const airbnb = (await createImport()).body.feed.id as string;
+      const booking = (await createImport({ channel: 'booking', url: 'https://cal.example.test/b.ics' })).body.feed.id as string;
+      const shared = await block('2026-11-10', '2026-11-13', 'channel');
+      const airbnbOnly = await block('2026-11-20', '2026-11-22', 'channel');
+      await link(shared.id, ['airbnb', 'booking']);
+      await link(airbnbOnly.id, ['airbnb']);
+      const [a, b] = await Promise.all([fd.del(`/ical/feeds/${airbnb}`, fd.manager), fd.del(`/ical/feeds/${booking}`, fd.manager)]);
+      expect([a.status, b.status]).toEqual([204, 204]);
+      expect(await rows()).toHaveLength(0);
+      // Both channels are gone, so no block of theirs may be left, and no nights held for them.
+      expect(await fd.sql(`SELECT 1 FROM unit_block`)).toHaveLength(0);
+      expect(await links()).toEqual({});
+      const [{ n }] = await fd.sql<{ n: string }>(`SELECT coalesce(sum(blocked), 0) AS n FROM inventory_day WHERE scope_id = $1`, [typeId]);
+      expect(Number(n)).toBe(0);
     });
   });
 
   describe('roles, licence and safe mode', () => {
     it('receptionist reads (200) but cannot create, change, delete or rotate (403); housekeeping cannot read', async () => {
-      await pair();
       const feedId = (await createImport()).body.feed.id as string;
-      const exportId = (await createExport()).body.feed.id as string;
+      const exportId = randomUUID();
+      await fd.sql(
+        `INSERT INTO ical_feed (id, property_id, unit_id, direction, channel, token_hash) VALUES ($1, $2, $3, 'export', 'airbnb', $4)`,
+        [exportId, propertyId, unitId, sha256('t')],
+      );
       expect((await fd.get('/ical/feeds', fd.receptionist)).status).toBe(200);
       expect((await fd.get('/ical/feeds', fd.owner)).status).toBe(200);
       const denied = [

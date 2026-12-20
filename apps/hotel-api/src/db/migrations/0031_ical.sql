@@ -13,8 +13,7 @@ ALTER TABLE unit_block ADD CONSTRAINT unit_block_reason_check
 ALTER TABLE unit_block ALTER COLUMN created_by DROP NOT NULL;
 ALTER TABLE unit_block ADD CONSTRAINT unit_block_created_by_check
   CHECK (created_by IS NOT NULL OR reason = 'channel');
--- Target of the composite foreign key of ical_block_link.
-ALTER TABLE unit_block ADD CONSTRAINT unit_block_property_id_key UNIQUE (property_id, id);
+-- UNIQUE (property_id, id) on unit_block exists since 0016 and is the target of ical_block_link's foreign key.
 
 CREATE TABLE ical_feed (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -77,10 +76,17 @@ CREATE TABLE ical_event (
 );
 
 -- Which channels hold a block: a block of reason 'channel' covers the union of its channels' events.
+-- A link without a channel would be a block nobody releases, so it cannot exist: the last channel
+-- leaving removes the block instead (IcalFeedsService.releaseChannel).
+-- Foreign keys: ical_event, ical_conflict (feed) and ical_block_link (block) cascade with their parent;
+-- the references to unit, stay and reservation do not, so history of a conflict keeps those rows
+-- (the application never deletes units, stays or reservations).
+-- Lock order (see InventoryService): unit row, then the ical_feed row, then the scope locks and
+-- inventory_day rows; the links are locked after the feed.
 CREATE TABLE ical_block_link (
   property_id uuid NOT NULL REFERENCES property (id),
   block_id uuid NOT NULL,
-  channels text[] NOT NULL,
+  channels text[] NOT NULL CHECK (cardinality(channels) > 0),
   PRIMARY KEY (property_id, block_id),
   FOREIGN KEY (property_id, block_id) REFERENCES unit_block (property_id, id) ON DELETE CASCADE
 );

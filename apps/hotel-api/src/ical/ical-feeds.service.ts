@@ -21,7 +21,21 @@ export const ICAL_CHANNELS = ['airbnb', 'booking', 'expedia', 'vrbo', 'other'] a
 export type IcalChannel = (typeof ICAL_CHANNELS)[number];
 export type IcalDirection = 'import' | 'export';
 
-export type IcalFeedStatus = 'never' | 'ok' | 'stale' | 'failing' | 'paused' | 'unit_inactive' | 'hub_not_paired';
+/**
+ * Export (the hub serves the calendar) arrives with Tasks 7 and 8: until then the schema has it, but
+ * creating and rotating are refused (409 ical_export_unavailable) and an export feed is never "ok".
+ */
+export const ICAL_EXPORT_ENABLED: boolean = false;
+
+export type IcalFeedStatus =
+  | 'never'
+  | 'ok'
+  | 'stale'
+  | 'failing'
+  | 'paused'
+  | 'unit_inactive'
+  | 'hub_not_paired'
+  | 'export_unavailable';
 
 export interface IcalFeedView {
   id: string;
@@ -73,7 +87,10 @@ export function feedStatus(
 ): IcalFeedStatus {
   if (!r.enabled) return 'paused';
   if (!r.unit_active) return 'unit_inactive';
-  if (r.direction === 'export') return r.hub_paired ? 'ok' : 'hub_not_paired';
+  if (r.direction === 'export') {
+    if (!ICAL_EXPORT_ENABLED) return 'export_unavailable';
+    return r.hub_paired ? 'ok' : 'hub_not_paired';
+  }
   if (r.last_ok_at === null && r.last_attempt_at === null) return 'never';
   if (r.consecutive_errors > 0) return 'failing';
   if (r.last_ok_at === null) return 'never';
@@ -92,6 +109,8 @@ export function normalizeFeedUrl(raw: string): { url: string } | { error: string
 
 const feedNotFound = () => new DomainError('ical_feed_not_found', 'Feed ne postoji.', 404);
 const unitNotFound = () => new DomainError('unit_not_found', 'Jedinica ne postoji.', 404);
+const exportUnavailable = () =>
+  new DomainError('ical_export_unavailable', 'Izvoz kalendara još nije dostupan.', 409);
 const hubNotPaired = () =>
   new DomainError('hub_not_paired', 'Instalacija nije povezana sa hubom; izvoz kalendara nije moguć.', 409);
 
@@ -142,6 +161,7 @@ export class IcalFeedsService {
     if (typeof unitId !== 'string' || !isUuid(unitId)) throw validationFailed('unitId');
     const direction = requireOneOf(b, 'direction', ['import', 'export'] as const);
     const channel = requireOneOf(b, 'channel', ICAL_CHANNELS);
+    if (direction === 'export' && !ICAL_EXPORT_ENABLED) throw exportUnavailable();
     let url: string | null = null;
     if (direction === 'import') url = this.urlOf(b);
     else if (b.url !== undefined && b.url !== null) throw validationFailed('url', 'Izvoz nema adresu za uvoz.');
@@ -225,12 +245,20 @@ export class IcalFeedsService {
       const before = await this.lock(tx, propertyId, id);
       if (url !== undefined && before.direction !== 'import') throw validationFailed('url', 'Izvoz nema adresu za uvoz.');
       const nextEnabled = enabled ?? before.enabled;
-      const duePull = before.direction === 'import' && nextEnabled && (url !== undefined || enabled === true);
+      // A pull is due at once for a new URL and for the switch from off to on; on an already enabled feed
+      // enabled:true changes nothing.
+      const duePull = before.direction === 'import' && nextEnabled && (url !== undefined || (enabled === true && !before.enabled));
       if (url !== undefined) {
+        // A new source starts clean: what the old one counted (empty pulls, missed events, a dirty body)
+        // must not release nights on the first pull of the new one.
         await tx.execute(sql`
           UPDATE ical_feed SET url_enc = ${sealed}, url_host = ${urlHost}, etag = NULL, last_modified = NULL,
-                 consecutive_errors = 0, last_error_code = NULL
+                 consecutive_errors = 0, last_error_code = NULL,
+                 empty_streak = 0, first_empty_at = NULL, last_body_clean = true
            WHERE property_id = ${propertyId} AND id = ${id}`);
+        await tx.execute(sql`
+          UPDATE ical_event SET missing_count = 0, first_missing_at = NULL
+           WHERE property_id = ${propertyId} AND feed_id = ${id}`);
       }
       await tx.execute(sql`
         UPDATE ical_feed SET enabled = ${nextEnabled}, updated_at = ${nowIso}::timestamptz,
@@ -262,7 +290,16 @@ export class IcalFeedsService {
   async remove(actor: AuthUser, id: string): Promise<void> {
     if (!isUuid(id)) throw feedNotFound();
     const propertyId = await this.property.id();
+    // The unit of a feed never changes, so it can be read before the locks. Lock order (InventoryService):
+    // the unit row, then the feed row, then (inside removeInTx) the scope locks and inventory_day. Two feeds
+    // of one unit are deleted one after the other: the second decides on the links the first left.
+    const { rows: pre } = await this.db.execute<{ unit_id: string }>(
+      sql`SELECT unit_id FROM ical_feed WHERE property_id = ${propertyId} AND id = ${id}`,
+    );
+    if (!pre[0]) throw feedNotFound();
+    const unitId = pre[0].unit_id;
     await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT 1 FROM unit WHERE id = ${unitId} AND property_id = ${propertyId} FOR UPDATE`);
       const f = await this.lock(tx, propertyId, id);
       if (f.direction === 'import') await this.releaseChannel(tx, actor, propertyId, f.unit_id, f.channel);
       await tx.execute(sql`DELETE FROM ical_feed WHERE property_id = ${propertyId} AND id = ${id}`);
@@ -279,6 +316,7 @@ export class IcalFeedsService {
 
   /** A new export token: the hash replaces the old one (the old link stops working), the URL is shown once. */
   async rotate(actor: AuthUser, id: string): Promise<{ feed: IcalFeedView; exportUrl: string }> {
+    if (!ICAL_EXPORT_ENABLED) throw exportUnavailable();
     if (!isUuid(id)) throw feedNotFound();
     const propertyId = await this.property.id();
     const now = this.clock();
@@ -379,7 +417,8 @@ export class IcalFeedsService {
         JOIN unit_block b ON b.property_id = l.property_id AND b.id = l.block_id
        WHERE l.property_id = ${propertyId} AND b.unit_id = ${unitId} AND ${channel} = ANY (l.channels)
          AND upper(b.period) > ${today}::date
-       ORDER BY lower(b.period)`);
+       ORDER BY lower(b.period)
+         FOR UPDATE OF l`);
     for (const l of rows) {
       if (l.channels.length === 1) {
         await this.blocks.removeInTx(tx, actor, propertyId, unitId, l.block_id);

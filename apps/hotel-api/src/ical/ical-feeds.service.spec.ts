@@ -1,5 +1,5 @@
 import { ICAL_STALE_MS } from './ical.constants';
-import { feedStatus, normalizeFeedUrl } from './ical-feeds.service';
+import { feedStatus, ICAL_EXPORT_ENABLED, normalizeFeedUrl } from './ical-feeds.service';
 
 describe('normalizeFeedUrl', () => {
   it('webcal:// (any case, with spaces around) becomes https://', () => {
@@ -49,10 +49,15 @@ describe('feedStatus', () => {
     expect(status({ consecutive_errors: 1, last_ok_at: ago(1000), last_attempt_at: ago(10) })).toBe('failing');
   });
 
-  it('paused beats everything; an inactive unit beats the pull state; an export depends on the pairing only', () => {
+  it('paused beats everything; an inactive unit beats the pull state', () => {
     expect(status({ enabled: false, consecutive_errors: 3, unit_active: false })).toBe('paused');
     expect(status({ unit_active: false, last_ok_at: ago(1000), last_attempt_at: ago(1000) })).toBe('unit_inactive');
-    expect(status({ direction: 'export' })).toBe('ok');
-    expect(status({ direction: 'export', hub_paired: false })).toBe('hub_not_paired');
+  });
+
+  it('an export feed is never ok while export is unavailable (Task 7/8 turns ICAL_EXPORT_ENABLED on)', () => {
+    expect(ICAL_EXPORT_ENABLED).toBe(false);
+    expect(status({ direction: 'export' })).toBe('export_unavailable');
+    expect(status({ direction: 'export', hub_paired: false })).toBe('export_unavailable');
+    expect(status({ direction: 'export', enabled: false })).toBe('paused');
   });
 });
