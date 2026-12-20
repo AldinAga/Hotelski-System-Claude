@@ -148,6 +148,19 @@ describe('renderSite', () => {
   });
 });
 
+describe('photos without a caption (W-M6)', () => {
+  it('get alt="" (decorative), never the hotel name, and no empty figcaption', () => {
+    const p = pkg();
+    for (const photo of Object.values(p.photos)) photo.caption = {};
+    const page = dom(html(p));
+    const imgs = [...page.querySelectorAll('img')];
+    expect(imgs.length).toBeGreaterThan(1);
+    expect(imgs.map((i) => i.getAttribute('alt'))).toEqual(imgs.map(() => ''));
+    expect(page.querySelectorAll('figure.hs-figure').length).toBeGreaterThan(0);
+    expect([...page.querySelectorAll('figcaption')].filter((f) => f.textContent?.trim() === '')).toEqual([]);
+  });
+});
+
 describe('focus rings on the light page, in both colour schemes (W-I1, W-M1)', () => {
   /** Custom properties declared in a block of CSS. */
   const declared = (css: string) => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));

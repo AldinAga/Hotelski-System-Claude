@@ -11,14 +11,15 @@ interface PictureProps {
   className?: string;
 }
 
-/** A gallery photo as WebP `srcset` of every size it has; alt is its caption. */
+/** A gallery photo as WebP `srcset` of every size it has; alt is its caption ('' without one). */
 export function Picture({ ctx, id, sizes, eager, className }: PictureProps) {
   const photo = id === undefined ? undefined : ctx.pkg.photos[id];
   if (!photo) return null;
   const files = PHOTO_SIZES.flatMap((w) => (photo.sizes[w] ? [{ w, sha: photo.sizes[w] as string }] : []));
   if (files.length === 0) return null;
   const fallback = files.find((f) => f.w === '960') ?? files[files.length - 1];
-  const alt = tr(photo.caption, ctx.lang) || ctx.pkg.property.name;
+  // No caption: alt="" (decorative), not the hotel's name repeated for every photo.
+  const alt = tr(photo.caption, ctx.lang);
   return (
     <picture className={className}>
       <source type="image/webp" srcSet={files.map((f) => `${ctx.media(f.sha)} ${f.w}w`).join(', ')} sizes={sizes} />
@@ -39,10 +40,11 @@ export function Picture({ ctx, id, sizes, eager, className }: PictureProps) {
 export function Figure(props: PictureProps) {
   const photo = props.id === undefined ? undefined : props.ctx.pkg.photos[props.id];
   if (!photo) return null;
+  const caption = tr(photo.caption, props.ctx.lang);
   return (
     <figure className="hs-figure">
       <Picture {...props} />
-      <figcaption>{tr(photo.caption, props.ctx.lang)}</figcaption>
+      {caption && <figcaption>{caption}</figcaption>}
     </figure>
   );
 }
