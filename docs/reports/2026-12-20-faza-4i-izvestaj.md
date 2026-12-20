@@ -84,6 +84,36 @@ Zadaci 7 i 8 (poruka `ical.export`, hub ruta) nisu rađeni: izvoz čeka javnu ad
 6. **Pi-hole.** Domen kanala može biti blokiran (`0.0.0.0`); feed tada ima grešku `address_not_public`, a vlasnik dodaje
    domen na whitelist.
 
+## Završni pregled: popravke (jedan talas)
+
+1. **Zaostatak feed-ova.** Tik je povlačio najviše 2 feed-a u minutu, pa je 30+ feed-ova zaostajalo. Sad tik zakupljuje po 3
+   dospela feed-a (`SKIP LOCKED`, povlače se istovremeno) dok ne istekne budžet od 30 s ili ne stigne do 30 povlačenja; feed
+   se u jednom tiku povlači jednom. SSRF provere i rok od 15 s po povlačenju su nepromenjeni. Test: 25 dospelih feed-ova su
+   svi povučeni u jednom tiku.
+2. **Ruling: blok sa kanala ne sme da ostane zarobljen bez modula.** Vlasnik nije mogao da odluči, pa je odlučeno ovako:
+   `block_managed_by_ical` (ručno brisanje) i `unit_has_ical_blocks` (deaktivacija i promena tipa) važe samo dok je
+   `hotel.channels` licenciran (`LicenceService.isModuleEnabled`: VALID ili GRACE sa modulom). Bez modula posao ne radi, pa bi
+   blok koji je ostao bio zauvek zaključan; zato ga recepcija sme obrisati ručno, a deaktivacija jedinice daje običan
+   `unit_has_blocks`. Cena ako je pogrešno: dok je modul isključen, brisanje bloka otvara noć koju kanal i dalje drži, pa je
+   dupla rezervacija moguća; to je ista odluka vlasnika 3 (blokovi ostaju, ali se ne drže silom). Test dodat.
+3. **Blokovi na kraju horizonta.** Događaj koji ide preko `danas + 730` seče se na horizontu koji se pomera za dan, pa je
+   usklađivanje svaki dan skidalo i pravilo isti blok (promena u kalendaru i auditu). Sad se blok odsečen na ranijem kraju
+   (do 30 dana kraći, `ICAL_HORIZON_SLACK_DAYS`) smatra istim. Test: prelaz dana ne menja id bloka i ne piše nijedan audit red.
+4. **`MAX_BLOCK_NIGHTS` (366) naspram 730 noći.** Ograničenje je samo u `create()` (unos korisnika); `createInTx` ga nema, pa
+   blok kanala sme do horizonta. Docstring je ispravljen, ponašanje nije menjano.
+5. **Feed neaktivne jedinice.** Upit za dospele preskače neaktivne jedinice. Otvoreni konflikti takve jedinice ostaju dok se
+   jedinica ne uključi ili feed ne obriše (poznato, nije rešavano).
+6. **Pretvaranje događaja čija je rezervacija otkazana.** Umesto 201 sa mrtvom rezervacijom, vraća se
+   `409 ical_reservation_cancelled` (poruka dodata u web). Isti događaj se ne pretvara dvaput (isti `externalId`); recepcija
+   pravi novu rezervaciju ručno. Kalendar takav događaj već ne nudi, jer je vezan za rezervaciju (`reservation_id IS NULL`
+   uslov). Test dodat.
+
+Poznato, bez popravke u ovom talasu:
+- Ručno osvežavanje u sigurnom režimu (`ical.refresh`) pokreće usklađivanje i može da vrati blok koji je recepcija ručno
+  obrisala dok modul nije bio licenciran. Vezano za otvoreno pitanje 1.
+- Stavke 5, 8 i 9 završnog pregleda su zabeležene kao poznate; njihov tekst nije stigao uz zadatak, pa ih ovde nema. Upisati
+  ih pre spajanja.
+- Testovi iz ovog talasa i `tsc` nisu pokrenuti na računaru; CI još nije video ove izmene.
 ## Pregledani minori (ostavljeni)
 
 - Nema testa za konflikt koji je počeo pre danas: dodat je u ovom koraku (`ical-sync.e2e-spec.ts`, konflikt `manual_block`

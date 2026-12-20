@@ -15,10 +15,14 @@ import {
 import { PropertyContext } from '../common/property-context';
 import { MANUAL_BLOCK_REASONS, type BlockReason } from '../db/schema';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { LicenceService } from '../licensing/licence.service';
 import { InventoryService } from './inventory.service';
 
-/** The longest block accepted, in nights. */
+/** The longest block a user may enter, in nights (create). The iCal sync is not held to it: its blocks follow the feed up to ICAL_HORIZON_DAYS (730). */
 export const MAX_BLOCK_NIGHTS = 366;
+
+/** Not imported from ical-feeds.service (that file imports this one). */
+const CHANNELS_MODULE = 'hotel.channels';
 
 /**
  * Who changes a block: a signed-in user, or the iCal sync job (phase 4i), which has no user:
@@ -73,6 +77,7 @@ export class UnitBlocksService {
     private readonly audit: AuditService,
     private readonly property: PropertyContext,
     private readonly inventory: InventoryService,
+    private readonly licence: LicenceService,
   ) {}
 
   async create(actor: AuthUser, unitId: string, body: unknown): Promise<UnitBlockView> {
@@ -92,7 +97,8 @@ export class UnitBlocksService {
   /**
    * create() inside the caller's transaction (maintenance issues take a block
    * in the same transaction as the issue). The input is already validated:
-   * from < to, at most MAX_BLOCK_NIGHTS nights.
+   * from < to. create() limits a user's block to MAX_BLOCK_NIGHTS nights; createInTx does not
+   * (the iCal sync makes blocks up to ICAL_HORIZON_DAYS long).
    */
   async createInTx(
     tx: Tx,
@@ -160,6 +166,9 @@ export class UnitBlocksService {
    * remove() inside the caller's transaction; blockId is already a uuid. refuseChannel (the HTTP
    * route only): a block of the reason channel belongs to the iCal sync, which would make it again
    * at its next tick; deleting the feed (IcalFeedsService) removes it through here without the flag.
+   * The refusal holds only while hotel.channels is licensed: without the module the sync does not
+   * run, and a block it left would be stuck (ruling of the phase 4i report), so the front desk may
+   * delete it by hand.
    */
   async removeInTx(
     tx: Tx,
@@ -176,7 +185,7 @@ export class UnitBlocksService {
        WHERE id = ${blockId} AND unit_id = ${unitId} AND property_id = ${propertyId}`);
     if (!rows[0]) throw blockNotFound();
     const block = view(rows[0]);
-    if (opts.refuseChannel && block.reason === 'channel') {
+    if (opts.refuseChannel && block.reason === 'channel' && this.licence.isModuleEnabled(CHANNELS_MODULE)) {
       throw new DomainError(
         'block_managed_by_ical',
         'Blokadu je napravio iCal feed; uklonite feed ili sačekajte otkaz na kanalu.',

@@ -78,6 +78,7 @@ export const MESSAGES: Record<string, string> = {
   // iCal in the calendar: converting a channel block, the conflict list (phase 4i)
   ical_event_not_found: 'Rezervacija sa kanala više ne postoji u kalendaru. Osvežite kalendar.',
   ical_event_ended: 'Rezervacija sa kanala je završena i ne može se pretvoriti u našu rezervaciju.',
+  ical_reservation_cancelled: 'Ova rezervacija sa kanala je već pretvorena u našu rezervaciju koja je otkazana. Napravite novu rezervaciju ručno.',
   ical_conflict_not_found: 'Stavka ne postoji. Osvežite stranicu.',
   ical_conflict_automatic: 'Ovu stavku zatvara sinhronizacija sama kad se uzrok ukloni.',
 

@@ -50,11 +50,23 @@ export class IcalConvertService {
         await lockExternalKey(tx, propertyId, f.channel, externalId);
         await tx.execute(sql`SELECT 1 FROM unit WHERE id = ${f.unit_id} AND property_id = ${propertyId} FOR UPDATE`);
         await tx.execute(sql`SELECT 1 FROM ical_feed WHERE property_id = ${propertyId} AND id = ${feed} FOR UPDATE`);
-        // Converted before: the same reservation, no block touched (also when it was cancelled since).
+        // Converted before: the same reservation, no block touched; 409 ical_reservation_cancelled when it was cancelled since.
         // An event released and seen again is a new row without the link: it gets it back while the
         // reservation is live, so the reconciler stops calling our own stay a conflict.
         const existing = await this.reservations.findExternal(tx, propertyId, { channel: f.channel, externalId });
         if (existing) {
+          // A cancelled reservation is not an answer: 201 with it would tell the front desk the nights are held.
+          // The event's nights are a block again; the same event cannot be converted twice (one externalId).
+          const { rows: st } = await tx.execute<{ status: string }>(sql`
+            SELECT status FROM reservation WHERE property_id = ${propertyId} AND id = ${existing.reservationId}`);
+          if (st[0]?.status !== 'confirmed') {
+            throw new DomainError(
+              'ical_reservation_cancelled',
+              'Ovaj događaj je već pretvoren u rezervaciju koja je otkazana; napravite novu rezervaciju ručno.',
+              409,
+              { reservationId: existing.reservationId },
+            );
+          }
           await relinkConverted(tx, propertyId, feed, this.clock().toISOString());
           return existing;
         }

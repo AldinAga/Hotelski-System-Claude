@@ -384,7 +384,8 @@ export class UnitsService {
        WHERE property_id = ${propertyId} AND unit_id = ${unitId} AND upper(period) > ${today}::date
        ORDER BY reason = 'channel' DESC, lower(period) LIMIT 1`);
     // A block from an iCal feed cannot be removed by hand (block_managed_by_ical): the feed has to go first.
-    if (rows[0]?.reason === 'channel') {
+    // Without hotel.channels the front desk may delete it, so it is a block like any other (unit_has_blocks).
+    if (rows[0]?.reason === 'channel' && this.licence.isModuleEnabled('hotel.channels')) {
       throw new DomainError('unit_has_ical_blocks', 'Jedinica ima blokadu sa iCal feed-a; prvo uklonite feed.', 409, {
         blockId: rows[0].id,
       });

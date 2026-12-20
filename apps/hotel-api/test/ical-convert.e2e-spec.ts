@@ -163,6 +163,21 @@ describe('iCal convert an event into a reservation (e2e)', () => {
     expect(await days(t.typeId, '2026-11-10', '2026-11-13')).toEqual([[1, 0], [1, 0], [1, 0]]);
   });
 
+  it('a second call after the converted reservation was cancelled: 409 ical_reservation_cancelled, no 201 with the dead reservation, no new one', async () => {
+    const t = await fd.pricedType('DBL', 1);
+    const feedId = await feed(t.unitIds[0]);
+    await pull([['a1', '2026-11-10', '2026-11-13']]);
+    const key = await keyOf(feedId, '2026-11-10');
+    const first = await convert(feedId, key, { ratePlanId: t.planId });
+    expect(first.status).toBe(201);
+    const [{ version }] = await fd.sql<{ version: number }>(`SELECT version FROM reservation WHERE id = $1`, [first.body.reservationId]);
+    expect((await fd.post(`/reservations/${first.body.reservationId}/cancel`, { version })).status).toBe(200);
+
+    const again = await convert(feedId, key, { ratePlanId: t.planId });
+    expect([again.status, again.body.code]).toEqual([409, 'ical_reservation_cancelled']);
+    expect(await otaReservations()).toBe(1);
+  });
+
   it('an event that began yesterday: the reservation starts today; yesterday stays blocked in the ledger as history', async () => {
     const t = await fd.pricedType('DBL', 1);
     const [unitId] = t.unitIds;

@@ -18,6 +18,8 @@ export const ICAL_EMPTY_CONFIRM_PULLS = 3;
 export const ICAL_RELEASE_MIN_MINUTES = 60;
 /** Uvoz i izvoz od današnjeg datuma objekta. */
 export const ICAL_HORIZON_DAYS = 730;
+/** A block cut at the horizon is kept until its end is this many days short of the horizon, then remade (no daily rewrite). */
+export const ICAL_HORIZON_SLACK_DAYS = 30;
 /** Granice jednog povlačenja. */
 export const ICAL_MAX_BYTES = 2 * 1024 * 1024;
 export const ICAL_TIMEOUT_MS = 15_000;

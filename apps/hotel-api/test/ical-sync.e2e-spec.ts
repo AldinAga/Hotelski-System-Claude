@@ -7,6 +7,7 @@ import type { AriDelta } from '@hotel/hub-protocol';
 import { AriPublisher } from '../src/hub-link/ari-publisher';
 import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
 import { InventoryService } from '../src/inventory/inventory.service';
+import { LicenceService } from '../src/licensing/licence.service';
 import { LICENSING_CONFIG, type LicensingConfig } from '../src/licensing/licensing.config';
 import { DAY_MS, NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
@@ -214,6 +215,26 @@ describe('iCal sync job (e2e)', () => {
       expect(after.map((b) => [b.id, b.from, b.to])).toEqual([[first.id, '2026-11-02', '2026-11-05']]);
       expect(await auditCount()).toBe(before);
       expect((await fd.get('/ical/feeds')).body[0]).toMatchObject({ status: 'ok', lastErrorCode: null });
+    });
+
+    it('an event past the horizon: the day change moves the horizon but the block is not remade (same id, no audit rows)', async () => {
+      const unitId = await untypedUnit();
+      await feed(unitId);
+      serveCal(URL_AIRBNB, [['far', '2026-11-10', '2029-06-01']]);
+      await job.runOnce();
+      const [first] = await blocksOf(unitId);
+      // Today is 2026-11-02; the horizon is today + 730 days.
+      expect([first.from, first.to]).toEqual(['2026-11-10', '2028-11-01']);
+
+      const before = await auditCount();
+      await at(DAY_MS);
+      expect((await job.runOnce()).pulled).toBe(1);
+      const [after] = await blocksOf(unitId);
+      expect([after.id, after.from, after.to]).toEqual([first.id, '2026-11-10', '2028-11-01']);
+      expect(await auditCount()).toBe(before);
+      // The same without a pull: the unit check at the tick does not see a difference either.
+      await at(DAY_MS + 2 * MIN);
+      expect((await job.runOnce()).reconciled).toBe(0);
     });
 
     it('an HTML page with an ETag: the etag is not kept, the next request goes without If-None-Match', async () => {
@@ -558,6 +579,33 @@ describe('iCal sync job (e2e)', () => {
       expect(await blocksOf(unitId)).toEqual([]);
     });
 
+    it('a backlog of 25 due feeds is pulled in one tick, in batches of three; a feed of an inactive unit is skipped', async () => {
+      await setUp({ modules: MODULES, limits: { rooms: 40, users: 10 } }); // the default licence allows 20 rooms
+      const box = fd.app.get<LicensingConfig>(LICENSING_CONFIG).secretBox!;
+      const unitIds: string[] = [];
+      for (let i = 0; i < 26; i++) unitIds.push(await untypedUnit(`Soba ${i + 1}`));
+      for (const [i, unitId] of unitIds.entries()) {
+        await fd.sql(
+          `INSERT INTO ical_feed (property_id, unit_id, direction, channel, url_enc, url_host, next_pull_at)
+           VALUES ($1, $2, 'import', 'airbnb', $3, $4, $5)`,
+          [propertyId, unitId, box.seal(`https://${HOST}/feed-${i}/${SECRET}.ics`), HOST, NOW.toISOString()],
+        );
+      }
+      // The 26th unit is switched off in the database (the route refuses only a unit with blocks or stays): its feed is not pulled.
+      await fd.sql(`UPDATE unit SET active = false WHERE id = $1`, [unitIds[25]]);
+
+      expect(await job.runOnce()).toEqual({ pulled: 25, reconciled: 0, exported: 0 });
+      expect(calls).toHaveLength(25);
+      expect(new Set(calls.map((c) => c.path)).size).toBe(25);
+      const left = await fd.sql<{ n: string }>(
+        `SELECT count(*) AS n FROM ical_feed WHERE next_pull_at <= $1 AND unit_id <> $2`,
+        [NOW.toISOString(), unitIds[25]],
+      );
+      expect(Number(left[0].n)).toBe(0);
+      // A second tick finds nothing due.
+      expect((await job.runOnce()).pulled).toBe(0);
+    });
+
     it('safe mode (owner decision 3): the job stops and the blocks stay; the manual refresh still pulls', async () => {
       const unitId = await untypedUnit();
       const feedId = await feed(unitId);
@@ -606,6 +654,26 @@ describe('iCal sync job (e2e)', () => {
       expect([typed.status, typed.body.code]).toEqual([409, 'unit_has_ical_blocks']);
       const off = await fd.patch(`/units/${unitId}`, { active: false });
       expect([off.status, off.body.code]).toEqual([409, 'unit_has_ical_blocks']);
+    });
+
+    it('without hotel.channels in the licence the channel block is not stuck: the front desk deletes it by hand, deactivation says unit_has_blocks', async () => {
+      const unitId = await untypedUnit();
+      await feed(unitId);
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
+      await job.runOnce();
+      const [block] = await blocksOf(unitId);
+      // The route guard still lets the call in (it reads the licence resolver); the module switch is the service's own question.
+      const spy = jest.spyOn(fd.app.get(LicenceService), 'isModuleEnabled').mockReturnValue(false);
+      try {
+        const off = await fd.patch(`/units/${unitId}`, { active: false });
+        expect([off.status, off.body.code]).toEqual([409, 'unit_has_blocks']);
+        const del = await fd.del(`/units/${unitId}/blocks/${block.id}`, fd.manager);
+        expect(del.status).toBe(204);
+        expect(await blocksOf(unitId)).toEqual([]);
+        expect(spy).toHaveBeenCalledWith('hotel.channels');
+      } finally {
+        spy.mockRestore();
+      }
     });
   });
 

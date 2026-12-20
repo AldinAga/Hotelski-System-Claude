@@ -4,7 +4,7 @@ import { CLOCK, type Clock } from '../common/clock';
 import type { Tx } from '../db/tokens';
 import { InventoryService, scopeFor, type InventoryDay } from '../inventory/inventory.service';
 import { UnitBlocksService } from '../inventory/unit-blocks.service';
-import { ICAL_HORIZON_DAYS } from './ical.constants';
+import { ICAL_HORIZON_DAYS, ICAL_HORIZON_SLACK_DAYS } from './ical.constants';
 
 export type ReconcileConflictKind = 'stay' | 'type_full' | 'manual_block' | 'channels_overlap';
 
@@ -188,14 +188,20 @@ export async function relinkConverted(tx: Tx, propertyId: string, feedId: string
 /** Postgres array literal for codes and uuids (no commas, quotes or braces in them). */
 export const pgArray = (xs: readonly string[]): string => `{${xs.join(',')}}`;
 
-function diff(state: UnitState, plan: ReconcilePlan): Diff {
+function diff(state: UnitState, plan: ReconcilePlan, end: string): Diff {
   const wanted = new Map(plan.blocks.map((b) => [blockKey(b), b]));
   const out: Diff = { remove: [], create: [], relink: [], resolve: [], insert: [] };
   for (const b of state.blocks) {
-    const w = wanted.get(blockKey(b));
+    // An event that runs past the horizon is cut at `end`, which moves a day at a time. A block cut
+    // at an earlier end (within ICAL_HORIZON_SLACK_DAYS) is the same block: remaking it daily would
+    // write the calendar and the audit every day. Past the slack it is remade, so the nights that
+    // come into the horizon do not stay open.
+    const w =
+      wanted.get(blockKey(b)) ??
+      [...wanted.values()].find((x) => x.from === b.from && x.to === end && b.to < end && b.to >= addDay(end, -ICAL_HORIZON_SLACK_DAYS));
     if (!w) out.remove.push(b);
     else {
-      wanted.delete(blockKey(b));
+      wanted.delete(blockKey(w));
       if ([...b.channels].sort().join(',') !== w.channels.join(',')) out.relink.push({ id: b.id, channels: w.channels });
     }
   }
@@ -244,7 +250,7 @@ export class IcalReconciler {
     const end = addDay(today, ICAL_HORIZON_DAYS);
     const state = await this.read(tx, propertyId, unitId, u[0].unit_type_id, today, end, true, opts.skip);
     const plan = planUnit(state.input, today, end);
-    const d = diff(state, plan);
+    const d = diff(state, plan, end);
     if (isEmpty(d)) return { changed: false, openConflicts: plan.conflicts.length };
 
     const actor = { kind: 'ical' } as const;
@@ -287,7 +293,7 @@ export class IcalReconciler {
     const today = await this.inventory.today(tx, propertyId);
     const end = addDay(today, ICAL_HORIZON_DAYS);
     const state = await this.read(tx, propertyId, unitId, u[0].unit_type_id, today, end, false);
-    return !isEmpty(diff(state, planUnit(state.input, today, end)));
+    return !isEmpty(diff(state, planUnit(state.input, today, end), end));
   }
 
   private async read(

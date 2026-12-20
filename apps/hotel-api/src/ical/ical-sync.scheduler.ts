@@ -24,8 +24,12 @@ import { safeGetIcal, type LookupAll, type SafeGetResult } from './safe-fetch';
 
 /** How long a claimed feed stays claimed (a pull is at most ICAL_TIMEOUT_MS). */
 export const ICAL_LEASE_MS = 2 * 60_000;
-/** Import feeds pulled in one tick. */
-export const ICAL_PULLS_PER_TICK = 2;
+/** Import feeds claimed and pulled together (each pull is bounded by ICAL_TIMEOUT_MS, so is its batch). */
+export const ICAL_PULL_BATCH = 3;
+/** No new batch starts after this much of a tick; the rest is due again at the next tick (a batch can still run ICAL_TIMEOUT_MS). */
+export const ICAL_TICK_BUDGET_MS = 30_000;
+/** Most feeds pulled in one tick: a backlog of many feeds clears in a few ticks, not one per minute per two feeds. */
+export const ICAL_MAX_PULLS_PER_TICK = 30;
 const RETRY_AFTER_MAX_SECONDS = 24 * 3600;
 
 export type IcalTickResult = { pulled: number; reconciled: number; exported: number };
@@ -69,8 +73,8 @@ const feedNotFound = () => new DomainError('ical_feed_not_found', 'Feed ne posto
 /**
  * The iCal sync job (phase 4i, Task 5). Every ICAL_TICK_MS: (1) the licence (hotel.channels,
  * ical.refresh) must allow it, and not only through safe mode (owner decision 3, 20.12.2026: an
- * expired licence stops the pulls; the blocks stay); (2) up to ICAL_PULLS_PER_TICK due import feeds
- * are claimed (lease), pulled outside any transaction and applied in one short transaction
+ * expired licence stops the pulls; the blocks stay); (2) due import feeds of active units are claimed (lease) in batches of ICAL_PULL_BATCH
+ * until the tick's budget or ICAL_MAX_PULLS_PER_TICK, pulled outside any transaction and applied in one short transaction
  * (release rule, events, counters, IcalReconciler); (3) units whose stays or manual blocks changed
  * are reconciled; (4) export is Task 7. Only start-services.ts starts it; tests call runOnce.
  *
@@ -191,24 +195,33 @@ export class IcalSyncScheduler implements OnModuleDestroy {
     }
 
     const nowIso = now.toISOString();
-    const { rows: due } = await this.db.execute<Leased>(sql`
-      UPDATE ical_feed f SET lease_until = ${new Date(now.getTime() + ICAL_LEASE_MS).toISOString()}::timestamptz
-       WHERE f.property_id = ${propertyId} AND f.id IN (
-         SELECT id FROM ical_feed
-          WHERE property_id = ${propertyId} AND direction = 'import' AND enabled
-            AND next_pull_at <= ${nowIso}::timestamptz
-            AND (lease_until IS NULL OR lease_until <= ${nowIso}::timestamptz)
-          ORDER BY next_pull_at, id
-          LIMIT ${ICAL_PULLS_PER_TICK}
-            FOR UPDATE SKIP LOCKED)
-      RETURNING f.id, f.unit_id, f.url_enc, f.etag, f.last_modified`);
+    const started = Date.now(); // the wall clock: the tick's budget is real time, not the licence clock
     const done = new Set<string>();
-    for (const feed of due) {
-      await this.pullOne(propertyId, feed, now);
-      done.add(feed.unit_id);
-      result.pulled++;
+    const claimed: string[] = []; // a feed is pulled once per tick, even when its lease was released unchanged (URL changed during the pull)
+    while (result.pulled < ICAL_MAX_PULLS_PER_TICK && Date.now() - started < ICAL_TICK_BUDGET_MS) {
+      const take = Math.min(ICAL_PULL_BATCH, ICAL_MAX_PULLS_PER_TICK - result.pulled);
+      const { rows: due } = await this.db.execute<Leased>(sql`
+        UPDATE ical_feed f SET lease_until = ${new Date(now.getTime() + ICAL_LEASE_MS).toISOString()}::timestamptz
+         WHERE f.property_id = ${propertyId} AND f.id IN (
+           SELECT id FROM ical_feed
+            WHERE property_id = ${propertyId} AND direction = 'import' AND enabled
+              AND next_pull_at <= ${nowIso}::timestamptz
+              AND (lease_until IS NULL OR lease_until <= ${nowIso}::timestamptz)
+              AND id <> ALL(${pgArray(claimed)}::uuid[])
+              AND unit_id IN (SELECT id FROM unit WHERE property_id = ${propertyId} AND active)
+            ORDER BY next_pull_at, id
+            LIMIT ${take}
+              FOR UPDATE SKIP LOCKED)
+        RETURNING f.id, f.unit_id, f.url_enc, f.etag, f.last_modified`);
+      if (due.length === 0) break;
+      // pullOne never throws: a failed feed is recorded and backs off, so it is not due again in this tick.
+      await Promise.all(due.map((feed) => this.pullOne(propertyId, feed, now)));
+      for (const feed of due) {
+        done.add(feed.unit_id);
+        claimed.push(feed.id);
+      }
+      result.pulled += due.length;
     }
-
     // A stay cancelled or a manual block removed: the night closes at this tick, not at the next pull.
     const { rows: units } = await this.db.execute<{ unit_id: string }>(sql`
       SELECT DISTINCT unit_id FROM ical_feed WHERE property_id = ${propertyId} AND direction = 'import' ORDER BY unit_id`);

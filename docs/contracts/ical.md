@@ -64,7 +64,7 @@ Jedinica mora biti aktivna (`409 unit_inactive`); drugi feed istog kanala za ist
 | # | Pravilo | Stanje |
 |---|---|---|
 | R1 | Uvoz povlači `hotel-api`, izvoz služi hub. URL uvoza ostaje u instalaciji i ne ide hubu. Samo `hotel-api` piše u kalendar. | uvoz radi, izvoz plan |
-| R2 | Spoljna zauzetost je `unit_block` sa razlogom `channel`, po jedan blok za svaki neprekidan niz noći sa istim skupom kanala (unija feed-ova jedinice). Upis ide samo kroz `UnitBlocksService.createInTx` i `removeInTx` (akter `ical`: `created_by` prazan, audit bez korisnika). Ručno brisanje takvog bloka je `409 block_managed_by_ical`, a deaktivacija jedinice sa njim `409 unit_has_ical_blocks`. | radi |
+| R2 | Spoljna zauzetost je `unit_block` sa razlogom `channel`, po jedan blok za svaki neprekidan niz noći sa istim skupom kanala (unija feed-ova jedinice). Upis ide samo kroz `UnitBlocksService.createInTx` i `removeInTx` (akter `ical`: `created_by` prazan, audit bez korisnika). Ručno brisanje takvog bloka je `409 block_managed_by_ical`, a deaktivacija jedinice sa njim `409 unit_has_ical_blocks`. Oba odbijanja važe samo dok je `hotel.channels` licenciran (`LicenceService.isModuleEnabled`): bez modula posao ne radi, pa blok sa kanala recepcija sme da obriše ručno, a deaktivacija daje običan `409 unit_has_blocks`. Blok sa kanala nije ograničen na 366 noći kao ručni; prati feed do horizonta. | radi |
 | R3 | Pravilo oslobađanja, vidi niže. | radi |
 | R4 | Izvoz po paru (jedinica, kanal) bez eha: feed za kanal X ne sadrži blokade stigle sa X ni boravke rezervacija pretvorenih iz događaja X. | plan, nije izgrađeno |
 | R5 | Izmenjeno odlukom 5: feed po jedinici, bez zabrane za tip sa više jedinica. | radi |
@@ -90,11 +90,15 @@ Jedinica mora biti aktivna (`409 unit_inactive`); drugi feed istog kanala za ist
 | `ICAL_EMPTY_CONFIRM_PULLS` | 3 | uzastopna prazna povlačenja pre oslobađanja svega |
 | `ICAL_RELEASE_MIN_MINUTES` | 60 | najmanje vremena od prvog izostanka do oslobađanja |
 | `ICAL_HORIZON_DAYS` | 730 | uvoz i izvoz od današnjeg datuma objekta |
+| `ICAL_HORIZON_SLACK_DAYS` | 30 | blok odsečen na horizontu ostaje dok mu je kraj najviše toliko dana kraći od horizonta, pa se pravi nov (bez dnevnog prepisivanja) |
 | `ICAL_MAX_BYTES` / `ICAL_TIMEOUT_MS` / `ICAL_MAX_REDIRECTS` | 2 MiB / 15 000 / 3 | granice jednog povlačenja |
 | `ICAL_MAX_EVENTS` / `ICAL_URL_MAX` | 5 000 / 2 048 | granice feed-a i URL-a |
 
-U posebnim konstantama posla (`ical-sync.scheduler.ts`): zakup feed-a (`lease`) traje 2 min, a jedan tik povlači najviše 2
-feed-a.
+U posebnim konstantama posla (`ical-sync.scheduler.ts`): zakup feed-a (`lease`) traje 2 min. Tik zakupljuje dospele feed-ove aktivnih jedinica po `ICAL_PULL_BATCH` = 3 (povlače se
+istovremeno, `SKIP LOCKED`) dok ne istekne budžet `ICAL_TICK_BUDGET_MS` = 30 s (stvarno vreme) ili dok ne stigne do
+`ICAL_MAX_PULLS_PER_TICK` = 30. Feed se u jednom tiku povlači najviše jednom. Zaostatak od N feed-ova se tako čisti za
+nekoliko tikova, ne za N/2 minuta. Feed neaktivne jedinice se ne povlači; njegovi otvoreni konflikti ostaju dok se jedinica ne
+uključi ili feed ne obriše.
 
 Kako pravilo radi:
 
@@ -133,6 +137,14 @@ transakcija za primenu (jedinica, feed, `applyPull`, upis događaja, brojači, u
 
 Blok koji je počeo pre danas, a mora da se promeni, skida se ceo i pravi se nov od danas (kao i ručno brisanje, prošle noći
 nestaju iz `unit_block`).
+
+Događaj koji ide preko horizonta se seče na `danas + ICAL_HORIZON_DAYS`, a to se pomera za dan. Blok odsečen na ranijem kraju
+(najviše `ICAL_HORIZON_SLACK_DAYS` kraći) smatra se istim blokom: ne pravi se iznova svaki dan i ne piše se audit. Kraći od toga
+se pravi nov, pa noći koje ulaze u horizont ne ostaju otvorene (najviše 30 dana, pa su zatvorene mnogo ranije nego što stignu).
+
+`POST /ical/events/:feedId/:key/convert` za događaj koji je već pretvoren vraća istu rezervaciju samo dok je `confirmed`. Ako je
+otkazana, odgovor je `409 ical_reservation_cancelled` (isti `externalId` ne daje drugu rezervaciju); kalendar takav događaj
+ionako ne nudi, jer je vezan za rezervaciju. Za te noći recepcija pravi novu rezervaciju ručno.
 
 ## Bezbedno povlačenje (SSRF), `safe-fetch.ts`
 
