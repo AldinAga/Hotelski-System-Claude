@@ -6,6 +6,8 @@ import { assertProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL } from './producti
 // "staging" for the NAS staging root (or any test root). The guard must tell
 // them apart only through the pinned list passed in, never through the URL.
 const issuedAt = '2026-12-01T00:00:00.000Z';
+// Keys active well before issued_at, as in licensing.config.spec.ts (no window boundary in play).
+const activeFrom = '2026-01-01T00:00:00.000Z';
 function rootKeySet(keys: Array<{ id: string; pair: ReturnType<typeof generateSigningKeyPair> }>): string {
   const signer = keys[0];
   return JSON.stringify(
@@ -13,7 +15,7 @@ function rootKeySet(keys: Array<{ id: string; pair: ReturnType<typeof generateSi
       {
         type: 'keyset',
         issued_at: issuedAt,
-        keys: keys.map((k) => ({ key_id: k.id, public_key: k.pair.publicKey, active_from: issuedAt, active_until: null })),
+        keys: keys.map((k) => ({ key_id: k.id, public_key: k.pair.publicKey, active_from: activeFrom, active_until: null })),
       },
       { keyId: signer.id, privateKeyPem: signer.pair.privateKeyPem },
     ),
@@ -129,7 +131,8 @@ describe('assertProductionConfig', () => {
   });
 
   it('refuses every root while the pinned production list in the code is still empty (as shipped)', () => {
-    expect(() => assertProductionConfig(productionEnv())).toThrow(/PRODUCTION_ROOT_PUBLIC_KEYS.*CA go-live liste, tačka 9/);
+    // An explicit [] keeps this test green after the owner fills the real list.
+    expect(check(productionEnv(), [])).toThrow(/PRODUCTION_ROOT_PUBLIC_KEYS.*CA go-live liste, tačka 9/);
   });
 
   it('refuses missing URL, root or secret key, and a malformed root, each on its own', () => {

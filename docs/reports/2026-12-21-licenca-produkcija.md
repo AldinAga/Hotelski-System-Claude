@@ -29,15 +29,18 @@ Pravi naziv korena je `HOTEL_ROOT_KEYSET` (hub: `HUB_ROOT_KEYSET`), parser je `p
 - `apps/hotel-api/src/main.ts`: jedan poziv na početku `bootstrap()`. Greška ide kroz `bootOrDegrade`,
   pa kontejner ne izlazi (nema crash-loop-a ni Synology mejlova), `/health` je 503.
 - `infrastructure/docker/docker-compose.production.yml` (nov): dopuna za `api` sa `HOTEL_ENV=production`,
-  produkcionim URL-om i `ALLOW_HTTP=false`. Staging compose i `deploy.sh` nisu menjani.
+  produkcionim URL-om i `ALLOW_HTTP=false`. Osnovni compose dobija samo `HOTEL_ENV: ${HOTEL_ENV:-}`
+  (prazno na stagingu), da `HOTEL_ENV=production` iz env fajla bez dopune odbije start umesto da tiho
+  radi kao staging. `deploy.sh` nije menjan.
 - `.env.example`: `HOTEL_ENV` i napomena da su licencne vrednosti staging.
 - `infrastructure/nas/hotel-env.sh`: samo komentar (staging koren).
 - `docs/produkcija-licenca.md`: šta vlasnik postavlja i kako se proverava.
 
 ## Testovi
 
-Pokrenuti nisu: na računaru nema `pnpm install`, pa ni jest ni tsc. Rade u CI-ju na push. Nisu
-proveravani mutacijom.
+Napisani, ali nisu pokrenuti ni proveravani mutacijom: na računaru nema `pnpm install`, pa ni jest ni
+tsc. Presudiće CI na push. Test prazne liste prosleđuje `[]` eksplicitno, pa ostaje zelen kad vlasnik
+upiše prave ključeve.
 
 - `apps/hotel-api/src/production-guard.spec.ts`: tačno staging okruženje prolazi bez `HOTEL_ENV`;
   potpuno produkciono okruženje prolazi (pozitivna kontrola); svaki slučaj odbijanja menja samo jednu

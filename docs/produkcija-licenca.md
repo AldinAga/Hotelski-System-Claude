@@ -19,7 +19,8 @@ docker compose -f infrastructure/docker/docker-compose.yml \
 
 Dopuna postavlja `HOTEL_ENV=production`, `CENTRAL_ADMIN_URL=https://admin.ald1n.com` i
 `CENTRAL_ADMIN_ALLOW_HTTP=false` za servis `api`. `HOTEL_ROOT_KEYSET` i `HOTEL_SECRET_KEY` dolaze iz
-env fajla.
+env fajla. Osnovni compose prosleđuje i `HOTEL_ENV` iz env fajla: `HOTEL_ENV=production` bez produkcione
+dopune ne radi kao staging, nego odbija start zbog staging URL-a.
 
 ## Šta proverava start (`apps/hotel-api/src/production-guard.ts`)
 
@@ -46,7 +47,8 @@ nikad.
    `GET https://admin.ald1n.com/v1/keys` (potpisan JSON). Iz njega:
    - svaki `payload.keys[].public_key` se upisuje u `PRODUCTION_ROOT_PUBLIC_KEYS`
      (`apps/hotel-api/src/production-guard.ts`), commit i nova slika. To je javni ključ, sme u javni repo;
-   - ceo JSON (ili njegov base64) ide u `HOTEL_ROOT_KEYSET` u produkcionom env fajlu.
+   - ceo JSON ide u `HOTEL_ROOT_KEYSET` u produkcionom env fajlu kao base64 u jednom redu
+     (`base64 -w0`, isto kao `hotel-env.sh` na stagingu); sirov JSON sa navodnicima u env fajlu je krhak.
    Koren se ne preuzima automatski sa mreže pri instalaciji i ne uzima se iz staginga
    (`infrastructure/nas/hotel-env.sh` je samo za staging). Posle rotacije korena u Centralnom Adminu
    novi javni ključ se dopisuje na listu, inače nova instalacija sa novim korenom ne startuje.
