@@ -79,6 +79,7 @@ export const MESSAGES: Record<string, string> = {
   ical_event_not_found: 'Rezervacija sa kanala više ne postoji u kalendaru. Osvežite kalendar.',
   ical_event_ended: 'Rezervacija sa kanala je završena i ne može se pretvoriti u našu rezervaciju.',
   ical_reservation_cancelled: 'Ova rezervacija sa kanala je već pretvorena u našu rezervaciju koja je otkazana. Napravite novu rezervaciju ručno.',
+  licence_expired_refresh: 'Licenca je istekla ili iCal modul nije u licenci, pa osvežavanje kalendara kanala nije moguće. Postojeće blokade ostaju.',
   ical_conflict_not_found: 'Stavka ne postoji. Osvežite stranicu.',
   ical_conflict_automatic: 'Ovu stavku zatvara sinhronizacija sama kad se uzrok ukloni.',
 

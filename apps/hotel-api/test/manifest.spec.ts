@@ -323,7 +323,7 @@ describe('product manifest', () => {
     });
 
     // Phase 4i (iCal): prefix ical. sits on hotel.channels only. The list grows with the routes: Task 4 serves
-    // ical.manage and ical.view; Task 5 adds ical.refresh (and its safe mode entry), Task 6 ical.convert.
+    // ical.manage and ical.view; Task 5 adds ical.refresh (not in safe mode: an expired licence stops the manual pull too), Task 6 ical.convert.
     const PHASE_4I = [[/^ical\./, 'hotel.channels']] as const;
     const PHASE_4I_ACTIONS = ['ical.convert', 'ical.manage', 'ical.refresh', 'ical.view'];
 
@@ -337,8 +337,8 @@ describe('product manifest', () => {
       }
     });
 
-    it('phase 4i puts exactly ical.view and ical.refresh in safe mode', () => {
-      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('ical.')).sort()).toEqual(['ical.refresh', 'ical.view']);
+    it('phase 4i puts exactly ical.view in safe mode (ical.refresh is not: an expired licence stops every pull)', () => {
+      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('ical.')).sort()).toEqual(['ical.view']);
     });
 
     // Phase 3 adds exactly five read actions to safe mode (plan, Global Constraints).

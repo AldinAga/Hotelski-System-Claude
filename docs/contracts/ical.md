@@ -34,12 +34,16 @@ Uz to, `unit_block.reason` dobija vrednost `channel`, a `created_by` sme da bude
 `POST /units/:id/blocks` ne prima `channel`.
 
 Prava (`@LicensedAction`, modul `hotel.channels`): `ical.view` (owner, manager, receptionist), `ical.manage` (owner,
-manager), `ical.refresh` (owner, manager, receptionist). `ical.convert` (owner, manager, receptionist; nije u sigurnom režimu). `SAFE_MODE_ALLOWED` ima
-tačno `ical.view` i `ical.refresh`.
+manager), `ical.refresh` (owner, manager, receptionist; nije u sigurnom režimu). `ical.convert` (owner, manager, receptionist; nije u sigurnom režimu). `SAFE_MODE_ALLOWED` ima
+tačno `ical.view`.
 
 Rute: `GET /ical/feeds`, `POST /ical/feeds`, `PATCH /ical/feeds/:id`, `DELETE /ical/feeds/:id`,
 `POST /ical/feeds/:id/refresh`, `POST /ical/feeds/:id/rotate`. Odgovor nosi samo `urlHost`, nikad URL. Nevažeći URL je
 `422 validation_failed` sa `details.reason` (kod provere oblika). `webcal://` se pri unosu pretvara u `https://`.
+`POST /ical/feeds/:id/refresh` vraća `200` i pogled feed-a i kad povlačenje ne uspe: neuspeh je u polju `status: failing` i
+`lastErrorCode`, ne u HTTP statusu. Greške rute su `404`, `409 ical_feed_paused`, `409 ical_pull_in_progress`,
+`429 ical_refresh_too_soon` i `403 licence_expired_refresh` (licenca ne dozvoljava `ical.refresh`; poziv ka kanalu se ne šalje).
+Feed pauziran ili obrisan dok traje povlačenje: telo se odbacuje, blokovi i `next_pull_at` ostaju kakvi su bili.
 Jedinica mora biti aktivna (`409 unit_inactive`); drugi feed istog kanala za istu jedinicu je `409 ical_feed_exists`.
 
 ## Odluke vlasnika (20.12.2026)
@@ -50,9 +54,11 @@ Jedinica mora biti aktivna (`409 unit_inactive`); drugi feed istog kanala za ist
    `stale` kad je `now - last_ok_at` veće od `ICAL_STALE_MS` (30 min), a recepcija vidi upozorenje i oznaku „zastarelo od …"
    (polje `lastSuccessAt`). Prikazuju ga kalendar i `/podesavanja/ical`. Neuspeh nikad ne pomera `last_ok_at`. Dok traju greške status je
    `failing` (proverava se pre `stale`), a `lastSuccessAt` i dalje pokazuje od kada je stanje staro.
-3. **Istek licence ili isključen `hotel.channels`:** blokovi ostaju, povlačenje staje. Posao ne radi kad resolver dozvoljava
-   samo kroz sigurni režim. Ručno osvežavanje u sigurnom režimu i dalje radi (`ical.refresh` je u `SAFE_MODE_ALLOWED`);
-   da i ono stane, dovoljno je izbaciti tu stavku. Ovo menja R7 iz plana.
+3. **Istek licence ili isključen `hotel.channels`:** blokovi ostaju, povlačenje staje. Posao ne radi kad resolver ne dozvoljava
+   `ical.refresh` (istekla licenca u sigurnom režimu i u `hard_lock`, bez `hotel.channels`, bez aktivacije). Ni ručno
+   osvežavanje ne radi: `ical.refresh` nije u `SAFE_MODE_ALLOWED` (potvrdio vlasnik 20.12.2026). Ruta vraća `403
+   safe_mode_blocked` (ili odbijanje `hard_lock`), a servis sam proverava istu licencu i vraća `403
+   licence_expired_refresh` pre ikakvog poziva ka kanalu. Blokovi ostaju netaknuti. Ovo menja R7 iz plana.
 4. **Modul:** `hotel.channels`, bez novog ključa.
 5. **Feed je po jedinici.** Tip sa više aktivnih jedinica takođe može da ima feed za svaku jedinicu, svaka je zaseban oglas.
    Nema `422 ical_unit_type_shared` ni statusa `unsupported_shared_type`. Blok jedne jedinice ne zatvara ostale jedinice
@@ -158,7 +164,8 @@ događaja. Ako ključa nema ili `open` ne uspe, kod je `secret_unavailable`.
 - Ime se razrešava, i cela lista adresa mora biti javna, ne samo prva. Odbijaju se: `0.0.0.0/8`, `10/8`, `100.64/10`,
   `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`, `192.0.2/24`, `192.168/16`, `198.18/15`, `198.51.100/24`,
   `203.0.113/24`, multicast i rezervisano (`224/4`, `240/4`); IPv6 `::`, `::1`, `fc00::/7`, `fe80::/10`, `ff00::/8`,
-  `2001:db8::/32`, Teredo `2001::/32`, `64:ff9b:1::/48`. IPv4-mapped, NAT64 `64:ff9b::/96`, IPv4-translated i 6to4 se
+  `2001:db8::/32`, Teredo `2001::/32`, `64:ff9b:1::/48`, site-local `fec0::/10`, `100::/64`, `2001:2::/48`,
+  ORCHID `2001:10::/28` i `2001:20::/28`, 6bone `3ffe::/16` i `5f00::/8`, dokumentacija `3fff::/20`. IPv4-mapped, NAT64 `64:ff9b::/96`, IPv4-translated i 6to4 se
   proveravaju po ugrađenoj IPv4 adresi. Adresa sa zonom (`%`), vodećim nulama ili skraćenim IPv4 oblikom nije javna.
 - Greška je `address_not_public` i kad Pi-hole vrati `0.0.0.0` ili `::` za domen kanala.
 - Konekcija ide baš na proverenu adresu: `lookup` kuka vraća samo nju (pojedinačno ili kao niz zbog `autoSelectFamily`), a

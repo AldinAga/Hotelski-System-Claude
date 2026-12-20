@@ -56,6 +56,7 @@ type Classified =
 
 type LockedFeed = {
   url_enc: string | null;
+  enabled: boolean;
   consecutive_errors: number;
   empty_streak: number;
   first_empty_at: Date | string | null;
@@ -72,8 +73,8 @@ const feedNotFound = () => new DomainError('ical_feed_not_found', 'Feed ne posto
 
 /**
  * The iCal sync job (phase 4i, Task 5). Every ICAL_TICK_MS: (1) the licence (hotel.channels,
- * ical.refresh) must allow it, and not only through safe mode (owner decision 3, 20.12.2026: an
- * expired licence stops the pulls; the blocks stay); (2) due import feeds of active units are claimed (lease) in batches of ICAL_PULL_BATCH
+ * ical.refresh) must allow it (owner decision 3, 20.12.2026: an
+ * expired licence stops every pull, the manual refresh too; the blocks stay); (2) due import feeds of active units are claimed (lease) in batches of ICAL_PULL_BATCH
  * until the tick's budget or ICAL_MAX_PULLS_PER_TICK, pulled outside any transaction and applied in one short transaction
  * (release rule, events, counters, IcalReconciler); (3) units whose stays or manual blocks changed
  * are reconciled; (4) export is Task 7. Only start-services.ts starts it; tests call runOnce.
@@ -130,10 +131,20 @@ export class IcalSyncScheduler implements OnModuleDestroy {
   /**
    * POST /ical/feeds/:id/refresh: the same pull now. 404 for an unknown or export feed, 409
    * ical_feed_paused, 409 ical_pull_in_progress while a lease holds it, 429 ical_refresh_too_soon
-   * within ICAL_REFRESH_MIN_SECONDS of the last attempt. The licence is the route's (ical.refresh,
-   * allowed in safe mode).
+   * within ICAL_REFRESH_MIN_SECONDS of the last attempt. 403 licence_expired_refresh when the licence
+   * does not allow ical.refresh (expired in safe mode or hard lock, no hotel.channels, not activated):
+   * owner decision 20.12.2026, an expired licence stops every pull, the manual one too, and the blocks
+   * stay. The route's guard refuses first (ical.refresh is not in SAFE_MODE_ALLOWED); this check is
+   * for any other caller of the service.
    */
   async refreshNow(feedId: string): Promise<IcalFeedView> {
+    if (!this.pullsAllowed()) {
+      throw new DomainError(
+        'licence_expired_refresh',
+        'Licenca je istekla ili iCal modul nije u licenci; osvežavanje nije moguće. Postojeće blokade ostaju.',
+        403,
+      );
+    }
     if (!isUuid(feedId)) throw feedNotFound();
     const propertyId = await this.property.id();
     const now = this.clock();
@@ -180,12 +191,17 @@ export class IcalSyncScheduler implements OnModuleDestroy {
     return view;
   }
 
-  private async run(now: Date): Promise<IcalTickResult> {
-    const result: IcalTickResult = { pulled: 0, reconciled: 0, exported: 0 };
+  /** Whether the licence allows pulling at all: the same resolver as the route guard, for the job and the manual refresh. */
+  private pullsAllowed(): boolean {
     const evaluation = this.licence.evaluation();
     const decision = evaluation ? this.resolve(evaluation, { module: ICAL_MODULE, action: 'ical.refresh' }) : null;
-    // Owner decision 3: safe mode keeps the manual refresh (SAFE_MODE_ALLOWED) but stops the job.
-    if (!decision || !decision.allowed || decision.reason === 'safe_mode_allowed') return result;
+    return decision !== null && decision.allowed;
+  }
+
+  private async run(now: Date): Promise<IcalTickResult> {
+    const result: IcalTickResult = { pulled: 0, reconciled: 0, exported: 0 };
+    // Owner decision 3: an expired licence (safe mode, hard lock) or a missing hotel.channels stops the job; the blocks stay.
+    if (!this.pullsAllowed()) return result;
     let propertyId: string;
     try {
       propertyId = await this.property.id();
@@ -298,10 +314,15 @@ export class IcalSyncScheduler implements OnModuleDestroy {
       // Lock order: the unit row, then the feed row (the reconciler then takes the unit's feeds, scope and days).
       await tx.execute(sql`SELECT 1 FROM unit WHERE id = ${feed.unit_id} AND property_id = ${propertyId} FOR UPDATE`);
       const { rows } = await tx.execute<LockedFeed>(sql`
-        SELECT url_enc, consecutive_errors, empty_streak, first_empty_at, last_body_clean, etag, last_modified, warnings
+        SELECT url_enc, enabled, consecutive_errors, empty_streak, first_empty_at, last_body_clean, etag, last_modified, warnings
           FROM ical_feed WHERE property_id = ${propertyId} AND id = ${feed.id} FOR UPDATE`);
       const f = rows[0];
       if (!f) return 0; // deleted during the pull
+      if (!f.enabled) {
+        // Paused during the pull: the body is dropped, nothing is applied and next_pull_at is left as the pause found it.
+        await tx.execute(sql`UPDATE ical_feed SET lease_until = NULL WHERE property_id = ${propertyId} AND id = ${feed.id}`);
+        return 0;
+      }
       if (f.url_enc !== feed.url_enc) {
         // A new URL arrived during the pull: this body belongs to the old source. Pulled again at once.
         await tx.execute(sql`UPDATE ical_feed SET lease_until = NULL WHERE property_id = ${propertyId} AND id = ${feed.id}`);

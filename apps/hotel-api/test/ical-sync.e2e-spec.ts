@@ -606,7 +606,7 @@ describe('iCal sync job (e2e)', () => {
       expect((await job.runOnce()).pulled).toBe(0);
     });
 
-    it('safe mode (owner decision 3): the job stops and the blocks stay; the manual refresh still pulls', async () => {
+    it('expired licence (safe mode, owner decision 20.12.2026): the job stops, the manual refresh is refused, the blocks stay and no URL is called', async () => {
       const unitId = await untypedUnit();
       const feedId = await feed(unitId);
       serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
@@ -617,27 +617,35 @@ describe('iCal sync job (e2e)', () => {
       await due();
       expect((await job.runOnce()).pulled).toBe(0);
       expect(calls).toHaveLength(1);
-      expect((await blocksOf(unitId)).map((b) => [b.from, b.to])).toEqual([['2026-11-10', '2026-11-13']]);
 
       await fd.sql(`UPDATE ical_feed SET last_attempt_at = NULL`);
+      // The route: the guard refuses (ical.refresh is not in SAFE_MODE_ALLOWED). Fails if the entry is back.
       const refresh = await fd.post(`/ical/feeds/${feedId}/refresh`, {}, fd.receptionist);
-      expect(refresh.status).toBe(200);
-      expect((await blocksOf(unitId)).map((b) => [b.from, b.to])).toEqual([['2026-11-10', '2026-11-14']]);
+      expect([refresh.status, refresh.body.code]).toEqual([403, 'safe_mode_blocked']);
+      // The service: refuses on its own. Fails if the licence check in refreshNow is removed.
+      await expect(job.refreshNow(feedId)).rejects.toMatchObject({ code: 'licence_expired_refresh', status: 403 });
+      expect(calls).toHaveLength(1);
+      expect((await blocksOf(unitId)).map((b) => [b.from, b.to])).toEqual([['2026-11-10', '2026-11-13']]);
     });
 
-    it('hard lock after expiry: the job does not pull, the blocks stay', async () => {
+    it('hard lock after expiry: the job does not pull, the manual refresh is refused, the blocks stay and no URL is called', async () => {
       await setUp({ modules: MODULES, expiry_mode: 'hard_lock' });
       const unitId = await untypedUnit();
-      await feed(unitId);
+      const feedId = await feed(unitId);
       serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
       expect((await job.runOnce()).pulled).toBe(1);
       fd.shiftLicence(400 * DAY_MS);
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-14']]);
       await due();
       expect((await job.runOnce()).pulled).toBe(0);
-      expect(await blocksOf(unitId)).toHaveLength(1);
+      await fd.sql(`UPDATE ical_feed SET last_attempt_at = NULL`);
+      const refresh = await fd.post(`/ical/feeds/${feedId}/refresh`, {}, fd.receptionist);
+      expect(refresh.status).toBe(403);
+      await expect(job.refreshNow(feedId)).rejects.toMatchObject({ code: 'licence_expired_refresh', status: 403 });
+      expect(calls).toHaveLength(1);
+      expect((await blocksOf(unitId)).map((b) => [b.from, b.to])).toEqual([['2026-11-10', '2026-11-13']]);
     });
   });
-
   describe('blocks from a channel and the routes that change blocks', () => {
     it('HTTP DELETE of a channel block: 409 block_managed_by_ical; a type change or deactivation: 409 unit_has_ical_blocks', async () => {
       const unitId = await untypedUnit();
@@ -839,6 +847,22 @@ describe('iCal sync job (e2e)', () => {
       expect(await fd.sql(`SELECT 1 FROM ical_event`)).toEqual([]);
     });
 
+    it('a feed paused during a pull: the body is not applied, no blocks, next_pull_at stays as the pause left it, the lease is released', async () => {
+      const unitId = await untypedUnit();
+      const feedId = await feed(unitId);
+      serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
+      const release = holdPulls();
+      const tick = job.runOnce();
+      await waitForCall(1);
+      expect((await fd.patch(`/ical/feeds/${feedId}`, { enabled: false })).status).toBe(200);
+      const paused = await feedRow(feedId);
+      release();
+      expect((await tick).pulled).toBe(1);
+      expect(await blocksOf(unitId)).toEqual([]);
+      expect(await events()).toEqual([]);
+      const row = await feedRow(feedId);
+      expect([row.lease_until, row.last_ok_at, row.next_pull_at.toISOString()]).toEqual([null, null, paused.next_pull_at.toISOString()]);
+    });
     it('a night sold through the type with no unit: conflict type_full, no block; blocked never above total', async () => {
       const t = await fd.pricedType('DBL', 2);
       const [a] = t.unitIds;

@@ -161,7 +161,6 @@ describe('LicenceGuard', () => {
         'gallery.view',
         'guest.view',
         'hk.view',
-        'ical.refresh',
         'ical.view',
         'ips.view',
         'legal_profile.view',
@@ -179,7 +178,7 @@ describe('LicenceGuard', () => {
       ],
     );
     // Changes that are not legal or operational necessities stay out (plan Task 3; phase 3: request.decide is blocked).
-    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'maint.manage', 'company.manage', 'invoice.issue', 'sef.submit', 'hub.manage', 'request.decide', 'widget.manage', 'gallery.manage', 'site.edit', 'site.publish', 'card_link.create', 'portal.manage']) {
+    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'maint.manage', 'company.manage', 'invoice.issue', 'sef.submit', 'hub.manage', 'request.decide', 'widget.manage', 'gallery.manage', 'site.edit', 'site.publish', 'card_link.create', 'portal.manage', 'ical.refresh', 'ical.manage', 'ical.convert']) {
       expect(SAFE_MODE_ALLOWED.has(action)).toBe(false);
     }
   });

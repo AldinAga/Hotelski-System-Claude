@@ -220,7 +220,7 @@ export function IcalFeeds() {
                     type="button"
                     className="secondary"
                     aria-label={`Osveži sada: ${label(f)}`}
-                    disabled={!f.enabled || working !== null || mode === 'none'}
+                    disabled={!f.enabled || working !== null || mode !== 'full'}
                     onClick={() => void refresh(f)}
                   >
                     Osveži sada

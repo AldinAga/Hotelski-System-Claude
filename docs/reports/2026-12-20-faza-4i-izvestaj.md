@@ -46,7 +46,7 @@ Zadaci 7 i 8 (poruka `ical.export`, hub ruta) nisu rađeni: izvoz čeka javnu ad
 | R4 | Izvoz bez eha po paru (jedinica, kanal) | nije izgrađeno |
 | R5 | Izmenjeno: feed po jedinici | nema |
 | R6 | Modul `hotel.channels`, manifest ostaje `0.1.0` | iCal kao zaseban modul traži novi ključ i zadatak u Admin Panelu |
-| R7 | Izmenjeno: posao staje van punog pristupa licenci, ručno osvežavanje radi | vidi otvoreno pitanje 1 |
+| R7 | Izmenjeno odlukom vlasnika 20.12.2026: istekla licenca zaustavlja i posao i ručno osvežavanje, blokovi ostaju | `ical.refresh` nije u `SAFE_MODE_ALLOWED`; vraćanje je jedna stavka plus testovi |
 | R8 | Bez automatskog zatvaranja; upozorenje | dupla rezervacija u prozoru prekida, vidi se na kalendaru |
 | R9 | Sopstveni parser, `RRULE` se ne razvija (`rrule_ignored`) | ponavljajući događaji pokriveni samo prvom pojavom |
 | R10 | Pretvaranje u rezervaciju sa `source = 'ota'` i `externalId = 'ical:<feed>:<ključ>'` | bez toga nema check-in-a za tog gosta |
@@ -57,8 +57,8 @@ Zadaci 7 i 8 (poruka `ical.export`, hub ruta) nisu rađeni: izvoz čeka javnu ad
 - Svaka `/ical/*` ruta je klasifikovana. Novi test u `test/licensed-routes.e2e-spec.ts` navodi svih devet ruta sa modulom
   `hotel.channels` i tačnom akcijom (`ical.view`, `ical.manage`, `ical.refresh`, `ical.convert`); ruta bez anotacije pala bi
   i na postojećem testu „every route has @LicensedAction or @Unlicensed".
-- `SAFE_MODE_ALLOWED` ima tačno `ical.view` i `ical.refresh` (`safe-mode.ts`); `licence.guard.spec.ts` i `manifest.spec.ts`
-  (`PHASE_4I_ACTIONS`, test „exactly ical.view and ical.refresh in safe mode") su usklađeni sa tim.
+- `SAFE_MODE_ALLOWED` ima tačno `ical.view` (`safe-mode.ts`); `licence.guard.spec.ts` (`ical.refresh`, `ical.manage`,
+  `ical.convert` su na listi zabranjenih) i `manifest.spec.ts` (test „exactly ical.view in safe mode") su usklađeni sa tim.
 - `product/manifest.json` i `pnpm-lock.yaml`: u granici faze 4i (`git diff 68a96c6 HEAD`) prazni. Poređenje sa `master`
   nije prazno, ali ne zbog faze 4i: grana je nastala iz grane faze 3, koja još nije u `master`-u. Razliku čine
   `pnpm-lock.yaml` (commitovi faze 3 `24f0896`, `38907ce`, `7e4cf20`: vendorovani `@platform/*` paketi, hosted CI) i
@@ -68,9 +68,8 @@ Zadaci 7 i 8 (poruka `ical.export`, hub ruta) nisu rađeni: izvoz čeka javnu ad
 
 ## Otvorena pitanja
 
-1. **`ical.refresh` u sigurnom režimu.** Plan i kod dozvoljavaju ručno osvežavanje kad licenca istekne (R7), dok pozadinski
-   posao staje. Vlasnik još nije potvrdio da to sme. Ne menjano; da ručno osvežavanje stane, dovoljno je izbaciti
-   `ical.refresh` iz `SAFE_MODE_ALLOWED` i ispraviti dva testa (`licence.guard.spec.ts`, `manifest.spec.ts`).
+1. **`ical.refresh` u sigurnom režimu: rešeno.** Vlasnik je 20.12.2026 odlučio da istekla licenca zaustavlja i ručno
+   osvežavanje. Stavka je izbačena iz `SAFE_MODE_ALLOWED`, a `refreshNow` sam proverava licencu (`403 licence_expired_refresh`).
 2. **Mejl `reservation_cancelled` za pretvorene rezervacije.** Potvrdu za pretvorenu rezervaciju ne šaljemo (gost je dobio
    potvrdu od kanala), ali otkaz iz recepcije i dalje šalje gostu `reservation_cancelled`. Da li i njega preskočiti?
 3. **Stvaran `.ics` po kanalu.** Vlasnik nije dao nijedan. Fikstre su sintetičke, uputstva po kanalu su označena „Neprovereno
@@ -109,15 +108,31 @@ Zadaci 7 i 8 (poruka `ical.export`, hub ruta) nisu rađeni: izvoz čeka javnu ad
    uslov). Test dodat.
 
 Poznato, bez popravke u ovom talasu:
-- Ručno osvežavanje u sigurnom režimu (`ical.refresh`) pokreće usklađivanje i može da vrati blok koji je recepcija ručno
-  obrisala dok modul nije bio licenciran. Vezano za otvoreno pitanje 1.
+- Ručno osvežavanje u sigurnom režimu: zatvoreno odlukom vlasnika (više ne postoji), pa ne može da vrati ručno obrisan blok.
 - Pauziran feed drži svoje blokove bez upozorenja: stanje `paused` ima prednost nad „zastarelo", pa baner pauzirane feed-ove
   preskače, a blokovi sa poslednjeg povlačenja ostaju na kalendaru.
-- Pauziranje usred povlačenja: usklađivanje koje je već počelo primeni telo i upiše `next_pull_at`, pa feed pauziran u tom
-  trenutku povuče još jednom. Bezopasno, ne menja stanje kalendara posle pauze.
+- Pauziranje usred povlačenja: popravljeno u koraku pre spajanja PR #6 (vidi dole), `apply` pod zaključanim redom feed-a vidi `enabled = false`.
 - Housekeeping u kalendaru dobija `channels` i `icalConflict` na trakama. To nisu lični podaci, ali ugovor to ranije nije
   pominjao; `events` (feedId i ključ) ne dobija.
 - Testovi iz ovog talasa i `tsc` nisu pokrenuti na računaru; CI još nije video ove izmene.
+## Ispravke pre spajanja PR #6 (nezavisni pregled)
+
+1. **Istekla licenca zaustavlja i ručno osvežavanje** (odluka vlasnika). `ical.refresh` je izbačen iz `SAFE_MODE_ALLOWED`.
+   `refreshNow` proverava istu licencu kao posao (`pullsAllowed`) i vraća `403 licence_expired_refresh` pre bilo čega drugog.
+   Web: poruka u `messages.ts`, dugme „Osveži sada" je isključeno van punog režima. Testovi (`ical-sync.e2e-spec.ts`):
+   istekla licenca i `hard_lock`, oba proveravaju da se ne zove URL (`calls` ostaje 1) i da blokovi ostaju.
+   Šta pada bez provere: bez izbacivanja iz `SAFE_MODE_ALLOWED` pada assert `[403, 'safe_mode_blocked']` (ruta bi vratila 200) i
+   `licence.guard.spec.ts`; bez provere u `refreshNow` pada assert `rejects.toMatchObject({ code: 'licence_expired_refresh' })`
+   (poziv servisa direktno, mimo guarda). Ovo nije potvrđeno mutacijom, samo čitanjem testa.
+2. **Pauziran ili obrisan feed tokom povlačenja.** `apply` čita `enabled` pod zaključanim redom feed-a i odbacuje telo; red
+   zadržava `next_pull_at` iz pauze, a zakup se skida. Test: pauza usred povlačenja, bez blokova, bez događaja, isti `next_pull_at`.
+3. **IPv6 opsezi** u `safe-fetch.ts`: dodati `fec0::/10`, `100::/64`, `2001:2::/48`, `2001:10::/28`, `2001:20::/28`, `3ffe::/16`,
+   `5f00::/8`, `3fff::/20`. Tabela u `safe-fetch.spec.ts` ima blokirane adrese i susedne javne kao pozitivne kontrole.
+4. **Preporuke.** Dokumentovano: osvežavanje vraća `200` sa statusom `failing` (`docs/contracts/ical.md`). `rrule_ignored` kao
+   konflikt za recepciju NIJE urađen: `ical_conflict.kind` ima CHECK bez takve vrste, a migracija `0031` se ne sme menjati
+   (otisak), pa traži novu migraciju. Upozorenje ostaje u `warnings` feed-a.
+5. Testovi i `tsc` nisu pokrenuti na računaru; CI još nije video ove izmene.
+
 ## Pregledani minori (ostavljeni)
 
 - Nema testa za konflikt koji je počeo pre danas: dodat je u ovom koraku (`ical-sync.e2e-spec.ts`, konflikt `manual_block`

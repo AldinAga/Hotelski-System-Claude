@@ -249,7 +249,7 @@ URI je tajna: ne čuva se u logu ni u repou.
 - **Gde se podešava:** `podešavanja/ical` u recepciji (feed-ovi, osvežavanje, uputstva po kanalu); konflikti i pretvaranje u rezervaciju su na kalendaru.
   URL feed-a je tajna: čuva se zapečaćen, a odgovor nosi samo ime hosta.
 - **Licenca:** modul `hotel.channels` (dodatak) mora biti u planu staging instalacije. Manifest ostaje `0.1.0`.
-  Istek licence zaustavlja povlačenje, blokovi ostaju. Detalji: `docs/contracts/admin-panel.md`.
+  Istek licence zaustavlja povlačenje, i ručno osvežavanje (`403 licence_expired_refresh`); blokovi ostaju. Detalji: `docs/contracts/admin-panel.md`.
 - **Izvoz tek sa javnim hubom i domenom.** Kanal mora da vidi link, a `hotel-hub-web` na NAS-u je samo na LAN-u. Redosled
   deploy-a kad izvoz stigne: prvo hub, pa instalacija (stari hub odbija poruku `ical.export` konačnim NACK-om).
 - **Pi-hole** može da blokira domen kanala (vraća `0.0.0.0`); feed tada ima grešku `address_not_public`. Vlasnik dodaje

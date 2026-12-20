@@ -199,6 +199,10 @@ describe('messageFor', () => {
       expect.arrayContaining(['ical_event_not_found', 'ical_event_ended', 'unit_taken', 'ical_conflict_not_found', 'ical_conflict_automatic']),
     );
     expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
+    // The manual refresh under an expired licence (ical-sync.scheduler.ts) is shown by its own message.
+    const scheduler = readFileSync(resolve(ical, 'ical-sync.scheduler.ts'), 'utf8');
+    expect(scheduler).toContain("'licence_expired_refresh'");
+    expect(MESSAGES.licence_expired_refresh).toMatch(/Licenca je istekla/);
   });
 
   it('refund_exceeds_credit shows the credit in dinars', () => {

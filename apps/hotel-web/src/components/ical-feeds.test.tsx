@@ -101,6 +101,12 @@ describe('IcalFeeds', () => {
     }
   });
 
+  it('an expired licence: "Osveži sada" is disabled (an expired licence stops every pull; the list stays)', async () => {
+    setup('receptionist', [FEED], { 'GET /api/licence': { body: { activated: true, modules: ['hotel.channels'], limits: {}, state: 'EXPIRED' } } });
+    render(<IcalFeeds />);
+    const button = await screen.findByRole('button', { name: /^Osveži sada/ });
+    await waitFor(() => expect(button).toBeDisabled());
+  });
   it('does not ask for feeds without the module or for housekeeping', async () => {
     for (const [role, modules] of [['manager', ['hotel.core']], ['housekeeping', ['hotel.channels']]] as const) {
       const calls = setup(role, [FEED], {}, [...modules]);

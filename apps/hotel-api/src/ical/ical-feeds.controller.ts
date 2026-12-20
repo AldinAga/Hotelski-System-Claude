@@ -45,7 +45,7 @@ export class IcalFeedsController {
     return this.feeds.remove(user, id);
   }
 
-  /** Pull now (the front desk too). 429 ical_refresh_too_soon, 409 ical_pull_in_progress; allowed in safe mode (R7). */
+  /** Pull now (the front desk too). 429 ical_refresh_too_soon, 409 ical_pull_in_progress; 403 licence_expired_refresh from the service; not in safe mode (owner decision 20.12.2026). */
   @Post(':id/refresh')
   @HttpCode(200)
   @Roles('owner', 'manager', 'receptionist')

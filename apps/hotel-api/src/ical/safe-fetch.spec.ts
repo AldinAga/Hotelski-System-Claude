@@ -110,6 +110,9 @@ describe('isPublicAddress', () => {
     // lokalna NAT64 64:ff9b:1::/48 i Teredo 2001::/32: odbijaju se u celini, i sa javnom ugrađenom adresom
     '64:ff9b:1::1', '64:ff9b:1::808:808', '64:ff9b:1:ffff:ffff:ffff:ffff:ffff',
     '2001::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2001:0:808:808::1', '2001:0:ffff:ffff:ffff:ffff:ffff:ffff',
+    // zastareli i rezervisani opsezi: site-local fec0::/10, discard 100::/64, benchmarking, ORCHID, 6bone
+    'fec0::1', 'fec0:0:0:1::1', 'feff:ffff::1', '100::1', '100::ffff:ffff:ffff:ffff', '2001:2::1', '2001:10::1',
+    '2001:1f::1', '2001:20::1', '2001:2f::1', '3ffe::1', '3ffe:ffff::1', '5f00::1', '5fff::1', '3fff::1', '3fff:fff:ffff::1',
     // nije adresa ili je dvosmislena: odbija se
     'not-an-ip', '', 'fe80::1%eth0', '010.0.0.1', '1.2.3', '1.2.3.4.5', '256.1.1.1',
   ];
@@ -121,6 +124,8 @@ describe('isPublicAddress', () => {
     // pozitivne kontrole za nove oblike: javna ugrađena adresa i susedni opsezi
     '::ffff:0:8.8.8.8', '::ffff:0:808:808', '2002:808:808::1', '2002:5db8:d822::1', '2001:1::1', '2001:4860::1',
     '64:ff9b:2::1', '64:ff9a::1',
+    // susedi novih opsega: fec0::/10 se završava na feff, 100::/64 na 100::ffff:..., 2001:30:: i 2001:3:: su van ORCHID/benchmarking, 3ffd i 6000 nisu 6bone
+    '100:0:0:1::1', '2001:3::1', '2001:30::1', '3ffd::1', '6000::1', '5e00::1',
   ];
   it.each(blocked)('nije javna: %p', (ip) => {
     expect(isPublicAddress(ip)).toBe(false);
