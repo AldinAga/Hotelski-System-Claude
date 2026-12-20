@@ -2,8 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db } from '../db/tokens';
+import { ICAL_MODULE } from '../ical/ical-feeds.service';
+import { InventoryService, type Scope } from '../inventory/inventory.service';
+import { LicenceService } from '../licensing/licence.service';
 import { rangeOf } from '../rates/rates.service';
-import type { Scope } from '../inventory/inventory.service';
 
 /** The most days one calendar request may cover. */
 export const CALENDAR_MAX_DAYS = 62;
@@ -143,6 +145,8 @@ export class CalendarService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly property: PropertyContext,
+    private readonly inventory: InventoryService,
+    private readonly licence: LicenceService,
   ) {}
 
   async view(fromRaw: unknown, toRaw: unknown, opts: CalendarOptions): Promise<CalendarView> {
@@ -184,17 +188,24 @@ export class CalendarService {
             LEFT JOIN ical_block_link l ON l.property_id = b.property_id AND l.block_id = b.id
            WHERE b.property_id = ${propertyId} AND b.period && daterange(${from}::date, ${to}::date)
           ORDER BY from_day, id`);
-        // The keys convert needs; housekeeping (no guest details) cannot convert, so it gets none.
-        const events = opts.guestDetails
-          ? await tx.execute<ChannelEventRow>(sql`
-              SELECT f.unit_id, e.feed_id AS "feedId", e.key, f.channel,
-                     e.night_from::text AS "from", e.night_to::text AS "to"
-                FROM ical_event e
-                JOIN ical_feed f ON f.property_id = e.property_id AND f.id = e.feed_id
-               WHERE e.property_id = ${propertyId} AND f.direction = 'import' AND e.reservation_id IS NULL
-                 AND e.night_from < ${to}::date AND e.night_to > ${from}::date
-               ORDER BY e.night_from, f.channel, e.key`)
-          : { rows: [] as ChannelEventRow[] };
+        // The keys convert needs. None for housekeeping (no guest details) and none without hotel.channels in a
+        // VALID or GRACE licence: neither can convert. Only events convert would take: still in the channel's
+        // last body and not ended by its first possible night (today, or the open business day after an
+        // evening close; IcalConvertService refuses the rest with 409 ical_event_ended).
+        const events =
+          opts.guestDetails && this.licence.isModuleEnabled(ICAL_MODULE)
+            ? await tx.execute<ChannelEventRow>(sql`
+                SELECT f.unit_id, e.feed_id AS "feedId", e.key, f.channel,
+                       e.night_from::text AS "from", e.night_to::text AS "to"
+                  FROM ical_event e
+                  JOIN ical_feed f ON f.property_id = e.property_id AND f.id = e.feed_id
+                 WHERE e.property_id = ${propertyId} AND f.direction = 'import' AND e.reservation_id IS NULL
+                   AND e.in_last_body
+                   AND e.night_to > GREATEST(${await this.inventory.today(tx, propertyId)}::date,
+                         COALESCE((SELECT day FROM business_day WHERE property_id = ${propertyId} AND status = 'open'), '-infinity'::date))
+                   AND e.night_from < ${to}::date AND e.night_to > ${from}::date
+                 ORDER BY e.night_from, f.channel, e.key`)
+            : { rows: [] as ChannelEventRow[] };
         return [units.rows, ledger.rows, bars.rows, events.rows] as const;
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },

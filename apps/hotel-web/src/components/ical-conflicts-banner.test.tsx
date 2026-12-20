@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IcalConflict, IcalFeed } from '@/lib/ical-types';
-import { mockFetch, type Call } from '@/test/fetch-mock';
+import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
 import { IcalConflictsBanner } from './ical-conflicts-banner';
 
 const NOW = new Date('2026-12-20T15:00:00Z');
@@ -128,6 +128,19 @@ describe('IcalConflictsBanner', () => {
     await vi.waitFor(() => expect(screen.queryByRole('button', { name: /Zatvori stavku/ })).toBeNull());
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual(['/api/ical/conflicts/c2/resolve']);
     expect(banner()).toHaveTextContent('Moguća dupla rezervacija');
+  });
+
+  it('a refused close is announced as an alert, the item stays', async () => {
+    mockFetch({
+      'GET /api/ical/conflicts': { body: [CANCELLED] },
+      'GET /api/ical/feeds': { body: [] },
+      'POST /api/ical/conflicts/c2/resolve': apiError(404, 'ical_conflict_not_found'),
+    });
+    const user = userEvent.setup();
+    render(<IcalConflictsBanner enabled mode="full" reloadKey={0} />);
+    await user.click(await screen.findByRole('button', { name: /Zatvori stavku/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Stavka ne postoji. Osvežite stranicu.');
+    expect(screen.getByRole('button', { name: /Zatvori stavku/ })).toBeEnabled();
   });
 
   it('safe mode: the item is shown, closing it is off', async () => {

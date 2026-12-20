@@ -358,10 +358,14 @@ describe('CalendarGrid', () => {
       ]);
     });
 
-    it('a refused conversion shows the message and keeps the form', async () => {
+    it.each([
+      ['ical_event_ended', 'Rezervacija sa kanala je završena i ne može se pretvoriti u našu rezervaciju.'],
+      ['unit_blocked', 'Jedinica je blokirana u tom periodu.'],
+      ['unit_taken', 'Jedinica je već zauzeta u tom periodu.'],
+    ])('a refused conversion (409 %s) shows the message and keeps the form', async (code, text) => {
       mockFetch({
         'GET /api/rate-plans': { body: [{ id: 'p1', code: 'BAR', name: { sr: 'Osnovni' }, active: true }] },
-        [`POST /api/ical/events/${FEED}/${KEY}/convert`]: apiError(409, 'ical_event_ended'),
+        [`POST /api/ical/events/${FEED}/${KEY}/convert`]: apiError(409, code),
       });
       const { onConverted } = renderIcal({ canConvert: true });
       const user = userEvent.setup();
@@ -371,9 +375,7 @@ describe('CalendarGrid', () => {
       await user.type(within(dialog).getByLabelText('Prezime'), 'Anić');
       await vi.waitFor(() => expect(within(dialog).getByRole('button', { name: 'Pretvori u rezervaciju' })).toBeEnabled());
       await user.click(within(dialog).getByRole('button', { name: 'Pretvori u rezervaciju' }));
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        'Rezervacija sa kanala je završena i ne može se pretvoriti u našu rezervaciju.',
-      );
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(text);
       expect(within(dialog).getByLabelText('Ime')).toHaveValue('Ana');
       expect(onConverted).not.toHaveBeenCalled();
     });

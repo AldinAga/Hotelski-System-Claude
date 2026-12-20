@@ -63,7 +63,11 @@ export function IcalConflictsBanner({ enabled, mode, reloadKey }: IcalConflictsB
 
   return (
     <section className="warn stack" aria-label="Upozorenja iCal kalendara">
-      {error && <p className="error">{error}</p>}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
       {conflicts.length > 0 && (
         <ul className="ical-banner-list">
           {conflicts.map((c) => (

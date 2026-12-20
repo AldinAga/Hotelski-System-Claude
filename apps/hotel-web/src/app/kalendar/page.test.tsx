@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
@@ -184,8 +184,6 @@ describe('/kalendar', () => {
   describe('iCal (hotel.channels)', () => {
     const FEED = '77777777-7777-4777-8777-777777777777';
     const KEY = 'b'.repeat(64);
-    /** Lets the role and licence answers land and any effect they start run (timers are real; only Date is faked). */
-    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
     function icalRoutes(modules: string[], role = 'receptionist') {
       return {
         'GET /api/licence': { body: { ...LICENCE, modules, state: 'VALID' } },
@@ -235,14 +233,16 @@ describe('/kalendar', () => {
         'Moguća dupla rezervacija: Soba 102, 10.11.2026 – 11.11.2026 (Airbnb).',
       );
       expect(await screen.findByRole('button', { name: /Airbnb .*Pretvori u rezervaciju/ })).toBeEnabled();
+      // The signal the negative tests wait for does turn: here it is on.
+      expect(screen.getByRole('main')).toHaveAttribute('data-ical', 'on');
     });
 
     it('bez modula nema banera ni dugmeta; the channel block is still shown, and no iCal route is called', async () => {
       const calls = mockFetch(icalRoutes(['hotel.core']));
       render(<CalendarPage />);
       expect(await screen.findByTitle('Zauzeto na kanalu (iCal): Airbnb')).toHaveTextContent('Airbnb');
-      await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
-      await settle();
+      // The role and the licence are in and the page has decided: iCal is off.
+      await vi.waitFor(() => expect(screen.getByRole('main')).toHaveAttribute('data-ical', 'off'));
       expect(screen.queryByRole('region', { name: 'Upozorenja iCal kalendara' })).toBeNull();
       expect(screen.queryByRole('button', { name: /Pretvori u rezervaciju/ })).toBeNull();
       expect(calls.filter((c) => c.url.startsWith('/api/ical'))).toEqual([]);
@@ -252,8 +252,7 @@ describe('/kalendar', () => {
       const calls = mockFetch(icalRoutes(['hotel.core', 'hotel.channels'], 'housekeeping'));
       render(<CalendarPage />);
       await screen.findByTitle('Zauzeto na kanalu (iCal): Airbnb');
-      await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
-      await settle();
+      await vi.waitFor(() => expect(screen.getByRole('main')).toHaveAttribute('data-ical', 'off'));
       expect(screen.queryByRole('button', { name: /Pretvori u rezervaciju/ })).toBeNull();
       expect(calls.filter((c) => c.url.startsWith('/api/ical'))).toEqual([]);
     });

@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import type { RequestOptions } from 'node:https';
 import { Readable } from 'node:stream';
 import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
-import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
+import { DAY_MS, NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
 // The front-desk calendar and the conflict list of iCal (phase 4i, Task 9) against a real database.
 // Events arrive through the real pull (IcalSyncScheduler) with a fake resolver and transport, as in
@@ -155,6 +155,50 @@ describe('iCal in the calendar and the conflict list (e2e)', () => {
     const after = await barsOf(unitA);
     expect(after.map((b) => [b.kind, b.reservationId])).toEqual([['stay', res.body.reservationId]]);
     expect(after[0]).not.toHaveProperty('icalConflict');
+  });
+
+  it('only events convert would take are offered: not an ended one, not one missing from the last body', async () => {
+    const t = await fd.pricedType('DBL', 1);
+    const [unitId] = t.unitIds;
+    const feedId = await feed(unitId);
+    // Two days ago: one stay that ends today, one that is still on, one ahead.
+    fd.setNow(new Date(NOW.getTime() - 2 * DAY_MS));
+    await pull([
+      ['ended', '2026-10-31', '2026-11-02'],
+      ['on', '2026-10-31', '2026-11-04'],
+      ['ahead', '2026-11-10', '2026-11-13'],
+    ]);
+    fd.setNow(NOW);
+    const keyEnding = async (to: string) =>
+      (await fd.sql<{ key: string }>(`SELECT key FROM ical_event WHERE feed_id = $1 AND night_to = $2::date`, [feedId, to]))[0].key;
+    const offered = async () => {
+      const res = await fd.get('/calendar?from=2026-10-25&to=2026-11-20');
+      const bars = res.body.units.find((u: { id: string }) => u.id === unitId).bars as Bar[];
+      return bars.flatMap((b) => (b.events as Array<{ key: string }> | undefined) ?? []).map((e) => e.key).sort();
+    };
+
+    // No pull yet today: 'ended' is still stored (the next pull drops it), but its last night was yesterday.
+    expect(await fd.sql(`SELECT count(*)::int AS n FROM ical_event WHERE feed_id = $1`, [feedId])).toEqual([{ n: 3 }]);
+    expect(await offered()).toEqual([await keyEnding('2026-11-04'), await keyEnding('2026-11-13')].sort());
+
+    // 'ahead' leaves a non-empty feed once: still stored and blocked (release needs 2 misses), not in the last body.
+    const ahead = await keyEnding('2026-11-13');
+    await pull([['on', '2026-10-31', '2026-11-04']]);
+    const [row] = await fd.sql<{ in_last_body: boolean }>(`SELECT in_last_body FROM ical_event WHERE key = $1`, [ahead]);
+    expect(row.in_last_body).toBe(false);
+    expect(await offered()).toEqual([await keyEnding('2026-11-04')]);
+  });
+
+  it('without hotel.channels in a valid licence (expired: safe mode) the channel blocks stay, with no events to convert', async () => {
+    const t = await fd.pricedType('DBL', 1);
+    const [unitId] = t.unitIds;
+    await feed(unitId);
+    await pull([['a1', '2026-11-10', '2026-11-13']]);
+    expect(((await barsOf(unitId))[0].events as unknown[]).length).toBe(1);
+    fd.shiftLicence(400 * DAY_MS);
+    expect((await fd.get('/licence')).body.state).toBe('EXPIRED');
+    const [bar] = await barsOf(unitId);
+    expect([bar.reason, bar.channels, bar.events]).toEqual(['channel', ['airbnb'], []]);
   });
 
   it('each channel block carries only the events of its own unit', async () => {

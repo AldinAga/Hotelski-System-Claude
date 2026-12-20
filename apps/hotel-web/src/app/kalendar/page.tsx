@@ -80,7 +80,8 @@ export default function CalendarPage() {
   }
 
   return (
-    <main className="wide">
+    // data-ical: whether the iCal parts are on, once the role and the licence answers are in (also what tests wait for).
+    <main className="wide" data-ical={role === null || !modules.ready ? 'pending' : ical ? 'on' : 'off'}>
       <div className="head-row">
         <h1>Kalendar</h1>
         <button type="button" disabled={readOnly} onClick={() => navigation.go('/rezervacije/nova')}>
