@@ -1,4 +1,4 @@
-import { day, email, type Envelope, fail, int, intOrNull, language, moment, type Obj, obj, oneOf, optStr, str, uuid } from './envelope';
+import { BIG, day, email, type Envelope, fail, int, intOrNull, language, moment, type Obj, obj, oneOf, optStr, str, uuid } from './envelope';
 
 /** Hub → hotel: a guest's booking request from the website, the widget or the REST API. */
 export type RequestNew = Envelope<
@@ -57,7 +57,7 @@ export function requestNewPayload(p: Obj): RequestNew['payload'] {
     adults: int(p.adults, 'payload.adults', 1),
     children: int(p.children, 'payload.children'),
     ...optStr(p, 'note', 'payload.note', 2000),
-    quotedTotalMinor: intOrNull(p.quotedTotalMinor, 'payload.quotedTotalMinor'),
+    quotedTotalMinor: intOrNull(p.quotedTotalMinor, 'payload.quotedTotalMinor', 0, BIG),
     receivedAt: moment(p.receivedAt, 'payload.receivedAt'),
   };
 }

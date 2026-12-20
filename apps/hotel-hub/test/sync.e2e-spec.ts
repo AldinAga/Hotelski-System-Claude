@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { INestApplication } from '@nestjs/common';
+import { type INestApplication, Logger } from '@nestjs/common';
 import type { HubToHotel } from '@hotel/hub-protocol';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import WebSocket from 'ws';
 import { AriStore } from '../src/ari/ari.store';
 import { DeliveryService } from '../src/sync/delivery.service';
+import { SyncHandlers } from '../src/sync/handlers';
+import { SyncService } from '../src/sync/sync.service';
 import { TenantsService } from '../src/tenants/tenants.service';
 import { createTestApp } from './app';
 import type { TestDb } from './db';
@@ -249,5 +251,39 @@ describe('WebSocket /v1/sync', () => {
       expect(await deliveries.purge(t, tenantId, first.id)).toBe(true);
       expect(await deliveries.purge(t, tenantId, third.id)).toBe(false);
     });
+  });
+
+  it('a value the database refuses (SQLSTATE 22/23) is a final nack, a timeout stays unanswered; the log has the SQLSTATE, not the value (H-I4, H-I2)', async () => {
+    const { tenantId } = await pairedTenant('hotel-db-refusal');
+    const sync = app.get(SyncService);
+    const secret = 'guest.private@example.test';
+    let code = '22003';
+    // What Drizzle throws for a failed query: the parameters in its message, pg's error as cause.
+    const failing = (async () => {
+      throw Object.assign(new Error(`Failed query: insert into x values ($1)\nparams: ${secret}`, { cause: Object.assign(new Error('out of range'), { code }) }), {
+        name: 'DrizzleQueryError',
+      });
+    }) as unknown as ReturnType<SyncHandlers['get']>;
+    const get = jest.spyOn(app.get(SyncHandlers), 'get').mockReturnValue(failing);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      for (code of ['22003', '22P05', '23514', '23505']) {
+        const msg = ARI();
+        expect([code, await sync.receive(tenantId, JSON.stringify(msg))]).toEqual([code, { type: 'nack', id: msg.id, code: 'invalid_value', field: 'payload' }]);
+      }
+      // Control: a statement timeout is passing, so no answer and the installation resends.
+      code = '57014';
+      expect(await sync.receive(tenantId, JSON.stringify(ARI()))).toBeNull();
+      const lines = [...warn.mock.calls, ...error.mock.calls].map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes('Error [22003]'))).toBe(true);
+      expect(lines.some((l) => l.includes('Error [57014]'))).toBe(true);
+      expect(lines.filter((l) => l.includes(secret))).toEqual([]);
+      // Nothing was recorded for a refused message: its transaction rolled back.
+      expect((await db.pool.query('SELECT 1 FROM inbound_message WHERE tenant_id = $1', [tenantId])).rowCount).toBe(0);
+    } finally {
+      // Only these spies: beforeAll's AriStore spy stays.
+      for (const s of [get, warn, error]) s.mockRestore();
+    }
   });
 });

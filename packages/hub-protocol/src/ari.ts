@@ -1,4 +1,4 @@
-import { bool, day, type Envelope, fail, int, intOrNull, type Obj, obj, uuid, arr } from './envelope';
+import { BIG, bool, day, type Envelope, fail, int, intOrNull, type Obj, obj, uuid, arr } from './envelope';
 
 /** Availability, rate and restrictions of one day, for a unit type or for one unit without a type. */
 export interface AriDay {
@@ -32,7 +32,7 @@ function ariDay(v: unknown, field: string): AriDay {
     scope: scope(o.scope, `${field}.scope`),
     date: day(o.date, `${field}.date`),
     available: int(o.available, `${field}.available`),
-    priceMinor: intOrNull(o.priceMinor, `${field}.priceMinor`),
+    priceMinor: intOrNull(o.priceMinor, `${field}.priceMinor`, 0, BIG),
     minStay: int(o.minStay, `${field}.minStay`, 1),
     closed: bool(o.closed, `${field}.closed`),
     cta: bool(o.cta, `${field}.cta`),
@@ -42,5 +42,5 @@ function ariDay(v: unknown, field: string): AriDay {
 
 export function ariDeltaPayload(p: Obj): AriDelta['payload'] {
   // 366 days of a few dozen scopes fit; a larger delta is split by the sender.
-  return { revision: int(p.revision, 'payload.revision', 1), days: arr(p.days, 'payload.days', ariDay, 20_000) };
+  return { revision: int(p.revision, 'payload.revision', 1, BIG), days: arr(p.days, 'payload.days', ariDay, 20_000) };
 }

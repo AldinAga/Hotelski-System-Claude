@@ -8,6 +8,13 @@ import { NackError, SyncHandlers } from './handlers';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The SQLSTATE of a pg error, raw or wrapped by Drizzle (as its cause); '' for anything else. */
+function sqlState(err: unknown): string {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  const code = e?.cause?.code ?? e?.code;
+  return typeof code === 'string' ? code : '';
+}
+
 // One frame from an installation. `tenantId` is always the credential's,
 // never a field of the frame.
 //
@@ -16,6 +23,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 //   handler runs only if the id is new; then ack. A repeat is acked unhandled.
 // - a wrong message: nack with the field, when its id is a uuid (the
 //   installation can only match a nack by id); otherwise nothing.
+// - a value the database refuses (SQLSTATE class 22 or 23): nack invalid_value
+//   (field `payload`), since a resend would be refused the same way.
 // - no handler for a valid type yet, or a passing failure: no answer and
 //   nothing recorded, so the installation resends and a later hub handles it.
 
@@ -68,6 +77,12 @@ export class SyncService {
       });
     } catch (err) {
       if (err instanceof NackError) return { type: 'nack', id: msg.id, code: err.code, field: err.field };
+      // Data the database refuses (class 22: a value out of range, 23: a constraint) is refused
+      // again on every resend: a final nack, or the stream of that installation stops for ever.
+      if (/^2[23][0-9A-Z]{3}$/.test(sqlState(err))) {
+        this.log.warn(`tenant ${tenantId}: ${msg.type} ${msg.id} refused by the database: ${errorSummary(err)}`);
+        return { type: 'nack', id: msg.id, code: 'invalid_value', field: 'payload' };
+      }
       this.log.error(`tenant ${tenantId}: ${msg.type} ${msg.id} not handled, left for a resend: ${errorSummary(err)}`);
       return null;
     }

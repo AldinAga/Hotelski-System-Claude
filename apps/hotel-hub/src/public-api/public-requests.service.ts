@@ -200,11 +200,8 @@ export class PublicRequestsService {
       if (err instanceof ProtocolError) throw validationFailed(bodyField(err.field));
       throw err;
     }
+    // NUL in a text (jsonb refuses it) is the parser's ProtocolError above, so the field names the body's.
     const p = msg.payload;
-    // jsonb refuses NUL; the installation would never get the message.
-    for (const [field, v] of [['guest.firstName', p.guest.firstName], ['guest.lastName', p.guest.lastName], ['guest.phone', p.guest.phone], ['note', p.note]] as const) {
-      if (v?.includes('\u0000')) throw validationFailed(field);
-    }
     guestsFit(s, p.unitTypeId ?? null, p.adults, p.children);
     await this.turnstile.verify(b.turnstileToken);
 

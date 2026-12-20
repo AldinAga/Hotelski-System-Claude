@@ -65,6 +65,8 @@ export function obj(v: unknown, field: string): Obj {
 
 export function str(v: unknown, field: string, max = 500): string {
   if (typeof v !== 'string' || v.trim() === '' || v.length > max) fail(field, `${field} must be a non-empty string of at most ${max} characters`);
+  // PostgreSQL text and jsonb refuse NUL: such a message could never be stored, only resent forever.
+  if (v.includes('\u0000')) fail(field, `${field} must not contain NUL`);
   return v;
 }
 
@@ -73,13 +75,18 @@ export function optStr(o: Obj, key: string, field: string, max = 500): { [k: str
   return o[key] === undefined ? {} : { [key]: str(o[key], field, max) };
 }
 
-export function int(v: unknown, field: string, min = 0): number {
-  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < min) fail(field, `${field} must be an integer >= ${min}`);
+/** The largest PostgreSQL `int` (int4); counts, versions and days are stored in such columns. */
+export const INT4_MAX = 2_147_483_647;
+/** For values stored as `bigint` (money in minor units, revisions). */
+export const BIG = Number.MAX_SAFE_INTEGER;
+
+export function int(v: unknown, field: string, min = 0, max = INT4_MAX): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < min || v > max) fail(field, `${field} must be an integer from ${min} to ${max}`);
   return v;
 }
 
-export function intOrNull(v: unknown, field: string, min = 0): number | null {
-  return v === null ? null : int(v, field, min);
+export function intOrNull(v: unknown, field: string, min = 0, max = INT4_MAX): number | null {
+  return v === null ? null : int(v, field, min, max);
 }
 
 export function bool(v: unknown, field: string): boolean {
@@ -138,7 +145,7 @@ export function record<T>(v: unknown, field: string, each: (item: unknown, field
   if (keys.length > max) fail(field, `${field} has more than ${max} entries`);
   const out: Record<string, T> = {};
   for (const k of keys) {
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k.length > 100) fail(`${field}.${k}`, `${field} has a forbidden key`);
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k.length > 100 || k.includes('\u0000')) fail(`${field}.${k}`, `${field} has a forbidden key`);
     out[k] = each(o[k], `${field}.${k}`);
   }
   return out;

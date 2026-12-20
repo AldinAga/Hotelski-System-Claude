@@ -1,4 +1,4 @@
-import { type Envelope, int, language, moment, type Obj, oneOf, sha256, str, uuid } from './envelope';
+import { BIG, type Envelope, int, language, moment, type Obj, oneOf, sha256, str, uuid } from './envelope';
 
 /**
  * Hotel → hub: a card payment link. The hotel keeps the token and sends only
@@ -34,7 +34,7 @@ export function cardLinkCreatePayload(p: Obj): CardLinkCreate['payload'] {
     linkId: uuid(p.linkId, 'payload.linkId'),
     tokenHash: sha256(p.tokenHash, 'payload.tokenHash'),
     reservationNumber: str(p.reservationNumber, 'payload.reservationNumber', 40),
-    amountMinor: int(p.amountMinor, 'payload.amountMinor', 1),
+    amountMinor: int(p.amountMinor, 'payload.amountMinor', 1, BIG),
     currency: oneOf(p.currency, 'payload.currency', ['RSD'] as const),
     expiresAt: moment(p.expiresAt, 'payload.expiresAt'),
     language: language(p.language, 'payload.language'),
@@ -45,7 +45,7 @@ export function paymentResultPayload(p: Obj): PaymentResult['payload'] {
   return {
     linkId: uuid(p.linkId, 'payload.linkId'),
     status: oneOf(p.status, 'payload.status', ['paid', 'failed', 'expired'] as const),
-    amountMinor: int(p.amountMinor, 'payload.amountMinor'),
+    amountMinor: int(p.amountMinor, 'payload.amountMinor', 0, BIG),
     providerRef: p.providerRef === null ? null : str(p.providerRef, 'payload.providerRef', 200),
     at: moment(p.at, 'payload.at'),
   };

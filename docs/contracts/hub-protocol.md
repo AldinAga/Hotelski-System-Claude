@@ -112,8 +112,11 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
 
 - Primalac na svaku poruku odgovara `{ "type": "ack", "id" }` kad je poruku trajno upisao, ili
   `{ "type": "nack", "id", "code", "field" }` kad je odbija zbog sadržaja ili vlasništva (npr.
-  `ProtocolError`: `code` `invalid_message`, `field` iz greške). Prolazna greška primaoca (baza
-  ne odgovara) ne dobija odgovor, pa pošiljalac poruku šalje ponovo.
+  `ProtocolError`: `code` `invalid_message`, `field` iz greške). Vrednost koju baza huba odbija (SQLSTATE
+  klase 22 ili 23, npr. broj van opsega) je NACK `invalid_value` sa poljem `payload`, jer bi ponovno slanje
+  bilo odbijeno isto. Parser zato odbija tekst sa NUL znakom (`\u0000`) i ceo broj veći od 2^31-1 (osim
+  novca i `revision`, koji su `bigint`). Prolazna greška primaoca (baza ne odgovara) ne dobija odgovor, pa
+  pošiljalac poruku šalje ponovo.
 - Pošiljalac čuva poruku u svom izlaznom sandučetu dok ne dobije ACK ili NACK za njen `id`. Bez
   odgovora (prekid veze, istek) šalje istu poruku, isti `id`, posle ponovnog povezivanja.
 - Primalac pamti obrađene `id`-eve. Ponovljena poruka dobija ACK bez ponovne obrade.

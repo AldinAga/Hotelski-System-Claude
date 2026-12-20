@@ -114,6 +114,55 @@ describe('hub protocol parsers', () => {
     expect(() => parseHubToHotel(r)).not.toThrow();
   });
 
+  it('an int stored in an int4 column is at most 2^31-1; money and revisions (bigint) go further (H-I4)', () => {
+    const msg = (type: string) => clone(valid.find((f) => f.message.type === type)!.message);
+    const INT4 = 2_147_483_647;
+    const cases: Array<[string, string, (m: Record<string, any>, v: number) => void]> = [
+      ['ari.delta', 'payload.days.0.available', (m, v) => (m.payload.days[0].available = v)],
+      ['ari.delta', 'payload.days.0.minStay', (m, v) => (m.payload.days[0].minStay = v)],
+      ['settings.public', 'payload.maxGuests', (m, v) => (m.payload.maxGuests = v)],
+      ['site.publish', 'payload.version', (m, v) => (m.payload.version = v)],
+      ['portal.invite', 'payload.guestCount', (m, v) => (m.payload.guestCount = v)],
+    ];
+    for (const [type, field, set] of cases) {
+      const over = msg(type);
+      set(over, INT4 + 1);
+      expect([type, protocolError(() => parseHotelToHub(over)).field]).toEqual([type, field]);
+      const edge = msg(type);
+      set(edge, INT4);
+      expect(() => parseHotelToHub(edge)).not.toThrow();
+    }
+    const ari = msg('ari.delta');
+    ari.payload.revision = 2 ** 40;
+    (ari.payload.days as Array<Record<string, unknown>>)[0].priceMinor = 10_000_000_000;
+    expect(() => parseHotelToHub(ari)).not.toThrow();
+    const card = msg('card_link.create');
+    card.payload.amountMinor = 10_000_000_000;
+    expect(() => parseHotelToHub(card)).not.toThrow();
+    const result = msg('payment.result');
+    result.payload.amountMinor = 10_000_000_000;
+    expect(() => parseHubToHotel(result)).not.toThrow();
+  });
+
+  it('a text with NUL (U+0000) is refused: PostgreSQL could never store it (H-I4)', () => {
+    const msg = (type: string) => clone(valid.find((f) => f.message.type === type)!.message);
+    const cases: Array<[string, string, (m: Record<string, any>) => void]> = [
+      ['settings.public', 'payload.propertyName', (m) => (m.payload.propertyName = 'Hotel\u0000Park')],
+      ['settings.public', 'payload.unitTypes.0.name.sr', (m) => (m.payload.unitTypes[0].name.sr = 'Soba\u0000')],
+      ['site.publish', 'payload.package.property.name', (m) => (m.payload.package.property.name = 'Hotel\u0000')],
+      ['portal.invite', 'payload.reservationNumber', (m) => (m.payload.reservationNumber = 'R-1\u0000')],
+      ['portal.invite', 'payload.guide.sr', (m) => (m.payload.guide.sr = 'Doručak\u0000')],
+    ];
+    for (const [type, field, set] of cases) {
+      const m = msg(type);
+      set(m);
+      expect([type, protocolError(() => parseHotelToHub(m)).field]).toEqual([type, field]);
+    }
+    const req = msg('request.new');
+    req.payload.note = 'a\u0000b';
+    expect(protocolError(() => parseHubToHotel(req)).field).toBe('payload.note');
+  });
+
   it('unknown fields are dropped, never passed on', () => {
     const base = clone(valid.find((f) => f.message.type === 'portal.revoke')!.message);
     const parsed = parseHotelToHub({ ...base, extra: 1, payload: { ...base.payload, sql: 'DROP TABLE tenant' } });
