@@ -1,6 +1,7 @@
 import { BackToTop } from '@hotel/site-themes';
 import { notFound, redirect } from 'next/navigation';
 import { HubApiError, hubFetch } from '@/lib/hub-api';
+import { htmlLang } from '@/lib/lang';
 import { BUTTON_STYLE, formatAmount, PAGE_STYLE, PAY_TEXT, payLang, safeReturn } from '../payment-text';
 
 interface MockView {
@@ -40,7 +41,7 @@ export default async function MockProviderPage({ searchParams }: { searchParams:
   }
 
   return (
-    <main style={PAGE_STYLE}>
+    <main style={PAGE_STYLE} lang={htmlLang(lang)}>
       <h1>{t.mockTitle}</h1>
       <p>{t.mockNote}</p>
       <p>

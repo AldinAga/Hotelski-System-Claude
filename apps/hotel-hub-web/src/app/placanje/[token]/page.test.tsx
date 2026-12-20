@@ -30,6 +30,7 @@ describe('payment page /placanje/[token]', () => {
     expect(screen.getByText(/Podatke kartice unosite na stranici platnog servisa\. Oni ne prolaze kroz hotel/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Plati karticom' })).toBeInTheDocument();
     expect(screen.getByLabelText('Nazad na vrh', { selector: 'button' })).toBeInTheDocument();
+    expect(screen.getByRole('main')).toHaveAttribute('lang', 'sr-Latn');
   });
 
   it('a paid link shows the outcome and no pay button; English for an English link', async () => {
@@ -39,6 +40,8 @@ describe('payment page /placanje/[token]', () => {
     expect(screen.queryByRole('button', { name: /Pay by card/ })).toBeNull();
     expect(screen.getByText('12,500.00 RSD')).toBeInTheDocument();
     expect(screen.getByLabelText('Back to top', { selector: 'button' })).toBeInTheDocument();
+    // W-M5: the page is marked with the link's language even when the provider returns without ?lang=en.
+    expect(screen.getByRole('main')).toHaveAttribute('lang', 'en');
   });
 
   it('the hub answering 404 (unknown, foreign or unlicensed link) is the not-found page', async () => {

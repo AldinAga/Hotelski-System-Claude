@@ -1,6 +1,7 @@
 import { BackToTop } from '@hotel/site-themes';
 import { notFound, redirect } from 'next/navigation';
 import { HubApiError, hubFetch } from '@/lib/hub-api';
+import { htmlLang } from '@/lib/lang';
 import { BUTTON_STYLE, formatAmount, formatUntil, PAGE_STYLE, PAY_TEXT, payLang } from '../payment-text';
 
 interface PaymentLinkView {
@@ -39,7 +40,8 @@ export default async function PaymentPage({ params }: { params: Promise<{ token:
 
   const outcome = link.status === 'pending' ? null : t[link.status];
   return (
-    <main style={PAGE_STYLE}>
+    // The link's language, whatever ?lang= the address had (the provider returns without it).
+    <main style={PAGE_STYLE} lang={htmlLang(lang)}>
       <h1>{t.title}</h1>
       <dl>
         <dt>{t.reservation}</dt>
