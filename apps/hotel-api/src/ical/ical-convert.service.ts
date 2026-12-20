@@ -94,6 +94,8 @@ export class IcalConvertService {
             ],
           },
           actor,
+          // The channel has confirmed the stay to the guest; our total is not the channel's price.
+          { skipConfirmation: true },
         );
         await tx.execute(sql`
           UPDATE ical_event SET reservation_id = ${result.reservationId}

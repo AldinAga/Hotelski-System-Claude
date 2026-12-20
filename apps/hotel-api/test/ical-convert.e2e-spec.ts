@@ -349,6 +349,16 @@ describe('iCal convert an event into a reservation (e2e)', () => {
     expect(await mails(res.body.reservationId as string)).toBe(0);
     const control = await fd.bookStay({ typeId: t.typeId, planId: t.planId, unitId: t.unitIds[1] }, '2026-11-10', '2026-11-13');
     expect(await mails(control.reservationId)).toBe(1);
+    // Only the internal caller can skip it: a request body that looks like a conversion still gets one.
+    const lookalike = await fd.post('/reservations', {
+      source: 'ota',
+      channel: 'airbnb',
+      externalId: 'ical:x',
+      holder: { firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com' },
+      stays: [{ unitTypeId: t.typeId, arrival: '2026-11-20', departure: '2026-11-22', adults: 2, ratePlanId: t.planId }],
+    });
+    expect(lookalike.status).toBe(201);
+    expect(await mails(lookalike.body.reservationId as string)).toBe(1);
   });
 
   it('two calls at the same time: one reservation, both answers the same (the key lock serialises them)', async () => {
@@ -390,9 +400,12 @@ describe('iCal convert an event into a reservation (e2e)', () => {
     expect(res.status).toBe(201);
     const stay = await stayOf(res.body.reservationId as string);
     expect([stay.arrival, stay.departure]).toEqual(['2026-11-03', '2026-11-05']);
+    // The next pull compares the event and the stay from the business day too: no conflict for tonight.
+    await pull([['a1', '2026-11-02', '2026-11-05']]);
+    expect((await allConflicts()).filter((c) => c.open)).toEqual([]);
   });
 
-  it('the event cancelled on the channel after the conversion:the reservation stays confirmed, conflict cancelled_on_channel; an unconverted one leaves none', async () => {
+  it('the event cancelled on the channel after the conversion: the reservation stays confirmed, conflict cancelled_on_channel; an unconverted one leaves none', async () => {
     const t = await fd.pricedType('DBL', 1);
     const [unitId] = t.unitIds;
     const feedId = await feed(unitId);

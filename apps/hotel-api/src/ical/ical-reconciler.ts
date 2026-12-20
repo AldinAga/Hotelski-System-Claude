@@ -28,6 +28,11 @@ export type ReconcileInput = {
   days: Map<string, Pick<InventoryDay, 'total' | 'sold' | 'blocked'>>;
   /** Nights from today on that a channel block of this unit already holds (they count in `blocked`). */
   ownChannelNights: Set<string>;
+  /**
+   * The first night book accepts: max(today, the open business day). A converted stay starts there
+   * (IcalConvertService), so a converted event and its stay are compared from this night on.
+   */
+  bookFrom: string;
 };
 
 export type DesiredBlock = { from: string; to: string; channels: string[] };
@@ -99,13 +104,14 @@ export function planUnit(input: ReconcileInput, today: string, end: string): Rec
   // A converted event whose nights differ from its reservation's stay on this unit (dates changed on
   // the channel, Task 6): conflict stay on every night only one of them covers, until they agree again.
   const seen = new Set(marks.map((m) => `${m.feedId}|${m.kind}|${m.stayId ?? ''}|${m.from}`));
+  const compareFrom = input.bookFrom > today ? input.bookFrom : today;
   for (const e of input.events) {
     if (!e.reservationId) continue;
     for (const s of input.stays) {
       if (s.reservationId !== e.reservationId) continue;
       const lo = e.from < s.arrival ? e.from : s.arrival;
       const hi = e.to > s.departure ? e.to : s.departure;
-      for (let n = lo > today ? lo : today; n < hi && n < end; n = addDay(n)) {
+      for (let n = lo > compareFrom ? lo : compareFrom; n < hi && n < end; n = addDay(n)) {
         const inEvent = e.from <= n && n < e.to;
         const inStay = s.arrival <= n && n < s.departure;
         const id = `${e.feedId}|stay|${s.id}|${n}`;
@@ -377,6 +383,11 @@ export class IcalReconciler {
       stayId: c.stay_id,
     }));
 
-    return { input: { events, manual, stays, days, ownChannelNights }, blocks, conflicts };
+    // The same first night IcalConvertService books from (after an evening close: tomorrow).
+    const { rows: open } = await tx.execute<{ day: string }>(sql`
+      SELECT day::text AS day FROM business_day WHERE property_id = ${propertyId} AND status = 'open'`);
+    const bookFrom = open[0] && open[0].day > today ? open[0].day : today;
+
+    return { input: { events, manual, stays, days, ownChannelNights, bookFrom }, blocks, conflicts };
   }
 }
