@@ -76,15 +76,30 @@ services:
     restart: unless-stopped
     working_dir: /app/apps/hotel-api
     command: ['node', 'dist/main.js']
-    # DATABASE_URL (na hotel-postgres-claude), HOTEL_SECRET_KEY i HOTEL_ROOT_KEYSET.
-    env_file: /volume1/ci/hotel/hotel.env
+    # Ne dobija ceo hotel.env (tu su i HUB_* tajne huba): samo ono što hotel-api čita, imenom,
+    # iz `--env-file hotel.env` (deploy.sh), isti obrazac kao hub-api. Promenljiva koje nema u
+    # hotel.env stiže kao prazan string, a hotel-api prazno čita kao „nije podešeno". Zadatak koji
+    # uvodi novu promenljivu hotel-api-ja dopisuje je ovde.
     environment:
       NODE_ENV: production
       HOTEL_API_PORT: '4200'
-      # Pinned to the volume below (wins over hotel.env, whose .env.example value is a local folder).
+      # Pinned to the volume below (hotel.env's .env.example value is a local folder).
       HOTEL_MEDIA_DIR: /data/media
       CENTRAL_ADMIN_URL: http://192.168.1.199:4100
       CENTRAL_ADMIN_ALLOW_HTTP: 'true'
+      DATABASE_URL: ${DATABASE_URL:-}
+      HOTEL_SECRET_KEY: ${HOTEL_SECRET_KEY:-}
+      HOTEL_ROOT_KEYSET: ${HOTEL_ROOT_KEYSET:-}
+      HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_HOSTNAMES: ${TURNSTILE_HOSTNAMES:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     ports:
       - '4200:4200'
     # Gallery originals and their sizes (Task 7).
