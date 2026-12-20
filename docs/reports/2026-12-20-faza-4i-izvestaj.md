@@ -111,8 +111,12 @@ Zadaci 7 i 8 (poruka `ical.export`, hub ruta) nisu rađeni: izvoz čeka javnu ad
 Poznato, bez popravke u ovom talasu:
 - Ručno osvežavanje u sigurnom režimu (`ical.refresh`) pokreće usklađivanje i može da vrati blok koji je recepcija ručno
   obrisala dok modul nije bio licenciran. Vezano za otvoreno pitanje 1.
-- Stavke 5, 8 i 9 završnog pregleda su zabeležene kao poznate; njihov tekst nije stigao uz zadatak, pa ih ovde nema. Upisati
-  ih pre spajanja.
+- Pauziran feed drži svoje blokove bez upozorenja: stanje `paused` ima prednost nad „zastarelo", pa baner pauzirane feed-ove
+  preskače, a blokovi sa poslednjeg povlačenja ostaju na kalendaru.
+- Pauziranje usred povlačenja: usklađivanje koje je već počelo primeni telo i upiše `next_pull_at`, pa feed pauziran u tom
+  trenutku povuče još jednom. Bezopasno, ne menja stanje kalendara posle pauze.
+- Housekeeping u kalendaru dobija `channels` i `icalConflict` na trakama. To nisu lični podaci, ali ugovor to ranije nije
+  pominjao; `events` (feedId i ključ) ne dobija.
 - Testovi iz ovog talasa i `tsc` nisu pokrenuti na računaru; CI još nije video ove izmene.
 ## Pregledani minori (ostavljeni)
 
