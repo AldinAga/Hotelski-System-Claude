@@ -160,6 +160,8 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
   prebacuje u `expired` na 5 minuta.
 - Instalacija `paid` knjiži kao plaćanje `card_link` na folio boravka (ključ = ID linka, jednom), i za otkazanu
   rezervaciju (oznaka za recepciju, bez automatskog povraćaja); zatvoren folio: bez knjiženja, oznaka `folio_closed`.
+  `paid` sa iznosom različitim od iznosa linka se nikad ne knjiži: link postaje `paid` sa oznakom `amount_mismatch`
+  (migracija `0030`), a recepcija uplatu proverava i evidentira ručno. Već plaćen link takav kasniji izveštaj ne menja.
 - Probni provajder (`HUB_PAYMENT_PROVIDER=mock`): telo `{ ref, status, amountMinor, providerRef }`, potpis
   HMAC-SHA256 heks u `X-Mock-Signature` tajnom `HUB_PAYMENT_MOCK_SECRET`; stranica `/placanje/mock`.
 - Verifikovan `paid` koji hub ne plati (posle isteka, za istekao, neuspeo ili već plaćen link) ide u log huba kao

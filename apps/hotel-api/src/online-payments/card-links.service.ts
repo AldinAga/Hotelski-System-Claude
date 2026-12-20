@@ -30,8 +30,11 @@ export interface CardLinkView {
   createdAt: string;
   decidedAt: string | null;
   paymentId: string | null;
-  /** A paid link the front desk must look at: reservation_cancelled (no automatic refund) or folio_closed (not posted). */
-  problem: 'reservation_cancelled' | 'folio_closed' | null;
+  /**
+   * A paid link the front desk must look at: reservation_cancelled (no automatic refund), folio_closed
+   * (not posted) or amount_mismatch (the hub reported another amount; not posted).
+   */
+  problem: 'reservation_cancelled' | 'folio_closed' | 'amount_mismatch' | null;
 }
 
 type LinkRow = {
@@ -81,8 +84,9 @@ const reservationNotFound = () => new DomainError('reservation_not_found', 'Reze
  *
  * payment.result (registered with the hub link, so it runs in safe mode and
  * without the module) never throws for content: an unknown link is skipped,
- * and a paid link is always recorded, through FolioService.payFromHub keyed by
- * the link id, with a problem flag when the front desk must act.
+ * and a paid link is recorded through FolioService.payFromHub keyed by the link
+ * id, with a problem flag when the front desk must act. A paid result whose
+ * amount differs from the link is never posted (problem amount_mismatch).
  */
 @Injectable()
 export class CardLinksService implements OnModuleInit {
@@ -290,8 +294,24 @@ export class CardLinksService implements OnModuleInit {
     const now = this.clock().toISOString();
 
     if (p.status === 'paid') {
-      if (p.amountMinor !== amountMinor) this.log.error(`card link ${l.id}: the hub reports ${p.amountMinor}, the link is ${amountMinor}; the link's amount is posted`);
-      // Always posted, whatever the link's state here: the money was taken. Idempotent by the link id.
+      if (p.amountMinor !== amountMinor) {
+        // Never posted: neither amount is known to be what the guest paid. The front desk settles it by hand.
+        this.log.error(`card link ${l.id}: the hub reports another amount than the link's; nothing posted (amount_mismatch)`);
+        // A link already paid (and posted) keeps its payment: a later, different report changes nothing.
+        if (l.status === 'paid') return;
+        await tx.execute(sql`
+          UPDATE card_link SET status = 'paid', provider_ref = ${p.providerRef}, problem = 'amount_mismatch',
+                               decided_at = coalesce(decided_at, ${now}::timestamptz)
+           WHERE property_id = ${propertyId} AND id = ${l.id}`);
+        await this.record(tx, propertyId, l.id, l.status, 'paid', {
+          paymentId: null,
+          problem: 'amount_mismatch',
+          reportedMinor: p.amountMinor,
+          providerRef: p.providerRef,
+        });
+        return;
+      }
+      // Posted whatever the link's state here: the money was taken. Idempotent by the link id.
       const paymentId = await this.folio.payFromHub(tx, propertyId, l.stay_id, { key: l.id, amountMinor, reference: p.providerRef });
       const problem = paymentId === null ? 'folio_closed' : l.reservation_status === 'cancelled' ? 'reservation_cancelled' : null;
       await tx.execute(sql`

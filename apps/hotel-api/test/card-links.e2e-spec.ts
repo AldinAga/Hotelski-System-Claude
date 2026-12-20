@@ -175,6 +175,26 @@ describe('card payment links (e2e)', () => {
       expect((await links()).map((l) => [l.status, l.problem, l.payment_id])).toEqual([['paid', 'folio_closed', null]]);
     });
 
+    it('paid with an amount other than the link: nothing posted, the link is paid with amount_mismatch; a posted link keeps its payment (A-I1)', async () => {
+      const link = (await create()).body;
+      await result(link.id, 'paid', 1_999_999);
+      expect(await payments()).toHaveLength(0);
+      expect((await links()).map((l) => [l.status, l.problem, l.payment_id])).toEqual([['paid', 'amount_mismatch', null]]);
+      const list = await fd.get(`/reservations/${reservationId}/card-links`);
+      expect(list.body).toEqual([expect.objectContaining({ id: link.id, status: 'paid', paymentId: null, problem: 'amount_mismatch' })]);
+      const [audit] = await fd.sql<{ after: Record<string, unknown> }>(`SELECT after FROM audit_log WHERE action = 'card_link.paid' AND entity_id = $1`, [link.id]);
+      expect(audit.after).toMatchObject({ status: 'paid', problem: 'amount_mismatch', reportedMinor: 1_999_999, paymentId: null });
+
+      // Control on a fresh reservation: the right amount is posted; a later mismatching report leaves it as it was.
+      await setUp();
+      const ok = (await create()).body;
+      await result(ok.id, 'paid');
+      await result(ok.id, 'paid', 5);
+      const paid = await payments();
+      expect(paid).toEqual([expect.objectContaining({ method: 'card_link', amount_minor: '2000000' })]);
+      expect((await links()).map((l) => [l.status, l.problem, l.payment_id])).toEqual([['paid', null, paid[0].id]]);
+    });
+
     it('failed and expired change only the status; a late failed after paid changes nothing; an unknown link is skipped', async () => {
       const link = (await create()).body;
       await result(link.id, 'expired');

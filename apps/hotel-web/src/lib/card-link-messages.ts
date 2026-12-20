@@ -12,7 +12,7 @@ export interface CardLink {
   createdAt: string;
   decidedAt: string | null;
   paymentId: string | null;
-  problem: 'reservation_cancelled' | 'folio_closed' | null;
+  problem: 'reservation_cancelled' | 'folio_closed' | 'amount_mismatch' | null;
 }
 
 export const CARD_LINK_TEXT = {
@@ -26,4 +26,5 @@ export const CARD_LINK_TEXT = {
   noGuarantee: 'Neuspeh ne potvrđuje garanciju; pošaljite novi link.',
   reservation_cancelled: 'Uplata za otkazanu rezervaciju. Povraćaj se ne radi automatski.',
   folio_closed: 'Uplata je stigla, ali je folio boravka zatvoren; evidentirajte je ručno.',
+  amount_mismatch: 'Hub je javio drugi iznos od iznosa linka, pa uplata nije proknjižena. Proverite iznos kod platnog servisa i evidentirajte je ručno.',
 } as const;
