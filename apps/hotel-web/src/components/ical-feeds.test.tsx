@@ -54,6 +54,7 @@ function setup(role = 'manager', feeds: IcalFeed[] = [FEED], extra: Parameters<t
 const writes = (calls: Call[]) => calls.filter((c) => c.method !== 'GET');
 
 afterEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
   window.sessionStorage.clear();
   vi.restoreAllMocks();
@@ -147,7 +148,13 @@ describe('IcalFeeds', () => {
       { method: 'POST', url: '/api/ical/feeds', body: { unitId: 'u1', direction: 'import', channel: 'booking', url: SECRET_URL } },
     ]);
     expect(calls.filter((c) => c.url === '/api/ical/feeds' && c.method === 'GET')).toHaveLength(2);
+    // The address went out once, in the POST body. No other call carries it (url, query or body), and the
+    // page, its fields and the browser storage hold none of it after the form is closed.
+    for (const c of calls.filter((x) => x.method !== 'POST')) expect(JSON.stringify(c)).not.toContain('secret-token-123');
     expect(document.body.textContent).not.toContain('secret-token-123');
+    expect(screen.queryByDisplayValue(SECRET_URL)).toBeNull();
+    expect(screen.queryByDisplayValue(/secret-token-123/)).toBeNull();
+    for (const store of [window.localStorage, window.sessionStorage]) expect(JSON.stringify({ ...store })).not.toContain('secret-token-123');
   });
 
   it('shows the 422 of the API at the address field and keeps the form open', async () => {
@@ -163,6 +170,8 @@ describe('IcalFeeds', () => {
     expect(await within(form).findByText('Adresa vodi na privatnu mrežu i ne može se povlačiti.')).toBeInTheDocument();
     expect(field).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('dialog', { name: 'Novi iCal feed' })).toBeInTheDocument();
+    // The error names the rule, never the address.
+    expect(document.body.textContent).not.toContain('192.168.1.10');
   });
 
   it('a second feed for the same unit and channel is explained in the form', async () => {
@@ -202,11 +211,67 @@ describe('IcalFeeds', () => {
     expect(screen.queryByText(/Zastarelo od/)).toBeNull();
   });
 
-  it('a failing feed names the last error and keeps the last good sync', async () => {
-    setup('manager', [{ ...FEED, status: 'failing', lastErrorCode: 'address_not_public', consecutiveErrors: 2 }]);
-    render(<IcalFeeds />);
-    expect(await screen.findByText(/Poslednja greška: ime sajta vodi na privatnu/)).toBeInTheDocument();
-    expect(screen.getByText(/Zastarelo od 20\.12\.2026 09:00/)).toBeInTheDocument();
+  describe('a failing feed', () => {
+    const FAILING: IcalFeed = { ...FEED, status: 'failing', lastErrorCode: 'address_not_public', consecutiveErrors: 2 };
+    // lastSuccessAt in FEED is 2026-12-20T08:00Z; only Date is faked, so waits and user events keep real timers.
+    const at = (iso: string) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(iso));
+    };
+
+    it('with a fresh success (20 min) shows the error only, no stale mark', async () => {
+      at('2026-12-20T08:20:00.000Z');
+      setup('manager', [FAILING]);
+      render(<IcalFeeds />);
+      expect(await screen.findByText(/Poslednja greška: ime sajta vodi na privatnu/)).toBeInTheDocument();
+      expect(screen.getByText(/Poslednja uspešna sinhronizacija: 20\.12\.2026 09:00/)).toBeInTheDocument();
+      expect(screen.queryByText(/Zastarelo od/)).toBeNull();
+      expect(screen.queryByText(/proverite kanal ručno pre prodaje/)).toBeNull();
+    });
+
+    it('with an old success (31 min) shows the stale mark with the time of the last success', async () => {
+      at('2026-12-20T08:31:00.000Z');
+      setup('manager', [FAILING]);
+      render(<IcalFeeds />);
+      expect(await screen.findByText(/Zastarelo od 20\.12\.2026 09:00/)).toBeInTheDocument();
+      expect(screen.getByText(/proverite kanal ručno pre prodaje/)).toBeInTheDocument();
+      expect(screen.getByText(/Poslednja greška: ime sajta vodi na privatnu/)).toBeInTheDocument();
+    });
+
+    it('exactly 30 min after the success is not yet stale', async () => {
+      at('2026-12-20T08:30:00.000Z');
+      setup('manager', [FAILING]);
+      render(<IcalFeeds />);
+      await screen.findByText(/Poslednja greška/);
+      expect(screen.queryByText(/Zastarelo od/)).toBeNull();
+    });
+
+    it('that never succeeded says so, without "zastarelo od"', async () => {
+      at('2026-12-21T08:00:00.000Z');
+      setup('manager', [{ ...FAILING, lastSuccessAt: null }]);
+      render(<IcalFeeds />);
+      expect(await screen.findByText(/Još nije uspelo nijedno povlačenje/)).toBeInTheDocument();
+      expect(screen.queryByText(/Zastarelo od/)).toBeNull();
+      expect(screen.getByText(/Poslednja greška/)).toBeInTheDocument();
+    });
+  });
+
+  it('every error code the sync job can write has its own words', async () => {
+    // Codes of hotel-api: FetchFailure (safe-fetch.ts), parser errors (ical-parse.ts) and the job's own (ical-sync.scheduler.ts).
+    const CODES = [
+      'url_invalid', 'scheme_not_https', 'port_not_allowed', 'credentials_in_url', 'dns_failed', 'address_not_public',
+      'too_many_redirects', 'timeout', 'too_large', 'http_status', 'tls_failed', 'network',
+      'not_icalendar', 'truncated', 'too_many_events',
+      'pull_failed', 'apply_failed', 'secret_unavailable',
+    ];
+    for (const code of CODES) {
+      setup('manager', [{ ...FEED, status: 'failing', lastErrorCode: code, consecutiveErrors: 1 }]);
+      const { unmount } = render(<IcalFeeds />);
+      const line = await screen.findByText(/^Poslednja greška: /);
+      expect([code, line.textContent?.includes(code)]).toEqual([code, false]);
+      unmount();
+    }
+    expect(CODES).toHaveLength(18);
   });
 
   it('shows the warnings of the feed in words', async () => {
@@ -218,7 +283,7 @@ describe('IcalFeeds', () => {
   it('an export feed says it arrives later and offers nothing that would make a link', async () => {
     setup('manager', [{ ...FEED, id: 'f2', direction: 'export', urlHost: null, status: 'export_unavailable', lastSuccessAt: null }]);
     render(<IcalFeeds />);
-    expect((await screen.findAllByText('Izvoz stiže kasnije')).length).toBeGreaterThan(0);
+    expect(await screen.findByText('Izvoz stiže kasnije')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Osveži sada/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /link|token|rotir/i })).toBeNull();
   });
@@ -269,6 +334,22 @@ describe('IcalFeeds', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Sačuvaj adresu' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(writes(calls)).toEqual([{ method: 'PATCH', url: '/api/ical/feeds/f1', body: { url: SECRET_URL } }]);
+    expect(screen.getByRole('status')).toHaveTextContent('Povlačenje kreće odmah.');
+    expect(screen.queryByDisplayValue(SECRET_URL)).toBeNull();
+    expect(document.body.textContent).not.toContain('secret-token-123');
+  });
+
+  it('a new address on a paused feed does not promise a pull', async () => {
+    const paused: IcalFeed = { ...FEED, enabled: false, status: 'paused' };
+    setup('manager', [paused], { 'PATCH /api/ical/feeds/f1': { body: paused } });
+    render(<IcalFeeds />);
+    await userEvent.click(await screen.findByRole('button', { name: /^Promeni adresu/ }));
+    const form = await screen.findByRole('dialog', { name: 'Nova adresa: Soba 1, Airbnb' });
+    await userEvent.type(within(form).getByLabelText('Adresa kalendara sa kanala'), SECRET_URL);
+    await userEvent.click(within(form).getByRole('button', { name: 'Sačuvaj adresu' }));
+    const notice = await screen.findByRole('status');
+    expect(notice).toHaveTextContent('Adresa je sačuvana. Feed je pauziran; povlačenje kreće kad ga nastavite.');
+    expect(notice).not.toHaveTextContent('Povlačenje kreće odmah');
   });
 
   it('delete asks first, with the warning, and sends nothing before the confirmation', async () => {

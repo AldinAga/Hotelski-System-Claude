@@ -73,6 +73,10 @@ export const FAILURE_LABELS: Record<string, string> = {
   not_icalendar: 'kanal je vratio nešto što nije kalendar (možda stranicu za prijavu)',
   truncated: 'kalendar kanala je stigao odsečen',
   too_many_events: 'kalendar kanala ima previše događaja',
+  // written by the sync job itself (ical-sync.scheduler.ts)
+  pull_failed: 'povlačenje nije uspelo zbog neočekivane greške; pokušaćemo ponovo',
+  apply_failed: 'kalendar sa kanala je stigao, ali nije mogao da se upiše; pokušaćemo ponovo',
+  secret_unavailable: 'sačuvana adresa kalendara ne može da se otvori; unesite adresu ponovo kroz „Promeni adresu“',
 };
 
 /** Reasons of a 422 on the url field (the shape check of hotel-api), as the form shows them. */

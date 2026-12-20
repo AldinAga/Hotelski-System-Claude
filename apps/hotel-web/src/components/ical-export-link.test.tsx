@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IcalExportLink } from './ical-export-link';
@@ -27,14 +28,15 @@ describe('IcalExportLink', () => {
   });
 
   it('Escape keeps the dialog until "Kopiraj" is pressed; "Zatvori" always closes', async () => {
+    const user = userEvent.setup();
     const onClose = vi.fn();
     render(<IcalExportLink title="Link" url={LINK} onClose={onClose} />);
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     expect(onClose).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Kopiraj' }));
-    await userEvent.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Kopiraj' }));
+    await user.keyboard('{Escape}');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    await userEvent.click(screen.getByRole('button', { name: 'Zatvori' }));
+    await user.click(screen.getByRole('button', { name: 'Zatvori' }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
@@ -50,11 +52,19 @@ describe('IcalExportLink', () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 
-  it('a page rendered later has no trace of the link', () => {
-    const { unmount } = render(<IcalExportLink title="Link" url={LINK} onClose={() => undefined} />);
-    unmount();
-    render(<p>Lista</p>);
-    expect(document.body.textContent).not.toContain('TOKENabc123');
+  it('after "Zatvori" the owner of the dialog drops it and nothing on the page shows the link', async () => {
+    // A parent as in IcalFeeds: the link lives in its state only while the dialog is open.
+    function Parent() {
+      const [url, setUrl] = useState<string | null>(LINK);
+      return url ? <IcalExportLink title="Link" url={url} onClose={() => setUrl(null)} /> : <p>Lista</p>;
+    }
+    const user = userEvent.setup();
+    render(<Parent />);
+    expect(screen.getByDisplayValue(LINK)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Zatvori' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByDisplayValue(LINK)).toBeNull();
+    expect(document.body.textContent).not.toContain('TOKENabc123');
+    for (const store of [window.localStorage, window.sessionStorage]) expect(store.length).toBe(0);
   });
 });

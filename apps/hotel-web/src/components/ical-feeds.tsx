@@ -8,7 +8,6 @@ import {
   DELAY_NOTE,
   DELETE_WARNING,
   DIRECTION_LABELS,
-  EXPORT_LATER,
   EXPORT_LATER_HELP,
   FAILURE_LABELS,
   STALE_WARNING,
@@ -16,7 +15,7 @@ import {
   WARNING_LABELS,
   icalErrorMessage,
 } from '@/lib/ical-messages';
-import { ICAL_MODULE, ICAL_ROLES, type IcalCreated, type IcalFeed } from '@/lib/ical-types';
+import { ICAL_MODULE, ICAL_ROLES, showsStale, type IcalCreated, type IcalFeed } from '@/lib/ical-types';
 import type { Unit } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
 import { useLicenceMode } from '@/lib/use-read-only';
@@ -75,7 +74,8 @@ function DeleteDialog({ feed, onClose, onDeleted }: { feed: IcalFeed; onClose: (
 }
 
 function FeedStatus({ feed }: { feed: IcalFeed }) {
-  const risky = feed.status === 'stale' || feed.status === 'failing';
+  const stale = showsStale(feed, Date.now());
+  const neverWorked = feed.status === 'failing' && feed.lastSuccessAt === null;
   return (
     <>
       <p>
@@ -84,11 +84,15 @@ function FeedStatus({ feed }: { feed: IcalFeed }) {
       </p>
       {feed.direction === 'import' && (
         <p className="muted">
-          {feed.lastSuccessAt ? `Poslednja uspešna sinhronizacija: ${formatDateTime(feed.lastSuccessAt)}` : 'Još nema uspešne sinhronizacije.'}
+          {feed.lastSuccessAt
+            ? `Poslednja uspešna sinhronizacija: ${formatDateTime(feed.lastSuccessAt)}`
+            : neverWorked
+              ? 'Još nije uspelo nijedno povlačenje.'
+              : 'Još nema uspešne sinhronizacije.'}
           {` · Aktivnih događaja: ${feed.activeEvents}`}
         </p>
       )}
-      {risky && feed.lastSuccessAt && (
+      {stale && feed.lastSuccessAt && (
         <p className="warn">
           {`Zastarelo od ${formatDateTime(feed.lastSuccessAt)}. ${STALE_WARNING}`}
         </p>
@@ -209,7 +213,6 @@ export function IcalFeeds() {
                 <span className="muted">{` · ${CHANNEL_LABELS[f.channel]} · ${DIRECTION_LABELS[f.direction]}`}</span>
               </div>
               {f.direction === 'import' && f.urlHost && <p className="muted">{`Adresa: ${f.urlHost}`}</p>}
-              {f.direction === 'export' && <p className="muted">{EXPORT_LATER}</p>}
               <FeedStatus feed={f} />
               <div className="row">
                 {f.direction === 'import' && (
@@ -271,7 +274,15 @@ export function IcalFeeds() {
             // An export feed is not offered yet; if the API ever answers with a link, it is shown once.
             if (created?.exportUrl) setDialog({ kind: 'export', title: `Link za izvoz: ${label(created.feed)}`, url: created.exportUrl });
             else setDialog(null);
-            setNotice(created ? 'Feed je dodat. Prvo povlačenje kreće odmah.' : 'Adresa je sačuvana. Povlačenje kreće odmah.');
+            // A paused feed is not pulled by a new address (hotel-api: the pull is due only for an enabled feed).
+            const paused = dialog.kind === 'address' && !dialog.feed.enabled;
+            setNotice(
+              created
+                ? 'Feed je dodat. Prvo povlačenje kreće odmah.'
+                : paused
+                  ? 'Adresa je sačuvana. Feed je pauziran; povlačenje kreće kad ga nastavite.'
+                  : 'Adresa je sačuvana. Povlačenje kreće odmah.',
+            );
             await load();
           }}
         />
