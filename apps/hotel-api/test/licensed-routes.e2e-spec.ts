@@ -9,7 +9,7 @@ import { PG_POOL } from '../src/db/tokens';
 import { ActivationService } from '../src/licensing/activation.service';
 import { CentralAdminClient } from '../src/licensing/central-admin.client';
 import { LicenceService } from '../src/licensing/licence.service';
-import { LicensedAction } from '../src/licensing/licensed-action';
+import { LicensedAction, Unlicensed } from '../src/licensing/licensed-action';
 import { LICENSING_CONFIG, parseRootKeySet, type LicensingConfig } from '../src/licensing/licensing.config';
 import { SecretBox } from '../src/licensing/secret-box';
 import { createTestDb, type TestDb } from './db';
@@ -32,6 +32,29 @@ class TestReservationsController {
   @LicensedAction('hotel.core', 'reservation.create')
   create(): { created: true } {
     return { created: true };
+  }
+
+  // A view action (in SAFE_MODE_ALLOWED) of an add-on the fake's default licence (hotel.core only) lacks.
+  @Get('channels')
+  @LicensedAction('hotel.channels', 'reservation.view')
+  channels(): { ok: true } {
+    return { ok: true };
+  }
+}
+
+// Positive control for the @Unlicensed pin: a handler opened inside a licensed controller.
+@Controller('unlicensed-probe')
+@LicensedAction('hotel.core', 'reservation.view')
+class UnlicensedProbeController {
+  @Get()
+  @Unlicensed()
+  open(): string {
+    return 'x';
+  }
+
+  @Get('licensed')
+  licensed(): string {
+    return 'y';
   }
 }
 
@@ -122,6 +145,35 @@ describe('licensed routes (e2e)', () => {
         await app.close();
       }
     });
+
+    // @Unlicensed skips the licence entirely, so a new one is a hole the "annotated" scan cannot see.
+    // The list is the spec's (section 7: health, licence status, sign-in, first-run setup), stated here.
+    it('only health, the licence status, sign-in and first-run setup are @Unlicensed', async () => {
+      const app = await boot(config, [UnlicensedProbeController]);
+      try {
+        const routes = discoverRoutes(app);
+        const controllerOf = (route: string) => /\((\w+)\.\w+\)$/.exec(route)?.[1];
+        const open = routes.filter((r) => r.unlicensed);
+        expect([...new Set(open.map((r) => controllerOf(r.route)))].sort()).toEqual([
+          'AuthController',
+          'HealthController',
+          'LicenceController',
+          'SetupController',
+          'UnlicensedProbeController',
+        ]);
+        // Positive control, and the guard's order: the handler's @Unlicensed wins over its controller's @LicensedAction.
+        expect(open.filter((r) => controllerOf(r.route) === 'UnlicensedProbeController').map((r) => r.route)).toEqual([
+          'GET /unlicensed-probe (UnlicensedProbeController.open)',
+        ]);
+        // Not vacuous: at least /health, /licence, four auth and four setup routes.
+        expect(open.length).toBeGreaterThanOrEqual(11);
+        await app.get(LicenceService).reload();
+        const res = await request(app.getHttpServer()).get('/unlicensed-probe/licensed').set('Cookie', await sessionCookieFor(app, (await seedUser(t, 'receptionist')).id));
+        expect([res.status, res.body.code]).toEqual([403, 'not_activated']);
+      } finally {
+        await app.close();
+      }
+    });
   });
 
   describe('the global guard', () => {
@@ -169,6 +221,47 @@ describe('licensed routes (e2e)', () => {
 
       expect((await get('/test-reservations')).status).toBe(200);
       expect((await get('/licence')).body).toMatchObject({ state: 'EXPIRED' });
+    });
+
+    it('GRACE (past valid_until, before grace_until): changes still pass', async () => {
+      await activateSafeMode();
+      clock = new Date(clock.getTime() + 33 * DAY_MS); // valid_until is issue + 30 days, grace_until + 37
+      expect((await get('/licence')).body).toMatchObject({ state: 'GRACE' });
+      expect((await post('/test-reservations')).status).toBe(201);
+      expect((await get('/test-reservations')).status).toBe(200);
+    });
+
+    it('hard_lock past grace_until: views and changes are 403 expired_hard_lock; /health and /licence still answer', async () => {
+      // The fake's default licence is expiry_mode hard_lock.
+      await app.get(ActivationService).activate(fake.issueCode());
+      await app.get(LicenceService).reload();
+      expect((await get('/test-reservations')).status).toBe(200);
+      clock = new Date(clock.getTime() + 40 * DAY_MS);
+      for (const res of [await get('/test-reservations'), await post('/test-reservations')]) {
+        expect([res.status, res.body.code]).toEqual([403, 'expired_hard_lock']);
+      }
+      expect((await request(app.getHttpServer()).get('/health')).status).toBe(200);
+      const licence = await get('/licence');
+      expect([licence.status, licence.body.state]).toEqual([200, 'EXPIRED']);
+    });
+
+    it('a module the signed licence does not list: 403 module_not_licensed with a Serbian message and the module', async () => {
+      await activateSafeMode(); // modules: hotel.core only
+      const res = await get('/test-reservations/channels');
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({
+        code: 'module_not_licensed',
+        message: 'Ovaj modul nije uključen u licencu.',
+        details: { module: 'hotel.channels', action: 'reservation.view' },
+      });
+      // Positive control on the same app: the licensed module's route passes.
+      expect((await get('/test-reservations')).status).toBe(200);
+    });
+
+    it('the same route passes once the signed licence lists the module', async () => {
+      await app.get(ActivationService).activate(fake.issueCode({ licence: { modules: ['hotel.core', 'hotel.channels'] } }));
+      await app.get(LicenceService).reload();
+      expect((await get('/test-reservations/channels')).status).toBe(200);
     });
 
     it('GET /licence returns the snapshot without signature or keys', async () => {

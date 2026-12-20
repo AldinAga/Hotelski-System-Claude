@@ -205,16 +205,21 @@ export class SitesService {
     };
   }
 
-  /** An image of the site named by `key`, only when that tenant uploaded it. */
+  /**
+   * An image of the site named by `key`, only when that tenant uploaded it and is active with hotel.website.
+   * hotel-hub-web asks for images without resolve (its middleware skips /media), so the licence is checked here.
+   */
   async media(key: SiteKey, sha: string): Promise<{ type: string; data: Buffer }> {
     if (!SHA256.test(sha)) throw notFound();
-    const { rows } = await this.db.execute<{ content_type: string }>(sql`
-      SELECT b.content_type
+    const { rows } = await this.db.execute<{ tenant_id: string; content_type: string }>(sql`
+      SELECT t.id AS tenant_id, b.content_type
         FROM tenant t
         JOIN tenant_blob tb ON tb.tenant_id = t.id AND tb.sha256 = ${sha}
         JOIN blob b ON b.sha256 = tb.sha256
        WHERE ${tenantWhere(key)}`);
     if (!rows[0]) throw notFound();
+    const { status, modules } = await this.licence.modules(rows[0].tenant_id);
+    if (status !== 'active' || !modules.includes(WEBSITE_MODULE)) throw notFound();
     const data = await this.blobs.get(sha);
     if (!data) throw notFound();
     return { type: rows[0].content_type, data };
