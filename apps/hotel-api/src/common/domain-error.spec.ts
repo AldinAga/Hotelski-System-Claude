@@ -1,5 +1,5 @@
-import { BadRequestException, type ArgumentsHost } from '@nestjs/common';
-import { DATABASE_BUSY_MESSAGE, DomainError, DomainErrorFilter, isDatabaseBusy } from './domain-error';
+import { BadRequestException, Logger, type ArgumentsHost } from '@nestjs/common';
+import { DATABASE_BUSY_MESSAGE, DomainError, DomainErrorFilter, errorSummary, isDatabaseBusy } from './domain-error';
 
 function answer(error: unknown): { status: number; body: unknown } {
   const out = { status: 0, body: undefined as unknown };
@@ -67,5 +67,28 @@ describe('DomainErrorFilter', () => {
 
   it('answers anything else with a bare 500', () => {
     expect(answer(new Error('secret detail'))).toEqual({ status: 500, body: { statusCode: 500, message: 'Internal server error' } });
+  });
+
+  it('logs a failed query by name and SQLSTATE: never the parameters Drizzle puts in the message (H-I2)', () => {
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const guest = 'petar.guest@example.test';
+      const failed = (code: string) =>
+        Object.assign(new Error(`Failed query: update guest set email = $1\nparams: ${guest}`, { cause: Object.assign(new Error('x'), { code }) }), {
+          name: 'DrizzleQueryError',
+        });
+      expect(answer(failed('23514')).status).toBe(500);
+      expect(answer(failed('57014')).status).toBe(503);
+      const text = logged.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(text).toContain('DrizzleQueryError <- Error [23514]');
+      expect(text).toContain('database timeout: DrizzleQueryError <- Error [57014]');
+      expect(text).toContain('domain-error.spec.ts');
+      expect(text).not.toContain(guest);
+      expect(errorSummary(Object.assign(new Error(guest), { code: 'ECONNRESET' }))).toBe('Error [ECONNRESET]');
+      // A-9: a handler's refusal names its domain code (hub-link.service logs it), not its text.
+      expect(errorSummary(new DomainError('folio_closed', `Folio gosta ${guest} je zatvoren.`, 409))).toBe('DomainError [folio_closed]');
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

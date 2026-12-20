@@ -10,7 +10,7 @@ const apiUrl = (process.env.HOTEL_API_URL ?? 'http://localhost:4200').replace(/\
 // and its challenge iframe come from this origin.
 const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
 
-function csp(turnstile: boolean): string {
+function csp(turnstile: boolean, framedBySelf = false): string {
   const cf = turnstile ? ` ${TURNSTILE_ORIGIN}` : '';
   return [
     "default-src 'self'",
@@ -25,7 +25,8 @@ function csp(turnstile: boolean): string {
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    // Only the site editor's preview may be framed, and only by the reception itself.
+    framedBySelf ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
   ].join('; ');
 }
 
@@ -40,15 +41,25 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Type errors fail `next build`; there is no ESLint setup in this repo.
   eslint: { ignoreDuringBuilds: true },
+  // The site editor's preview renders the themes, which ship as TypeScript sources (preflight N09).
+  transpilePackages: ['@hotel/site-themes'],
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${apiUrl}/:path*` }];
   },
   async headers() {
     // When two rules set the same header, Next keeps the later one: /prijava
-    // gets the policy that admits Turnstile, every other page the strict one.
+    // gets the policy that admits Turnstile, /sajt/pregled the one that lets the
+    // editor frame it (preflight N10), every other page the strict one.
     return [
       { source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: csp(false) }, ...otherHeaders] },
       { source: '/prijava', headers: [{ key: 'Content-Security-Policy', value: csp(true) }] },
+      {
+        source: '/sajt/pregled',
+        headers: [
+          { key: 'Content-Security-Policy', value: csp(false, true) },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+        ],
+      },
     ];
   },
 };

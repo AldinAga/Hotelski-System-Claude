@@ -1,0 +1,89 @@
+{
+  "direction": "hotel_to_hub",
+  "message": {
+    "id": "6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e04",
+    "type": "site.publish",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "version": 4,
+      "package": {
+        "theme": "atelier",
+        "brand": {
+          "logo": "logo",
+          "colors": { "primary": "#1F2933", "accent": "#B08D57" },
+          "fonts": { "heading": "Cormorant Garamond", "body": "Inter" }
+        },
+        "languages": ["sr", "en"],
+        "defaultLanguage": "sr",
+        "pages": [
+          {
+            "slug": "",
+            "title": { "sr": "Početna", "en": "Home" },
+            "blocks": [
+              { "id": "b1", "kind": "hero", "hidden": false, "title": { "sr": "Dobro došli", "en": "Welcome" }, "subtitle": { "sr": "Na obali Dunava", "en": "On the Danube" }, "photo": "facade" },
+              { "id": "b2", "kind": "story", "hidden": false, "title": { "sr": "Naša priča", "en": "Our story" }, "text": { "sr": "Porodični hotel od 1998.", "en": "A family hotel since 1998." }, "photo": "lobby" },
+              { "id": "b3", "kind": "rooms", "hidden": false, "title": { "sr": "Sobe", "en": "Rooms" }, "intro": { "sr": "Izaberite sobu.", "en": "Choose a room." } },
+              { "id": "b4", "kind": "gallery", "hidden": false, "title": { "sr": "Galerija", "en": "Gallery" }, "photos": ["facade", "lobby"] },
+              { "id": "b5", "kind": "restaurant", "hidden": true, "title": { "sr": "Restoran", "en": "Restaurant" }, "text": { "sr": "Domaća kuhinja.", "en": "Local cuisine." } },
+              { "id": "b6", "kind": "offers", "hidden": false, "title": { "sr": "Ponude", "en": "Offers" }, "items": [{ "title": { "sr": "Vikend", "en": "Weekend" }, "text": { "sr": "Dve noći uz doručak.", "en": "Two nights with breakfast." }, "photo": "lobby" }] },
+              { "id": "b7", "kind": "testimonials", "hidden": false, "title": { "sr": "Utisci", "en": "Reviews" }, "items": [{ "quote": { "sr": "Odlično.", "en": "Excellent." }, "author": "Jelena" }] },
+              { "id": "b8", "kind": "location", "hidden": false, "title": { "sr": "Gde smo", "en": "Where we are" }, "text": { "sr": "U centru grada.", "en": "In the city centre." } },
+              { "id": "b9", "kind": "faq", "hidden": false, "title": { "sr": "Pitanja", "en": "Questions" }, "items": [{ "question": { "sr": "Ima li parkinga?", "en": "Is there parking?" }, "answer": { "sr": "Ima, besplatan.", "en": "Yes, free of charge." } }] },
+              { "id": "b10", "kind": "text", "hidden": false, "text": { "sr": "Kućni ljubimci su dobrodošli.", "en": "Pets are welcome." } }
+            ]
+          },
+          { "slug": "kontakt", "title": { "sr": "Kontakt", "en": "Contact" }, "blocks": [] }
+        ],
+        "property": {
+          "name": "Demo Hotel",
+          "address": "Kej oslobođenja 1",
+          "city": "Novi Sad",
+          "phone": "+381 21 123 456",
+          "email": "recepcija@demo-hotel.rs",
+          "geo": { "lat": 45.2551, "lng": 19.8451 }
+        },
+        "rooms": [
+          {
+            "unitTypeId": "0b6f5c1a-2d3e-4f50-8a61-7b8c9d0e1f02",
+            "name": { "sr": "Dvokrevetna soba", "en": "Double room" },
+            "description": { "sr": "Pogled na reku.", "en": "River view." },
+            "capacity": 2,
+            "photos": ["lobby"]
+          }
+        ],
+        "photos": {
+          "logo": {
+            "caption": { "sr": "Logo hotela", "en": "Hotel logo" },
+            "sizes": { "480": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3" },
+            "category": "brand",
+            "width": 480,
+            "height": 160
+          },
+          "facade": {
+            "caption": { "sr": "Hotel sa reke", "en": "The hotel from the river" },
+            "sizes": {
+              "480": "b3a8e0e1f9ab1bfe3a36f231f676f78bb30a519d2b21e6c530c0eee8ebb4a5d0",
+              "960": "35a9e381b1a27567549b5f8a6f783c167ebf809f1c4d6a9e367240484d8ce281",
+              "1600": "f5ca38f748a1d6eaf726b8a42fb575c3c71f1864a8143301782de13da2d9202b"
+            },
+            "category": "exterior",
+            "width": 1800,
+            "height": 1200
+          },
+          "lobby": {
+            "caption": { "sr": "Lobi", "en": "Lobby" },
+            "sizes": {
+              "480": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d",
+              "960": "3f39d5c348e5b79d06e842c114e6cc571583bbf44e4b0ebfda1a01ec05745d43",
+              "1600": "aaa9402664f1a41f40ebbc52c9993eb66aeb366602958fdfaa283b71e64db123",
+              "2400": "de7d1b721a1e0632b7cf04edf5032c8ecffa9f9a08492152b926f1a5a7e765d7"
+            },
+            "category": "interior",
+            "width": 4000,
+            "height": 2667
+          }
+        }
+      }
+    }
+  }
+}

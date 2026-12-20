@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { startFakeCentralAdmin, type FakeCentralAdmin } from '../../test/fake-central-admin';
 import { loadLicensingConfig, parseRootKeySet } from './licensing.config';
 
@@ -38,6 +39,68 @@ describe('licensing configuration', () => {
       expect(() => parseRootKeySet(JSON.stringify(edited))).toThrow(/HOTEL_ROOT_KEYSET.*bad_signature/);
       expect(() => parseRootKeySet('{"issued_at":')).toThrow(/HOTEL_ROOT_KEYSET/);
       expect(() => parseRootKeySet('{"issued_at":"yesterday","keys":[]}')).toThrow(/HOTEL_ROOT_KEYSET/);
+    });
+
+    describe('after a rotation (the set is signed by a key the same set retires)', () => {
+      const t0 = '2026-01-01T00:00:00.000Z';
+      const t1 = '2026-02-01T00:00:00.000Z';
+      const old = generateSigningKeyPair();
+      const next = generateSigningKeyPair();
+      const evil = generateSigningKeyPair();
+      const keys = [
+        { key_id: 'a', public_key: old.publicKey, active_from: t0, active_until: t1 },
+        { key_id: 'b', public_key: next.publicKey, active_from: t1, active_until: null },
+      ];
+      const rotated = (signer: { keyId: string; privateKeyPem: string } = { keyId: 'a', privateKeyPem: old.privateKeyPem }) =>
+        signKeySet({ type: 'keyset', issued_at: t1, keys }, signer);
+      const invalid = (why: RegExp) => new RegExp(`HOTEL_ROOT_KEYSET is not a valid key set \\(root_keyset_invalid: .*${why.source}`);
+
+      it('accepts what GET /v1/keys prints after two rotations, keeping the real key windows', async () => {
+        const res = await fetch(`${fake.url}/v1/keys`);
+        const latest = await res.json();
+        expect(latest.key_id).toBe('k2');
+        expect(latest.payload.keys.find((k: { key_id: string }) => k.key_id === 'k2').active_until).not.toBeNull();
+
+        expect(parseRootKeySet(JSON.stringify(latest))).toEqual({ issued_at: latest.payload.issued_at, keys: latest.payload.keys });
+        expect(parseRootKeySet(JSON.stringify(rotated()))?.keys).toEqual(keys);
+      });
+
+      it('refuses a set signed by a key that is not in it', () => {
+        const foreign = rotated({ keyId: 'evil', privateKeyPem: evil.privateKeyPem });
+        expect(() => parseRootKeySet(JSON.stringify(foreign))).toThrow(invalid(/unknown_key/));
+      });
+
+      it('refuses a set whose signer key_id is in it but whose signature is from another private key', () => {
+        const forged = rotated({ keyId: 'a', privateKeyPem: evil.privateKeyPem });
+        expect(() => parseRootKeySet(JSON.stringify(forged))).toThrow(invalid(/bad_signature/));
+      });
+
+      it('refuses a rotated set edited after signing (a public key swapped)', () => {
+        const edited = JSON.parse(JSON.stringify(rotated()));
+        edited.payload.keys[1].public_key = evil.publicKey;
+        expect(() => parseRootKeySet(JSON.stringify(edited))).toThrow(invalid(/bad_signature/));
+      });
+
+      it('refuses a set signed by a key that was not active at its issued_at', () => {
+        // The signer's own entry is opened only for the signature check; its real window still counts.
+        const retiredBefore = signKeySet(
+          { type: 'keyset', issued_at: t1, keys: [{ ...keys[0], active_until: '2026-01-15T00:00:00.000Z' }, keys[1]] },
+          { keyId: 'a', privateKeyPem: old.privateKeyPem },
+        );
+        expect(() => parseRootKeySet(JSON.stringify(retiredBefore))).toThrow(invalid(/signer_not_active/));
+        const late = signKeySet(
+          { type: 'keyset', issued_at: t1, keys: [keys[0], { ...keys[1], active_from: '2026-03-01T00:00:00.000Z' }] },
+          { keyId: 'b', privateKeyPem: next.privateKeyPem },
+        );
+        expect(() => parseRootKeySet(JSON.stringify(late))).toThrow(invalid(/unknown_key/));
+      });
+
+      it('refuses an empty set, signed or bare', () => {
+        const empty = JSON.parse(JSON.stringify(rotated()));
+        empty.payload.keys = [];
+        expect(() => parseRootKeySet(JSON.stringify(empty))).toThrow(invalid(/bad_format/));
+        expect(() => parseRootKeySet(JSON.stringify({ issued_at: t1, keys: [] }))).toThrow(invalid(/no keys/));
+      });
     });
   });
 

@@ -76,15 +76,35 @@ services:
     restart: unless-stopped
     working_dir: /app/apps/hotel-api
     command: ['node', 'dist/main.js']
-    # DATABASE_URL (na hotel-postgres-claude), HOTEL_SECRET_KEY i HOTEL_ROOT_KEYSET.
-    env_file: /volume1/ci/hotel/hotel.env
+    # Ne dobija ceo hotel.env (tu su i HUB_* tajne huba): samo ono što hotel-api čita, imenom,
+    # iz `--env-file hotel.env` (deploy.sh), isti obrazac kao hub-api. Promenljiva koje nema u
+    # hotel.env stiže kao prazan string, a hotel-api prazno čita kao „nije podešeno". Zadatak koji
+    # uvodi novu promenljivu hotel-api-ja dopisuje je ovde.
     environment:
       NODE_ENV: production
       HOTEL_API_PORT: '4200'
+      # Pinned to the volume below (hotel.env's .env.example value is a local folder).
+      HOTEL_MEDIA_DIR: /data/media
       CENTRAL_ADMIN_URL: http://192.168.1.199:4100
       CENTRAL_ADMIN_ALLOW_HTTP: 'true'
+      DATABASE_URL: ${DATABASE_URL:-}
+      HOTEL_SECRET_KEY: ${HOTEL_SECRET_KEY:-}
+      HOTEL_ROOT_KEYSET: ${HOTEL_ROOT_KEYSET:-}
+      HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_HOSTNAMES: ${TURNSTILE_HOSTNAMES:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     ports:
       - '4200:4200'
+    # Gallery originals and their sizes (Task 7).
+    volumes:
+      - hotel-media-claude:/data/media
     depends_on:
       postgres:
         condition: service_healthy
@@ -122,6 +142,84 @@ services:
     networks:
       - hotel-network-claude
 
+  # Hub API (faza 3): sopstvena baza hotel-hub-postgres-claude. Migrira pa sluša, kao api.
+  # Javno je dostupan, pa ne dobija ceo hotel.env (DATABASE_URL, HOTEL_SECRET_KEY i SMTP
+  # instalacije mu ne pripadaju): samo HUB_* promenljive, imenom, iz `--env-file hotel.env`
+  # (deploy.sh). Promenljiva koje nema u hotel.env stiže kao prazan string i znači
+  # „nije podešeno". Zadatak koji uvodi novu HUB_* promenljivu dopisuje je ovde.
+  hub-api:
+    image: hotel-claude:staging
+    container_name: hotel-hub-api-claude
+    restart: unless-stopped
+    working_dir: /app/apps/hotel-hub
+    command: ['node', 'dist/main.js']
+    environment:
+      NODE_ENV: production
+      HOTEL_HUB_API_PORT: '4210'
+      HUB_MEDIA_DIR: /data/media
+      HUB_DATABASE_URL: ${HUB_DATABASE_URL:-}
+      HUB_INTERNAL_TOKEN: ${HUB_INTERNAL_TOKEN:-}
+      HUB_PAYMENT_PROVIDER: ${HUB_PAYMENT_PROVIDER:-}
+      HUB_PAYMENT_MOCK_SECRET: ${HUB_PAYMENT_MOCK_SECRET:-}
+      HUB_ROOT_KEYSET: ${HUB_ROOT_KEYSET:-}
+      HUB_CENTRAL_ADMIN_TOKEN: ${HUB_CENTRAL_ADMIN_TOKEN:-}
+      HUB_CENTRAL_ADMIN_URL: ${HUB_CENTRAL_ADMIN_URL:-}
+      HUB_PUBLIC_URL: ${HUB_PUBLIC_URL:-}
+      HUB_PUBLIC_HOST: ${HUB_PUBLIC_HOST:-}
+      HUB_WEB_INTERNAL_URL: ${HUB_WEB_INTERNAL_URL:-}
+      HUB_TRUSTED_PROXY: ${HUB_TRUSTED_PROXY:-}
+      HUB_WEB_ORIGIN: ${HUB_WEB_ORIGIN:-}
+      HUB_TURNSTILE_SITE_KEY: ${HUB_TURNSTILE_SITE_KEY:-}
+      HUB_TURNSTILE_SECRET_KEY: ${HUB_TURNSTILE_SECRET_KEY:-}
+      HUB_SMTP_HOST: ${HUB_SMTP_HOST:-}
+      HUB_SMTP_PORT: ${HUB_SMTP_PORT:-}
+      HUB_SMTP_SECURE: ${HUB_SMTP_SECURE:-}
+      HUB_SMTP_USER: ${HUB_SMTP_USER:-}
+      HUB_SMTP_PASSWORD: ${HUB_SMTP_PASSWORD:-}
+      HUB_MAIL_FROM: ${HUB_MAIL_FROM:-}
+    ports:
+      - '4210:4210'
+    volumes:
+      - hotel-hub-media-claude:/data/media
+    depends_on:
+      hub-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4210/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    networks:
+      - hotel-network-claude
+
+  # Javne stranice huba (sajtovi, booking, plaćanje, portal). /api/hub/* prosleđuje na
+  # hotel-hub-api-claude; upisano pri `next build` (HUB_API_URL u Dockerfile-u).
+  hub-web:
+    image: hotel-claude:staging
+    container_name: hotel-hub-web-claude
+    restart: unless-stopped
+    working_dir: /app/apps/hotel-hub-web
+    command: ['node', 'node_modules/next/dist/bin/next', 'start', '-p', '3000', '-H', '0.0.0.0']
+    environment:
+      NODE_ENV: production
+      HUB_API_URL: http://hotel-hub-api-claude:4210
+      # Interne rute huba (/v1/sites/*) i /internal/revalidate ovde (Task 11); ista vrednost kao kod hub-api.
+      HUB_INTERNAL_TOKEN: ${HUB_INTERNAL_TOKEN:-}
+    ports:
+      - '4211:3000'
+    depends_on:
+      hub-api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    networks:
+      - hotel-network-claude
+
   adminer:
     image: adminer:4
     container_name: hotel-adminer-claude
@@ -140,6 +238,10 @@ volumes:
     name: hotel-hub-postgres-data-claude
   hotel-redis-data-claude:
     name: hotel-redis-data-claude
+  hotel-media-claude:
+    name: hotel-media-claude
+  hotel-hub-media-claude:
+    name: hotel-hub-media-claude
 
 networks:
   hotel-network-claude:

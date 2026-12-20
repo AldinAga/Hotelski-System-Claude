@@ -1,0 +1,10 @@
+{
+  "direction": "hotel_to_hub",
+  "field": "payload.portalId",
+  "message": {
+    "id": "6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e08",
+    "type": "portal.revoke",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {}
+  }
+}

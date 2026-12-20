@@ -6,16 +6,17 @@ import { DomainError } from '../common/domain-error';
 import { isUuid } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
-import type { ReservationPayload, ReservationPayloadStay, Template } from './templates';
+import type { MailPayload, ReservationPayload, ReservationPayloadStay, Template } from './templates';
 
 export type MessageStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'skipped';
 
 export interface EnqueueInput {
   template: Template;
-  reservationId: string;
+  /** Null for a message about something else (a booking request, Task 6). */
+  reservationId: string | null;
   /** The guest's address; null: the message is stored as skipped. */
   recipient: string | null;
-  payload: ReservationPayload;
+  payload: MailPayload;
   key: string;
 }
 

@@ -8,6 +8,7 @@ import { isUuid } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { FolioService } from '../folio/folio.service';
+import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { GuestsService } from '../guests/guests.service';
 import { HousekeepingService } from '../housekeeping/housekeeping.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -94,6 +95,7 @@ export class StayLifecycleService {
     private readonly guests: GuestsService,
     private readonly inventory: InventoryService,
     private readonly housekeeping: HousekeepingService,
+    private readonly portal: GuestPortalService,
   ) {}
 
   // ---- check-in ----
@@ -247,6 +249,8 @@ export class StayLifecycleService {
          WHERE id = ${folio.id} AND property_id = ${propertyId}`);
       // Housekeeping (hotel.housekeeping): the unit turns dirty and gets a task; a no-op without the module.
       if (s.unit_id) await this.housekeeping.onCheckOut(tx, { propertyId, stayId, unitId: s.unit_id });
+      // Guest portal: the last stay out revokes the reservation's portal link (a no-op without one).
+      await this.portal.onReservationClosed(tx, propertyId, r.id);
       const next = r.version + 1;
       await tx.execute(sql`UPDATE reservation SET version = ${next} WHERE id = ${r.id} AND property_id = ${propertyId}`);
       await this.audit.record(tx, {

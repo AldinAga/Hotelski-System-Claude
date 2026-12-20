@@ -1,0 +1,13 @@
+{
+  "direction": "hotel_to_hub",
+  "message": {
+    "id": "6f1c2a4e-1b2d-4c3e-8f40-0a1b2c3d4e03",
+    "type": "request.outcome",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "requestId": "2d8b7e3c-4f50-4b72-8c83-9d0e1f2a3b04",
+      "status": "confirmed",
+      "reservationNumber": "R-2026-000123"
+    }
+  }
+}

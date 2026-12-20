@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http';
 import type { NestApplicationOptions } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
@@ -18,12 +19,25 @@ import type { NextFunction, Request, Response } from 'express';
 //     Origin, Sec-Fetch-Site) shows another origin is 403 origin_refused.
 //     Clients that send neither (scripts, tests, curl) are not browsers and
 //     carry no ambient cookie, so they pass.
+//
+// One exception to rule 1: POST /gallery/photos takes the raw image
+// (image/jpeg, image/png, image/webp) up to 20 MB. Rule 2 still applies to it.
+// An HTML form can send none of those types, so the body rule keeps its point.
 
 /** Nest application options: no default body parsers (configureHttp adds JSON only). */
 export const HTTP_OPTIONS: NestApplicationOptions = { bodyParser: false };
 
 /** Body size limit for JSON requests. */
 export const JSON_LIMIT = '100kb';
+
+/** Body size limit and types of a gallery upload, the one non-JSON body. */
+export const PHOTO_LIMIT = '20mb';
+export const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/** POST /gallery/photos (query string aside): the route whose body is a raw image. */
+export function isPhotoUpload(req: Pick<Request, 'method' | 'path'>): boolean {
+  return req.method === 'POST' && req.path === '/gallery/photos';
+}
 
 /**
  * Proxies whose X-Forwarded-Proto is believed (Express `trust proxy`): the
@@ -124,16 +138,20 @@ export function requestGuard(allowed: string[] | null) {
         'Zahtev je poslat sa druge adrese i odbijen je. Otvorite recepciju direktno i pokušajte ponovo.',
       );
     }
-    if (hasBody(req) && !req.is('application/json')) {
-      return refuse(res, 415, 'unsupported_media_type', 'Zahtev mora biti poslat kao JSON.');
+    const photo = isPhotoUpload(req);
+    if (hasBody(req) && !req.is(photo ? PHOTO_TYPES : 'application/json')) {
+      return refuse(res, 415, 'unsupported_media_type', photo ? 'Slika mora biti JPEG, PNG ili WebP.' : 'Zahtev mora biti poslat kao JSON.');
     }
     next();
   };
 }
 
-/** Wires trust proxy, the request guard and the JSON parser. Call before init/listen. */
+/** Wires trust proxy, the request guard and the two body parsers. Call before init/listen. */
 export function configureHttp(app: NestExpressApplication, env: Record<string, string | undefined> = process.env): void {
   app.set('trust proxy', TRUSTED_PROXIES);
   app.use(requestGuard(parseAllowedOrigins(env.HOTEL_WEB_ORIGIN)));
+  // The raw parser reads only the upload route (the guard let through only images there); body-parser then marks
+  // the request as read, so the JSON parser below skips it.
+  app.useBodyParser('raw', { type: (req: IncomingMessage) => isPhotoUpload(req as Request), limit: PHOTO_LIMIT });
   app.useBodyParser('json', { limit: JSON_LIMIT });
 }

@@ -1,0 +1,85 @@
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
+import type { Response } from 'express';
+
+// shortcut: a copy of apps/hotel-api/src/common/domain-error.ts (same error body
+// { code, message, details } and the same 503 database_busy); a shared package
+// waits for a third user.
+
+export class DomainError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'DomainError';
+  }
+}
+
+export const DATABASE_BUSY_MESSAGE = 'Baza podataka trenutno ne odgovara. Pokušajte ponovo za nekoliko trenutaka.';
+
+/** A database call that gave up waiting (db/pool.ts timeouts), raw or wrapped by Drizzle. */
+export function isDatabaseBusy(err: unknown): boolean {
+  const e = err as { code?: string; message?: string; cause?: { code?: string; message?: string } } | null;
+  const codes = [e?.code, e?.cause?.code];
+  if (codes.includes('57014') || codes.includes('55P03')) return true;
+  return [e?.message, e?.cause?.message].some(
+    (m) => m === 'timeout exceeded when trying to connect' || m === 'Connection terminated due to connection timeout',
+  );
+}
+
+/**
+ * What a log line may say about an error: its name and code (SQLSTATE, errno), and its cause's.
+ * Never the message: Drizzle's "Failed query: … params: …" carries the guest's data.
+ */
+export function errorSummary(err: unknown): string {
+  const part = (e: unknown): string | null => {
+    if (typeof e !== 'object' || e === null) return null;
+    const { name, code } = e as { name?: unknown; code?: unknown };
+    const n = typeof name === 'string' ? name.slice(0, 60) : 'Error';
+    return typeof code === 'string' || typeof code === 'number' ? `${n} [${String(code).slice(0, 20)}]` : n;
+  };
+  const cause = part((err as { cause?: unknown } | null)?.cause);
+  const top = part(err) ?? typeof err;
+  return cause ? `${top} <- ${cause}` : top;
+}
+
+/** The stack frames without the first line (that line is the message); '' when the stack does not start with it. */
+export function stackFrames(err: unknown): string {
+  if (!(err instanceof Error) || typeof err.stack !== 'string') return '';
+  const head = err.message ? `${err.name}: ${err.message}` : err.name;
+  return err.stack.startsWith(head) ? err.stack.slice(head.length) : '';
+}
+
+const log = new Logger('ExceptionsHandler');
+
+/** The global filter: DomainError with its own status and code, database timeouts as 503, the rest as Nest does. */
+@Catch()
+export class DomainErrorFilter implements ExceptionFilter {
+  catch(error: unknown, host: ArgumentsHost): void {
+    const res = host.switchToHttp().getResponse<Response>();
+    if (error instanceof DomainError) {
+      res.status(error.status).json({ code: error.code, message: error.message, details: error.details ?? null });
+      return;
+    }
+    if (isDatabaseBusy(error)) {
+      log.error(`database timeout: ${errorSummary(error)}`);
+      res.status(503).json({ code: 'database_busy', message: DATABASE_BUSY_MESSAGE, details: null });
+      return;
+    }
+    if (error instanceof HttpException) {
+      const body = error.getResponse();
+      res.status(error.getStatus()).json(typeof body === 'string' ? { statusCode: error.getStatus(), message: body } : body);
+      return;
+    }
+    // An http-errors object from Express middleware (body too large, ...): answered with its own status.
+    const external = error as { statusCode?: unknown; message?: unknown } | null;
+    if (typeof external?.statusCode === 'number' && typeof external.message === 'string' && external.statusCode >= 400 && external.statusCode < 600) {
+      res.status(external.statusCode).json({ statusCode: external.statusCode, message: external.message });
+      return;
+    }
+    log.error(`${errorSummary(error)}${stackFrames(error)}`);
+    res.status(500).json({ statusCode: 500, message: 'Internal server error' });
+  }
+}

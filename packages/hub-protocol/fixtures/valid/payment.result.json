@@ -1,0 +1,15 @@
+{
+  "direction": "hub_to_hotel",
+  "message": {
+    "id": "7a0d1b2c-3d4e-4f50-8a61-2b3c4d5e6f10",
+    "type": "payment.result",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "linkId": "3e9c8f4d-5a61-4c83-9d94-0e1f2a3b4c05",
+      "status": "paid",
+      "amountMinor": 1250000,
+      "providerRef": "mock-7f3a",
+      "at": "2026-12-09T09:58:00Z"
+    }
+  }
+}

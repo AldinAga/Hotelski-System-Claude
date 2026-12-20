@@ -1,4 +1,17 @@
-import { escapeHtml, formatDay, formatMoney, render, type ReservationPayload } from './templates';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  escapeHtml,
+  formatDay,
+  formatMoment,
+  formatMoney,
+  render,
+  TEMPLATES,
+  type BookingRequestPayload,
+  type CardLinkPayload,
+  type PortalInvitePayload,
+  type ReservationPayload,
+} from './templates';
 
 const payload: ReservationPayload = {
   number: 'R-2026-000001',
@@ -85,5 +98,97 @@ describe('mail templates', () => {
     expect(formatDay('2026-01-05')).toBe('5.1.2026');
     expect(formatMoney(1_000_000)).toBe('10.000,00 RSD');
     expect(escapeHtml(`&<>"'`)).toBe('&amp;&lt;&gt;&quot;&#39;');
+    // Belgrade time: UTC+1 in winter, UTC+2 in summer.
+    expect(formatMoment('sr', '2026-11-02T13:05:00Z')).toBe('2.11.2026. u 14:05');
+    expect(formatMoment('en', '2026-07-02T13:05:00Z')).toBe('2 July 2026 at 15:05');
+  });
+});
+
+describe('phase 3 mail templates', () => {
+  const contact = { propertyName: 'Demo Hotel', propertyEmail: 'recepcija@demo.example', propertyPhone: null };
+  const request = (language: 'sr' | 'en', message: string | null = null): BookingRequestPayload => ({
+    ...contact,
+    language,
+    guestName: 'Ana Anić',
+    arrival: '2026-11-02',
+    departure: '2026-11-04',
+    adults: 2,
+    children: 1,
+    message,
+  });
+  const cardLink = (language: 'sr' | 'en'): CardLinkPayload => ({
+    ...contact,
+    language,
+    guestName: 'Ana Anić',
+    reservationNumber: 'R-2026-000123',
+    amountMinor: 1_250_000,
+    url: 'https://hub.example/placanje/abc?x=1&y=2',
+    expiresAt: '2026-11-02T13:05:00Z',
+  });
+  const portal = (language: 'sr' | 'en'): PortalInvitePayload => ({
+    ...contact,
+    language,
+    guestName: 'Ana Anić',
+    reservationNumber: 'R-2026-000123',
+    arrival: '2026-11-02',
+    departure: '2026-11-04',
+    url: 'https://hub.example/portal/abc',
+    expiresAt: '2026-11-04T09:00:00Z',
+  });
+
+  it('the template list is the CHECK of migration 0021, name for name', () => {
+    const sql = readFileSync(join(__dirname, '../db/migrations/0021_phase3_templates.sql'), 'utf8');
+    const inCheck = [...sql.slice(sql.indexOf('CHECK (')).matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+    expect(inCheck).toEqual([...TEMPLATES]);
+  });
+
+  it('every booking request mail has its own subject in Serbian and English, with dates and guests', () => {
+    const subjects = new Set<string>();
+    for (const template of ['booking_request_pending', 'booking_request_alternative', 'booking_request_declined', 'booking_request_expired'] as const) {
+      const sr = render(template, request('sr'), 'Demo Hotel');
+      const en = render(template, request('en'), 'Demo Hotel');
+      subjects.add(sr.subject).add(en.subject);
+      expect(sr.text).toContain('od 2.11.2026 do 4.11.2026 (odraslih 2, dece 1)');
+      expect(sr.text).toContain('Dobar dan, Ana Anić.');
+      expect(sr.html).toContain('<html lang="sr-Latn">');
+      expect(en.text).toContain('from 2 November 2026 to 4 November 2026 (adults 2, children 1)');
+      expect(en.text).toContain('Hello Ana Anić,');
+      expect(en.text).toContain('You can reach us by e-mail at recepcija@demo.example.');
+      expect(en.html).toContain('<html lang="en">');
+    }
+    expect(subjects.size).toBe(8);
+  });
+
+  it('the front desk note of an alternative is quoted, escaped in HTML; an empty note leaves no quote', () => {
+    const m = render('booking_request_alternative', request('sr', 'Soba <b>2</b>\nod 3.11.'), 'Demo Hotel');
+    expect(m.text).toContain('> Soba <b>2</b>\n> od 3.11.');
+    expect(m.html).toContain('Soba &lt;b&gt;2&lt;/b&gt;<br>od 3.11.');
+    expect(render('booking_request_declined', request('en', '  '), 'Demo Hotel').html).not.toContain('<blockquote');
+  });
+
+  it('a card link mail has the amount, the escaped link and its expiry in Belgrade time', () => {
+    const sr = render('card_link', cardLink('sr'), 'Demo Hotel');
+    expect(sr.subject).toBe('Plaćanje karticom za rezervaciju R-2026-000123 — Demo Hotel');
+    expect(sr.text).toContain('12.500,00 RSD');
+    expect(sr.text).toContain('Plati karticom: https://hub.example/placanje/abc?x=1&y=2');
+    expect(sr.text).toContain('Link važi do 2.11.2026. u 14:05.');
+    expect(sr.html).toContain('href="https://hub.example/placanje/abc?x=1&amp;y=2"');
+    const en = render('card_link', cardLink('en'), 'Demo Hotel');
+    expect(en.text).toContain('Pay by card: https://hub.example/placanje/abc?x=1&y=2');
+    expect(en.text).toContain('The link is valid until 2 November 2026 at 14:05.');
+  });
+
+  it('a portal invitation has the arrival, the link and its expiry, in both languages', () => {
+    const sr = render('portal_invite', portal('sr'), 'Demo Hotel');
+    expect(sr.text).toContain('Radujemo se Vašem dolasku 2.11.2026 (odlazak 4.11.2026).');
+    expect(sr.text).toContain('Otvori online prijavu: https://hub.example/portal/abc');
+    const en = render('portal_invite', portal('en'), 'Demo Hotel');
+    expect(en.subject).toBe('Online check-in for reservation R-2026-000123 — Demo Hotel');
+    expect(en.text).toContain('Open online check-in: https://hub.example/portal/abc');
+    expect(en.text).toContain('until 4 November 2026 at 10:00.');
+  });
+
+  it('a link that is not http(s) is refused instead of mailed', () => {
+    expect(() => render('portal_invite', { ...portal('sr'), url: 'javascript:alert(1)' }, 'Demo Hotel')).toThrow('http(s)');
   });
 });

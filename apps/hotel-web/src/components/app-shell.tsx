@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { BackToTop } from './back-to-top';
 import { LicenceBanner } from './licence-banner';
-import { BusinessMenu, CompaniesMenu, HousekeepingMenu, MaintenanceMenu, PosMenu } from './nav-links';
+import { BusinessMenu, CompaniesMenu, HousekeepingMenu, MaintenanceMenu, OnlineMenu, PosMenu } from './nav-links';
 import { NewReservationLink } from './new-reservation-link';
 import { SignOutButton } from './sign-out-button';
 
@@ -19,6 +19,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <CompaniesMenu />
         <BusinessMenu />
         <PosMenu />
+        <OnlineMenu />
         <span className="spacer" />
         <SignOutButton />
       </nav>

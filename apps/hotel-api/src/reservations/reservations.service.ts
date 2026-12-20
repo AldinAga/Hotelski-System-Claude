@@ -14,6 +14,7 @@ import {
 } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { parseGuestInput, stayGuestsOf, type StayGuestView } from '../guests/guests.service';
 import { B2B_MODULE, lockAssignableCompany } from '../companies/companies.service';
 import { InventoryService, scopeFor, scopeOrder, type Scope } from '../inventory/inventory.service';
@@ -59,8 +60,14 @@ export interface BookInput {
   note?: string;
   /** hotel.b2b: the company that pays; refused 403 without the module. */
   companyId?: string;
+  /** How the stay is guaranteed (booking requests, preflight N42); stored in reservation.guarantee. */
+  guarantee?: Guarantee;
   stays: BookStayInput[];
 }
+
+/** The guarantee kinds of a reservation (CHECK in 0024 on booking_request and property_settings). */
+export const GUARANTEES = ['pay_at_hotel', 'card_link', 'bank_transfer'] as const;
+export type Guarantee = (typeof GUARANTEES)[number];
 
 /** Who makes the change: the signed-in user for the front desk. */
 export interface Actor {
@@ -186,6 +193,8 @@ export function parseBookInput(raw: unknown): BookInput {
   const language = holder.language;
   const note = textOf(b, 'note', 'note', 2000);
   const companyId = companyIdOf(b.companyId);
+  const guarantee = b.guarantee;
+  if (guarantee !== undefined && !(GUARANTEES as readonly unknown[]).includes(guarantee)) throw validationFailed('guarantee');
 
   if (!Array.isArray(b.stays) || b.stays.length === 0 || b.stays.length > MAX_STAYS) throw validationFailed('stays');
   const stays = b.stays.map((rawStay, i): BookStayInput => {
@@ -229,6 +238,7 @@ export function parseBookInput(raw: unknown): BookInput {
     },
     ...(note !== undefined ? { note } : {}),
     ...(companyId ? { companyId } : {}),
+    ...(guarantee !== undefined ? { guarantee: guarantee as Guarantee } : {}),
     stays,
   };
 }
@@ -312,6 +322,7 @@ export class ReservationsService {
     private readonly rates: RatesService,
     private readonly outbox: OutboxService,
     private readonly licence: LicenceService,
+    private readonly portal: GuestPortalService,
   ) {}
 
   // ---- book ----
@@ -366,9 +377,9 @@ export class ReservationsService {
       RETURNING id`);
     const number = await this.nextNumber(tx, propertyId, Number(data.stays[0].arrival.slice(0, 4)));
     const { rows: resRows } = await tx.execute<{ id: string }>(sql`
-      INSERT INTO reservation (property_id, number, source, channel, external_id, holder_guest_id, status, note, created_by, company_id)
+      INSERT INTO reservation (property_id, number, source, channel, external_id, holder_guest_id, status, note, created_by, company_id, guarantee)
       VALUES (${propertyId}, ${number}, ${data.source}, ${data.channel ?? null}, ${data.externalId ?? null},
-              ${guestRows[0].id}, 'confirmed', ${data.note ?? null}, ${actor.id}, ${data.companyId ?? null}::uuid)
+              ${guestRows[0].id}, 'confirmed', ${data.note ?? null}, ${actor.id}, ${data.companyId ?? null}::uuid, ${data.guarantee ?? null})
       RETURNING id`);
     const reservationId = resRows[0].id;
 
@@ -607,6 +618,8 @@ export class ReservationsService {
       });
       // Last, after every lock cancel takes: confirmations that have not gone out are closed (Ruling 40).
       await this.outbox.closeConfirmations(tx, propertyId, id);
+      // The guest portal link stops working and the hub drops the portal (portal.revoke, Task 15).
+      await this.portal.onReservationClosed(tx, propertyId, id);
       return { id, status: 'cancelled' as const, version: next };
     });
   }

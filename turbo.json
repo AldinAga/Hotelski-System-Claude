@@ -3,12 +3,15 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "env": ["HOTEL_API_URL"],
+      "env": ["HOTEL_API_URL", "HUB_API_URL"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "test": {
+      "dependsOn": ["^build"],
       "passThroughEnv": ["DATABASE_URL", "HOTEL_TEST_DB_PREFIX", "GITHUB_ACTIONS"]
     },
-    "typecheck": {}
+    "typecheck": {
+      "dependsOn": ["^build"]
+    }
   }
 }

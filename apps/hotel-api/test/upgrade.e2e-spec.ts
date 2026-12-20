@@ -194,6 +194,10 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
       await client.query('ROLLBACK TO SAVEPOINT s');
       // A message without a reservation is allowed (the column is nullable).
       await insert('upgrade-key-6', { reservationId: null });
+      // 0021: the six phase 3 templates are accepted next to the two of 0013.
+      for (const template of ['booking_request_pending', 'booking_request_alternative', 'booking_request_declined', 'booking_request_expired', 'card_link', 'portal_invite']) {
+        await insert(`upgrade-0021-${template}`, { template, reservationId: null });
+      }
       // An attempt belongs to a message of its own property: a composite key (preflight F19). A second
       // property cannot exist (property_singleton), so the key is read from the catalog instead.
       const { rows: defs } = await client.query<{ def: string }>(

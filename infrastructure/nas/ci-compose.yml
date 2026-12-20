@@ -2,8 +2,10 @@
 #
 # Synology's Container Manager mails "stopped unexpectedly" for EVERY container
 # that exits, so the test database never lives in a throwaway container.
-#   hotel-postgres-test-claude    disposable test database for GitHub Actions: data on
-#                                 tmpfs, fsync off, no published port.
+#   hotel-postgres-test-claude    the former test database of the NAS runner: data on
+#                                 tmpfs, fsync off, no published port. No longer part of CI:
+#                                 GitHub Actions now uses a postgres:16 service container
+#                                 (.github/workflows/ci.yml). It stays until the owner removes it.
 name: claude-hotel-ci
 
 services:

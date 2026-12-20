@@ -51,6 +51,30 @@ describe('next.config headers', () => {
     expect(sources.indexOf('/prijava')).toBeGreaterThan(sources.indexOf('/:path*'));
   });
 
+  /** The value Next sends for header `key` on `path`: the last matching rule that sets it wins. */
+  async function headerFor(path: string, key: string): Promise<string | undefined> {
+    const values = (await rules())
+      .filter((r) => r.source === '/:path*' || r.source === path)
+      .map((r) => r.headers.find((h) => h.key === key)?.value)
+      .filter((v) => v !== undefined);
+    return values[values.length - 1];
+  }
+
+  it('/sajt/pregled may be framed by the reception itself, and only by it', async () => {
+    expect(directive(await cspFor('/sajt/pregled'), 'frame-ancestors')).toBe("frame-ancestors 'self'");
+    expect(await headerFor('/sajt/pregled', 'X-Frame-Options')).toBe('SAMEORIGIN');
+    // The preview's own rule comes after the general one, so it is the one Next keeps.
+    const sources = (await rules()).map((r) => r.source);
+    expect(sources.indexOf('/sajt/pregled')).toBeGreaterThan(sources.indexOf('/:path*'));
+  });
+
+  it('every other page, the editor /sajt included, still refuses to be framed', async () => {
+    for (const path of ['/sajt', '/sajt/galerija', '/kalendar', '/prijava']) {
+      expect(directive(await cspFor(path), 'frame-ancestors')).toBe("frame-ancestors 'none'");
+      expect(await headerFor(path, 'X-Frame-Options')).toBe('DENY');
+    }
+  });
+
   it('the general rule keeps the other security headers', async () => {
     const general = (await rules()).find((r) => r.source === '/:path*')!;
     expect(general.headers.map((h) => h.key)).toEqual(

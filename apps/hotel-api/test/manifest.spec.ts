@@ -249,6 +249,55 @@ describe('product manifest', () => {
       }
     });
 
+    // Phase 3 (preflight N03): each prefix sits on its module; the exact list of the
+    // 13 actions is pinned below (PHASE_3_ACTIONS), so a missing or misspelt one fails.
+    const PHASE_3: Array<[RegExp, string]> = [
+      [/^hub\./, 'hotel.core'],
+      [/^(request|widget)\./, 'hotel.booking_engine'],
+      [/^(gallery|site)\./, 'hotel.website'],
+      [/^ips\./, 'hotel.folio'],
+      [/^card_link\./, 'hotel.card_payments'],
+      [/^portal\./, 'hotel.guest_portal'],
+    ];
+
+    /** Phase 3 actions whose module is not the one of their prefix. */
+    const phase3Mismatches = (actions: Array<LicensedActionMeta & { where: string }>): string[] =>
+      actions.flatMap((a) => {
+        const entry = PHASE_3.find(([prefix]) => prefix.test(a.action));
+        return entry && entry[1] !== a.module ? [`${a.where}: ${a.action} on ${a.module}`] : [];
+      });
+
+    // The plan's list of phase 3 actions (Global Constraints), stated here rather than read from the code.
+    const PHASE_3_ACTIONS = [
+      'card_link.create',
+      'gallery.manage',
+      'gallery.view',
+      'hub.manage',
+      'ips.view',
+      'portal.manage',
+      'portal.view',
+      'request.decide',
+      'request.view',
+      'site.edit',
+      'site.publish',
+      'site.view',
+      'widget.manage',
+    ];
+
+    it('the phase 3 actions served are exactly the plan list: none missing, none misspelt', () => {
+      const served = new Set(licensedActions(ta.app).map((a) => a.action).filter((a) => PHASE_3.some(([prefix]) => prefix.test(a))));
+      expect([...served].sort()).toEqual(PHASE_3_ACTIONS);
+    });
+
+    it('the phase 3 action prefixes sit only on their modules, and those modules are in the manifest', () => {
+      for (const [, module] of PHASE_3) expect([module, manifest.modules.some((m) => m.key === module)]).toEqual([module, true]);
+      expect(phase3Mismatches(licensedActions(ta.app))).toEqual([]);
+      // Positive control: the check reports an action on the wrong module.
+      expect(phase3Mismatches([{ module: 'hotel.core', action: 'site.view', where: 'Probe.x' }])).toEqual([
+        'Probe.x: site.view on hotel.core',
+      ]);
+    });
+
     it('the scan reports a route on a module outside the manifest', () => {
       expect(unknownModules(licensedActions(probe.app))).toEqual([
         'ProbeController.probe: hotel.not_in_manifest',
@@ -264,13 +313,18 @@ describe('product manifest', () => {
     const RESERVED_SAFE_ACTIONS = [
       'user.view',
     ];
-
     it('SAFE_MODE_ALLOWED actions are served only on manifest modules; unused entries are known', () => {
       const actions = licensedActions(ta.app).filter((a) => SAFE_MODE_ALLOWED.has(a.action));
       expect(unknownModules(actions)).toEqual([]);
       const served = new Set(actions.map((a) => a.action));
-      expect([...SAFE_MODE_ALLOWED].filter((action) => !served.has(action))).toEqual(RESERVED_SAFE_ACTIONS);
+      const unused = [...SAFE_MODE_ALLOWED].filter((action) => !served.has(action));
+      expect(unused).toEqual(RESERVED_SAFE_ACTIONS);
       expect(served.size).toBeGreaterThanOrEqual(4);
+    });
+
+    // Phase 3 adds exactly five read actions to safe mode (plan, Global Constraints).
+    it('phase 3 puts exactly its five view actions in safe mode, none of its other actions', () => {
+      expect(PHASE_3_ACTIONS.filter((a) => SAFE_MODE_ALLOWED.has(a))).toEqual(['gallery.view', 'ips.view', 'portal.view', 'request.view', 'site.view']);
     });
   });
 });

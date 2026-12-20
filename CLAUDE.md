@@ -41,7 +41,7 @@ licencama i za POS i za hotel. Kvar u njemu pogađa oba proizvoda, zato:
 
 1. **Samo hotelski projekti.** Hotel radi isključivo u Docker projektima `claude-hotel`
    (`docker compose -f infrastructure/docker/docker-compose.yml`, ime je u fajlu) i `claude-hotel-ci`
-   (`infrastructure/nas/ci-compose.yml`: test baza). Kontejneri, volume-i i mreže su `hotel-*-claude`.
+   (`infrastructure/nas/ci-compose.yml`: stara test baza `hotel-postgres-test-claude`, više nije deo CI-ja). Kontejneri, volume-i i mreže su `hotel-*-claude`.
 2. **Tuđe se ne dira.** Nikad `stop`, `restart`, `rm`, `down`, `docker volume rm`, `docker network rm`
    ni `docker system/volume/image prune` nad bilo čim što nije `hotel-*-claude` / `claude-hotel` / `claude-hotel-ci`.
    Na NAS-u rade i: `claude-pos`, `claude-pos-ci`, `pos-nas-dev`, `claude-staging`, `claude-ci`,
@@ -64,7 +64,8 @@ Test baza je `postgres:16` servis kontejner posla (baca se sa poslom); baze dobi
 
 `pnpm-lock.yaml` se menja ručno, uz odobrenje korisnika (CI radi `pnpm install --frozen-lockfile`). Na računaru se ne pokreće
 `pnpm install`. Stari put (`ci.sh`, kontejner `hotel-ci-runner-claude`, `/volume1/ci/hotel/src` i `pnpm-store`) je uklonjen.
-Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel/hotel.env` i `/volume1/ci/hotel/deploy` koristi `deploy.sh`.
+Kontejner `hotel-postgres-test-claude` (projekat `claude-hotel-ci`) na NAS-u više nije deo CI-ja, jer CI koristi
+`postgres:16` servis kontejner; ostaje dok ga vlasnik ne ukloni. `/volume1/ci/hotel/hotel.env` i `/volume1/ci/hotel/deploy` koristi `deploy.sh`.
 
 ### Pokretanje i ažuriranje `claude-hotel`
 
@@ -81,8 +82,8 @@ Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel
   (NAS se ne dira); `deploy.sh --build-check [ref]` posle te provere gradi `hotel-claude:buildx-check` iz
   `/volume1/ci/hotel/buildx-check` i staje (bez `hotel.env`, `:staging` i kontejnera); posle toga ručno
   `docker rmi hotel-claude:buildx-check` i `rm -rf /volume1/ci/hotel/buildx-check`. Baze i Redis se samo pokreću ako nedostaju
-  (`up -d --no-recreate --wait postgres hub-postgres redis`, nikad se ne prave ponovo), a `api` i
-  `web` idu sa `up -d --no-deps --remove-orphans --wait api web`. Čišćenje: ostaju 3 najnovije
+  (`up -d --no-recreate --wait postgres hub-postgres redis`, nikad se ne prave ponovo), a `api`, `web`,
+  `hub-api` i `hub-web` idu sa `up -d --no-deps --remove-orphans --wait api web hub-api hub-web`. Čišćenje: ostaju 3 najnovije
   `hotel-claude:<sha>` oznake. Ne dira ništa van `claude-hotel`, `hotel-claude` `/volume1/ci/hotel/deploy` i `/volume1/ci/hotel/backup`.
 - **Kopija baze pre nove slike:** posle provere baza, a pre oznake `:staging`, `deploy.sh` pokreće
   `infrastructure/nas/backup-db.sh <sha>`: `pg_dump` kroz `docker exec hotel-postgres-claude` (nikad `docker run`,
@@ -126,7 +127,8 @@ Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel
   smoke već aktivirao instalaciju. Ugovor i podešavanje vlasnika: `docs/contracts/admin-panel.md`.
   Smoke se pokreće samo dok je Turnstile isključen (nema `TURNSTILE_*` ključeva u `hotel.env`): ne šalje token,
   pa bi prijava bila 403 `captcha_failed` i sa test ključevima.
-- **CSRF:** API prima samo JSON tela (ostalo je 415) i odbija POST/PUT/PATCH/DELETE kad `Origin` (ili, bez njega,
+- **CSRF:** API prima samo JSON tela (ostalo je 415; jedini izuzetak je `POST /gallery/photos`, sirova slika
+  JPEG/PNG/WebP do 20 MB, faza 3) i odbija POST/PUT/PATCH/DELETE kad `Origin` (ili, bez njega,
   `Sec-Fetch-Site`) pokazuje tuđu adresu (403 `origin_refused`), jer SameSite ne razlikuje portove na istom hostu
   (Admin Panel, POS, Portainer). Bez `HOTEL_WEB_ORIGIN` dozvoljen je samo `Origin` jednak hostu kome je zahtev
   poslat (kroz Next rewrite to je `X-Forwarded-Host`, tj. adresa recepcije); sa njim samo navedeni origin-i
@@ -176,7 +178,7 @@ Na NAS-u za testove ostaje samo `hotel-postgres-test-claude`; `/volume1/ci/hotel
   i posle se ne menja, jer baze već imaju podatke sa tim lozinkama. Lozinke se ne ispisuju i ne kopiraju
   u repo. `deploy.sh` mu samo dodaje `HOTEL_SECRET_KEY`, `HOTEL_ROOT_KEYSET` i `DATABASE_URL` kad
   nedostaju; postojeće vrednosti ne menja. Proverava se samo po imenima ključeva (`cut -d= -f1`).
-- Ručno pokretanje baza i Redisa (samo ta tri servisa; `api` i `web` podiže isključivo `deploy.sh`):
+- Ručno pokretanje baza i Redisa (samo ta tri servisa; `api`, `web`, `hub-api` i `hub-web` podiže isključivo `deploy.sh`):
   `/usr/local/bin/docker compose -f /volume1/ci/hotel/deploy/infrastructure/docker/docker-compose.yml
   --env-file /volume1/ci/hotel/hotel.env up -d --no-recreate --wait postgres hub-postgres redis`.
 - Redis nema lozinku; dostupan je samo na `127.0.0.1` NAS-a i u mreži `hotel-network-claude`.
@@ -208,11 +210,45 @@ URI je tajna: ne čuva se u logu ni u repou.
 - **`company_account`:** plaćanje na račun firme traži `hotel.b2b`; firma na rezervaciji se ne menja dok postoji
   neponišteno takvo plaćanje (409 `company_account_in_use`). Faktura firmi to plaćanje ne računa kao uplaćeno.
 
+## Faza 3 — hub i online rezervacije
+
+- **Servisi:** `hotel-hub-api-claude` (Nest, `:4210`, baza `hotel-hub-postgres-claude`, volume slika
+  `hotel-hub-media-claude` na `/data/media`) i `hotel-hub-web-claude` (Next, `:4211`, sajtovi, booking stranica,
+  plaćanje, portal). Galerija instalacije je u volume-u `hotel-media-claude` (`HOTEL_MEDIA_DIR`). Oba hub servisa
+  podiže `deploy.sh` zajedno sa `api` i `web`. `backup-db.sh` kopira samo bazu instalacije, ne i bazu huba.
+- **Licenca:** moduli `hotel.booking_engine`, `hotel.website`, `hotel.guest_portal` i `hotel.card_payments` (dodaci) i
+  limiti `website_languages` i `gallery_storage_gb` moraju biti u planu staging instalacije; hub module tenanta pita
+  Admin Panel tokenom `hosted_service` (`HUB_CENTRAL_ADMIN_TOKEN`). Detalji: `docs/contracts/admin-panel.md`.
+- **Uparivanje:** vlasnik softvera pravi tenanta na hubu:
+  `docker exec hotel-hub-api-claude node dist/tenants/tenant-cli.js create --client-id <client_id licence> --slug <slug>`
+  (kod važi 24 h i ispisuje se jednom; `rotate-code`, `revoke-installation`). Vlasnik objekta ga upisuje u
+  `/podesavanja/hub`. Kod i kredencijal se ne ispisuju i ne idu u repo. Hub bez `HUB_ROOT_KEYSET` odbija svako uparivanje.
+- **Sajt na stagingu:** `http://192.168.1.199:4211/_t/<slug>` (nema Let's Encrypt-a na NAS-u). Domen hotela i
+  Caddy on-demand TLS su za VPS (`infrastructure/hub-vps/Caddyfile`); tamo `HUB_TRUSTED_PROXY` navodi i Caddy i
+  `hotel-hub-web`.
+- **Turnstile i SMTP huba** su odvojeni od hotel-api: `HUB_TURNSTILE_SITE_KEY`/`HUB_TURNSTILE_SECRET_KEY` (obe ili
+  isključeno) i `HUB_SMTP_*`/`HUB_MAIL_FROM` (bez njih mejl „Zahtev je primljen" ostaje neposlat). Vlasnik ih
+  dopisuje u `hotel.env`, pa `deploy.sh`.
+- **Plaćanje karticom:** postoji samo probni servis (`HUB_PAYMENT_PROVIDER=mock`, `HUB_PAYMENT_MOCK_SECRET` od 32+
+  znaka), **samo na stagingu**. Bez njih plaćanje je 503. Pravi servis: `docs/contracts/hub-protocol.md`, „Pre pravog
+  platnog servisa".
+- **Lični podaci na hubu:** online prijava se briše posle ack-a (najkasnije 30 dana posle odlaska); zahtev za
+  rezervaciju (sa hešom), poruka `request.new` i mejl gostu ostaju 30 dana od prijema, pa se brišu
+  (`public-request-purge.ts`, pri startu huba i na sat). Posle toga isti ključ zahteva daje 409.
+- **`smoke-3`:** `HOTEL_SMOKE_PASSWORD=… node scripts/smoke-3.mjs --api http://192.168.1.199:4200 --hub
+  http://192.168.1.199:4210 --hub-web http://192.168.1.199:4211 --email <vlasnik> (--totp … | --totp-file …)
+  --guest-email <adresa> [--pair-code <kod>]`. Pokreće ga samo vlasnik; ostavlja prave podatke (uparivanje, objava,
+  potvrđena rezervacija gosta „Smoke Test 3", link za karticu i portal). Gostov deo (mock plaćanje, online prijava)
+  radi se ručno iz mejla, pa se skripta pokrene ponovo. Radi samo dok je Turnstile isključen na API-ju i hubu.
+
 ## Portovi
 
 Novi servis dobija sledeći slobodan port iz opsega `4200–4299` i upisuje se u tabelu, `.env.example` i
 compose. Infrastrukturni portovi su vezani na `127.0.0.1` NAS-a; sa računara se dolazi SSH tunelom.
-Staging `hotel-api` (`4200:4200`) i `hotel-web` (`4201:3000` u kontejneru) slušaju na svim adresama NAS-a.
+Staging `hotel-api` (`4200:4200`) i `hotel-web` (`4201:3000` u kontejneru) slušaju na svim adresama NAS-a, kao i
+`hotel-hub-api` (`4210:4210`) i `hotel-hub-web` (`4211:3000`). Kontejneri huba su `hotel-hub-api-claude` i
+`hotel-hub-web-claude`; `infrastructure/hub-vps/Caddyfile` je primer za VPS i u njemu su imena servisa samo zamena.
+`hotel-env.sh` dopisuje `HUB_WEB_INTERNAL_URL=http://hotel-hub-web-claude:3000` kad nedostaje (samo dodaje).
 
 | Servis | Port na NAS-u |
 |---|---|

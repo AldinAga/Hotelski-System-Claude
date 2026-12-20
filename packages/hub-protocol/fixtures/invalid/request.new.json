@@ -1,0 +1,20 @@
+{
+  "direction": "hub_to_hotel",
+  "field": "payload.departure",
+  "message": {
+    "id": "7a0d1b2c-3d4e-4f50-8a61-2b3c4d5e6f09",
+    "type": "request.new",
+    "at": "2026-12-09T10:00:00Z",
+    "payload": {
+      "requestId": "2d8b7e3c-4f50-4b72-8c83-9d0e1f2a3b04",
+      "source": "widget",
+      "guest": { "firstName": "Ana", "lastName": "Anić", "email": "ana@example.com", "language": "sr" },
+      "arrival": "2026-12-27",
+      "departure": "2026-12-24",
+      "adults": 2,
+      "children": 0,
+      "quotedTotalMinor": null,
+      "receivedAt": "2026-12-09T09:59:58Z"
+    }
+  }
+}

@@ -6,3 +6,5 @@ dist/
 .turbo/
 *.tsbuildinfo
 *totp*.txt
+# Local media folders (HOTEL_MEDIA_DIR, HUB_MEDIA_DIR in .env.example).
+.data/

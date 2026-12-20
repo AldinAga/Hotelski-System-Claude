@@ -1,0 +1,29 @@
+{
+  "name": "@hotel/site-themes",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Website themes (Grand, Atelier, Retreat) and the shared Back to top button; transpiled by the Next apps (transpilePackages).",
+  "author": "Ald1n <https://ald1n.com>",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hotel/hub-protocol": "workspace:*",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.4.0",
+    "@testing-library/react": "^16.0.0",
+    "@types/node": "^20.14.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "jsdom": "^24.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.5.3",
+    "vitest": "^1.6.0"
+  }
+}

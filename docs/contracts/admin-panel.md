@@ -134,3 +134,75 @@ sledećim heartbeat-om (do 5 min). Ako Admin Panel ne dozvoljava dodavanje, to j
 
 Otvoren zahtev (POS i Admin Panel repo, zasebni zadaci, unazad kompatibilni, samo uz odobrenje korisnika): modul
 `pos.hotel_link` u POS manifestu i u Admin Panelu. Hotel ga ne proverava i ne zavisi od njega.
+
+### Faza 3: hotel-hub pita za module tenanta
+
+Hub (`apps/hotel-hub`, `src/licensing/`) koristi postojeću rutu Admin Panela, bez izmene koda tamo:
+
+- `POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check`, `Authorization: Bearer <token>`, telo tačno `{ "clientId": "<uuid>" }`.
+  `clientId` je `client_id` iz licence koju je instalacija poslala pri uparivanju.
+- Odgovor `active` daje module; `expired` i `suspended` hub tretira kao suspendovan tenant; `none` kao bez pretplate;
+  `error`, ne-200 i istek (5 s) kao „ne odgovara": važi poslednji odgovor do 24 h, posle toga `none`. Odgovor se
+  čuva 5 min po tenantu.
+- **401/403 nije ispad.** Admin Panel odbija token sa 401 `token_invalid` (nepoznat ili opozvan) ili 403
+  `forbidden_role` (token nije `hosted_service`). `forbidden_product` se na ovoj ruti ne javlja: ruta nema
+  `:productKey` (`@ProductFromToken`), pa token drugog proizvoda dobija 200 sa odgovorom za taj proizvod (hotelski
+  tenant ispadne `none`, ili stignu tuđi moduli npr. `pos.*`). Hub to prepoznaje po modulima van `hotel.*` u `active`
+  odgovoru: loguje jednom po promeni na nivou `error`; takvi moduli ništa ne otključavaju. Hub tada drži poslednji odgovor
+  kao kod ispada (tenanti ne plaćaju našu grešku u podešavanju prvih 24 h), ali to jednom loguje na nivou `error` sa
+  kodom (ponovo samo kad se kod promeni), a `GET /health` dok traje vraća
+  `200 { status: "ok", adminPanel: { credential: "refused", httpStatus, code } }`. Prvi odgovor 200 to briše. `/health`
+  ne zove Admin Panel; prikazuje poslednje viđeno stanje. Popravka: ispravan `HUB_CENTRAL_ADMIN_TOKEN` u `hotel.env`.
+- **Opoziv hub tokena nije trenutni prekidač.** Tenant koji je ranije dobio odgovor zadržava ta prava do 24 h iz keša
+  (posle toga `none`); tenant bez ranijeg odgovora odmah dobija `none`. Za trenutno gašenje jednog tenanta služi
+  suspenzija pretplate u Admin Panelu (stiže u roku od 5 min keša), ne opoziv tokena.
+
+Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e`,
+`apps/admin-api/src/hosted-api/hosted-api.service.ts`; postavljeni Admin Panel može biti stariji):
+
+| `status` | Polja | Hub |
+|---|---|---|
+| `active` | `subscriptionStatus` (`trial`, `active` ili `past_due`), `modules`, `limits`, `currentPeriodEnd`, `graceUntil` | moduli i limiti važe; grace posle `currentPeriodEnd` i dalje stiže kao `active` |
+| `expired` | `modules: []`, `limits: {}`, `currentPeriodEnd`, `graceUntil` | suspendovan |
+| `suspended`, `none` | `modules: []`, `limits: {}` | suspendovan / bez pretplate |
+| `error` | `code` (npr. promena kataloga) | „ne odgovara" |
+
+- `limits`: broj je gornja granica, `null` je neograničeno, **ključ koji nedostaje je zabrana** (nikad neograničeno; isto
+  kao `assertLimit` u `hotel-api`, `licence.service.ts`). Hub limite proverava po obliku (broj ≥ 0 ili `null`, inače
+  „ne odgovara") i nosi ih u `TenantModules.limits`; nijedna hub ruta ih još ne troši.
+- `subscriptionStatus`, `currentPeriodEnd` i `graceUntil` hub ne koristi i ne zahteva (prikaz grace/past_due nije
+  urađen: `/health` je javan i nije po tenantu).
+- Telo koje nije tačno `{ clientId: <UUID> }` (drugo polje, ne-UUID) je 422. Ruta ima `HostedThrottlerGuard`: prekoračenje
+  je 429 `rate_limited`, za hub „ne odgovara".
+- `hotel-api` ovu rutu ne zove (koristi `/v1/installations/activate`, `/v1/license`, `/v1/heartbeat`, `/v1/keys`).
+
+**Pin korenog skupa (`HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET`):** isti parser (`@hotel/hub-protocol` `parseRootKeySet`,
+kriptografija iz `@platform/licensing`). Posle rotacije Admin Panel potpisuje novi skup starim ključem kome u tom istom
+skupu daje `active_until = issued_at`; takav skup (ono što `GET /v1/keys` tada vraća) se sada prihvata. Potpis se i dalje
+proverava (`acceptKeySet`), potpisnik mora biti ključ iz tog skupa aktivan u `issued_at` po svom stvarnom prozoru.
+Odbijen pin: `hotel-api` ne startuje licenciranje (`HOTEL_ROOT_KEYSET is not a valid key set (root_keyset_invalid: …)`),
+hub loguje isto sa `HUB_ROOT_KEYSET` i ne uparuje. Samoprovera potpisa hvata samo oštećen ili izmenjen paste
+(skup se proverava sopstvenim ključem); poverenje u pin dolazi od operatera koji ga je preneo iz Admin Panela, a goli
+oblik `{issued_at, keys}` nema potpis uopšte.
+
+**Traži od vlasnika (UI Admin Panela, bez izmene koda):** servisni token uloge **`hosted_service`** za proizvod
+`hotel`. Vlasnik ga dopisuje u `/volume1/ci/hotel/hotel.env` kao `HUB_CENTRAL_ADMIN_TOKEN` (vrednost se ne ispisuje i
+ne ide u repo), uz `HUB_CENTRAL_ADMIN_URL=http://192.168.1.199:4100`. Bez njih je svaki tenant `none`.
+
+### Faza 3: moduli i limiti u planu staging instalacije
+
+Sve je već u `product/manifest.json` (dodaci, `core: false`), pa **manifest ostaje `0.1.0`** i ne objavljuje se ponovo
+(`manifest.spec.ts` drži verziju i tačan spisak 13 akcija faze 3). Plan staging instalacije mora da nosi:
+
+| Modul ili limit | Akcije | Šta bez njega |
+|---|---|---|
+| `hotel.booking_engine` | `request.*`, `widget.manage` | zahtevi i online podešavanja 403 `module_not_licensed`; na hubu pretraga i slanje zahteva 403 |
+| `hotel.website` | `gallery.*`, `site.*` | galerija i sajt 403; hub prikazuje „Sajt je privremeno nedostupan." |
+| `hotel.guest_portal` | `portal.*` | portal 403 u recepciji, 404 na hubu |
+| `hotel.card_payments` | `card_link.create` | link za karticu 403 u recepciji, stranica plaćanja 404 na hubu |
+| limit `website_languages` | | bez ključa sajt ima samo srpski |
+| limit `gallery_storage_gb` | | bez ključa svaki upload je 403 `limit_exceeded` (odsutan limit je zabrana) |
+
+`hub.manage` je na `hotel.core`, a `ips.view` na `hotel.folio` (jezgro). Provera: `GET /licence` mora da navede četiri
+modula i oba limita; ako nešto fali, vlasnik ga dodaje planu u Admin Panel UI (bez izmene koda). Hub čita module istog
+klijenta preko `licenses/check`, pa ista izmena plana važi i za hub (keš do 5 min).
