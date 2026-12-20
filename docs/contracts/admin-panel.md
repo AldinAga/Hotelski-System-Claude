@@ -142,19 +142,27 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi postojeću rutu Admin Panela, b
 - `POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check`, `Authorization: Bearer <token>`, telo tačno `{ "clientId": "<uuid>" }`.
   `clientId` je `client_id` iz licence koju je instalacija poslala pri uparivanju.
 - Odgovor `active` daje module; `expired` i `suspended` hub tretira kao suspendovan tenant; `none` kao bez pretplate;
-  `error`, ne-200 i istek (5 s) kao „ne odgovara": važi poslednji odgovor do 24 h, posle toga `none`. Odgovor se
-  čuva 5 min po tenantu.
+  `error`, ne-200 i istek (5 s) kao „ne odgovara". Odgovor se čuva 5 min po tenantu, u memoriji i u tabeli
+  `tenant_licence` (migracija `0008`), pa ga zna i hub restartovan tokom ispada.
+- **Dok Admin Panel ne odgovara (od 2026-12-21, odluka orkestratora):** poslednji `active` odgovor važi po svom roku,
+  do `graceUntil` (ako ga nema, do `currentPeriodEnd`), nikad duže. Globalnog prekidača od 24 h više nema: ispad sam
+  ne zatvara sajt, booking, portal ni plaćanja tenanta čija licenca još traje. `active` odgovor bez ta dva datuma važi
+  samo 5 min keša. Suspendovan ili istekao tenant ostaje zatvoren. Tenant bez ijednog poznatog odgovora je `none`
+  (zatvoren). `GET /health` ostaje 200 i dok traje ispad vraća
+  `adminPanel: { reachable: false, since, hours, message: "Centralni admin nije dostupan N h." }`. Svaki neuspeli
+  pokušaj se loguje kao upozorenje. Odgovor nije potpisan: hub mu veruje jer stiže od Admin Panela uz `hosted_service`
+  token. Potpisana licenca iz uparivanja samo dokazuje ko je tenant.
 - **401/403 nije ispad.** Admin Panel odbija token sa 401 `token_invalid` (nepoznat ili opozvan) ili 403
   `forbidden_role` (token nije `hosted_service`). `forbidden_product` se na ovoj ruti ne javlja: ruta nema
   `:productKey` (`@ProductFromToken`), pa token drugog proizvoda dobija 200 sa odgovorom za taj proizvod (hotelski
   tenant ispadne `none`, ili stignu tuđi moduli npr. `pos.*`). Hub to prepoznaje po modulima van `hotel.*` u `active`
   odgovoru: loguje jednom po promeni na nivou `error`; takvi moduli ništa ne otključavaju. Hub tada drži poslednji odgovor
-  kao kod ispada (tenanti ne plaćaju našu grešku u podešavanju prvih 24 h), ali to jednom loguje na nivou `error` sa
+  kao kod ispada (po roku te licence), ali to jednom loguje na nivou `error` sa
   kodom (ponovo samo kad se kod promeni), a `GET /health` dok traje vraća
   `200 { status: "ok", adminPanel: { credential: "refused", httpStatus, code } }`. Prvi odgovor 200 to briše. `/health`
   ne zove Admin Panel; prikazuje poslednje viđeno stanje. Popravka: ispravan `HUB_CENTRAL_ADMIN_TOKEN` u `hotel.env`.
-- **Opoziv hub tokena nije trenutni prekidač.** Tenant koji je ranije dobio odgovor zadržava ta prava do 24 h iz keša
-  (posle toga `none`); tenant bez ranijeg odgovora odmah dobija `none`. Za trenutno gašenje jednog tenanta služi
+- **Opoziv hub tokena nije trenutni prekidač.** Tenant koji je ranije dobio odgovor zadržava ta prava do `graceUntil`
+  tog odgovora (posle toga `none`); tenant bez ranijeg odgovora odmah dobija `none`. Za trenutno gašenje jednog tenanta služi
   suspenzija pretplate u Admin Panelu (stiže u roku od 5 min keša), ne opoziv tokena.
 
 Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e`,
@@ -170,8 +178,11 @@ Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e
 - `limits`: broj je gornja granica, `null` je neograničeno, **ključ koji nedostaje je zabrana** (nikad neograničeno; isto
   kao `assertLimit` u `hotel-api`, `licence.service.ts`). Hub limite proverava po obliku (broj ≥ 0 ili `null`, inače
   „ne odgovara") i nosi ih u `TenantModules.limits`; nijedna hub ruta ih još ne troši.
-- `subscriptionStatus`, `currentPeriodEnd` i `graceUntil` hub ne koristi i ne zahteva (prikaz grace/past_due nije
-  urađen: `/health` je javan i nije po tenantu).
+- `graceUntil` (inače `currentPeriodEnd`) određuje koliko `active` odgovor važi dok Admin Panel ne odgovara; bez njih
+  odgovor važi samo 5 min. `subscriptionStatus` hub ne koristi (prikaz grace/past_due nije urađen: `/health` je javan
+  i nije po tenantu). **Hub traži od Admin Panela:** `active` odgovor treba uvek da nosi `graceUntil` ili
+  `currentPeriodEnd` (po tabeli gore već nosi). Ako ih ne nosi, ispad Admin Panela posle 5 min zatvara i tenante
+  sa važećom licencom.
 - Telo koje nije tačno `{ clientId: <UUID> }` (drugo polje, ne-UUID) je 422. Ruta ima `HostedThrottlerGuard`: prekoračenje
   je 429 `rate_limited`, za hub „ne odgovara".
 - `hotel-api` ovu rutu ne zove (koristi `/v1/installations/activate`, `/v1/license`, `/v1/heartbeat`, `/v1/keys`).

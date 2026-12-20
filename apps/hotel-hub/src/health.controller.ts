@@ -8,13 +8,17 @@ export const HEALTH_DB_TIMEOUT_MS = 2_000;
 
 export interface HealthAnswer {
   status: 'ok';
-  /** Only while the Admin Panel refuses HUB_CENTRAL_ADMIN_TOKEN (last licence check was a 401/403). */
-  adminPanel?: { credential: 'refused' } & CredentialRefusal;
+  /**
+   * While the Admin Panel refuses HUB_CENTRAL_ADMIN_TOKEN (last licence check was a 401/403), or while it does not
+   * answer at all. Either is a warning only: tenants keep their last answer by its own terms.
+   */
+  adminPanel?: ({ credential: 'refused' } & CredentialRefusal) | { reachable: false; since: string; hours: number; message: string };
 }
 
 // Answers without a tenant or a credential, but not without the database. A
-// refused Admin Panel credential stays 200 (sites keep serving on held
-// licences) and is named in the body; /health never calls the Admin Panel.
+// refused Admin Panel credential, or an Admin Panel that does not answer,
+// stays 200 (sites keep serving on held licences) and is named in the body;
+// /health never calls the Admin Panel.
 @Controller('health')
 export class HealthController {
   constructor(
@@ -41,6 +45,14 @@ export class HealthController {
       clearTimeout(timer);
     }
     const refused = this.licence.credentialRefusal();
-    return refused ? { status: 'ok', adminPanel: { credential: 'refused', ...refused } } : { status: 'ok' };
+    if (refused) return { status: 'ok', adminPanel: { credential: 'refused', ...refused } };
+    const outage = this.licence.adminPanelOutage();
+    if (outage) {
+      return {
+        status: 'ok',
+        adminPanel: { reachable: false, ...outage, message: `Centralni admin nije dostupan ${outage.hours} h.` },
+      };
+    }
+    return { status: 'ok' };
   }
 }

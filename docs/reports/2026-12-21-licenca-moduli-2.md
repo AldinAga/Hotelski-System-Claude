@@ -56,28 +56,48 @@ iCal blokade, vezivanje firme za rezervaciju. Zato se ne otvara nijedan novi put
    L i test pada. Poseban test traži da svaka ruta sa „module hotel." u `GATES` ima sondu, i obrnuto.
 3. **Slike i istek (`apps/hotel-hub/test/sites.e2e-spec.ts`).**
    - Za odgovor `expired` iz Admin Panela slika daje 404.
-   - Kad Admin Panel ne odgovara, slika se i dalje služi na osnovu poslednjeg odgovora, ali najviše 24 h. Posle
-     toga je 404.
+   - Kad Admin Panel ne odgovara 48 h, a licenci ostaje još 10 dana, slika se služi i sajt je dostupan. Posle
+     `graceUntil` licence slika je 404, a sajt nedostupan (vidi dole).
 
-## Šta hub radi kad licenca istekne ili Admin Panel ne odgovara
+## Deo D: hub ne zatvara važeće tenante zbog ispada Admin Panela (odluka orkestratora)
 
-Potvrđeno iz `apps/hotel-hub/src/licensing/tenant-licence.service.ts`:
+**Ranije:** kad Admin Panel ne odgovara, poslednji odgovor je važio najviše 24 h (`LICENCE_STALE_MS`). Posle toga je
+svaki tenant bio `none`, i oni sa važećom licencom. Stanje se čuvalo samo u memoriji, pa je restart huba tokom
+ispada odmah zatvarao sve tenante.
 
-- `expired` i `suspended` se računaju kao `suspended`, bez modula (red 96-99). Sve kapije zahtevaju
-  `status === 'active'`. Zato su javni API (403), plaćanje, portal i slike (404) zatvoreni, a sajt je
-  „privremeno nedostupan".
-- Ako Admin Panel ne odgovara (pad, istek roka, ne-200, `error`), ostaje poslednji pravi odgovor dok od njega ne
-  prođe `LICENCE_STALE_MS` = 24 h (red 84-86, 114-116). Posle toga je tenant `none` i sve je zatvoreno. Neuspeli
-  pokušaj se kešira 5 min (`LICENCE_CACHE_MS`), pa pad Admin Panela košta jedan zahtev po tenantu na 5 min.
-- 401 ili 403 (Admin Panel odbija token huba) se drži isto 24 h. Loguje se kao greška i prikazuje na `/health`.
-- Tenant bez ijednog odgovora od starta procesa odmah je `none` ako Admin Panel ne odgovara.
+**Sada** (`apps/hotel-hub/src/licensing/tenant-licence.service.ts`):
 
-Posledica za vlasnika: kad Admin Panel ne radi duže od 24 h, svi sajtovi, booking, portal i plaćanja na hubu se
-zatvaraju, i kod tenanata sa važećom licencom. To je izbor „zatvoreno kad se ne zna". Ako to nije poželjno, rok
-treba produžiti ili uvesti potpisani odgovor, što je posebna odluka.
+- Globalni rok od 24 h je uklonjen. Poslednji `active` odgovor tenanta važi do roka same licence: `graceUntil` iz
+  odgovora, a ako ga nema `currentPeriodEnd`. Nikad duže. Admin Panel ta polja već šalje
+  (`central-admin.client.ts` ih sada čita kao `holdsUntil`).
+- `active` odgovor bez tih datuma važi samo 5 min keša. Isto važi za `none`: zatvoreno kad se ne zna.
+- `expired` i `suspended` ostaju zatvoreni, kao i tenant bez ijednog poznatog odgovora.
+- Poslednji odgovor se čuva i u novoj tabeli `tenant_licence` (migracija `0008_tenant_licence.sql`). Hub ga čita samo
+  kad Admin Panel ne odgovara, pa i restartovan hub tokom ispada zna stanje.
+- 401/403 se drži po istom pravilu (rok licence), uz isti `error` log i prikaz na `/health`.
+- `GET /health` tokom ispada ostaje 200 i vraća
+  `adminPanel: { reachable: false, since, hours, message: "Centralni admin nije dostupan N h." }`. Svaki neuspeli
+  pokušaj ostaje `warn` u logu. Prvi pravi odgovor briše upozorenje.
+
+**Poštena napomena o „verifikovanom" stanju:** odgovor `/v1/licenses/check` nije potpisan. Hub mu veruje zato što
+stiže od Admin Panela uz `hosted_service` token. Potpisana licenca koju instalacija pošalje pri uparivanju samo
+dokazuje ko je tenant; njen `valid_until` je iz vremena uparivanja i hub ga ne čuva. Ako treba pravi potpis po
+tenantu, to je nova ruta u Admin Panelu (potpisan odgovor). To je zaseban zadatak i nije urađen.
+
+**Testovi** (`apps/hotel-hub/test/tenant-licence.e2e-spec.ts`, `sites.e2e-spec.ts`):
+- Admin Panel ne odgovara 48 h, a licenci ostaje 10 dana: tenant je `active`, booking prolazi kroz
+  `@TenantModule`, slika se služi, a `resolve` vraća `available: true`.
+- `/health` je 200 sa `hours: 47` (ispad je počeo na prvom neuspelom pokušaju).
+- Novi `TenantLicenceService`, kao posle restarta, čita stanje iz baze i daje isti odgovor.
+- Posle `graceUntil` stanje je `none`, i posle restarta, uz 403 za booking, 404 za sliku i
+  `available: false` za sajt.
+- `active` bez datuma posle 5 min daje `none`, a tenant bez ijednog odgovora je `none`.
+- `expired` ostaje `suspended` tokom ispada.
+- Test za 401/403 sada daje licenci `graceUntil` od 30 dana, a `/health` tokom ispada prikazuje upozorenje.
 
 ## Ostalo
 
-- Od Admin Panela se ništa ne traži.
+- Od Admin Panela se traži samo ono što već radi: `active` odgovor nosi `graceUntil` ili `currentPeriodEnd`.
+  Zapisano je u `docs/contracts/admin-panel.md`.
 - Ostaje otvoreno iz prvog izveštaja, provereno i na ovoj bazi: `licence-banner.tsx` za svako `EXPIRED` prikazuje
   tekst sigurnog režima, i pod `hard_lock` (lic3).

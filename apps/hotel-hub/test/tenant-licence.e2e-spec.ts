@@ -5,14 +5,18 @@ import { Test } from '@nestjs/testing';
 import type { Request } from 'express';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
-import { PG_POOL } from '../src/db/tokens';
+import { DB, PG_POOL } from '../src/db/tokens';
 import { DomainErrorFilter } from '../src/domain-error';
 import { configureHttp, HTTP_OPTIONS } from '../src/http';
-import { LICENCE_CACHE_MS, LICENCE_STALE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
+import { CentralAdminClient } from '../src/licensing/central-admin.client';
+import { LICENCE_CACHE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { TenantModule, tenantOf } from '../src/licensing/tenant-module.guard';
 import { TenantsModule } from '../src/tenants/tenants.module';
 import { createTestDb, type TestDb } from './db';
 import { type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 
 // A public route as Tasks 5, 11, 14 and 15 will write it.
 @Controller('v1/public/:publicKey')
@@ -98,9 +102,19 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(fake.checks.slice(before)).toEqual(t.map((x) => ({ clientId: x.clientId })));
   });
 
-  it('Admin Panel not answering: the last answer holds up to 24 h, then none; one attempt per 5 minutes', async () => {
-    const { id, clientId } = await tenant('a');
-    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.booking_engine'], limits: {} });
+  it('Admin Panel down 48 h: a licence that runs 10 more days keeps the tenant open; past its graceUntil it is none; one attempt per 5 minutes', async () => {
+    const start = clock;
+    const { id, clientId } = await tenant('a', 'pk_a');
+    // currentPeriodEnd 3 days ahead, graceUntil 10 days ahead: the licence's own terms.
+    const graceUntil = new Date(start + 10 * DAY_MS).toISOString();
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.booking_engine'],
+      limits: {},
+      currentPeriodEnd: new Date(start + 3 * DAY_MS).toISOString(),
+      graceUntil,
+    });
     const active = { status: 'active', modules: ['hotel.booking_engine'], limits: {} };
     expect(await licence.modules(id)).toEqual(active);
 
@@ -118,14 +132,57 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(await licence.modules(id)).toEqual(active);
     expect(fake.hits()).toBe(hits + 1);
 
-    clock = Date.parse('2026-12-09T10:00:00Z') + LICENCE_STALE_MS - 1;
+    // 48 h without the Admin Panel: still open, /health warns and stays 200.
+    clock = start + 48 * HOUR_MS;
     expect(await licence.modules(id)).toEqual(active);
-    clock += 1 + LICENCE_CACHE_MS;
+    // The booking gate (@TenantModule) lets the guest through.
+    await request(app.getHttpServer()).get('/v1/public/pk_a/probe').expect(200, { tenantId: id });
+    const health = await request(app.getHttpServer()).get('/health').expect(200);
+    expect(health.body).toEqual({
+      status: 'ok',
+      adminPanel: { reachable: false, since: new Date(start + LICENCE_CACHE_MS).toISOString(), hours: 47, message: 'Centralni admin nije dostupan 47 h.' },
+    });
+
+    // A hub restarted during the outage reads the last answer from tenant_licence.
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    expect(await restarted.modules(id)).toEqual(active);
+
+    // Past graceUntil the licence itself has run out: none, also after a restart.
+    clock = Date.parse(graceUntil);
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+    const closed = await request(app.getHttpServer()).get('/v1/public/pk_a/probe').expect(403);
+    expect(closed.body.code).toBe('module_not_licensed');
+    const later = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    later.now = () => clock;
+    expect(await later.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
 
     fake.setDown(false);
     clock += LICENCE_CACHE_MS;
     expect(await licence.modules(id)).toEqual(active);
+    await request(app.getHttpServer()).get('/health').expect(200, { status: 'ok' });
+  });
+
+  it('Admin Panel down: an active answer without currentPeriodEnd or graceUntil holds only for the 5 minute cache; a tenant never answered for is none', async () => {
+    const a = await tenant('a');
+    const b = await tenant('b');
+    fake.setAnswer(a.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    expect(await licence.modules(a.id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
+    fake.setDown(true);
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(a.id)).toEqual({ status: 'none', modules: [], limits: {} });
+    expect(await licence.modules(b.id)).toEqual({ status: 'none', modules: [], limits: {} });
+    fake.setDown(false);
+  });
+
+  it('an expired answer closes the tenant, and stays closed while the Admin Panel is down', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' });
+    expect(await licence.modules(id)).toEqual({ status: 'suspended', modules: [], limits: {} });
+    fake.setDown(true);
+    clock += 2 * DAY_MS;
+    expect(await licence.modules(id)).toEqual({ status: 'suspended', modules: [], limits: {} });
+    fake.setDown(false);
   });
 
   it('@TenantModule: the tenant of the public key with the module passes; without it 403; suspended 403; unknown key 404', async () => {
@@ -181,16 +238,25 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     const a = await tenant('a');
     const b = await tenant('b');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
-    fake.setAnswer(a.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    // A licence that runs another 30 days, so it is held through the outage and the refusal below.
+    fake.setAnswer(a.clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.core'],
+      limits: {},
+      graceUntil: new Date(clock + 30 * DAY_MS).toISOString(),
+    });
     expect(await licence.modules(a.id)).toEqual(active);
     const server = app.getHttpServer();
     await request(server).get('/health').expect(200, { status: 'ok' });
 
-    // An outage is not a refusal.
+    // An outage is not a refusal: /health names the outage, not a credential.
     fake.setDown(true);
     clock += LICENCE_CACHE_MS;
     expect(await licence.modules(a.id)).toEqual(active);
-    await request(server).get('/health').expect(200, { status: 'ok' });
+    await request(server)
+      .get('/health')
+      .expect(200, { status: 'ok', adminPanel: { reachable: false, since: new Date(clock).toISOString(), hours: 0, message: 'Centralni admin nije dostupan 0 h.' } });
     expect(errors).not.toHaveBeenCalled();
     expect(warns).toHaveBeenCalledTimes(1);
     fake.setDown(false);

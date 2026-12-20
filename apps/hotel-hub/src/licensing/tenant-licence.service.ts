@@ -6,16 +6,25 @@ import { AdminPanelRefused, AdminPanelUnavailable, CentralAdminClient, type Limi
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
 // Admin Panel costs one timeout per tenant per 5 minutes, not one per request.
-// While it does not answer, the last answer holds for LICENCE_STALE_MS, then
-// the tenant is `none`. `expired` counts as `suspended` (preflight N23).
+// `expired` counts as `suspended` (preflight N23).
 //
-// A 401/403 (our token refused) is held the same way, so tenants do not pay for
-// our configuration mistake for the first 24 h, but it is not an outage: it is
-// logged once at error level with the Admin Panel's code, and /health shows it
-// until an answer comes back.
+// While the Admin Panel does not answer (down, timeout, 401/403), the tenant's
+// last answer keeps counting by its own terms (orchestrator ruling, lic1b): an
+// active answer until its holdsUntil (graceUntil, else currentPeriodEnd), never
+// longer; an active answer without those dates only for LICENCE_CACHE_MS. There
+// is no global cut-off any more: an outage alone closes no tenant whose licence
+// still runs. A tenant with no known answer is `none`. The last answer is kept
+// in tenant_licence too, so a hub restarted during an outage still knows it.
+//
+// The answer is trusted as the Admin Panel's (HTTP with the hub's
+// hosted_service token); it is not a signed licence. The signed licence the
+// installation sends at pairing only proves who the tenant is.
+//
+// A 401/403 (our token refused) is logged once at error level with the Admin
+// Panel's code, and /health shows it until an answer comes back. Any other
+// failure is an outage: /health shows since when (status stays 200).
 
 export const LICENCE_CACHE_MS = 5 * 60_000;
-export const LICENCE_STALE_MS = 24 * 60 * 60_000;
 
 export interface TenantModules {
   status: 'active' | 'suspended' | 'none';
@@ -36,15 +45,28 @@ interface Entry {
   /** Last answer the Admin Panel gave, and when. */
   answer: TenantModules | null;
   answeredAt: number;
+  /** ms epoch until which an active answer holds by its own terms; null: only the cache window. */
+  holdsUntil: number | null;
   /** Last attempt, answered or not. */
   checkedAt: number;
 }
+
+// A type alias, not an interface: drizzle's execute<T> needs T assignable to Record<string, unknown>.
+type StoredRow = {
+  status: TenantModules['status'];
+  modules: string[];
+  limits: Limits;
+  holds_until_ms: number | null;
+  answered_at_ms: number;
+};
 
 @Injectable()
 export class TenantLicenceService {
   private readonly log = new Logger(TenantLicenceService.name);
   private readonly cache = new Map<string, Entry>();
   private refused: CredentialRefusal | null = null;
+  /** When the current outage began (first failed check after an answer); null while the Admin Panel answers. */
+  private unreachable: number | null = null;
   /** The last non-hotel.* module list logged, so it is logged once per change. */
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
@@ -60,11 +82,17 @@ export class TenantLicenceService {
     return this.refused;
   }
 
+  /** Since when (ISO) and for how many whole hours the Admin Panel has not answered; null while it answers. */
+  adminPanelOutage(): { since: string; hours: number } | null {
+    if (this.unreachable === null) return null;
+    return { since: new Date(this.unreachable).toISOString(), hours: Math.floor((this.now() - this.unreachable) / 3_600_000) };
+  }
+
   async modules(tenantId: string): Promise<TenantModules> {
     const now = this.now();
     const entry = this.cache.get(tenantId);
     if (!entry || now - entry.checkedAt >= LICENCE_CACHE_MS) return this.refresh(tenantId, entry, now);
-    return this.held(entry, now);
+    return held(entry, now);
   }
 
   /**
@@ -81,23 +109,24 @@ export class TenantLicenceService {
     if (foreign !== '') this.foreignSeen = foreign;
   }
 
-  private held(entry: Entry, now: number): TenantModules {
-    return entry.answer && now - entry.answeredAt < LICENCE_STALE_MS ? entry.answer : NONE;
-  }
-
   private async refresh(tenantId: string, entry: Entry | undefined, now: number): Promise<TenantModules> {
     const { rows } = await this.db.execute<{ client_id: string }>(sql`SELECT client_id FROM tenant WHERE id = ${tenantId}`);
     if (rows.length === 0) return NONE;
     try {
       const a = await this.client.check(rows[0].client_id);
       if (this.refused) this.log.log('Admin Panel accepts the credential again');
+      if (this.unreachable !== null) this.log.log('Admin Panel answers again');
       this.refused = null;
+      this.unreachable = null;
       if (a.status === 'active') this.noteForeign(a.modules);
       const answer: TenantModules =
         a.status === 'active'
           ? { status: 'active', modules: [...a.modules], limits: { ...a.limits } }
           : { status: a.status === 'none' ? 'none' : 'suspended', modules: [], limits: {} };
-      this.cache.set(tenantId, { answer, answeredAt: now, checkedAt: now });
+      const holdsUntil = a.status === 'active' && a.holdsUntil !== null ? Date.parse(a.holdsUntil) : null;
+      const fresh: Entry = { answer, answeredAt: now, holdsUntil, checkedAt: now };
+      this.cache.set(tenantId, fresh);
+      await this.store(tenantId, fresh);
       return answer;
     } catch (err) {
       if (!(err instanceof AdminPanelUnavailable)) throw err;
@@ -108,12 +137,61 @@ export class TenantLicenceService {
           );
         }
         this.refused = { httpStatus: err.httpStatus, code: err.code };
+        // It answered, if only to refuse us: not an outage.
+        this.unreachable = null;
       } else {
+        if (this.unreachable === null) this.unreachable = now;
         this.log.warn(`tenant ${tenantId}: ${err.message}`);
       }
-      const kept: Entry = { answer: entry?.answer ?? null, answeredAt: entry?.answeredAt ?? 0, checkedAt: now };
+      const last = entry ?? (await this.stored(tenantId));
+      const kept: Entry = {
+        answer: last?.answer ?? null,
+        answeredAt: last?.answeredAt ?? 0,
+        holdsUntil: last?.holdsUntil ?? null,
+        checkedAt: now,
+      };
       this.cache.set(tenantId, kept);
-      return this.held(kept, now);
+      return held(kept, now);
     }
   }
+
+  private async store(tenantId: string, e: Entry): Promise<void> {
+    const a = e.answer!;
+    await this.db.execute(sql`
+      INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at)
+      VALUES (${tenantId}, ${a.status}, ${JSON.stringify(a.modules)}::jsonb, ${JSON.stringify(a.limits)}::jsonb,
+              ${e.holdsUntil === null ? null : new Date(e.holdsUntil).toISOString()}::timestamptz, ${new Date(e.answeredAt).toISOString()}::timestamptz)
+      ON CONFLICT (tenant_id) DO UPDATE SET status = EXCLUDED.status, modules = EXCLUDED.modules, limits = EXCLUDED.limits,
+        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at`);
+  }
+
+  /** The last answer kept in the database (a restart during an outage), or null. */
+  private async stored(tenantId: string): Promise<Entry | null> {
+    // Epoch milliseconds as float8 (a JS number), so no timestamp text has to be parsed back.
+    const { rows } = await this.db.execute<StoredRow>(sql`
+      SELECT status, modules, limits,
+             (extract(epoch FROM holds_until) * 1000)::float8 AS holds_until_ms,
+             (extract(epoch FROM answered_at) * 1000)::float8 AS answered_at_ms
+        FROM tenant_licence WHERE tenant_id = ${tenantId}`);
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      answer: { status: r.status, modules: r.modules, limits: r.limits },
+      answeredAt: Number(r.answered_at_ms),
+      holdsUntil: r.holds_until_ms === null ? null : Number(r.holds_until_ms),
+      checkedAt: 0,
+    };
+  }
+}
+
+/**
+ * What a kept entry grants at `now`. Suspended and none stay what they were. An active answer counts inside the
+ * cache window, and after it only while its licence's own holdsUntil has not passed.
+ */
+function held(entry: Entry, now: number): TenantModules {
+  const a = entry.answer;
+  if (!a) return NONE;
+  if (a.status !== 'active') return a;
+  if (now - entry.answeredAt < LICENCE_CACHE_MS) return a;
+  return entry.holdsUntil !== null && now < entry.holdsUntil ? a : NONE;
 }
