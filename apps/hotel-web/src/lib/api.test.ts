@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import { api, ApiError, checkSetup, navigation, publicApi } from './api';
+import { conflictText } from './ical-messages';
+import type { IcalConflict, IcalConflictKind } from './ical-types';
 import { MESSAGES, messageFor } from './messages';
 
 const go = () => navigation.go;
@@ -219,6 +221,20 @@ describe('messageFor', () => {
     expect(MESSAGES.licence_expired_refresh).toMatch(/Licenca je istekla/);
   });
 
+  it('has a banner text for every iCal conflict kind of the API', () => {
+    const src = readFileSync(resolve(__dirname, '../../../hotel-api/src/ical/ical-conflicts.service.ts'), 'utf8');
+    const union = /export type IcalConflictKind =([^;]+);/.exec(src)?.[1] ?? '';
+    const kinds = [...union.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+    expect(kinds).toContain('rrule_ignored');
+    for (const kind of kinds) {
+      const c: IcalConflict = {
+        id: 'c', feedId: 'f', unitId: 'u', unitName: 'Soba 1', channel: 'airbnb', kind: kind as IcalConflictKind,
+        nightFrom: '2027-01-12', nightTo: '2027-01-14', stayId: null, reservationId: null, reservationNumber: null,
+        detectedAt: '2026-12-20T14:00:00Z',
+      };
+      expect(conflictText(c)).toMatch(/Soba 1/);
+    }
+  });
   it('refund_exceeds_credit shows the credit in dinars', () => {
     expect(messageFor(new ApiError(422, 'refund_exceeds_credit', 'x', { creditMinor: 150050 }))).toBe(
       'Povraćaj ne može biti veći od preplate na foliju (1.500,50 RSD).',

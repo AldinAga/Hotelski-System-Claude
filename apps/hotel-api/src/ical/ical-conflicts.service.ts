@@ -8,7 +8,7 @@ import { isUuid, validationFailed } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db } from '../db/tokens';
 
-export type IcalConflictKind = 'stay' | 'type_full' | 'manual_block' | 'channels_overlap' | 'cancelled_on_channel';
+export type IcalConflictKind = 'stay' | 'type_full' | 'manual_block' | 'channels_overlap' | 'cancelled_on_channel' | 'rrule_ignored';
 
 /** One open conflict of GET /ical/conflicts. */
 export interface IcalConflictView {
@@ -46,7 +46,8 @@ const conflictNotFound = () => new DomainError('ical_conflict_not_found', 'Stavk
 
 /**
  * iCal conflicts for the front desk (phase 4i, Task 9). The reconciler opens and closes the kinds stay,
- * type_full, manual_block and channels_overlap by itself on every tick, so only cancelled_on_channel
+ * type_full, manual_block and channels_overlap by itself on every tick, and the sync closes rrule_ignored (an event with a RRULE we do not expand) when the RRULE or the event is gone,
+ * so only cancelled_on_channel
  * ("Otkazano na kanalu?", Task 6) is closed by a person: the channel no longer has the booking we
  * converted, and the front desk decides (cancel our reservation on its own page, or keep it).
  */

@@ -394,6 +394,27 @@ export class IcalSyncScheduler implements OnModuleDestroy {
             last_seen_at = CASE WHEN EXCLUDED.in_last_body THEN EXCLUDED.last_seen_at ELSE ical_event.last_seen_at END`);
       }
 
+      // RRULE we do not expand (R9): the first occurrence is blocked as before, the front desk also gets an open
+      // rrule_ignored conflict per event, closed here when the RRULE, the event or its nights are gone. A 304 is the
+      // same body, so it only closes the ones that ended. Not a reconciler kind: it never touches blocks.
+      const nextKeys = new Set(r.next.map((e) => e.key));
+      const recurring = c.kind === 'body' ? c.events.filter((e) => e.recurring === true && !e.cancelled && nextKeys.has(e.key)) : [];
+      const recFrom = pgArray(recurring.map((e) => e.from));
+      const recTo = pgArray(recurring.map((e) => e.to));
+      await tx.execute(sql`
+        UPDATE ical_conflict SET resolved_at = ${nowIso}::timestamptz
+         WHERE property_id = ${propertyId} AND feed_id = ${feed.id} AND kind = 'rrule_ignored' AND resolved_at IS NULL
+           AND (night_to <= ${today}::date
+                OR (${c.kind === 'body'}::boolean AND (night_from, night_to) NOT IN (
+                      SELECT x.f::date, x.t::date FROM unnest(${recFrom}::text[], ${recTo}::text[]) AS x(f, t))))`);
+      if (recurring.length > 0) {
+        await tx.execute(sql`
+          INSERT INTO ical_conflict (property_id, unit_id, feed_id, night_from, night_to, kind, detected_at)
+          SELECT ${propertyId}::uuid, ${feed.unit_id}::uuid, ${feed.id}::uuid, x.f::date, x.t::date, 'rrule_ignored', ${nowIso}::timestamptz
+            FROM unnest(${recFrom}::text[], ${recTo}::text[]) AS x(f, t)
+          ON CONFLICT DO NOTHING`);
+      }
+
       // The validators of a body are kept only with a clean, applied body: a login page or a body with
       // a skipped event must not earn an endless 304.
       const body = c.kind === 'body';

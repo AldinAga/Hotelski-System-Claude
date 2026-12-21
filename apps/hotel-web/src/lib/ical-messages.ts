@@ -78,6 +78,8 @@ export function conflictText(c: IcalConflict): string {
       return `Moguća dupla rezervacija: ${where} (${ch}). Kod nas za te noći nema slobodne jedinice.`;
     case 'manual_block':
       return `Moguća dupla rezervacija: ${where} (${ch}). Te noći su kod nas ručno blokirane.`;
+    case 'rrule_ignored':
+      return `Događaj se ponavlja po pravilu koje ne podržavamo (${where}, ${ch}). Blokirana je samo prva pojava; proverite kanal ručno.`;
     case 'channels_overlap':
       return `Moguća dupla rezervacija: ${where} (${ch}). Iste noći je prodao i drugi kanal.`;
   }

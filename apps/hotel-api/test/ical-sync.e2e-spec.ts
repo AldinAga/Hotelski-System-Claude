@@ -29,18 +29,19 @@ type Call = { path: string; headers: Record<string, string>; connectedTo: string
 type LookupHook = (host: string, opts: object, cb: (err: Error | null, address: unknown, family?: number) => void) => void;
 type RequestFn = typeof import('node:https').request;
 
-/** A calendar with all-day events: [uid, first night, first free night, status?]. */
-const cal = (events: Array<[string, string, string, string?]>): string =>
+/** A calendar with all-day events: [uid, first night, first free night, status?, rrule?]. */
+const cal = (events: Array<[string, string, string, string?, string?]>): string =>
   [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//test//EN',
-    ...events.flatMap(([uid, from, to, status]) => [
+    ...events.flatMap(([uid, from, to, status, rrule]) => [
       'BEGIN:VEVENT',
       `UID:${uid}`,
       `DTSTART;VALUE=DATE:${from.split('-').join('')}`,
       `DTEND;VALUE=DATE:${to.split('-').join('')}`,
       ...(status ? [`STATUS:${status}`] : []),
+      ...(rrule ? [`RRULE:${rrule}`] : []),
       'END:VEVENT',
     ]),
     'END:VCALENDAR',
@@ -115,7 +116,7 @@ describe('iCal sync job (e2e)', () => {
   beforeEach(() => setUp());
 
   const serve = (url: string, reply: Reply) => replies.set(new URL(url).pathname, reply);
-  const serveCal = (url: string, events: Array<[string, string, string, string?]>, headers?: Record<string, string>) =>
+  const serveCal = (url: string, events: Array<[string, string, string, string?, string?]>, headers?: Record<string, string>) =>
     serve(url, { status: 200, body: cal(events), headers });
   const at = (ms: number) => fd.travel(new Date(NOW.getTime() + ms));
 
@@ -235,6 +236,79 @@ describe('iCal sync job (e2e)', () => {
       // The same without a pull: the unit check at the tick does not see a difference either.
       await at(DAY_MS + 2 * MIN);
       expect((await job.runOnce()).reconciled).toBe(0);
+    });
+
+    it('an event with a RRULE: the first occurrence is blocked and one rrule_ignored conflict is open, once, also on a 304', async () => {
+      const unitId = await untypedUnit();
+      await feed(unitId);
+      serveCal(URL_AIRBNB, [['r1', '2026-11-10', '2026-11-13', undefined, 'FREQ=WEEKLY;COUNT=4']], { etag: '"v1"' });
+      await job.runOnce();
+      expect((await blocksOf(unitId)).map((b) => [b.from, b.to, b.reason])).toEqual([['2026-11-10', '2026-11-13', 'channel']]);
+      expect(await conflicts()).toEqual([{ kind: 'rrule_ignored', from: '2026-11-10', to: '2026-11-13', stay_id: null, open: true }]);
+      const [first] = await fd.sql<{ id: string }>(`SELECT id FROM ical_conflict`);
+      const listed = (await fd.get('/ical/conflicts')).body as Array<{ id: string; kind: string; nightFrom: string; nightTo: string }>;
+      expect(listed.map((c) => [c.id, c.kind, c.nightFrom, c.nightTo])).toEqual([[first.id, 'rrule_ignored', '2026-11-10', '2026-11-13']]);
+      // The sync closes it itself: the front desk gets 409, not a way to hide it.
+      const refused = await fd.post(`/ical/conflicts/${first.id}/resolve`, {}, fd.receptionist);
+      expect([refused.status, refused.body.code]).toEqual([409, 'ical_conflict_automatic']);
+
+      // The same body again, and a 304: still the same single open row.
+      await due();
+      await job.runOnce();
+      serve(URL_AIRBNB, { status: 304 });
+      await due();
+      await job.runOnce();
+      expect(await fd.sql<{ id: string; open: boolean }>(`SELECT id, resolved_at IS NULL AS open FROM ical_conflict`)).toEqual([
+        { id: first.id, open: true },
+      ]);
+      expect(await blocksOf(unitId)).toHaveLength(1);
+    });
+
+    it('the RRULE is gone from the event: the conflict closes, the block stays', async () => {
+      const unitId = await untypedUnit();
+      await feed(unitId);
+      serveCal(URL_AIRBNB, [['r1', '2026-11-10', '2026-11-13', undefined, 'FREQ=WEEKLY']]);
+      await job.runOnce();
+      expect((await conflicts()).map((c) => c.open)).toEqual([true]);
+      serveCal(URL_AIRBNB, [['r1', '2026-11-10', '2026-11-13']]);
+      await due();
+      await job.runOnce();
+      expect((await conflicts()).map((c) => [c.kind, c.open])).toEqual([['rrule_ignored', false]]);
+      expect(await blocksOf(unitId)).toHaveLength(1);
+    });
+
+    it('the recurring event is cancelled, or its feed is deleted: no open conflict is left', async () => {
+      const unitId = await untypedUnit();
+      const feedId = await feed(unitId);
+      serveCal(URL_AIRBNB, [['r1', '2026-11-10', '2026-11-13', undefined, 'FREQ=WEEKLY']]);
+      await job.runOnce();
+      serveCal(URL_AIRBNB, [['r1', '2026-11-10', '2026-11-13', 'CANCELLED', 'FREQ=WEEKLY']]);
+      await due();
+      await job.runOnce();
+      expect((await conflicts()).map((c) => c.open)).toEqual([false]);
+      expect(await blocksOf(unitId)).toEqual([]);
+
+      serveCal(URL_AIRBNB, [['r2', '2026-11-20', '2026-11-22', undefined, 'FREQ=DAILY']]);
+      await due();
+      await job.runOnce();
+      expect((await conflicts()).filter((c) => c.open)).toHaveLength(1);
+      expect((await fd.del(`/ical/feeds/${feedId}`, fd.manager)).status).toBe(204);
+      expect(await conflicts()).toEqual([]);
+    });
+
+    it('a recurring event whose nights moved: the old conflict closes and a new one opens', async () => {
+      const unitId = await untypedUnit();
+      await feed(unitId);
+      serveCal(URL_AIRBNB, [['r1', '2026-11-10', '2026-11-13', undefined, 'FREQ=WEEKLY']]);
+      await job.runOnce();
+      serveCal(URL_AIRBNB, [['r1', '2026-11-11', '2026-11-13', undefined, 'FREQ=WEEKLY']]);
+      await due();
+      await job.runOnce();
+      expect((await conflicts()).map((c) => [c.from, c.to, c.open])).toEqual([
+        ['2026-11-10', '2026-11-13', false],
+        ['2026-11-11', '2026-11-13', true],
+      ]);
+      expect(await blocksOf(unitId)).toHaveLength(1);
     });
 
     it('an HTML page with an ETag: the etag is not kept, the next request goes without If-None-Match', async () => {
