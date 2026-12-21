@@ -62,8 +62,10 @@ Razlike u ponašanju (sve ostaju ispadi, nijedna ne otvara tenanta):
 ## Spajanje sa `phase-followup`
 
 Konflikt je bio samo u `verified()` u `central-admin.client.ts`: `phase-followup` je izdvojio i izvezao
-`staleness()` (provera svežine koja pada na NaN). Zadržana je kitova verifikacija, a `staleness()` ostaje izvezen i
-poziva se nad proverenim payload-om kao druga, NaN-otporna provera (poruke iste). Sve ostalo iz `phase-followup`
+`staleness()` (provera svežine koja pada na NaN). Zadržana je kitova verifikacija; `staleness()` je posle spajanja u
+`phase-probe-fix` **uklonjen**: bila je ista provera sa istim skew-om posle kitove, pa mutacija u njoj (npr.
+`MAX_CLOCK_SKEW_MS` pomnožen) nije mogla da obori nijedan test. NaN i beskonačan sat hub odbija pre kita, a konačan
+sat van opsega `Date` kit odbija bacanjem, koje hub pretvara u odbijen odgovor. Sve ostalo iz `phase-followup`
 (budžet šetnje 15 s, `HubNotConfigured`, upozorenje za installationId koji nije UUID, 422 podela, 429/Retry-After
 u `walkKeys`) bilo je van konflikta i nepromenjeno.
 
