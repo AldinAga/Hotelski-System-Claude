@@ -865,7 +865,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
   });
 
-  it('/health is 503 licence_never_verified while tenants exist and none has a verified answer after a failed check; 200 with no tenants', async () => {
+  it('/health past the startup grace is 503 licence_never_verified while tenants exist and none has a verified answer; 200 with no tenants', async () => {
     const server = app.getHttpServer();
     const { id } = await tenant('a');
     fake.setDown(true);

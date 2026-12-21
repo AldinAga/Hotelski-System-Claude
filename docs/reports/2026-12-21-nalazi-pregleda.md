@@ -200,7 +200,8 @@ lokalnim putanjama: nijedan dodat red ih nema.
 - U `central-admin.client.ts` ova grana dodaje klasu `AdminPanelThrottled` sa `Retry-After`, 429 na proveri i na
   `GET /v1/keys`, i `issuedAt` u odgovoru.
 - `/health` posle follow-up-a: prva 3 min posle starta licencne greške su 200 sa razlogom u telu, posle toga 503.
-  Hub sam proverava jednog tenanta pri startu i na 5 min dok nijedan nije proveren, pa se 503 povlači bez saobraćaja.
+  Hub sam proverava jednog tenanta pri startu i na 5 min (posle #19 i kad proverenih redova ima), pa se 503 povlači bez
+  saobraćaja.
 - Povratak na stariju sliku posle migracija `0009` i `0010`: `docs/produkcija-hub.md`, odeljak „Licenca tenanata:
   prvo puštanje, povratak slike i povučen ključ".
 - Redovi upisani pre `0010` imaju `answered_at` po satu huba. Ako sat Centralnog admina kasni, prvi odgovor posle

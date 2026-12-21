@@ -430,10 +430,19 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
   (zatvoren). `GET /health` ostaje 200 i dok traje ispad vraća
   `adminPanel: { reachable: false, since, hours, message }`. Ispad se vodi po tenantu (odgovor za jednog tenanta ne
   briše ispad drugog, a obrisan tenant ne drži `/health`); `since` je najraniji početak među tenantima u ispadu, a
-  poruka je za najteži ishod među njima (redom: podešavanje huba, potpis, 422 pre #45, neispravan zahtev 422, nedostupan, 429), ne za poslednji viđen: „Centralni admin
-  nije dostupan N h." (nema odgovora, 5xx, istek), „Potpis odgovora Centralnog admina nije prihvaćen N h (proverite
-  sat servera i HUB_ROOT_KEYSET)." (odgovor 200 čiji `signed` hub odbija) ili „Centralni admin ne podržava potpisanu
-  proveru N h; ažurirajte Admin Panel." (422). Svaki neuspeli
+  poruka je za najteži ishod među njima, ne za poslednji viđen. Svih šest, od najtežeg (`OUTAGE_MESSAGE` u
+  `health.controller.ts`):
+  1. `not_configured`: „Provera licence na hubu nije podešena N h: HUB_ROOT_KEYSET, HUB_CENTRAL_ADMIN_URL ili
+     HUB_CENTRAL_ADMIN_TOKEN nedostaje ili nije ispravan (razlog je u logu)."
+  2. `untrusted`: „Potpis odgovora Centralnog admina nije prihvaćen N h (proverite sat servera i HUB_ROOT_KEYSET)."
+     (odgovor 200 čiji `signed` hub odbija)
+  3. `unsupported`: „Centralni admin ne podržava potpisanu proveru N h; ažurirajte Admin Panel." (422 pre #45)
+  4. `rejected`: „Centralni admin odbija zahtev provere kao neispravan (422) N h; proverite client_id tenanta (razlog
+     je u logu)." (422 sa drugim kodom)
+  5. `unreachable`: „Centralni admin nije dostupan N h." (nema odgovora, 5xx, 404, istek)
+  6. `throttled`: „Centralni admin ograničava broj provera (429) N h; tenanti zadržavaju poslednje provereno stanje."
+
+  Svaki neuspeli
   pokušaj se loguje kao upozorenje. Isto važi za `503 no_signing_key` i `503 signing_key_unavailable` (Admin Panel nema
   aktivan ključ za potpis): to nije greška klijenta, hub drži poslednje potpisom provereno stanje do njegovog
   `grace_until` i nikad ga ne produžava. Potpisana licenca iz uparivanja samo dokazuje ko je tenant.
@@ -483,8 +492,11 @@ odgovor koji zna ovaj proces ili `tenant_licence` (drugi proces huba je možda u
 `reason: "credential_refused"`) i dok tenanti postoje, a nijedan nema potpisom proveren odgovor u `tenant_licence`
 (`reason: "licence_never_verified"`): hub nikad nije imao ispravnu proveru licence. Bez ijednog tenanta (nov hub pre
 `tenant-cli create`) ostaje 200. Ispad Centralnog admina posle bar jednog proverenog odgovora ostaje 200 sa
-upozorenjem. Prva 3 min posle starta (`STARTUP_GRACE_MS`) obe greške se prikazuju u telu, ali uz 200: `deploy.sh`
-čeka zdrav kontejner (`--wait`) i ne sme da padne, a `hub-web` (`depends_on: service_healthy`) kreće. Posle toga je
+upozorenjem. Prva 3 min posle starta (`STARTUP_GRACE_MS`, mereno monotonim satom procesa) odgovor je 200: odbijen
+token je u telu kao `adminPanel: { credential: "refused", httpStatus, code }`, a umesto `licence_never_verified` u telu je samo
+`adminPanel` sa porukom ispada ako je neka provera već pala (sam razlog `licence_never_verified` se u roku ne
+prikazuje); `deploy.sh` čeka zdrav kontejner (`--wait`) i ne sme da padne, a `hub-web` (`depends_on:
+service_healthy`) kreće. Posle toga je
 503 i bez ijednog zahteva: hub pri startu i na svakih 5 min sam proverava jednog tenanta (onog koga je najdavnije
 proverio), i kad proverenih redova već ima. Zato se odbijen token (503 `credential_refused`) ili nepodešen hub
 (upozorenje „Provera licence na hubu nije podešena", 200 dok postoji proveren red) vidi i bez saobraćaja, a 503 se
