@@ -99,11 +99,20 @@ koja ne uspe se izostavlja, ostale idu):
 
 Isti ključevi idu u `metric_types` budućeg manifesta `0.2.0` (vidi objavu manifesta ispod); manifest u repou je i dalje `0.1.0`.
 
-**`seq`.** Čuva se u `installation_licence.heartbeat_seq` i uzima pre svakog slanja jednom naredbom
-(`nextHeartbeatSeq`), pa dva istovremena beata dobijaju različite vrednosti. Sledeća vrednost je
-`max(seq + 1, minuti od 2026-01-01 UTC)`, a korak je ograničen na 999.999. Minuti, a ne sekunde epohe, jer
-Admin Panel odbija prvi brojani `seq` iznad 1.000.000 (`docs/installation-api.md` na `7e26c6b`, nije
-proverano). Zbog poda baza vraćena iz starijeg dump-a ipak šalje `seq` iznad svega što je ranije poslato.
+**`seq`.** Pravilo Admin Panela (provereno u kodu, `apps/admin-api/src/installation-api/installation-api.service.ts`
+na `origin/master` `f8239fd`, redovi 19 i 138–158): beat se broji samo kad je `seq` veći od sačuvanog i najviše
+`sačuvani + 1.000.000` (`coalesce(last_heartbeat_seq, 0)`, pa prvi brojani najviše 1.000.000); iznad toga je 422
+`seq_out_of_range`. `seq` jednak ili manji od sačuvanog je ponovljen beat: odgovor je isti 200, ali se ništa ne
+upisuje (ni `updateResult`, ni metrike), a odgovor to ne kaže.
+
+Hotel zato drži dve vrednosti. `installation_licence.heartbeat_seq` se uzima pre svakog slanja jednom naredbom
+(`nextHeartbeatSeq`): dva istovremena beata dobijaju različite vrednosti, a beat koji nije stigao nikad ne
+pretvara sledeći u ponovljen. `heartbeat_seq_accepted` (migracija `0033`) se upisuje tek posle 200 na pun
+oblik tela (`acceptHeartbeatSeq`). Sledeća vrednost je `max(uzeti + 1, min(minuti od 2026-01-01 UTC,
+prihvaćeni + 500.000))`. Pod po minutima vodi `seq` iznad svega što je ranije poslato i kad se baza vrati iz
+starijeg dump-a; ograničenje od prihvaćenog drži `seq` u prozoru centra i kad slanja padaju, uz rezervu od
+500.000 neuspelih pokušaja. Do 2026-12-21 korak se računao od uzetog, pa bi posle 26.11.2027 (1.000.000 minuta)
+nekoliko neuspelih slanja zauvek dalo 422 `seq_out_of_range`.
 
 **Povratak na `{ version }` (H14).** Ako Admin Panel odbije pun oblik sa bilo kojim 422 (stariji centar kaže
 `unknown_field`; greška contributora bi dala `validation_error` ili `invalid_timestamp`), hotel istog trena

@@ -813,6 +813,31 @@ describe('LicenceService', () => {
       expect(sent[1].body.seq as number).toBeGreaterThan(sent[0].body.seq as number);
     });
 
+    // Review finding (26.11.2027): every send used to take a seq and move the window, failed ones too.
+    // Past 1,000,000 minutes since 2026-01-01 a few failed sends made the next "first counted" beat
+    // larger than 1,000,000: 422 seq_out_of_range for ever, telemetry stopped.
+    it('beats that never reached the centre past 26.11.2027 do not use up its window: the next one is counted', async () => {
+      clock = new Date('2028-03-01T00:00:00.000Z');
+      fake.setDown(true);
+      for (let i = 0; i < 3; i++) {
+        clock = new Date(clock.getTime() + 5 * MINUTE_MS);
+        await service.heartbeat();
+      }
+      fake.setDown(false);
+      clock = new Date(clock.getTime() + 5 * MINUTE_MS);
+      await service.heartbeat();
+      clock = new Date(clock.getTime() + 5 * MINUTE_MS);
+      await service.heartbeat();
+
+      // Three failed, two accepted as full bodies: no 422, no fallback to {version}.
+      expect(requestsTo('/v1/heartbeat')).toHaveLength(5);
+      const counted = fake.heartbeats();
+      expect(counted.map((h) => h.applied)).toEqual([true, true]);
+      expect(counted[0].body.seq as number).toBeLessThanOrEqual(1_000_000);
+      expect(counted[1].body.seq as number).toBeGreaterThan(counted[0].body.seq as number);
+      expect(fake.highestSeq((await store.get())!.installationId)).toBe(counted[1].body.seq);
+    });
+
     it('last_contact_at is set on a 200 and only then', async () => {
       fake.setDown(true);
       await service.heartbeat();

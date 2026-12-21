@@ -177,16 +177,36 @@ describe('LicenceService with heartbeat contributors', () => {
   });
 
   describe('LicenceStore accessors for the platform state (migration 0020)', () => {
-    it('nextHeartbeatSeq returns max(stored + 1, floor), capped 999,999 above the stored value, and persists it', async () => {
+    it('nextHeartbeatSeq returns max(taken + 1, floor), the floor cut 500,000 above the last ACCEPTED seq, and persists it', async () => {
       expect(await store.nextHeartbeatSeq(0)).toBe(1);
       expect(await store.nextHeartbeatSeq(0)).toBe(2);
       expect(await store.nextHeartbeatSeq(500_000)).toBe(500_000);
       expect(await store.nextHeartbeatSeq(500_000)).toBe(500_001);
-      // A floor far above the stored value is cut: CA refuses a jump of more than 1,000,000.
-      await t.pool.query('UPDATE installation_licence SET heartbeat_seq = 10');
-      expect(await store.nextHeartbeatSeq(5_000_000)).toBe(1_000_009);
-      const { rows } = await t.pool.query('SELECT heartbeat_seq FROM installation_licence');
-      expect(Number(rows[0].heartbeat_seq)).toBe(1_000_009);
+      // A floor far above is cut at accepted + 500,000 (CA: seq <= stored + 1,000,000).
+      await t.pool.query('UPDATE installation_licence SET heartbeat_seq = 10, heartbeat_seq_accepted = 10');
+      expect(await store.nextHeartbeatSeq(5_000_000)).toBe(500_010);
+      const { rows } = await t.pool.query('SELECT heartbeat_seq, heartbeat_seq_accepted FROM installation_licence');
+      expect(Number(rows[0].heartbeat_seq)).toBe(500_010);
+      expect(Number(rows[0].heartbeat_seq_accepted)).toBe(10);
+    });
+
+    // Review finding (26.11.2027): taken seq values of failed sends used to move the window, so after a few
+    // failures past 1,000,000 minutes every beat was "first counted" above 1,000,000 and refused for ever.
+    it('taken seq values that never reached the centre do not move the window; acceptHeartbeatSeq does, and never back', async () => {
+      const floor = 1_200_000; // minutes since 2026-01-01 in 2028
+      const taken: number[] = [];
+      for (let i = 0; i < 5; i++) taken.push(await store.nextHeartbeatSeq(floor + i * 5));
+      // All within the first-counted window of a centre that has counted nothing yet, and all different.
+      expect(Math.max(...taken)).toBeLessThanOrEqual(1_000_000);
+      expect(new Set(taken).size).toBe(5);
+      await store.acceptHeartbeatSeq(taken[4]);
+      const next = await store.nextHeartbeatSeq(floor + 30);
+      // The floor is cut at accepted + 500,000: inside the centre's window of accepted + 1,000,000.
+      expect(next).toBe(taken[4] + 500_000);
+      expect(next - taken[4]).toBeLessThanOrEqual(1_000_000);
+      await store.acceptHeartbeatSeq(3);
+      const { rows } = await t.pool.query('SELECT heartbeat_seq_accepted FROM installation_licence');
+      expect(Number(rows[0].heartbeat_seq_accepted)).toBe(taken[4]);
     });
 
     it('concurrent calls on one row never return the same value', async () => {

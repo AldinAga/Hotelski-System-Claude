@@ -62,6 +62,7 @@ export const installationLicence = pgTable('installation_licence', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   // Migration 0020: heartbeat and update state that survives a restart.
   heartbeatSeq: bigint('heartbeat_seq', { mode: 'number' }).notNull().default(0),
+  heartbeatSeqAccepted: bigint('heartbeat_seq_accepted', { mode: 'number' }).notNull().default(0),
   lastContactAt: timestamp('last_contact_at', { withTimezone: true }),
   updateTarget: jsonb('update_target'),
   lastRunVersion: text('last_run_version'),

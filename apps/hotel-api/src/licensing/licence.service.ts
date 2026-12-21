@@ -551,6 +551,8 @@ export class LicenceService implements OnApplicationShutdown {
     // Only a body that carried the contributors' fields counts for them: an error count
     // reset by a {version} beat would be lost.
     if (delivered && full) {
+      // The centre's seq window is measured from what it took, not from what was only tried.
+      await this.store.acceptHeartbeatSeq(full.seq).catch((e) => this.logger.warn(`accepted seq not stored: ${errorSummary(e)}`));
       if (this.bodyRefusal) this.logger.log('Heartbeat body accepted again; usage data reaches the centre');
       this.bodyRefusal = null;
       this.bodyRefusalStreak = 0;

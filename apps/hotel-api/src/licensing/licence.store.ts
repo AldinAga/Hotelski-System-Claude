@@ -34,8 +34,13 @@ export interface UpdateState {
   pendingResult: PendingUpdateResult | null;
 }
 
-/** CA refuses a seq more than 1,000,000 above the last accepted one, so one step may not be larger. */
-const MAX_SEQ_STEP = 999_999;
+/**
+ * CA (installation-api.service.ts, heartbeat): a seq is counted only when seq <= stored + 1,000,000, the stored
+ * value being NULL (so 0) before the first counted beat; above that it is 422 seq_out_of_range. The clock floor
+ * may lift a seq at most this far above the last seq the centre ACCEPTED; the other half of the window is room
+ * for sends that fail (each takes a seq, so a seq is never sent twice).
+ */
+const MAX_FLOOR_JUMP = 500_000;
 
 // The database or a transaction opened from it.
 export type StoreExecutor = Pick<Db, 'insert' | 'select'>;
@@ -121,19 +126,32 @@ export class LicenceStore {
 
   /**
    * The next heartbeat seq, taken and stored in one statement (the row lock
-   * serialises concurrent callers, so no two get the same value). It is the
-   * stored value plus one, or `floor` when that is higher: a database restored
-   * from an older dump then still jumps above everything sent before (the
-   * caller passes a clock-based floor). The step is capped at CA's window.
+   * serialises concurrent callers, so no two get the same value, and a failed
+   * send never makes a later beat a repeat). It is the last taken value plus
+   * one, or `floor` when that is higher: a database restored from an older dump
+   * then still jumps above everything sent before (the caller passes a
+   * clock-based floor). The floor is cut at MAX_FLOOR_JUMP above the last seq
+   * the centre accepted, never above the last one taken: failed sends do not
+   * use up the centre's window.
    */
   async nextHeartbeatSeq(floor: number): Promise<number> {
     const seq = installationLicence.heartbeatSeq;
+    const accepted = installationLicence.heartbeatSeqAccepted;
     const [row] = await this.db
       .update(installationLicence)
-      .set({ heartbeatSeq: sql`least(greatest(${seq} + 1, ${Math.max(0, Math.floor(floor))}::bigint), ${seq} + ${MAX_SEQ_STEP})` })
+      .set({
+        heartbeatSeq: sql`greatest(${seq} + 1, least(${Math.max(0, Math.floor(floor))}::bigint, ${accepted} + ${MAX_FLOOR_JUMP}))`,
+      })
       .returning({ seq });
     if (!row) throw new Error('nextHeartbeatSeq: the installation is not activated');
     return row.seq;
+  }
+
+  /** After a 200 to a body that carried `seq`: the window of the next beats is measured from it. Never goes back. */
+  async acceptHeartbeatSeq(sent: number): Promise<void> {
+    await this.db
+      .update(installationLicence)
+      .set({ heartbeatSeqAccepted: sql`greatest(${installationLicence.heartbeatSeqAccepted}, ${sent}::bigint)` });
   }
 
   async setLastContact(at: Date): Promise<void> {
