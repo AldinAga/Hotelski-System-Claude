@@ -147,12 +147,17 @@ describe('signed licence check (CentralAdminClient)', () => {
   it('an expired answer is refused past expires_at plus 5 minutes of skew, and accepted inside it', async () => {
     const at = (ms: number) => new Date(ms).toISOString();
     // Signed 16 minutes ago (after k2's active_from, 59 minutes ago), so the key is valid and only the age fails.
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() - 16 * MIN), expires_at: at(Date.now() - 16 * MIN + CHECK_MAX_AGE_MS) }) });
+    // One clock read per answer: two reads a millisecond apart made the lifetime 10 min + 1 ms, refused as `lifetime`.
+    const dated = (issued: number, expires: number) => fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(issued), expires_at: at(expires) }) });
+    let t = Date.now();
+    dated(t - 16 * MIN, t - 16 * MIN + CHECK_MAX_AGE_MS);
     await refused(/signed answer refused: expired/);
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() - 14 * MIN), expires_at: at(Date.now() - 14 * MIN + CHECK_MAX_AGE_MS) }) });
+    t = Date.now();
+    dated(t - 14 * MIN, t - 14 * MIN + CHECK_MAX_AGE_MS);
     await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
     // Issued more than the skew in the future.
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) }) });
+    t = Date.now();
+    dated(t + 6 * MIN, t + 16 * MIN);
     await refused(/issued_at in the future/);
   });
 
@@ -349,7 +354,9 @@ describe('signed licence check (CentralAdminClient)', () => {
 
     it('a stale or future answer names the hub clock', async () => {
       const at = (ms: number) => new Date(ms).toISOString();
-      patch({ issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) });
+      // One clock read: two could differ by a millisecond and make the lifetime 10 min + 1 ms (`lifetime`).
+      const t = Date.now();
+      patch({ issued_at: at(t + 6 * MIN), expires_at: at(t + 16 * MIN) });
       await refused(/issued_at in the future.*proverite sat servera/);
     });
   });
