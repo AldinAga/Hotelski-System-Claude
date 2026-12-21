@@ -972,6 +972,27 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     await expect(health.check()).resolves.toEqual({ status: 'ok' });
   });
 
+  // After #20, finding 1: a throw inside the kit's verifier is a refused answer (an outage that holds), never a 500.
+  it('a verifier that throws (hub clock past the Date range) is an untrusted outage that holds and shows on /health', async () => {
+    const { id, clientId } = await tenant('a');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active', graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    expect(await licence.modules(id)).toEqual(active);
+    const client = app.get(CentralAdminClient);
+    const realNow = client.now;
+    // Finite, so it passes the NaN guard, but new Date(1e16) is invalid: the kit throws TypeError("now is an invalid Date").
+    client.now = () => 1e16;
+    try {
+      clock += LICENCE_CACHE_MS;
+      expect(await licence.modules(id)).toEqual(active);
+      expect(await licence.adminPanelOutage()).toMatchObject({ kind: 'untrusted' });
+      const health = await request(app.getHttpServer()).get('/health').expect(200);
+      expect(health.body.adminPanel.message).toMatch(/^Potpis odgovora Centralnog admina nije prihvaćen/);
+    } finally {
+      client.now = realNow;
+    }
+  });
+
   // After #19, finding 1: with verified rows the probe still asks, so a broken token or key set shows without traffic.
   it('the probe still checks a tenant when verified rows exist: a refused token and a missing key set reach /health', async () => {
     const { id, clientId } = await tenant('a');

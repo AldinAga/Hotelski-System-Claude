@@ -233,14 +233,26 @@ export class CentralAdminClient {
     asked: { clientId: string; installationId: string | null; nonce: string },
   ): Promise<LicenseCheckPayload> {
     const now = this.now();
-    const clock = `hub clock ${Number.isFinite(now) ? new Date(now).toISOString() : 'not a time'}; check the server clock (proverite sat servera)`;
+    const at = new Date(now);
+    // A finite number past the Date range (e.g. 1e16) is an invalid Date: toISOString() would throw here.
+    const clock = `hub clock ${Number.isNaN(at.getTime()) ? 'not a time' : at.toISOString()}; check the server clock (proverite sat servera)`;
     // The kit throws on an invalid clock; a NaN clock refuses every answer instead.
     if (!Number.isFinite(now)) throw new SignedAnswerRefused(`expired (${clock})`);
     const expected = { product: PRODUCT, clientId: asked.clientId, installationId: asked.installationId, nonce: asked.nonce };
-    let verdict = verifySignedLicenseCheck({ signed, keySet: this.trustedKeySet(), expected, now: new Date(now) });
+    // trustedKeySet() stays outside: a missing HUB_ROOT_KEYSET is HubNotConfigured, not a refused answer.
+    const verify = (keySet: KeySet) => {
+      try {
+        return verifySignedLicenseCheck({ signed, keySet, expected, now: at });
+      } catch (err) {
+        // Any throw of the kit (TypeError on input it cannot judge) is a refused answer, an outage; the message
+        // names only the error class, never its text, which could carry the answer's content.
+        throw new SignedAnswerRefused(`verifier threw ${err instanceof Error ? err.name : 'a non-error'} (${clock})`);
+      }
+    };
+    let verdict = verify(this.trustedKeySet());
     if (!verdict.ok && verdict.reason === 'unknown_key') {
       await this.walkKeys(base);
-      verdict = verifySignedLicenseCheck({ signed, keySet: this.trustedKeySet(), expected, now: new Date(now) });
+      verdict = verify(this.trustedKeySet());
     }
     if (verdict.ok) {
       // The kit has just checked freshness; the hub's own positive-comparison check stays as a second, NaN-proof guard.
