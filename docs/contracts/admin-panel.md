@@ -477,12 +477,14 @@ toku najviše jedna provera (single flight): ko stigne dok traje, čeka isti odg
 odgovor koji zna ovaj proces ili `tenant_licence` (drugi proces huba je možda upisao noviji, npr. potpisan `suspended`).
 
 **`/health` 503 (pregled #18).** Pored nedostupne baze, `/health` vraća 503 dok Centralni admin odbija token (401/403,
-`reason: "credential_refused"`) i dok tenanti postoje, a nijedan nema potpisom proveren odgovor posle neuspele provere
-u tom procesu (`reason: "licence_never_verified"`): hub nikad nije imao ispravnu proveru licence. Bez ijednog tenanta
-(nov hub pre `tenant-cli create`) i pre prve provere (provere su lenje) ostaje 200. Ispad Centralnog admina posle bar
-jednog proverenog odgovora ostaje 200 sa upozorenjem. Provere su lenje, a stanje je u memoriji procesa, pa je
-`/health` odmah posle starta 200 i deploy ne staje; kontejner postaje `unhealthy` tek posle prve neuspele provere
-tenanta.
+`reason: "credential_refused"`) i dok tenanti postoje, a nijedan nema potpisom proveren odgovor u `tenant_licence`
+(`reason: "licence_never_verified"`): hub nikad nije imao ispravnu proveru licence. Bez ijednog tenanta (nov hub pre
+`tenant-cli create`) ostaje 200. Ispad Centralnog admina posle bar jednog proverenog odgovora ostaje 200 sa
+upozorenjem. Prva 3 min posle starta (`STARTUP_GRACE_MS`) obe greške se prikazuju u telu, ali uz 200: `deploy.sh`
+čeka zdrav kontejner (`--wait`) i ne sme da padne, a `hub-web` (`depends_on: service_healthy`) kreće. Posle toga je
+503 i bez ijednog zahteva: hub pri startu i na svakih 5 min, dok nijedan tenant nije proveren, sam proverava jednog
+tenanta, pa se 503 i sam povlači kad Centralni admin počne da odgovara (bez restarta). Popravka tokena ili
+`HUB_ROOT_KEYSET` traži restart `hub-api`, a time i novih 3 min.
 
 Oblik potpisanog payload-a (proveren 2026-12-21 prema Admin Panel `origin/master` `aa78f20`,
 `apps/admin-api/src/hosted-api/signed-check.ts`; sva polja su uvek prisutna, `null` znači „ne važi"). Hub čita

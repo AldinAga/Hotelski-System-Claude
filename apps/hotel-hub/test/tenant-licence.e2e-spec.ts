@@ -9,7 +9,8 @@ import { DB, PG_POOL } from '../src/db/tokens';
 import { DomainErrorFilter } from '../src/domain-error';
 import { configureHttp, HTTP_OPTIONS } from '../src/http';
 import { CentralAdminClient, type CheckAnswer, MAX_RETRY_AFTER_MS } from '../src/licensing/central-admin.client';
-import { LICENCE_CACHE_MS, THROTTLE_JITTER_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
+import { LICENCE_CACHE_MS, STARTUP_GRACE_MS, THROTTLE_JITTER_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
+import { HealthController } from '../src/health.controller';
 import { TenantModule, tenantOf } from '../src/licensing/tenant-module.guard';
 import { TenantsModule } from '../src/tenants/tenants.module';
 import { createTestDb, type TestDb } from './db';
@@ -70,6 +71,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     jest.restoreAllMocks();
     clock = Date.parse('2026-12-09T10:00:00Z');
     licence.now = () => clock;
+    // Past the startup grace unless a test says otherwise.
+    licence.startedAt = clock - STARTUP_GRACE_MS;
     licence.random = Math.random;
   });
 
@@ -697,6 +700,60 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     await tenant('c');
     await licence.modules(b.id);
     await request(server).get('/health').expect(200, { status: 'ok' });
+  });
+
+  // Follow-up of #18, A2: inside the startup grace (deploy.sh waits for healthy) licence faults are named with 200.
+  it('/health is 200 inside the startup grace, before and after a first failed check, and 503 once it is over', async () => {
+    const server = app.getHttpServer();
+    licence.startedAt = clock;
+    const { id } = await tenant('a');
+    await request(server).get('/health').expect(200, { status: 'ok' });
+    fake.setDown(true);
+    await licence.modules(id);
+    const inGrace = await request(server).get('/health').expect(200);
+    expect(inGrace.body.adminPanel).toMatchObject({ reachable: false });
+    clock += STARTUP_GRACE_MS;
+    const after = await request(server).get('/health').expect(503);
+    expect(after.body.reason).toBe('licence_never_verified');
+  });
+
+  // Follow-up of #18, A2: a restarted hub with tenants and no verified row is 503 after the grace even with no traffic
+  // (no failed check in this process), and its probe clears that by itself once the Admin Panel answers.
+  it('a restarted hub with tenants and no verified answer is 503 without any request; its probe recovers it', async () => {
+    const { clientId } = await tenant('a');
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    restarted.startedAt = clock - STARTUP_GRACE_MS;
+    const health = new HealthController(db.pool, restarted);
+    await expect(health.check()).rejects.toMatchObject({ response: { reason: 'licence_never_verified' } });
+
+    // The probe while the Admin Panel is down: still 503.
+    fake.setDown(true);
+    await restarted.probe();
+    await expect(health.check()).rejects.toMatchObject({ response: { reason: 'licence_never_verified' } });
+    // Up again: the next probe (every 5 minutes) checks the tenant and /health is 200.
+    fake.setDown(false);
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    clock += LICENCE_CACHE_MS;
+    await restarted.probe();
+    await expect(health.check()).resolves.toEqual({ status: 'ok' });
+  });
+
+  it('a refused credential inside the startup grace is named on /health with 200', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    await licence.modules(id);
+    licence.startedAt = clock;
+    fake.setRefusal({ status: 403, code: 'forbidden_role' });
+    clock += LICENCE_CACHE_MS;
+    await licence.modules(id);
+    await request(app.getHttpServer())
+      .get('/health')
+      .expect(200, { status: 'ok', adminPanel: { credential: 'refused', httpStatus: 403, code: 'forbidden_role' } });
+    // Leave no refusal behind for the next test.
+    fake.setRefusal(null);
+    clock += LICENCE_CACHE_MS;
+    await licence.modules(id);
   });
 
   it('401/403 is a refused credential, not an outage: one error log with the code, /health 503 until an answer comes back', async () => {

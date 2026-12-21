@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { MAX_CLOCK_SKEW_MS } from '@platform/licensing';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
@@ -70,6 +70,8 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['untrusted', 'unsupported
 export const LICENCE_CACHE_MS = 5 * 60_000;
 /** The most a 429 backoff adds on top of its wait, drawn per tenant. */
 export const THROTTLE_JITTER_MS = 60_000;
+/** After start, licence faults on /health stay 200 this long: deploy.sh waits for healthy (--wait) and must not fail. */
+export const STARTUP_GRACE_MS = 3 * 60_000;
 
 export interface TenantModules {
   status: 'active' | 'suspended' | 'none';
@@ -117,7 +119,7 @@ type StoredRow = {
 };
 
 @Injectable()
-export class TenantLicenceService {
+export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(TenantLicenceService.name);
   private readonly cache = new Map<string, Entry>();
   /** The check in flight per tenant; others wait for it instead of asking again. */
@@ -125,8 +127,9 @@ export class TenantLicenceService {
   private refused: CredentialRefusal | null = null;
   /** Per tenant: since when its checks fail and the kind of the last failure. */
   private readonly outages = new Map<string, { since: number; kind: OutageKind }>();
-  /** True once a check failed in this process (any kind, a refused token included): /health then asks the database. */
-  private failedSinceStart = false;
+  /** When this process started; the e2e spec moves it with its clock. */
+  startedAt = Date.now();
+  private probeTimer?: NodeJS.Timeout;
   /** The last non-hotel.* module list logged, so it is logged once per change. */
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
@@ -163,16 +166,48 @@ export class TenantLicenceService {
     return { since: new Date(since).toISOString(), hours: Math.floor((this.now() - since) / 3_600_000), kind };
   }
 
+  /** Inside STARTUP_GRACE_MS after start: /health reports licence faults with 200, so a deploy's --wait is not failed. */
+  inStartupGrace(): boolean {
+    return this.now() - this.startedAt < STARTUP_GRACE_MS;
+  }
+
   /**
-   * True when this process saw a check fail, tenants exist, and not one of them has a verified answer in
-   * tenant_licence: the hub has never had a working licence check since 0009. False with no tenant at all (a new
-   * hub before `tenant-cli create` is healthy) and before any check was tried (checks are lazy).
+   * True after the startup grace while tenants exist and not one of them has a verified answer in tenant_licence:
+   * the hub has never had a working licence check since 0009. False with no tenant at all (a new hub before
+   * `tenant-cli create` is healthy). The probe below makes sure a check is tried even without traffic, so this
+   * clears by itself once the Admin Panel answers.
    */
   async neverVerified(): Promise<boolean> {
-    if (!this.failedSinceStart) return false;
+    if (this.inStartupGrace()) return false;
+    return this.unverifiedTenants();
+  }
+
+  private async unverifiedTenants(): Promise<boolean> {
     const { rows } = await this.db.execute<{ tenants: boolean; verified: boolean }>(sql`
       SELECT EXISTS (SELECT 1 FROM tenant) AS tenants, EXISTS (SELECT 1 FROM tenant_licence WHERE verified) AS verified`);
     return rows[0].tenants && !rows[0].verified;
+  }
+
+  onApplicationBootstrap(): void {
+    void this.probe();
+    // unref: the probe never keeps a process (or a spec) alive.
+    this.probeTimer = setInterval(() => void this.probe(), LICENCE_CACHE_MS);
+    this.probeTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.probeTimer);
+  }
+
+  /** While tenants exist and none is verified, check one (the first by id), so /health recovers without traffic. */
+  async probe(): Promise<void> {
+    try {
+      if (!(await this.unverifiedTenants())) return;
+      const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id LIMIT 1`);
+      if (rows[0]) await this.modules(rows[0].id);
+    } catch (err) {
+      this.log.warn(`licence probe failed: ${(err as Error).name}`);
+    }
   }
 
   async modules(tenantId: string): Promise<TenantModules> {
@@ -235,7 +270,6 @@ export class TenantLicenceService {
       return held(inForce, now);
     } catch (err) {
       if (!(err instanceof AdminPanelUnavailable)) throw err;
-      this.failedSinceStart = true;
       if (err instanceof AdminPanelRefused) {
         if (this.refused?.code !== err.code || this.refused.httpStatus !== err.httpStatus) {
           this.log.error(
