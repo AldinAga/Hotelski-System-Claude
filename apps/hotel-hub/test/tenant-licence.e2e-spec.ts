@@ -73,7 +73,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     jest.restoreAllMocks();
     clock = Date.parse('2026-12-09T10:00:00Z');
     licence.now = () => clock;
-    // Past the startup grace unless a test says otherwise.
+    // Past the startup grace unless a test says otherwise; the grace's monotonic clock follows the spec's clock.
+    licence.uptime = () => clock;
     licence.startedAt = clock - STARTUP_GRACE_MS;
     licence.random = Math.random;
   });
@@ -912,12 +913,27 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(after.body.reason).toBe('licence_never_verified');
   });
 
+  // PR #19 review, finding 4.
+  it('the startup grace runs on a monotonic clock: a wall clock set forward or back neither ends nor stretches it', () => {
+    let mono = 1_000;
+    licence.uptime = () => mono;
+    licence.startedAt = mono;
+    // An NTP step forward by a day right after start: still in the grace.
+    clock += DAY_MS;
+    expect(licence.inStartupGrace()).toBe(true);
+    // A wall clock set back: the grace still ends on time.
+    clock -= 2 * DAY_MS;
+    mono += STARTUP_GRACE_MS;
+    expect(licence.inStartupGrace()).toBe(false);
+  });
+
   // Follow-up of #18, A2: a restarted hub with tenants and no verified row is 503 after the grace even with no traffic
   // (no failed check in this process), and its probe clears that by itself once the Admin Panel answers.
   it('a restarted hub with tenants and no verified answer is 503 without any request; its probe recovers it', async () => {
     const { clientId } = await tenant('a');
     const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
     restarted.now = () => clock;
+    restarted.uptime = () => clock;
     restarted.startedAt = clock - STARTUP_GRACE_MS;
     const health = new HealthController(db.pool, restarted);
     await expect(health.check()).rejects.toMatchObject({ response: { reason: 'licence_never_verified' } });

@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { MAX_CLOCK_SKEW_MS } from '@platform/licensing';
 import { sql } from 'drizzle-orm';
@@ -133,8 +134,10 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
   private refused: CredentialRefusal | null = null;
   /** Per tenant: since when its checks fail and the kind of the last failure. */
   private readonly outages = new Map<string, { since: number; kind: OutageKind }>();
-  /** When this process started; the e2e spec moves it with its clock. */
-  startedAt = Date.now();
+  /** A monotonic clock for the startup grace: a wall clock set back or forward neither stretches nor ends it. The e2e spec replaces it. */
+  uptime: () => number = () => performance.now();
+  /** When this process started, on uptime(); the e2e spec moves it with its clock. */
+  startedAt = performance.now();
   private probeTimer?: NodeJS.Timeout;
   /** The last non-hotel.* module list logged, so it is logged once per change. */
   private foreignSeen = '';
@@ -174,7 +177,7 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
 
   /** Inside STARTUP_GRACE_MS after start: /health reports licence faults with 200, so a deploy's --wait is not failed. */
   inStartupGrace(): boolean {
-    return this.now() - this.startedAt < STARTUP_GRACE_MS;
+    return this.uptime() - this.startedAt < STARTUP_GRACE_MS;
   }
 
   /**
