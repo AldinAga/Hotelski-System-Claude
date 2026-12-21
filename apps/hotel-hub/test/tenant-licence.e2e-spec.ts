@@ -1016,6 +1016,28 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(check).toHaveBeenCalledTimes(throttled);
   });
 
+  it('a tenant in its 429 backoff does not hold the probe away from another failing tenant', async () => {
+    await tenant('a');
+    await tenant('b');
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    restarted.random = () => 0;
+    const check = jest.spyOn(app.get(CentralAdminClient), 'check');
+    // The first tick is throttled for an hour; the second, a second later, finds the other tenant unreachable.
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    await restarted.probe();
+    fake.setRefusal(null);
+    fake.setDown(true);
+    clock += 1_000;
+    await restarted.probe();
+    const [throttledId, downId] = check.mock.calls.map((c) => c[0]);
+    expect(downId).not.toBe(throttledId);
+    // Five minutes on: the throttled tenant is the one checked longest ago, but the unreachable one is asked.
+    clock += LICENCE_CACHE_MS;
+    await restarted.probe();
+    expect(check.mock.calls.map((c) => c[0])).toEqual([throttledId, downId, downId]);
+  });
+
   it('a refused credential inside the startup grace is named on /health with 200', async () => {
     const { id, clientId } = await tenant('a');
     fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });

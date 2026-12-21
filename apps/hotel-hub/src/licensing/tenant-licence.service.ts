@@ -219,13 +219,17 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       if (!(await this.unverifiedTenants())) return;
       // shortcut: reads every tenant id; fine while the probe only runs on a hub with no verified answer at all.
       const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id`);
-      const last = (id: string) => this.cache.get(id)?.checkedAt ?? -Infinity;
-      const id = rows.reduce<string | null>((pick, r) => (pick === null || last(r.id) < last(pick) ? r.id : pick), null);
-      if (id === null) return;
       const now = this.now();
-      const entry = this.cache.get(id);
-      if (entry?.retryAt !== undefined && now >= entry.checkedAt && now < entry.retryAt) return;
-      await this.ask(id, now);
+      const last = (id: string) => this.cache.get(id)?.checkedAt ?? -Infinity;
+      // A tenant inside its 429 backoff is skipped, so it cannot hold the probe away from the others.
+      const throttled = (id: string) => {
+        const e = this.cache.get(id);
+        return e?.retryAt !== undefined && now >= e.checkedAt && now < e.retryAt;
+      };
+      const id = rows
+        .filter((r) => !throttled(r.id))
+        .reduce<string | null>((pick, r) => (pick === null || last(r.id) < last(pick) ? r.id : pick), null);
+      if (id !== null) await this.ask(id, now);
     } catch (err) {
       this.log.warn(`licence probe failed: ${(err as Error).name}`);
     }
