@@ -104,10 +104,13 @@ describe('messageFor', () => {
     expect(messageFor(err)).toBe('Nema slobodnih jedinica za 24.12.2026.');
   });
 
-  it('has the safe-mode text', () => {
+  // Safe mode still lets check-out, payment, documents and the day close through (SAFE_MODE_ALLOWED in
+  // hotel-api safe-mode.ts), so "no changes" was wrong: the refusal is about this action.
+  it('has the safe-mode text, true to what safe mode still allows', () => {
     expect(MESSAGES.safe_mode_blocked).toBe(
-      'Licenca je istekla. Sistem radi u sigurnom režimu: pregled je dozvoljen, izmene nisu.',
+      'Licenca je istekla. U sigurnom režimu ova radnja nije dozvoljena; pregled, odjava gostiju, naplata, računi i zatvaranje dana i dalje rade.',
     );
+    expect(MESSAGES.safe_mode_blocked).not.toMatch(/izmene nisu/);
   });
 
   it('falls back to the server message for an unknown code', () => {
