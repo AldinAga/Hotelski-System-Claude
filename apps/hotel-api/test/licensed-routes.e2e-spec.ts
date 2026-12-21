@@ -172,8 +172,11 @@ describe('licensed routes (e2e)', () => {
     });
 
     // @Unlicensed skips the licence entirely, so a new one is a hole the "annotated" scan cannot see.
-    // The list is the spec's (section 7: health, licence status, sign-in, first-run setup), stated here.
-    it('only health, the licence status, sign-in and first-run setup are @Unlicensed', async () => {
+    // The list is the spec's (section 7: health, licence status, sign-in, first-run setup), stated here, plus the
+    // licence screen (GET /licence/details): it must answer when the licence is expired or invalid, that is when
+    // it is needed. It is owner and manager only and carries licence status, counts and the announced update,
+    // no guest or user data (licence-details.ts).
+    it('only health, the licence status and details, sign-in and first-run setup are @Unlicensed', async () => {
       const app = await boot(config, [UnlicensedProbeController]);
       try {
         const open = discoverRoutes(app).filter((r) => r.unlicensed);
@@ -184,6 +187,7 @@ describe('licensed routes (e2e)', () => {
           [
             'GET /health',
             'GET /licence',
+            'GET /licence/details',
             'GET /auth/config',
             'POST /auth/login',
             'POST /auth/logout',

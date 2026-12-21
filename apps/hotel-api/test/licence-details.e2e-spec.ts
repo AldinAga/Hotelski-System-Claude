@@ -253,11 +253,15 @@ describe('GET /licence/details (e2e)', () => {
     }
   });
 
-  it('GET /licence stays as it was: the snapshot for every role', async () => {
+  // The details route adds nothing to GET /licence: it is master's snapshot (expiryMode, and for a VALID licence
+  // daysLeft and expiryWarning, come from master's LicenceService), with no installation id, usage or update.
+  it('GET /licence is master snapshot for every role, without the fields only /licence/details has', async () => {
     await activate();
     const cookies = await signedIn();
     const res = await request(ta.app.getHttpServer()).get('/licence').set('Cookie', cookies.housekeeping);
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['activated', 'graceUntil', 'limits', 'modules', 'state', 'validUntil']);
+    expect(Object.keys(res.body).sort()).toEqual(
+      ['activated', 'daysLeft', 'expiryMode', 'expiryWarning', 'graceUntil', 'limits', 'modules', 'state', 'validUntil'].sort(),
+    );
   });
 });
