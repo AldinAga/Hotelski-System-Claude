@@ -107,7 +107,17 @@ tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanj
 3. Probna potpisana provera pre puštanja: na stagingu isti Centralni admin i isti koren, jedan tenant sa pravom
    licencom, `/health` huba posle prvog zahteva na sajt tenanta.
 4. Posle deploy-a: posle 3 min (`STARTUP_GRACE_MS`) `/health` huba je 200 bez `licence_never_verified`; hub sam
-   proverava jednog tenanta pri startu, pa ne treba čekati saobraćaj.
+   proverava jednog tenanta pri startu, pa ne treba čekati saobraćaj. Vidi „Provera posle starta" ispod.
+
+### Provera posle starta
+
+Prva 3 min posle starta (`STARTUP_GRACE_MS`) hub na `/health` imenuje grešku licence, ali odgovara 200. Zato
+`docker compose up --wait` prolazi pre nego što bi se `unhealthy` uopšte mogao pojaviti. Na stagingu
+`infrastructure/nas/deploy.sh` zato na kraju čeka 240 s (`POST_GRACE_WAIT`, `0` preskače) i jednom čita `/health`
+huba: 200 javlja, a sve drugo ispisuje telo odgovora i izlazi sa 1. Ništa ne vraća; kontejneri ostaju kako su
+pušteni. U produkciji, ili kad je `POST_GRACE_WAIT=0`, to je ručni korak: 4 min posle starta pročitati `/health`
+huba (`curl -s http://127.0.0.1:4210/health` na hostu). Ako nije 200, razlog je u telu (`reason`, `adminPanel`), a
+lek u odeljcima ispod.
 
 ### Povučen ili rotiran ključ
 

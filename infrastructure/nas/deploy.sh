@@ -32,6 +32,10 @@
 #      never recreated (--no-recreate); then api, web, hub-api and hub-web alone
 #      (--no-deps --remove-orphans --wait).
 #   9. keep the 3 newest hotel-claude:<sha> tags; nothing else is touched.
+#  10. after the hub's startup grace (/health stays 200 for 3 minutes after start, so
+#      --wait above cannot see a licence fault), wait POST_GRACE_WAIT seconds (default
+#      240; 0 skips) and read hub /health once: 200 is reported, anything else prints
+#      the body and exits 1. Nothing is rolled back; the containers stay as deployed.
 #
 # Run from a machine holding ~/.ssh/synology_claude_ci and an authenticated gh. Nothing
 # started here may exit (Synology mails for every stopped container): BuildKit steps
@@ -170,3 +174,21 @@ nas "$DOCKER images hotel-claude --format '{{.Tag}}' \
 # compose v2.20 on the NAS rejects Go templates in `compose ps --format`.
 nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-hotel --format '{{.Names}} {{.Status}} {{.Image}}'"
 echo "==> staging $SHA: API http://192.168.1.199:4200, web http://192.168.1.199:4201, hub http://192.168.1.199:4210, hub web http://192.168.1.199:4211"
+
+# Step 10: the hub answers /health 200 for its first 3 minutes (STARTUP_GRACE_MS) even with a licence fault, so
+# --wait passed before such a fault could show. Read it once after the grace; a report only, nothing is undone.
+POST_GRACE_WAIT="${POST_GRACE_WAIT:-240}"
+if [ "$POST_GRACE_WAIT" -gt 0 ]; then
+  echo "==> hub /health after the startup grace: waiting ${POST_GRACE_WAIT}s"
+  sleep "$POST_GRACE_WAIT"
+  HUB_HEALTH="$(nas "curl -s -m 10 -w '\n%{http_code}' http://127.0.0.1:4210/health" || true)"
+  HUB_CODE="$(printf '%s' "$HUB_HEALTH" | tail -n 1)"
+  if [ "$HUB_CODE" = 200 ]; then
+    echo "   hub /health 200: $(printf '%s' "$HUB_HEALTH" | sed '$d')"
+  else
+    echo "hub /health is ${HUB_CODE:-unreachable} after the startup grace (deployed, nothing rolled back):" >&2
+    printf '%s\n' "$HUB_HEALTH" | sed '$d' >&2
+    echo "See docs/produkcija-hub.md, \"Provera posle starta\"." >&2
+    exit 1
+  fi
+fi
