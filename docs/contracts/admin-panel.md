@@ -207,7 +207,11 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
   `HOTEL_PROTOCOL_VERSION` pročitan iz `protocol.ts`, `protocolMin` mu je jednak osim sa `--protocol-min`,
   `manifest` je `product/manifest.json` bez izmene.
 - Odbija neispravan digest pre slanja, ne prati preusmeravanje (`redirect: 'error'`), ne ispisuje token.
-  Izlaz 0 na uspeh i na `409 release_exists`; izlaz 1 na ostalo, sa listom problema.
+  Izlaz 0 samo kad centar potvrdi izdanje: `201 { id, version, channel, publishedAt }` za istu verziju i kanal
+  (Admin Panel `releases.service.ts`, `publish()`), ili `409 release_exists` koji navodi isti digest. Pravi
+  `409` je samo `{ code, message }` (`common/errors.ts`), bez digesta, pa je to izlaz 1: nije potvrđeno koju
+  sliku hoteli dobijaju, podiže se verzija. Izlaz 1 i na ostalo, sa listom problema. Kod i digest iz odgovora
+  ispisuju se kao kratka bezbedna reč; adresa sa korisničkim imenom ili lozinkom se odbija i ne ispisuje.
 - Registar slika nije izabran: `--ref` i `--digest` daje vlasnik. Nema korak u CI-ju.
 
 ### `GET /v1/keys` i `GET /v1/keys?since=<issued_at>` (javna)

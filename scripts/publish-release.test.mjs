@@ -27,7 +27,12 @@ writeFileSync(notesPath, 'Prva beleška izdanja.');
 
 /** @type {{ method: string, url: string, headers: Record<string,string|string[]|undefined>, body: any }[]} */
 let requests = [];
-let respond = () => ({ status: 201, body: { id: 'r1', version: '1.2.3', channel: 'stable', publishedAt: 'now' } });
+// The Centralni admin's 201: { id, version, channel, publishedAt } of the release it stored (releases.service.ts).
+const created = () => {
+  const { version, channel } = requests[requests.length - 1].body;
+  return { status: 201, body: { id: 'r1', version, channel, publishedAt: '2026-12-21T10:00:00.000Z' } };
+};
+let respond = created;
 let server;
 let baseUrl;
 let bystander;
@@ -64,7 +69,7 @@ after(() => {
 function reset(answer) {
   requests = [];
   bystanderHits = 0;
-  respond = answer ?? (() => ({ status: 201, body: { id: 'r1', version: '1.2.3', channel: 'stable', publishedAt: 'now' } }));
+  respond = answer ?? created;
 }
 
 const goodArgs = ['--channel', 'stable', '--ref', 'hotel-claude:abc1234', '--digest', DIGEST, '--package', packagePath, '--manifest', manifestPath];
@@ -163,18 +168,59 @@ describe('publish-release', () => {
     assert.equal(requests[0].body.protocolMax, 4);
   });
 
-  it('exits 0 on 409 release_exists', async () => {
-    reset(() => ({ status: 409, body: { code: 'release_exists', message: 'Izdanje postoji.' } }));
+  // Review finding: the real 409 is { code, message } only, so "exit 0" meant "some image is out there".
+  it('on the real 409 release_exists (no digest) exits 1 and says the image is not confirmed', async () => {
+    reset(() => ({ status: 409, body: { code: 'release_exists', message: 'Izdanje verzije "1.2.3" je već objavljeno.' } }));
     const r = await run(goodArgs);
-    assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /već objavljeno/);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /nije potvrđeno da je to ista slika/);
+    assert.doesNotMatch(r.stdout, /Objavljeno/);
     assert.equal(requests.length, 1);
   });
 
-  it('on 409 release_exists says the digest was not compared when the centre does not return it', async () => {
-    reset(() => ({ status: 409, body: { code: 'release_exists', message: 'Izdanje postoji.' } }));
+  it('a 2xx that does not confirm this version and channel is not "Objavljeno"', async () => {
+    for (const answer of [
+      { status: 200, body: {} },
+      { status: 201, body: {} },
+      { status: 201, body: { id: 'r1', version: '9.9.9', channel: 'stable' } },
+      { status: 201, body: { id: 'r1', version: '1.2.3', channel: 'beta' } },
+      { status: 204, body: undefined },
+    ]) {
+      reset(() => answer);
+      const r = await run(goodArgs);
+      assert.equal(r.code, 1, JSON.stringify(answer));
+      assert.doesNotMatch(r.stdout, /Objavljeno/);
+    }
+  });
+
+  it('a value after a flag that is itself a flag is not taken as the value', async () => {
+    reset();
+    const r = await run(['--channel', 'stable', '--ref', '--digest', DIGEST, '--package', packagePath, '--manifest', manifestPath]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /--ref/);
+    assert.equal(requests.length, 0);
+  });
+
+  it('a code or digest from the centre is printed as a short safe word, never with the token or control characters', async () => {
+    reset(() => ({ status: 409, body: { code: 'release_exists', artifacts: [{ digest: `x\u001b[2J${TOKEN}\nlažni red` }] } }));
     const r = await run(goodArgs);
-    assert.match(r.stdout, /digest nije proveren/);
+    assert.equal(r.code, 1);
+    assert.ok(!r.stderr.includes(TOKEN));
+    assert.ok(!r.stderr.includes('\u001b'));
+    assert.ok(!/\nlažni red/.test(r.stderr));
+
+    reset(() => ({ status: 422, body: { code: `bad\n${TOKEN}`, message: 'x' } }));
+    const refused = await run(goodArgs);
+    assert.ok(!refused.stderr.includes(TOKEN));
+    assert.match(refused.stderr, /HTTP 422, bad\?+\)/);
+  });
+
+  it('refuses a CENTRAL_ADMIN_URL with credentials and never prints them', async () => {
+    reset();
+    const r = await run(goodArgs, { env: { CENTRAL_ADMIN_URL: 'http://korisnik:tajna-lozinka@127.0.0.2:9' } });
+    assert.equal(r.code, 1);
+    assert.ok(!r.stderr.includes('tajna-lozinka') && !r.stdout.includes('tajna-lozinka'));
+    assert.match(r.stderr, /korisničko ime ni lozinku/);
   });
 
   it('on 409 release_exists exits 1 when the published digest is another one, 0 when it is the same', async () => {
@@ -182,7 +228,7 @@ describe('publish-release', () => {
     reset(() => ({ status: 409, body: { code: 'release_exists', artifacts: [{ digest: other }] } }));
     const differs = await run(goodArgs);
     assert.equal(differs.code, 1);
-    assert.match(differs.stderr, /drugi digest/);
+    assert.match(differs.stderr, /drugim digestom/);
 
     reset(() => ({ status: 409, body: { code: 'release_exists', artifacts: [{ digest: DIGEST }] } }));
     const same = await run(goodArgs);

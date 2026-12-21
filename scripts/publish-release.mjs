@@ -13,9 +13,10 @@
 // Test overrides: --package, --manifest, --protocol-file.
 //
 // The version comes from apps/hotel-api/package.json and 0.0.0 is refused. The manifest is sent
-// unchanged (it keeps its own version). Exit 0: published, or this version already exists.
-// Exit 1: bad input, the Centralni admin refused the release (problems printed one per line) or
-// was unreachable. The token is never printed; redirects are refused so it cannot leave for
+// unchanged (it keeps its own version). Exit 0: the centre confirmed this version and channel (201),
+// or names this version as already published with the same digest. Exit 1: bad input, an answer
+// that does not confirm the release, a 409 without the same digest, the Centralni admin refused the
+// release (problems printed one per line) or was unreachable. The token is never printed; redirects are refused so it cannot leave for
 // another location.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -23,9 +24,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+/** The value after `name`; a following flag is not a value (`--ref --digest x` leaves --ref empty). */
 function argValue(name) {
   const i = process.argv.indexOf(name);
-  return i >= 0 ? process.argv[i + 1] : undefined;
+  const next = i >= 0 ? process.argv[i + 1] : undefined;
+  return next === undefined || next.startsWith('--') ? undefined : next;
 }
 
 function fail(message) {
@@ -53,6 +56,8 @@ try {
 } catch {
   fail('CENTRAL_ADMIN_URL nije ispravan URL.');
 }
+// Credentials in the URL would be printed by fetch's own error text, and the bearer token is the only credential.
+if (centre.username || centre.password) fail('CENTRAL_ADMIN_URL ne sme sadržati korisničko ime ni lozinku.');
 const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(centre.hostname);
 if (centre.protocol !== 'https:' && !loopback && !process.argv.includes('--allow-http')) {
   fail('CENTRAL_ADMIN_URL mora biti https; za LAN bez TLS-a dodaj --allow-http.');
@@ -112,7 +117,13 @@ const notes = notesFile ? readText(resolve(notesFile), 'fajl sa beleškama') : '
 
 const body = { version, channel, artifacts: [{ name, ref, digest }], protocolMin, protocolMax, manifest, notes };
 
-const scrub = (text) => String(text).split(token).join('***');
+const scrub = (text) =>
+  String(text)
+    .split(token)
+    .join('***')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ');
+/** A short machine value from the centre (a code, a digest): only safe characters, never the token. */
+const word = (value) => scrub(value).replace(/[^\w.:-]/g, '?').slice(0, 100);
 
 let res;
 try {
@@ -124,7 +135,7 @@ try {
     signal: AbortSignal.timeout(30_000),
   });
 } catch (err) {
-  fail(`Centralni admin nije dostupan na ${baseUrl} (${scrub(err.cause?.message ?? err.message)}).`);
+  fail(`Centralni admin nije dostupan na ${centre.host} (${scrub(err.cause?.message ?? err.message)}).`);
 }
 
 const text = await res.text();
@@ -135,25 +146,34 @@ try {
   answer = { message: text.slice(0, 500) };
 }
 
+// The centre answers 201 { id, version, channel, publishedAt } (Admin Panel releases.service.ts publish()).
+// Any other 2xx, or one for another version or channel, is not a publish this script can vouch for.
 if (res.ok) {
-  console.log(`Objavljeno izdanje hotel ${answer.version ?? version} (${answer.channel ?? channel}).`);
-  process.exit(0);
-}
-
-if (res.status === 409 && answer.code === 'release_exists') {
-  const published = answer.artifacts?.[0]?.digest ?? answer.digest;
-  if (published !== undefined && published !== digest) {
-    console.error(`Izdanje ${version} već postoji sa drugi digest (${published}); podignite verziju da bi hoteli dobili novu sliku.`);
-    process.exit(1);
+  if (res.status === 201 && typeof answer.id === 'string' && answer.version === version && answer.channel === channel) {
+    console.log(`Objavljeno izdanje hotel ${version} (${channel}).`);
+    process.exit(0);
   }
-  console.log(
-    `Izdanje ${version} je već objavljeno; ništa nije promenjeno.` +
-      (published === undefined ? ' Centar ne vraća digest: digest nije proveren, a ako je slika menjana, podignite verziju.' : ''),
-  );
-  process.exit(0);
+  console.error(`Centralni admin je odgovorio HTTP ${res.status}, ali ne potvrđuje izdanje ${version} (${channel}); proverite u Centralnom adminu.`);
+  process.exit(1);
 }
 
-console.error(`Centralni admin je odbio izdanje (HTTP ${res.status}${answer.code ? `, ${answer.code}` : ''}).`);
+// release_exists is { code, message } only (Admin Panel errors.ts): the published digest is not in it, so a
+// repeat is a success only when the centre names the same digest. Otherwise nobody knows which image hotels get.
+if (res.status === 409 && answer.code === 'release_exists') {
+  const raw = answer.artifacts?.[0]?.digest ?? answer.digest;
+  if (raw === digest) {
+    console.log(`Izdanje ${version} je već objavljeno sa istim digestom; ništa nije promenjeno.`);
+    process.exit(0);
+  }
+  console.error(
+    raw === undefined
+      ? `Izdanje ${version} već postoji, a centar ne vraća digest: nije potvrđeno da je to ista slika. Podignite verziju ili proverite izdanje u Centralnom adminu.`
+      : `Izdanje ${version} već postoji sa drugim digestom (${word(raw)}); podignite verziju da bi hoteli dobili novu sliku.`,
+  );
+  process.exit(1);
+}
+
+console.error(`Centralni admin je odbio izdanje (HTTP ${res.status}${answer.code ? `, ${word(answer.code)}` : ''}).`);
 if (Array.isArray(answer.problems) && answer.problems.length > 0) {
   for (const p of answer.problems) console.error(`  - ${scrub(p)}`);
 } else if (answer.message) {
