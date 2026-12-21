@@ -3,3 +3,5 @@
 2be1f95a6ed2b89e06ffc7c4cd5791bb33239aee:infrastructure/hub-vps/Caddyfile:generic-api-key:19
 # A made-up booking public key in a test (changed in the next commit).
 eb1126b8146674daa7c3c2904b391e29e74c8315:apps/hotel-hub/test/sites.e2e-spec.ts:generic-api-key:246
+# base64 of the text "not-a-keyset" as a malformed HOTEL_ROOT_KEYSET in a test, no secret (built at run time since 5e2ac24; the commit is already in PR #8).
+99885b20bc0ca1424a7fb36e21908831aefa86f4:apps/hotel-api/src/production-guard.spec.ts:generic-api-key:139

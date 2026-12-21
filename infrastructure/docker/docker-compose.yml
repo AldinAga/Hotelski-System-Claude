@@ -85,6 +85,9 @@ services:
       HOTEL_API_PORT: '4200'
       # Pinned to the volume below (hotel.env's .env.example value is a local folder).
       HOTEL_MEDIA_DIR: /data/media
+      # Obavezan (apps/hotel-api/src/production-guard.ts): ovaj fajl je staging. Produkcija ga
+      # zamenjuje sa production samo kroz docker-compose.production.yml (docs/produkcija-licenca.md).
+      HOTEL_ENV: staging
       CENTRAL_ADMIN_URL: http://192.168.1.199:4100
       CENTRAL_ADMIN_ALLOW_HTTP: 'true'
       DATABASE_URL: ${DATABASE_URL:-}

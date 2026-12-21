@@ -1,0 +1,13 @@
+# Produkciona dopuna za hotel-api (docs/produkcija-licenca.md). Koristi se samo kao drugi -f
+# preko docker-compose.yml; staging (deploy.sh na NAS-u) je ne koristi i ostaje nepromenjen:
+#   docker compose -f docker-compose.yml -f docker-compose.production.yml --env-file <env fajl> up -d ...
+# HOTEL_ENV=production uključuje proveru pri startu (apps/hotel-api/src/production-guard.ts): sa
+# staging ili lokalnim URL-om, sa CENTRAL_ADMIN_ALLOW_HTTP=true ili sa korenom ključeva koji nije
+# produkcioni, hotel-api ne startuje, /health vraća 503, a log kaže šta ne valja (bez vrednosti tajni).
+# HOTEL_ROOT_KEYSET i HOTEL_SECRET_KEY i dalje dolaze iz env fajla (docker-compose.yml ih prosleđuje imenom).
+services:
+  api:
+    environment:
+      HOTEL_ENV: production
+      CENTRAL_ADMIN_URL: https://admin.ald1n.com
+      CENTRAL_ADMIN_ALLOW_HTTP: 'false'

@@ -1,0 +1,113 @@
+import { parseRootKeySet } from './licensing/licensing.config';
+
+// Produkcioni start hotel-api-ja (docs/produkcija-licenca.md). HOTEL_ENV je obavezan
+// i mora biti tačno production, staging ili development; prazan ili nepoznat odbija
+// start, da zaboravljena promenljiva ne pusti produkciju bez provere. NODE_ENV ništa
+// ne bira (staging ima NODE_ENV=production). Samo production proverava produkcione
+// vrednosti; staging i development prolaze bez provera. main.ts zove proveru pre
+// NestFactory.create: greška ide kroz bootOrDegrade (boot.ts), pa kontejner ostaje
+// Up (unhealthy) sa /health 503, a log navodi šta ne valja, bez ijedne vrednosti tajne.
+
+export const PRODUCTION_CENTRAL_ADMIN_URL = 'https://admin.ald1n.com';
+const PRODUCTION_HOST = 'admin.ald1n.com';
+
+/**
+ * Javni ključevi (polje public_key) produkcionog korena Centralnog Admina, tačno
+ * kako ih vraća GET https://admin.ald1n.com/v1/keys. Vlasnik ih dostavlja iz CA
+ * go-live liste, tačka 9; ne preuzimaju se automatski i ne izmišljaju se. Dok je
+ * lista prazna, produkcioni start se odbija. Svaki ključ u HOTEL_ROOT_KEYSET mora
+ * biti ovde, pa staging ili test koren (drugi ključevi) ne prolazi.
+ */
+export const PRODUCTION_ROOT_PUBLIC_KEYS: readonly string[] = [];
+
+const MODES = ['production', 'staging', 'development'] as const;
+
+/**
+ * Baca grešku kad HOTEL_ENV nije production, staging ili development, i kad je
+ * production a licenciranje nije produkciono (sa svim problemima odjednom).
+ */
+export function assertProductionConfig(
+  env: Record<string, string | undefined>,
+  productionRootKeys: readonly string[] = PRODUCTION_ROOT_PUBLIC_KEYS,
+): void {
+  const mode = env.HOTEL_ENV?.trim() ?? '';
+  if (mode === '') {
+    throw new Error(
+      `HOTEL_ENV nije postavljen; start je odbijen. Postavite tačno jednu vrednost: ${MODES.join(', ')} (docs/produkcija-licenca.md)`,
+    );
+  }
+  if (!(MODES as readonly string[]).includes(mode)) {
+    throw new Error(`HOTEL_ENV ima nepoznatu vrednost "${mode}"; start je odbijen. Dozvoljeno je: ${MODES.join(', ')}`);
+  }
+  if (mode !== 'production') return;
+
+  const problems: string[] = [];
+
+  const rawUrl = env.CENTRAL_ADMIN_URL?.trim();
+  if (!rawUrl) {
+    problems.push(`CENTRAL_ADMIN_URL nije postavljen; produkcija koristi ${PRODUCTION_CENTRAL_ADMIN_URL}`);
+  } else {
+    let url: URL | null = null;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      problems.push('CENTRAL_ADMIN_URL nije ispravan URL');
+    }
+    if (
+      url &&
+      (url.protocol !== 'https:' ||
+        url.hostname !== PRODUCTION_HOST ||
+        url.port !== '' ||
+        url.username !== '' ||
+        url.password !== '' ||
+        url.pathname !== '/' ||
+        // Upit ili fragment, i prazan (`?`, `#`), koji URL ne čuva u search/hash.
+        /[?#]/.test(rawUrl))
+    ) {
+      // Samo šema i host: URL sa korisnikom ili lozinkom ne sme u log.
+      problems.push(
+        `CENTRAL_ADMIN_URL pokazuje na ${url.protocol}//${url.host}, a nije tačno ${PRODUCTION_CENTRAL_ADMIN_URL} ` +
+          '(staging, lokalna ili tuđa adresa, http, drugi port, korisnik, lozinka, putanja, upit ili fragment); ' +
+          `produkcija prihvata samo ${PRODUCTION_CENTRAL_ADMIN_URL}`,
+      );
+    }
+  }
+
+  if (env.CENTRAL_ADMIN_ALLOW_HTTP?.trim() === 'true') {
+    problems.push('CENTRAL_ADMIN_ALLOW_HTTP=true nije dozvoljen u produkciji (samo https)');
+  }
+
+  let root: ReturnType<typeof parseRootKeySet> = null;
+  try {
+    root = parseRootKeySet(env.HOTEL_ROOT_KEYSET);
+    if (root === null) problems.push('HOTEL_ROOT_KEYSET nije postavljen (produkcioni koren ključeva iz CA go-live liste, tačka 9)');
+  } catch (err) {
+    // Poruka parsera navodi samo razlog (root_keyset_invalid: …), nikad vrednost.
+    problems.push(err instanceof Error ? err.message : 'HOTEL_ROOT_KEYSET nije ispravan skup ključeva');
+  }
+  if (root) {
+    if (productionRootKeys.length === 0) {
+      problems.push(
+        'produkcioni koren ključeva nije upisan u kod (PRODUCTION_ROOT_PUBLIC_KEYS u apps/hotel-api/src/production-guard.ts); ' +
+          'vlasnik ga dostavlja iz CA go-live liste, tačka 9',
+      );
+    } else {
+      const pinned = productionRootKeys.map((k) => k.trim());
+      const foreign = root.keys.filter((k) => !pinned.includes(k.public_key.trim()));
+      if (foreign.length > 0) {
+        problems.push(
+          `HOTEL_ROOT_KEYSET sadrži ključeve koji nisu produkcioni koren (key_id: ${foreign.map((k) => k.key_id).join(', ')}): ` +
+            'staging ili test koren ne sme u produkciju',
+        );
+      }
+    }
+  }
+
+  if (!env.HOTEL_SECRET_KEY?.trim()) {
+    problems.push('HOTEL_SECRET_KEY nije postavljen (bez njega aktivacija vraća 503)');
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`Produkcioni start odbijen (HOTEL_ENV=production):\n- ${problems.join('\n- ')}`);
+  }
+}
