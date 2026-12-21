@@ -252,10 +252,9 @@ Zatim korak 5 (`scripts/smoke-1a.mjs`, nastavljiv) i korak 6 (ručna provera) iz
 Hotel ne postavlja cene; planove pravi vlasnik u UI-ju. Pravila koja važe uvek:
 
 1. Svaki plan nosi limite `rooms` **i** `users`. Ključ koji licenca ne nosi je zabrana (`assertLimit`).
-2. Plan sadrži samo module koji imaju kod. Na ovoj grani to su `hotel.core`, `hotel.folio` i `hotel.eturista`
-   (sva tri `core: true`, pa ih nosi svaka licenca; za `hotel.eturista` kod još ne postoji, faza 1c). Manifest
-   navodi svih 18 ključeva i ključevi se ne menjaju (ugovor su), ali Admin Panel nema oznaku „još nije
-   dostupno“: plan sa `hotel.channels` danas prodaje ništa.
+2. Plan sadrži samo module koji imaju kod: jezgro (`hotel.core`, `hotel.folio`, `core: true`, pa ih nosi svaka
+   licenca) i dodatke iz odeljaka faza 2, 3 i 4i ispod. Manifest navodi svih 18 ključeva i ključevi se ne menjaju
+   (ugovor su), ali Admin Panel nema oznaku „još nije dostupno“: modul bez koda u planu prodaje ništa.
 3. Hotel sam sprovodi `required_by_profile` (npr. `hotel.fiscal_rs` za pravno lice i preduzetnika). Upozorenje
    u Admin Panelu kad pretplata nema takav modul još ne postoji; to je otvoren zahtev ispod.
 

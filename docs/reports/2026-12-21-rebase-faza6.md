@@ -100,6 +100,14 @@ daje samo `A 0020_platform_telemetry.sql`. Nijedna postojeća migracija nije men
   Oblik `LicensingConfig` (`client`, `rootKeySet`, `secretBox`, `now?`) se poklapa sa objektima u testovima PR-a. Svi
   pozivi `client.heartbeat` šalju telo (novi potpis), svi `new LicenceService` odgovaraju konstruktoru sa
   opcionim contributor-ima.
+- Rebase nije izgubio ništa: od 38 fajlova koje menja samo PR (ne i master), `git diff --stat
+  origin/phase-6-licensing HEAD` pokazuje razliku u 10, i sve su namerne izmene opisane gore (`expiryMode`,
+  test metrika, scrub test, hosted compose sa testom i uputstvom). Ostalih 28 je bajt za bajt kao u PR-u.
+- Verzija `0.1.0`: testovi `update.contributor.spec.ts` koriste `'0.1.0'` samo kao zadat string, ne kao
+  `APP_VERSION`; testovi sa `APP_VERSION` kao prethodnu verziju koriste `'0.0.1'`. Nijedan test ne proverava tekst
+  logova koje sam promenio na `errorSummary`. Masterovi testovi obnove rade sa punim telom heartbeata: `seq` je
+  ograničen korakom od 999.999 (`licence.store.ts`), pa i sat pomeren u 2030. ostaje u prozoru lažnog centra.
+- U ugovoru je osvežena tačka 2 „Planovi i paketi” (više ne tvrdi da kod imaju samo jezgro moduli).
 - `pnpm-lock.yaml`, `vendor/` i `product/manifest.json` su isti kao u `master`-u. PR ne uvodi nove zavisnosti
   (u `package.json` menja samo `version`).
 - `gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`: no leaks found. Izmišljeni JWT iz testa
@@ -111,5 +119,10 @@ daje samo `A 0020_platform_telemetry.sql`. Nijedna postojeća migracija nije men
   su proverena čitanjem i grep-om, ne kompajlerom.
 - Međucommitovi rebase-a nisu pojedinačno proveravani da se grade; i u originalnom PR-u neki ne bi (npr. `b02aac1`
   importuje `CrashReporter` pre commita koji ga dodaje).
+- Unos u `.gitleaksignore` je vezan za SHA `54df6fe`; novi rebase ili squash ga menja i unos treba osvežiti.
+- Nova grana prati `origin/phase-6-licensing` (tako je napravljena); push mora sa eksplicitnim refspec-om
+  (`git push origin phase-6-licensing-rebased`), inače bi `git push` ciljao staru granu.
+- Ručno je izmenjena jedna rečenica u `CLAUDE.md` grane (manifest ostaje `0.1.0`) i dodat jedan red u
+  `.gitleaksignore`; vlasnik treba da ih vidi.
 - Contributor-i (`metrics`, `update`, `heartbeat-payload.ts`) i dalje loguju poruku greške lokalno. Upiti su samo
   brojanja bez vrednosti gostiju, pa nije menjano.
