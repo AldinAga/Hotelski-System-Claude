@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { MAX_CLOCK_SKEW_MS } from '@platform/licensing';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
 import {
@@ -17,39 +18,54 @@ import {
  */
 export type OutageKind = 'unreachable' | 'untrusted' | 'unsupported' | 'throttled';
 
+/** /health names the most severe kind among the tenants in an outage, not the last one seen. */
+export const OUTAGE_SEVERITY: readonly OutageKind[] = ['untrusted', 'unsupported', 'unreachable', 'throttled'];
+
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
 // Admin Panel costs one timeout per tenant per 5 minutes, not one per request.
-// `expired` counts as `suspended` (preflight N23).
+// One check per tenant is in flight at a time (single flight): callers that
+// arrive meanwhile wait for the same answer. `expired` counts as `suspended`
+// (preflight N23).
 //
 // While the Admin Panel does not answer (down, timeout, 401/403), the tenant's
 // last answer keeps counting by its own terms (orchestrator ruling, lic1b): an
 // active answer until its holdsUntil (graceUntil, else currentPeriodEnd), never
-// longer; an active answer without those dates only for LICENCE_CACHE_MS. There
-// is no global cut-off any more: an outage alone closes no tenant whose licence
-// still runs. A tenant with no known answer is `none`. The last answer is kept
-// in tenant_licence too, so a hub restarted during an outage still knows it.
+// longer; an active answer without those dates only for LICENCE_CACHE_MS after
+// the hub received it. An outage alone closes no tenant whose licence still
+// runs. A tenant with no known answer is `none`. The last answer is kept in
+// tenant_licence too, so a hub restarted during an outage still knows it.
 //
 // Only a signed answer counts (CentralAdminClient verifies it against the key
 // set from HUB_ROOT_KEYSET and binds it to this request's nonce, client and the
 // tenant's live installation); an unsigned or unverified answer is an outage,
-// never `active`. 503 no_signing_key is an outage too: the last verified answer
-// holds by its own terms, never longer. The signed licence the installation
-// sends at pairing only proves who the tenant is.
-//
-// A 401/403 (our token refused) is logged once at error level with the Admin
-// Panel's code, and /health shows it until an answer comes back. Any other
-// failure is an outage: /health shows since when (status stays 200).
+// never `active`. The signed licence the installation sends at pairing only
+// proves who the tenant is.
 //
 // Orchestrator ruling 2026-12-21: a tenant is closed only by a signed `none`,
 // `suspended` or `expired`. Every other result (401/403, 404, 422, 429, 5xx,
-// network, timeout, unsigned or unverified) holds the last verified answer by
-// its own terms. A 429 also backs off that tenant alone for LICENCE_CACHE_MS
-// plus a random 0 to THROTTLE_JITTER_MS, so throttled tenants do not retry in step.
-// The table: docs/contracts/admin-panel.md, "Faza 3".
+// network, timeout, unsigned or unverified) holds the newest verified answer by
+// its own terms. A 429 (on the check or on GET /v1/keys) also backs off that
+// tenant alone for the larger of LICENCE_CACHE_MS and Retry-After (capped), plus
+// a random 0 to THROTTLE_JITTER_MS, so throttled tenants do not retry in step.
+//
+// Which answer is newer: the one with the later signed issued_at (the Admin
+// Panel's clock, not the hub's: an answer to a check that started earlier but was
+// signed later wins). On an equal issued_at a closing answer (none, suspended)
+// replaces an active one, never the other way round. An answer dated more than
+// MAX_CLOCK_SKEW_MS ahead of the hub's clock does not block a newer write (a
+// clock that was ahead and was set back). The same rule holds in memory and in
+// tenant_licence (conditional upsert), and a failed check holds the newest of
+// what this process has and what tenant_licence has (another hub process may
+// have stored a newer answer).
+//
+// Outage state is per tenant: an answer for one tenant does not clear another's
+// outage. A 401/403 (our token refused) is global: logged once per code at error
+// level, and /health answers 503 while it lasts. The table:
+// docs/contracts/admin-panel.md, "Faza 3".
 
 export const LICENCE_CACHE_MS = 5 * 60_000;
-/** The most a 429 backoff adds to LICENCE_CACHE_MS, drawn per tenant. */
+/** The most a 429 backoff adds on top of its wait, drawn per tenant. */
 export const THROTTLE_JITTER_MS = 60_000;
 
 export interface TenantModules {
@@ -68,12 +84,15 @@ export interface CredentialRefusal {
 const NONE: TenantModules = Object.freeze({ status: 'none', modules: [], limits: {} }) as TenantModules;
 
 interface Entry {
-  /** Last answer the Admin Panel gave, and when. */
+  /** Last answer the Admin Panel gave. */
   answer: TenantModules | null;
+  /** Its signed issued_at (ms epoch): orders answers. */
   answeredAt: number;
+  /** When the hub received it, on the hub's clock: the LICENCE_CACHE_MS window of an active answer. */
+  receivedAt: number;
   /** ms epoch until which an active answer holds by its own terms; null: only the cache window. */
   holdsUntil: number | null;
-  /** Last attempt, answered or not. */
+  /** Last attempt, answered or not, on the hub's clock. */
   checkedAt: number;
   /** After a 429: the next attempt for this tenant; otherwise checkedAt + LICENCE_CACHE_MS. */
   retryAt?: number;
@@ -86,17 +105,20 @@ type StoredRow = {
   limits: Limits;
   holds_until_ms: number | null;
   answered_at_ms: number;
+  received_at_ms: number | null;
 };
 
 @Injectable()
 export class TenantLicenceService {
   private readonly log = new Logger(TenantLicenceService.name);
   private readonly cache = new Map<string, Entry>();
+  /** The check in flight per tenant; others wait for it instead of asking again. */
+  private readonly inflight = new Map<string, Promise<TenantModules>>();
   private refused: CredentialRefusal | null = null;
-  /** When the current outage began (first failed check after an answer); null while the Admin Panel answers. */
-  private unreachable: number | null = null;
-  /** What the last failed check was, for /health: no answer, an answer whose signature was refused, or a 422 (Admin Panel without signed checks). */
-  private failure: OutageKind = 'unreachable';
+  /** Per tenant: since when its checks fail and the kind of the last failure. */
+  private readonly outages = new Map<string, { since: number; kind: OutageKind }>();
+  /** True once a check failed in this process (any kind, a refused token included): /health then asks the database. */
+  private failedSinceStart = false;
   /** The last non-hotel.* module list logged, so it is logged once per change. */
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
@@ -114,17 +136,49 @@ export class TenantLicenceService {
     return this.refused;
   }
 
-  /** Since when (ISO) and for how many whole hours the Admin Panel has not given a usable answer, and why the last one failed; null while it answers. */
-  adminPanelOutage(): { since: string; hours: number; kind: OutageKind } | null {
-    if (this.unreachable === null) return null;
-    return { since: new Date(this.unreachable).toISOString(), hours: Math.floor((this.now() - this.unreachable) / 3_600_000), kind: this.failure };
+  /**
+   * Since when (ISO, the earliest tenant still failing) and for how many whole hours the Admin Panel has not given a
+   * usable answer, and the most severe kind among the failing tenants; null while every tenant asked is answered.
+   */
+  async adminPanelOutage(): Promise<{ since: string; hours: number; kind: OutageKind } | null> {
+    if (this.outages.size === 0) return null;
+    // A deleted tenant is never asked again, so its failure would pin /health forever: drop it here.
+    const ids = [...this.outages.keys()];
+    // A Postgres array literal: drizzle would spread a JS array into separate parameters. The ids are tenant UUIDs.
+    const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant WHERE id = ANY(${`{${ids.join(',')}}`}::uuid[])`);
+    const live = new Set(rows.map((r) => r.id));
+    for (const id of ids) if (!live.has(id)) this.outages.delete(id);
+    if (this.outages.size === 0) return null;
+    const all = [...this.outages.values()];
+    const since = Math.min(...all.map((o) => o.since));
+    const kind = OUTAGE_SEVERITY.find((k) => all.some((o) => o.kind === k)) ?? 'unreachable';
+    return { since: new Date(since).toISOString(), hours: Math.floor((this.now() - since) / 3_600_000), kind };
+  }
+
+  /**
+   * True when this process saw a check fail, tenants exist, and not one of them has a verified answer in
+   * tenant_licence: the hub has never had a working licence check since 0009. False with no tenant at all (a new
+   * hub before `tenant-cli create` is healthy) and before any check was tried (checks are lazy).
+   */
+  async neverVerified(): Promise<boolean> {
+    if (!this.failedSinceStart) return false;
+    const { rows } = await this.db.execute<{ tenants: boolean; verified: boolean }>(sql`
+      SELECT EXISTS (SELECT 1 FROM tenant) AS tenants, EXISTS (SELECT 1 FROM tenant_licence WHERE verified) AS verified`);
+    return rows[0].tenants && !rows[0].verified;
   }
 
   async modules(tenantId: string): Promise<TenantModules> {
     const now = this.now();
     const entry = this.cache.get(tenantId);
-    if (!entry || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS)) return this.refresh(tenantId, entry, now);
-    return held(entry, now);
+    // A hub clock that went back (now < checkedAt) asks again instead of waiting for it to catch up.
+    const due = !entry || now < entry.checkedAt || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS);
+    if (entry && !due) return held(entry, now);
+    let flight = this.inflight.get(tenantId);
+    if (!flight) {
+      flight = this.refresh(tenantId, now).finally(() => this.inflight.delete(tenantId));
+      this.inflight.set(tenantId, flight);
+    }
+    return flight;
   }
 
   /**
@@ -141,31 +195,39 @@ export class TenantLicenceService {
     if (foreign !== '') this.foreignSeen = foreign;
   }
 
-  private async refresh(tenantId: string, entry: Entry | undefined, now: number): Promise<TenantModules> {
+  private async refresh(tenantId: string, now: number): Promise<TenantModules> {
     // The live installation (at most one, installation_one_live) is sent so the signed answer names it.
     const { rows } = await this.db.execute<{ client_id: string; installation_id: string | null }>(sql`
       SELECT t.client_id, i.installation_id FROM tenant t
         LEFT JOIN installation i ON i.tenant_id = t.id AND i.revoked_at IS NULL
        WHERE t.id = ${tenantId}`);
-    if (rows.length === 0) return NONE;
+    if (rows.length === 0) {
+      // A deleted tenant leaves nothing behind that could pin /health.
+      this.outages.delete(tenantId);
+      this.cache.delete(tenantId);
+      return NONE;
+    }
     try {
       const a = await this.client.check(rows[0].client_id, rows[0].installation_id ?? undefined);
       if (this.refused) this.log.log('Admin Panel accepts the credential again');
-      if (this.unreachable !== null) this.log.log('Admin Panel answers again');
+      if (this.outages.has(tenantId)) this.log.log(`tenant ${tenantId}: Admin Panel answers again`);
       this.refused = null;
-      this.unreachable = null;
+      this.outages.delete(tenantId);
       if (a.status === 'active') this.noteForeign(a.modules);
       const answer: TenantModules =
         a.status === 'active'
           ? { status: 'active', modules: [...a.modules], limits: { ...a.limits } }
           : { status: a.status === 'none' ? 'none' : 'suspended', modules: [], limits: {} };
       const holdsUntil = a.status === 'active' && a.holdsUntil !== null ? Date.parse(a.holdsUntil) : null;
-      const fresh: Entry = { answer, answeredAt: now, holdsUntil, checkedAt: now };
-      this.remember(tenantId, fresh);
-      await this.store(tenantId, fresh);
-      return answer;
+      const fresh: Entry = { answer, answeredAt: Date.parse(a.issuedAt), receivedAt: now, holdsUntil, checkedAt: now };
+      // When tenant_licence already has a newer answer (another hub process), that one is in force here too.
+      const kept = (await this.store(tenantId, fresh, now)) ? fresh : (newest(now, fresh, await this.stored(tenantId)) ?? fresh);
+      const inForce = newest(now, this.cache.get(tenantId), kept) ?? kept;
+      this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined });
+      return held(inForce, now);
     } catch (err) {
       if (!(err instanceof AdminPanelUnavailable)) throw err;
+      this.failedSinceStart = true;
       if (err instanceof AdminPanelRefused) {
         if (this.refused?.code !== err.code || this.refused.httpStatus !== err.httpStatus) {
           this.log.error(
@@ -173,11 +235,10 @@ export class TenantLicenceService {
           );
         }
         this.refused = { httpStatus: err.httpStatus, code: err.code };
-        // It answered, if only to refuse us: not an outage.
-        this.unreachable = null;
+        // It answered, if only to refuse us: not an outage of this tenant.
+        this.outages.delete(tenantId);
       } else {
-        if (this.unreachable === null) this.unreachable = now;
-        this.failure =
+        const kind: OutageKind =
           err instanceof SignedAnswerRefused
             ? 'untrusted'
             : err instanceof SignedCheckUnsupported
@@ -185,37 +246,42 @@ export class TenantLicenceService {
               : err instanceof AdminPanelThrottled
                 ? 'throttled'
                 : 'unreachable';
+        this.outages.set(tenantId, { since: this.outages.get(tenantId)?.since ?? now, kind });
         this.log.warn(`tenant ${tenantId}: ${err.message}`);
       }
-      const last = entry ?? (await this.stored(tenantId));
+      // The newest answer known anywhere: this process's cache, or tenant_licence (another process may have stored a
+      // newer one, e.g. a signed suspended, while this one held an older active answer).
+      const last = newest(now, this.cache.get(tenantId), await this.stored(tenantId));
+      const wait = err instanceof AdminPanelThrottled ? Math.max(LICENCE_CACHE_MS, err.retryAfterMs ?? 0) : null;
       const kept: Entry = {
         answer: last?.answer ?? null,
         answeredAt: last?.answeredAt ?? 0,
+        receivedAt: last?.receivedAt ?? 0,
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
-        ...(err instanceof AdminPanelThrottled ? { retryAt: now + LICENCE_CACHE_MS + Math.floor(this.random() * THROTTLE_JITTER_MS) } : {}),
+        retryAt: wait === null ? undefined : now + wait + Math.floor(this.random() * THROTTLE_JITTER_MS),
       };
-      this.remember(tenantId, kept);
+      this.cache.set(tenantId, kept);
       return held(kept, now);
     }
   }
 
-  /** A slower check that started earlier does not replace what a later one already found (tenant_licence: store()). */
-  private remember(tenantId: string, e: Entry): void {
-    const current = this.cache.get(tenantId);
-    if (!current || current.checkedAt <= e.checkedAt) this.cache.set(tenantId, e);
-  }
-
-  private async store(tenantId: string, e: Entry): Promise<void> {
+  /** Writes a verified answer unless tenant_licence has a newer one (same rule as newest()); true when written. */
+  private async store(tenantId: string, e: Entry, now: number): Promise<boolean> {
     const a = e.answer!;
-    await this.db.execute(sql`
-      INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at, verified)
+    const { rows } = await this.db.execute<{ tenant_id: string }>(sql`
+      INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at, received_at, verified)
       VALUES (${tenantId}, ${a.status}, ${JSON.stringify(a.modules)}::jsonb, ${JSON.stringify(a.limits)}::jsonb,
-              ${e.holdsUntil === null ? null : new Date(e.holdsUntil).toISOString()}::timestamptz, ${new Date(e.answeredAt).toISOString()}::timestamptz, true)
+              ${e.holdsUntil === null ? null : new Date(e.holdsUntil).toISOString()}::timestamptz,
+              ${new Date(e.answeredAt).toISOString()}::timestamptz, ${new Date(e.receivedAt).toISOString()}::timestamptz, true)
       ON CONFLICT (tenant_id) DO UPDATE SET status = EXCLUDED.status, modules = EXCLUDED.modules, limits = EXCLUDED.limits,
-        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at, verified = true
-      -- An answer to a check that started earlier never replaces a newer verified one; an unverified row always goes.
-      WHERE NOT tenant_licence.verified OR tenant_licence.answered_at <= EXCLUDED.answered_at`);
+        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at, received_at = EXCLUDED.received_at, verified = true
+      WHERE NOT tenant_licence.verified
+         OR tenant_licence.answered_at < EXCLUDED.answered_at
+         OR (tenant_licence.answered_at = EXCLUDED.answered_at AND tenant_licence.status = 'active' AND EXCLUDED.status <> 'active')
+         OR tenant_licence.answered_at > ${new Date(now + MAX_CLOCK_SKEW_MS).toISOString()}::timestamptz
+      RETURNING tenant_id`);
+    return rows.length > 0;
   }
 
   /** The last verified answer kept in the database (a restart during an outage), or null. Unsigned rows from before 0009 are never read. */
@@ -224,27 +290,45 @@ export class TenantLicenceService {
     const { rows } = await this.db.execute<StoredRow>(sql`
       SELECT status, modules, limits,
              (extract(epoch FROM holds_until) * 1000)::float8 AS holds_until_ms,
-             (extract(epoch FROM answered_at) * 1000)::float8 AS answered_at_ms
+             (extract(epoch FROM answered_at) * 1000)::float8 AS answered_at_ms,
+             (extract(epoch FROM received_at) * 1000)::float8 AS received_at_ms
         FROM tenant_licence WHERE tenant_id = ${tenantId} AND verified`);
     const r = rows[0];
     if (!r) return null;
+    const answeredAt = Number(r.answered_at_ms);
     return {
       answer: { status: r.status, modules: r.modules, limits: r.limits },
-      answeredAt: Number(r.answered_at_ms),
+      answeredAt,
+      // Rows from before 0010 have answered_at on the hub's clock and no received_at.
+      receivedAt: r.received_at_ms === null ? answeredAt : Number(r.received_at_ms),
       holdsUntil: r.holds_until_ms === null ? null : Number(r.holds_until_ms),
       checkedAt: 0,
     };
   }
 }
 
+/** Whether `next` replaces `old` as the answer in force (see the ordering rule above; the SQL in store() is the same). */
+function supersedes(old: Entry | null | undefined, next: Entry, now: number): boolean {
+  if (!old?.answer) return true;
+  if (!next.answer) return false;
+  if (old.answeredAt > now + MAX_CLOCK_SKEW_MS) return true;
+  if (next.answeredAt !== old.answeredAt) return next.answeredAt > old.answeredAt;
+  return old.answer.status === 'active' && next.answer.status !== 'active';
+}
+
+function newest(now: number, a: Entry | null | undefined, b: Entry | null | undefined): Entry | null {
+  if (!b) return a ?? null;
+  return supersedes(a, b, now) ? b : a!;
+}
+
 /**
- * What a kept entry grants at `now`. Suspended and none stay what they were. An active answer counts inside the
- * cache window, and after it only while its licence's own holdsUntil has not passed.
+ * What a kept entry grants at `now`. Suspended and none stay what they were. An active answer counts for
+ * LICENCE_CACHE_MS after the hub received it, and after that only while its licence's own holdsUntil has not passed.
  */
 function held(entry: Entry, now: number): TenantModules {
   const a = entry.answer;
   if (!a) return NONE;
   if (a.status !== 'active') return a;
-  if (now - entry.answeredAt < LICENCE_CACHE_MS) return a;
+  if (now - entry.receivedAt < LICENCE_CACHE_MS) return a;
   return entry.holdsUntil !== null && now < entry.holdsUntil ? a : NONE;
 }

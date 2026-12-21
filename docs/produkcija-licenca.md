@@ -119,7 +119,13 @@ Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni
    u kontejner baze, kao `infrastructure/nas/backup-db.sh` na stagingu, sa proverom da kopija nije prazna. Bez
    kopije se ne pušta nova slika: migracije i prvo zatvaranje dana se ne mogu poništiti drugačije.
 6. **Posle starta:** `/health` oba servisa vraća 200; `docker exec <kontejner> printenv HOTEL_ENV` (odnosno
-   `HUB_ENV`) kaže `production`; posle aktivacije `GET /licence` pokazuje važeću licencu.
+   `HUB_ENV`) kaže `production`; posle aktivacije `GET /licence` pokazuje važeću licencu. Hub posle prve provere
+   tenanta (prvi zahtev na sajt, booking ili portal) mora i dalje da vraća 200. Hub `/health` 503 sa
+   `reason: "credential_refused"` znači da Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN` (401/403); 503 sa
+   `reason: "licence_never_verified"` znači da tenanti postoje, a nijedan još nije dobio potpisom proveren odgovor
+   (pogrešan `HUB_ROOT_KEYSET`, sat servera, URL ili Admin Panel bez potpisane provere; razlog je u `adminPanel.message`
+   i u logu). U oba slučaja `hub-web` ne kreće dok se uzrok ne ispravi. Ispad Centralnog admina posle bar jednog
+   proverenog odgovora ostaje 200 sa upozorenjem `adminPanel`.
 
 ## Šta nije pokriveno
 
