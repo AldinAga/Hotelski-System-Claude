@@ -33,9 +33,11 @@
 #      (--no-deps --remove-orphans --wait).
 #   9. keep the 3 newest hotel-claude:<sha> tags; nothing else is touched.
 #  10. after the hub's startup grace (/health stays 200 for 3 minutes after start, so
-#      --wait above cannot see a licence fault), wait POST_GRACE_WAIT seconds (default
-#      240; 0 skips) and read hub /health once: 200 is reported, anything else prints
-#      the body and exits 1. Nothing is rolled back; the containers stay as deployed.
+#      --wait above cannot see a licence fault), hub-health.sh waits POST_GRACE_WAIT
+#      seconds (default 240; 0 skips; anything else must be whole seconds of at least
+#      180, checked before the NAS is touched) and reads hub /health once: only 200 with
+#      exactly {"status":"ok"} passes; a 200 naming a licence problem, another status or
+#      a hub-api restart during the wait prints why and exits 1. Nothing is rolled back.
 #
 # Run from a machine holding ~/.ssh/synology_claude_ci and an authenticated gh. Nothing
 # started here may exit (Synology mails for every stopped container): BuildKit steps
@@ -49,6 +51,10 @@ case "${1:-}" in
   --build-check) MODE=build-check; shift ;;
 esac
 REF="${1:-HEAD}"
+# Checked here, before the NAS is touched: a value the post-grace check cannot use stops the deploy instead of
+# skipping that check at the end.
+POST_GRACE_WAIT="${POST_GRACE_WAIT:-240}"
+bash "$(dirname "$0")/hub-health.sh" --validate "$POST_GRACE_WAIT"
 
 NAS="claude-ci@192.168.1.199"
 KEY="$HOME/.ssh/synology_claude_ci"
@@ -176,19 +182,6 @@ nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-hotel --form
 echo "==> staging $SHA: API http://192.168.1.199:4200, web http://192.168.1.199:4201, hub http://192.168.1.199:4210, hub web http://192.168.1.199:4211"
 
 # Step 10: the hub answers /health 200 for its first 3 minutes (STARTUP_GRACE_MS) even with a licence fault, so
-# --wait passed before such a fault could show. Read it once after the grace; a report only, nothing is undone.
-POST_GRACE_WAIT="${POST_GRACE_WAIT:-240}"
-if [ "$POST_GRACE_WAIT" -gt 0 ]; then
-  echo "==> hub /health after the startup grace: waiting ${POST_GRACE_WAIT}s"
-  sleep "$POST_GRACE_WAIT"
-  HUB_HEALTH="$(nas "curl -s -m 10 -w '\n%{http_code}' http://127.0.0.1:4210/health" || true)"
-  HUB_CODE="$(printf '%s' "$HUB_HEALTH" | tail -n 1)"
-  if [ "$HUB_CODE" = 200 ]; then
-    echo "   hub /health 200: $(printf '%s' "$HUB_HEALTH" | sed '$d')"
-  else
-    echo "hub /health is ${HUB_CODE:-unreachable} after the startup grace (deployed, nothing rolled back):" >&2
-    printf '%s\n' "$HUB_HEALTH" | sed '$d' >&2
-    echo "See docs/produkcija-hub.md, \"Provera posle starta\"." >&2
-    exit 1
-  fi
-fi
+# --wait passed before such a fault could show. hub-health.sh (the deployed ref's copy) reads it once after the
+# grace; a report only, nothing is undone. POST_GRACE_WAIT was validated before anything was touched.
+nas "bash $DEPLOY/infrastructure/nas/hub-health.sh $POST_GRACE_WAIT"
