@@ -18,6 +18,9 @@ services:
     environment:
       HUB_ENV: production
       HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com
+      # docker-compose.yml prosleđuje ih iz env fajla; staging vrednost (probni provajder mock) ne sme u produkciju.
+      HUB_PAYMENT_PROVIDER: ''
+      HUB_PAYMENT_MOCK_SECRET: ''
   hub-web:
     environment:
       HUB_ENV: production
