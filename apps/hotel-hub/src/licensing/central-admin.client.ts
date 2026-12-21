@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { acceptKeySet, type KeySet, type LicenseCheckPayload, type LicenseCheckRejection, verifySignedLicenseCheck } from '@platform/licensing';
+import { acceptKeySet, type KeySet, type LicenseCheckPayload, type LicenseCheckRejection, MAX_CLOCK_SKEW_MS, verifySignedLicenseCheck } from '@platform/licensing';
 import { parseRootKeySet } from '../tenants/tenants.service';
 
 // POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check with a hosted_service token of
@@ -57,6 +57,16 @@ export function retryAfterMs(header: string | null, now: number): number | null 
   const v = header.trim();
   const ms = /^\d+$/.test(v) ? Number(v) * 1000 : Date.parse(v) - now;
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : null;
+}
+
+/**
+ * Why a signed check is not fresh at `now` (ms epoch), or null. Written to pass only on a positive comparison, so a
+ * NaN in any operand (clock or date) fails each check on its own.
+ */
+export function staleness(issued: number, expires: number, now: number): 'issued_at in the future' | 'expired' | null {
+  if (!(issued <= now + MAX_CLOCK_SKEW_MS)) return 'issued_at in the future';
+  if (!(now < expires + MAX_CLOCK_SKEW_MS)) return 'expired';
+  return null;
 }
 
 /** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, unsigned or unverified, not configured). */
@@ -232,7 +242,14 @@ export class CentralAdminClient {
       await this.walkKeys(base);
       verdict = verifySignedLicenseCheck({ signed, keySet: this.trustedKeySet(), expected, now: new Date(now) });
     }
-    if (verdict.ok) return verdict.payload;
+    if (verdict.ok) {
+      // The kit has just checked freshness; the hub's own positive-comparison check stays as a second, NaN-proof guard.
+      const { issued_at: issuedAt, expires_at: expiresAt } = verdict.payload;
+      const stale = staleness(Date.parse(issuedAt), Date.parse(expiresAt), now);
+      if (stale === 'issued_at in the future') throw new SignedAnswerRefused(`issued_at in the future (${issuedAt}, ${clock})`);
+      if (stale === 'expired') throw new SignedAnswerRefused(`expired (expires_at ${expiresAt}, ${clock})`);
+      return verdict.payload;
+    }
     // Same wording as before the kit, so logs and /health read the same.
     const what: Record<LicenseCheckRejection, string> = {
       missing_signed: 'missing',

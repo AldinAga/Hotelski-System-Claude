@@ -107,7 +107,17 @@ tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanj
 3. Probna potpisana provera pre puštanja: na stagingu isti Centralni admin i isti koren, jedan tenant sa pravom
    licencom, `/health` huba posle prvog zahteva na sajt tenanta.
 4. Posle deploy-a: posle 3 min (`STARTUP_GRACE_MS`) `/health` huba je 200 bez `licence_never_verified`; hub sam
-   proverava jednog tenanta pri startu, pa ne treba čekati saobraćaj.
+   proverava jednog tenanta pri startu, pa ne treba čekati saobraćaj. Vidi „Provera posle starta" ispod.
+
+### Provera posle starta
+
+Prva 3 min posle starta (`STARTUP_GRACE_MS`) hub na `/health` imenuje grešku licence, ali odgovara 200. Zato
+`docker compose up --wait` prolazi pre nego što bi se `unhealthy` uopšte mogao pojaviti. Na stagingu
+`infrastructure/nas/deploy.sh` zato na kraju čeka 240 s (`POST_GRACE_WAIT`, `0` preskače) i jednom čita `/health`
+huba: 200 javlja, a sve drugo ispisuje telo odgovora i izlazi sa 1. Ništa ne vraća; kontejneri ostaju kako su
+pušteni. U produkciji, ili kad je `POST_GRACE_WAIT=0`, to je ručni korak: 4 min posle starta pročitati `/health`
+huba (`curl -s http://127.0.0.1:4210/health` na hostu). Ako nije 200, razlog je u telu (`reason`, `adminPanel`), a
+lek u odeljcima ispod.
 
 ### Povučen ili rotiran ključ
 
@@ -125,7 +135,7 @@ slika ga nikad ne čita. Ali `ON CONFLICT … DO UPDATE` starije slike ne dira `
 `verified = true` dobija nepotpisan sadržaj, a ostaje označen kao proveren. Zato, pre nego što se posle povratka
 ponovo pusti nova slika, vlasnik u bazi huba izvrši
 `UPDATE tenant_licence SET verified = false;` (kroz `docker exec` u kontejner baze huba). Tako se svaki red ponovo
-proverava, a do prvog potpisanog odgovora tenant je `none` (isto kao prvo puštanje posle `0009`, dole). Slika
+proverava, a do prvog potpisanog odgovora tenant je `none` (isto kao prvo puštanje posle `0009`, gore). Slika
 između `0009` i `0010` ne upisuje `received_at`: postojeća vrednost ostaje stara, pa je prozor od 5 min za
 `active` bez datuma kraći dok sledeća provera ne upiše novu. To ne otvara ništa što ne bi trebalo.
 

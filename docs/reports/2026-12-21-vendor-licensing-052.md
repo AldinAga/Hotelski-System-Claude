@@ -59,6 +59,18 @@ Razlike u ponašanju (sve ostaju ispadi, nijedna ne otvara tenanta):
   treći test (4 min unapred pada, odnosno 6 min prolazi); (d) uklonjeno `walkKeys` pa ponovni poziv: postojeći
   "walks at most 10 pages" pada.
 
+## Spajanje sa `phase-followup`
+
+Konflikt je bio samo u `verified()` u `central-admin.client.ts`: `phase-followup` je izdvojio i izvezao
+`staleness()` (provera svežine koja pada na NaN). Zadržana je kitova verifikacija, a `staleness()` ostaje izvezen i
+poziva se nad proverenim payload-om kao druga, NaN-otporna provera (poruke iste). Sve ostalo iz `phase-followup`
+(budžet šetnje 15 s, `HubNotConfigured`, upozorenje za installationId koji nije UUID, 422 podela, 429/Retry-After
+u `walkKeys`) bilo je van konflikta i nepromenjeno. U `tenant-licence.e2e-spec.ts` tri testa 429-zadržavanja za
+aktivan odgovor bez datuma (`holdsUntil` null) koriste `jest.spyOn(...check).mockResolvedValueOnce(...)` umesto
+potpisanog odgovora, jer kit takav odgovor odbija (ponašanje servisa je nepromenjeno).
+Napomena: potpisan aktivan odgovor bez datuma sada ne može da stigne do huba, pa je grana "bez datuma" u
+`TenantLicenceService` u produkciji nedostižna (ostaje kao odbrana).
+
 ## Brige
 
 - Ništa nije pokrenuto: typecheck i e2e na CI-ju su prva provera. Najveći rizik je ostatak e2e testova koji su
