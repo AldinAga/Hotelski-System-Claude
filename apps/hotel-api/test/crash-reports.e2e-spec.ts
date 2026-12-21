@@ -9,7 +9,7 @@ import { Public } from '../src/auth/auth.guard';
 import { DB, type Db } from '../src/db/tokens';
 import { ActivationService } from '../src/licensing/activation.service';
 import { CentralAdminClient } from '../src/licensing/central-admin.client';
-import { CrashReporter, MAX_QUEUED, MAX_SENDS_PER_MINUTE } from '../src/licensing/crash/crash-reporter';
+import { CrashReporter, MAX_KEPT_DONE, MAX_QUEUED, MAX_SENDS_PER_MINUTE } from '../src/licensing/crash/crash-reporter';
 import { Unlicensed } from '../src/licensing/licensed-action';
 import { APP_VERSION, LicenceService } from '../src/licensing/licence.service';
 import { LicenceStore } from '../src/licensing/licence.store';
@@ -89,6 +89,7 @@ describe('crash reports (e2e)', () => {
     fake.setDown(false);
     fake.setRefusal(null);
     fake.setHeartbeatMode('phase3');
+    fake.setBareNotFound(false);
     await ta.reset();
     reporter.forgetRecent();
     await activate();
@@ -315,6 +316,30 @@ describe('crash reports (e2e)', () => {
     expect(reported()).toHaveLength(1);
   });
 
+  // Follow-up of the #17 review (C c): a 404 without our {code} (a proxy, an old server) is the same centre behind.
+  it('a 404 whose body has no code also waits 6 hours, not 1, 5 and 30 minutes', async () => {
+    fake.setHeartbeatMode('legacy');
+    fake.setBareNotFound(true);
+    crash('stari centar iza proksija');
+    await reporter.idle();
+    expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 1 });
+    const [waiting] = await rows();
+    expect([waiting.refused_at, waiting.sent_at, waiting.attempts]).toEqual([null, null, 1]);
+    expect(waiting.next_attempt_at.getTime() - clock.getTime()).toBeGreaterThanOrEqual(5 * 60 * MINUTE);
+  });
+
+  // Follow-up of the #17 review (C a): the README and hotel.env readers write off switches in more than one way.
+  it.each(['FALSE', ' false ', '0', 'off', 'No'])('HOTEL_CRASH_REPORTS=%j switches reports off too', async (value) => {
+    process.env.HOTEL_CRASH_REPORTS = value;
+    try {
+      crash(`pad dok je iskljuceno ${value.trim()}`);
+      await reporter.idle();
+      expect(await rows()).toHaveLength(0);
+    } finally {
+      delete process.env.HOTEL_CRASH_REPORTS;
+    }
+  });
+
   it('HOTEL_CRASH_REPORTS=false queues nothing and sends nothing', async () => {
     crash('uckan pad');
     await reporter.idle();
@@ -474,6 +499,23 @@ describe('crash reports (e2e)', () => {
     for (let i = 0; i < 40; i += 1) crash(`istovremeni_${i}`);
     await reporter.idle();
     expect(await rows()).toHaveLength(MAX_QUEUED);
+  });
+
+  // Follow-up of the #17 review (C b): the queue cap counts unsent rows only, so sent ones need their own cap.
+  it('keeps at most MAX_KEPT_DONE sent or refused rows: the oldest go when a new report is queued', async () => {
+    await ta.testDb.pool.query(
+      `INSERT INTO crash_report_outbox (report_id, occurred_at, fingerprint, version, message, sent_at)
+       SELECT gen_random_uuid(), now(), 'fp' || g, '0.2.0', 'poslat ' || g, now() FROM generate_series(1, $1::int) g`,
+      [MAX_KEPT_DONE + 10],
+    );
+    crash('novi pad');
+    await reporter.idle();
+    const done = (await rows()).filter((r) => r.sent_at !== null);
+    expect(done).toHaveLength(MAX_KEPT_DONE);
+    // The newest are kept: the first ten inserted are gone.
+    expect(done.map((r) => r.message)).not.toContain('poslat 10');
+    expect(done.map((r) => r.message)).toContain('poslat 11');
+    expect((await rows()).filter((r) => r.sent_at === null)).toHaveLength(1);
   });
 
   // Review finding: with HOTEL_CRASH_REPORTS=false the sender returned before the cleanup, so rows stayed for ever.

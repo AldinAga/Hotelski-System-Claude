@@ -36,6 +36,9 @@ export const TICK_MS = 30_000;
 export const DEDUPE_WINDOW_MS = 10 * 60_000;
 export const MAX_SENDS_PER_MINUTE = 20;
 export const MAX_QUEUED = 1000;
+/** Sent and refused rows kept besides the queue; older ones go before the 7 day retention when there are more. */
+export const MAX_KEPT_DONE = 5000;
+const OFF_VALUES: ReadonlySet<string> = new Set(['false', '0', 'off', 'no']);
 export const RETENTION_MS = 7 * 24 * 60 * 60_000;
 const CLEANUP_EVERY_MS = 24 * 60 * 60_000;
 const BACKOFF_MINUTES = [1, 5, 30] as const;
@@ -124,9 +127,9 @@ export class CrashReporter implements OnModuleDestroy {
     private readonly moduleRef: ModuleRef,
   ) {}
 
-  /** HOTEL_CRASH_REPORTS=false is read at every use: it switches listener and sender off without a restart. */
+  /** HOTEL_CRASH_REPORTS is read at every use: false, 0, off or no (any case) switch listener and sender off without a restart. */
   private enabled(): boolean {
-    return process.env.HOTEL_CRASH_REPORTS !== 'false';
+    return !OFF_VALUES.has((process.env.HOTEL_CRASH_REPORTS ?? '').trim().toLowerCase());
   }
 
   start(): void {
@@ -170,7 +173,7 @@ export class CrashReporter implements OnModuleDestroy {
       this.spool(scrubbed, event.kind, new Date(now));
       return;
     }
-    const last =this.seen.get(scrubbed.fingerprint);
+    const last = this.seen.get(scrubbed.fingerprint);
     if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return;
     this.seen.set(scrubbed.fingerprint, now);
     if (this.seen.size > SEEN_SOFT_LIMIT) {
@@ -207,6 +210,10 @@ export class CrashReporter implements OnModuleDestroy {
         sql`SELECT count(*)::text AS n FROM crash_report_outbox WHERE sent_at IS NULL AND refused_at IS NULL`,
       );
       if (Number(queued.rows[0]?.n ?? 0) >= MAX_QUEUED) return false;
+      // MAX_QUEUED counts only unsent rows: without this a busy week of sent reports would grow the table unbounded.
+      await tx.execute(sql`
+        DELETE FROM crash_report_outbox WHERE id IN (
+          SELECT id FROM crash_report_outbox WHERE sent_at IS NOT NULL OR refused_at IS NOT NULL ORDER BY id DESC OFFSET ${MAX_KEPT_DONE})`);
       await tx.execute(sql`
         INSERT INTO crash_report_outbox (report_id, occurred_at, next_attempt_at, fingerprint, version, message, stack, context)
         VALUES (${reportId}::uuid, ${at.toISOString()}::timestamptz, ${at.toISOString()}::timestamptz, ${scrubbed.fingerprint}, ${APP_VERSION},
@@ -416,7 +423,8 @@ export class CrashReporter implements OnModuleDestroy {
         await this.db.execute(sql`UPDATE crash_report_outbox SET sent_at = ${now.toISOString()}::timestamptz, attempts = attempts + 1 WHERE id = ${row.id}::bigint`);
         result.sent += 1;
       } catch (err) {
-        const behind = err instanceof ParentRefusal && err.status === CENTRE_BEHIND_STATUS;
+        // A 404 is the centre being behind whatever its body: a proxy or an old server answers without our code.
+        const behind = (err instanceof ParentRefusal || err instanceof ParentUnavailable) && err.status === CENTRE_BEHIND_STATUS;
         if (err instanceof ParentRefusal && !behind && !RETRYABLE_STATUSES.has(err.status)) {
           // The centre will never take this report (400, 413, 422): terminal, never resent, never counted as sent.
           await this.db.execute(sql`

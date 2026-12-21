@@ -47,7 +47,7 @@ before(async () => {
       requests.push({ method: req.method, url: req.url, headers: req.headers, body: raw ? JSON.parse(raw) : null });
       const r = respond(requests.length);
       res.writeHead(r.status, { 'content-type': 'application/json', ...(r.headers ?? {}) });
-      res.end(JSON.stringify(r.body ?? {}));
+      res.end(r.raw ?? JSON.stringify(r.body ?? {}));
     });
   });
   bystander = createServer((req, res) => {
@@ -124,6 +124,17 @@ describe('publish-release', () => {
     assert.equal(requests[0].body.channel, 'beta');
     assert.equal(requests[0].body.artifacts[0].name, 'hotel-web');
     assert.equal(requests[0].body.notes, '');
+  });
+
+  // Follow-up of the #17 review (C e): a body of null is valid JSON, and reading .code from it threw a TypeError.
+  it('a centre that answers the body null is a refusal with its status, not a crash', async () => {
+    for (const raw of ['null', '[]', '7']) {
+      reset(() => ({ status: 500, raw }));
+      const r = await run(goodArgs);
+      assert.equal(r.code, 1, raw);
+      assert.match(r.stderr, /odbio izdanje \(HTTP 500\)/, raw);
+      assert.doesNotMatch(r.stderr, /TypeError/, raw);
+    }
   });
 
   it('refuses a malformed digest before anything is sent', async () => {

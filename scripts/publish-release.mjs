@@ -141,7 +141,9 @@ try {
 const text = await res.text();
 let answer = {};
 try {
-  answer = text ? JSON.parse(text) : {};
+  const parsed = text ? JSON.parse(text) : {};
+  // null, a number or an array is valid JSON but no answer object: reading .code from it must not crash the script.
+  answer = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {};
 } catch {
   answer = { message: text.slice(0, 500) };
 }

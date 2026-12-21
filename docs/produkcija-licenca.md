@@ -128,6 +128,21 @@ Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni
    sam proverava jednog tenanta pri startu, pa se `/health` gleda ponovo posle 3 min. Ispad Centralnog
    admina posle bar jednog proverenog odgovora ostaje 200 sa upozorenjem `adminPanel`.
 
+## Heartbeat posle vraćanja baze Centralnog admina (`seq_out_of_range`)
+
+Svaki heartbeat nosi rastući `seq` (`installation_licence.heartbeat_seq`; poslednji koji je centar prihvatio je
+`heartbeat_seq_accepted`). Centar odbija `seq` koji je predaleko iznad najvećeg koji zna (422 `seq_out_of_range`).
+Kad se baza Centralnog admina vrati iz starije kopije, centar „zaboravi" novije `seq`-ove, pa hotel svaki heartbeat
+dobija 422, sve dok se ne uskladi. Hotel se ne popravlja sam, namerno: iz 422 ne zna najveći `seq` centra ni širinu
+prozora, a automatsko spuštanje brojača bi sakrilo i pravu grešku ili ponovljen zahtev. Vraćanje baze centra je
+ručan događaj, pa je i popravka ručna:
+
+1. U Centralnom adminu pročitati poslednji prihvaćen `seq` te instalacije (posle vraćanja baze).
+2. U bazi instalacije (kroz `docker exec` u kontejner baze hotela):
+   `UPDATE installation_licence SET heartbeat_seq = <taj seq>, heartbeat_seq_accepted = <taj seq>;`
+3. Sledeći heartbeat šalje `seq` iznad toga, najviše `MAX_FLOOR_JUMP` dalje (`licence.store.ts`), dakle u prozoru
+   centra, i prolazi. Licenca do tada važi po svom roku (`grace_until`).
+
 ## Šta nije pokriveno
 
 - Hosted compose iz PR #1 (`infrastructure/hosted`, nije u `master`-u) ne postavlja `HOTEL_ENV`; pri

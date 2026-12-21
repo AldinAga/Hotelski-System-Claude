@@ -108,6 +108,8 @@ export interface FakeCentralAdmin {
    * /v1/crash-reports does not exist (404).
    */
   setHeartbeatMode(mode: HeartbeatMode): void;
+  /** An unknown route answers 404 with a plain-text body and no code (a proxy or an old server), not {code: not_found}. */
+  setBareNotFound(value: boolean): void;
   /** Keys merged over the phase 3 heartbeat answer; a key set to undefined is left out of the JSON (an old centre). null clears. */
   setHeartbeatAnswer(extra: Record<string, unknown> | null): void;
   /** While set, every authenticated heartbeat or crash report is refused with this status and code (403 installation_revoked, 429 rate_limited). null clears. */
@@ -326,6 +328,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   let licenceFault: 'unavailable' | 'bad_signature' | null = null;
   const nowMs = () => (fakeNow ?? new Date()).getTime();
   let heartbeatMode: HeartbeatMode = 'phase3';
+  let bareNotFound = false;
   let answerExtra: Record<string, unknown> | null = null;
   let forcedRefusal: { status: number; code: string } | null = null;
   const accepted: HeartbeatRecord[] = [];
@@ -517,6 +520,10 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       }
     }
 
+    if (bareNotFound) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return void res.end('Not Found');
+    }
     return refuse(res, 404, 'not_found', 'Nepoznata ruta.');
   }
 
@@ -619,6 +626,9 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     },
     setHeartbeatMode(mode: HeartbeatMode): void {
       heartbeatMode = mode;
+    },
+    setBareNotFound(value: boolean): void {
+      bareNotFound = value;
     },
     setHeartbeatAnswer(extra: Record<string, unknown> | null): void {
       answerExtra = extra;

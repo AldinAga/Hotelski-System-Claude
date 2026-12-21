@@ -24,7 +24,7 @@ ponovo proveravano i označeno je sa „nije proverano“. Sve o strani hotela j
 | `HOTEL_SECRET_KEY` | 32 bajta, base64url; šifruje privatni ključ instalacije u bazi. Bez njega (ili neispravan) nema potpisanih zahteva; API to jednom loguje pri pokretanju. |
 | `HOTEL_PUBLISHER_TOKEN` | Servisni token `product_publisher`, samo u okruženju pri objavi manifesta i izdanja; nikad u repou. |
 | `HOTEL_CRASH_SPOOL_DIR` | Direktorijum za spool pada procesa; mora da bude privatan i da preživi ponovno pravljenje kontejnera (hosted compose ga montira kao volume). Bez nje: privremeni direktorijum sistema, samo za razvoj. |
-| `HOTEL_CRASH_REPORTS` | `false` isključuje izveštaje o padu (i slušanje i slanje, bez restarta). Svaka druga vrednost, ili bez nje, znači uključeno. |
+| `HOTEL_CRASH_REPORTS` | `false`, `0`, `off` ili `no` (bez obzira na velika slova i razmake) isključuje izveštaje o padu (i slušanje i slanje, bez restarta). Svaka druga vrednost, ili bez nje, znači uključeno. Red čeka najviše 1000 neposlatih izveštaja, a poslatih i odbijenih se čuva najviše 5000 (stariji se brišu pre roka od 7 dana). 404 na `/v1/crash-reports`, sa telom ili bez njega, znači centar bez te rute: sledeći pokušaj za 6 h. |
 
 Svi pozivi hotela idu sa `redirect: 'error'` (3xx ne prenosi aktivacioni kod ni potpise na drugu adresu),
 `accept: application/json`, telo `application/json`, i vremenskim ograničenjem.
