@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { dayInZone, formatDate, formatDateTime } from '@/lib/format';
+import { dayInZone, formatDateTime } from '@/lib/format';
 import { MESSAGES } from '@/lib/messages';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 
@@ -57,12 +57,10 @@ function days(n: number): string {
   return `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'dan' : 'dana'}`;
 }
 
-/** "ističe za 7 dana (31.12.2026)"; within the last 24 hours the time instead of "1 dan". */
+/** "ističe za 7 dana (31.12.2026 11:00)", the time in the property's zone; within the last 24 hours "manje od 24 sata". */
 function expiresIn(daysLeft: number, validUntil: string | undefined): string {
-  if (daysLeft <= 1) {
-    return `Licenca ističe za manje od 24 sata${validUntil ? ` (${formatDateTime(validUntil)})` : ''}.`;
-  }
-  return `Licenca ističe za ${days(daysLeft)}${validUntil ? ` (${formatDate(validUntil)})` : ''}.`;
+  const at = validUntil ? ` (${formatDateTime(validUntil)})` : '';
+  return daysLeft <= 1 ? `Licenca ističe za manje od 24 sata${at}.` : `Licenca ističe za ${days(daysLeft)}${at}.`;
 }
 
 function readDismissed(): string | null {
@@ -186,7 +184,7 @@ export function LicenceBanner() {
       );
     }
     case 'GRACE': {
-      const until = licence.graceUntil ? ` do ${formatDate(licence.graceUntil)}` : '';
+      const until = licence.graceUntil ? ` do ${formatDateTime(licence.graceUntil)}` : '';
       return (
         <div role="status" className="banner grace">
           {`Licenca je istekla. Sistem radi bez ograničenja${until}, ${safeMode ? GRACE_THEN_SAFE : GRACE_THEN_LOCK}`}

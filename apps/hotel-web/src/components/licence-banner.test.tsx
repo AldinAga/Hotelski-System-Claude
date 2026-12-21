@@ -67,7 +67,7 @@ describe('LicenceBanner', () => {
       render(<LicenceBanner />);
       const status = await screen.findByRole('status');
       expect(status).toHaveTextContent(
-        'Licenca je istekla. Sistem radi bez ograničenja do 3.11.2026, a zatim prelazi u siguran režim: pregled, odjava, naplata, računi i zatvaranje dana i dalje rade, a nove rezervacije, prijave gostiju i zaduženja ne.',
+        'Licenca je istekla. Sistem radi bez ograničenja do 3.11.2026 11:00, a zatim prelazi u siguran režim: pregled, odjava, naplata, računi i zatvaranje dana i dalje rade, a nove rezervacije, prijave gostiju i zaduženja ne.',
       );
       await waitFor(() => expect(status).toHaveTextContent(TELL));
     });
@@ -80,9 +80,19 @@ describe('LicenceBanner', () => {
       render(<LicenceBanner />);
       const status = await screen.findByRole('status');
       expect(status).toHaveTextContent(
-        'Sistem radi bez ograničenja do 3.11.2026, a zatim se zaključava: neće raditi ni pregled ni bilo koja radnja.',
+        'Sistem radi bez ograničenja do 3.11.2026 11:00, a zatim se zaključava: neće raditi ni pregled ni bilo koja radnja.',
       );
       expect(status).not.toHaveTextContent('siguran režim');
+    });
+
+    // Review finding 5: GRACE named only the day. The hour is the property's: 23:30 UTC is already the next day there.
+    it('GRACE shows the hour in the property zone, also when that is the next calendar day', async () => {
+      mockFetch({
+        'GET /api/licence': { body: { ...BASE, state: 'GRACE', expiryMode: 'safe_mode', graceUntil: '2026-11-03T23:30:00Z' } },
+        'GET /api/auth/me': { body: { role: 'owner' } },
+      });
+      render(<LicenceBanner />);
+      expect(await screen.findByRole('status')).toHaveTextContent('Sistem radi bez ograničenja do 4.11.2026 00:30, a zatim');
     });
   });
 
@@ -113,6 +123,48 @@ describe('LicenceBanner', () => {
       );
     });
 
+    // Codes as RenewalError in hotel-api licence.service.ts.
+    it.each([
+      ['not_renewed', 'Centralni admin nije izdao novu licencu (pretplata nije produžena).'],
+      ['invalid_licence', 'nova licenca nije prošla proveru potpisa i nije prihvaćena.'],
+    ])('a failed fetch (%s) names its reason and the next check', async (error, reason) => {
+      mockFetch({
+        'GET /api/licence': {
+          body: {
+            ...BASE,
+            state: 'GRACE',
+            expiryMode: 'safe_mode',
+            graceUntil: '2026-12-28T10:00:00Z',
+            renewal: { lastAttemptAt: '2026-12-21T09:00:00Z', ok: false, error, nextAttemptAt: '2026-12-21T10:00:00Z' },
+          },
+        },
+      });
+      render(<LicenceBanner />);
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        `Poslednja provera licence 21.12.2026 10:00 nije uspela: ${reason} Sledeća provera oko 21.12.2026 11:00.`,
+      );
+    });
+
+    // The heartbeat's ParentRefusal branch (runHeartbeat): error refused and no nextAttemptAt.
+    it('a refused heartbeat names the refusal and promises no next check', async () => {
+      mockFetch({
+        'GET /api/licence': {
+          body: {
+            ...BASE,
+            state: 'VALID',
+            validUntil: UNTIL,
+            daysLeft: 7,
+            expiryWarning: 7,
+            renewal: { lastAttemptAt: '2026-12-21T09:00:00Z', ok: false, error: 'refused' },
+          },
+        },
+      });
+      render(<LicenceBanner />);
+      const status = await screen.findByRole('status');
+      expect(status).toHaveTextContent('Poslednja provera licence 21.12.2026 10:00 nije uspela: Centralni admin je odbio zahtev.');
+      expect(status).not.toHaveTextContent('Sledeća provera');
+    });
+
     it('a successful attempt adds nothing', async () => {
       mockFetch({
         'GET /api/licence': {
@@ -129,7 +181,7 @@ describe('LicenceBanner', () => {
       warn(14, 14, 'owner');
       render(<LicenceBanner />);
       const status = await screen.findByRole('status');
-      expect(status).toHaveTextContent('Licenca ističe za 14 dana (31.12.2026).');
+      expect(status).toHaveTextContent('Licenca ističe za 14 dana (31.12.2026 11:00).');
       await waitFor(() => expect(status).toHaveTextContent(RENEW));
       expect(status).toHaveTextContent('ako je Centralni admin dostupan');
       expect(status).not.toHaveTextContent(TELL);
@@ -140,7 +192,7 @@ describe('LicenceBanner', () => {
         warn(7, 7, role);
         const { unmount } = render(<LicenceBanner />);
         const status = await screen.findByRole('status');
-        expect(status).toHaveTextContent('Licenca ističe za 7 dana (31.12.2026).');
+        expect(status).toHaveTextContent('Licenca ističe za 7 dana (31.12.2026 11:00).');
         await waitFor(() => expect([role, status.textContent?.includes(TELL)]).toEqual([role, true]));
         expect(status).not.toHaveTextContent(RENEW);
         unmount();
@@ -201,6 +253,12 @@ describe('LicenceBanner', () => {
       warn(7, 7);
       render(<LicenceBanner />);
       expect(await screen.findByRole('status')).toHaveTextContent('Licenca ističe za 7 dana');
+    });
+
+    it('the 14- and 7-day warning names the hour in the property zone (23:30 UTC is 00:30 the next day)', async () => {
+      warn(7, 7, 'owner', { validUntil: '2026-12-31T23:30:00Z' });
+      render(<LicenceBanner />);
+      expect(await screen.findByRole('status')).toHaveTextContent('Licenca ističe za 7 dana (1.1.2027 00:30).');
     });
 
     it('Serbian day forms: 21 dan, 11 dana, 2 dana', async () => {

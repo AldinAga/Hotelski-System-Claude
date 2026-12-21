@@ -44,7 +44,8 @@ export const MESSAGES: Record<string, string> = {
   password_too_long: 'Lozinka može imati najviše {max} znakova.',
 
   // licence
-  safe_mode_blocked: 'Licenca je istekla. Sistem radi u sigurnom režimu: pregled je dozvoljen, izmene nisu.',
+  safe_mode_blocked:
+    'Licenca je istekla. U sigurnom režimu ova radnja nije dozvoljena; pregled, odjava gostiju, naplata, računi i zatvaranje dana i dalje rade.',
   expired_hard_lock: 'Licenca je istekla. Obratite se podršci.',
   invalid_license: 'Licenca nije ispravna. Obratite se podršci.',
   module_not_licensed: 'Ovaj modul nije uključen u licencu.',
