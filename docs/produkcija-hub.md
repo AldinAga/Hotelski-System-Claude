@@ -80,14 +80,25 @@ services:
 ```
 
 `HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN` i dalje dolaze imenom iz env fajla
-produkcije. Ovaj blok treba dodati u produkcionu dopunu hotel-api-ja
-(`infrastructure/docker/docker-compose.production.yml` sa grane `phase-lic2-prodbuild`) kad se ta
-grana spoji. Ovde nije napravljen zaseban fajl, da dve grane ne prave isti fajl.
+produkcije. Blok je u `infrastructure/docker/docker-compose.production.yml`, zajedno sa blokom za hotel-api,
+pa jedno pokretanje sa oba `-f` fajla prebacuje oba servisa u produkciju. `hub-web` ne čita `HUB_ENV` i nema
+blok. `apps/hotel-hub/src/production-compose.spec.ts` pada ako `hub-api` u tom fajlu izgubi
+`HUB_ENV: production` ili produkcioni URL.
+
+## Go-live lista
+
+Obavezni koraci pre produkcije, zajednički za hotel-api i hub, su u `docs/produkcija-licenca.md`, odeljak
+„Go-live lista": pinovani koren u `packages/hub-protocol/src/production-root.ts`, `HOTEL_ROOT_KEYSET` i
+`HUB_ROOT_KEYSET`, pokretanje sa `docker-compose.production.yml` (`HOTEL_ENV` i `HUB_ENV` = `production`,
+`CENTRAL_ADMIN_URL` i `HUB_CENTRAL_ADMIN_URL` = `https://admin.ald1n.com`), `HOTEL_SECRET_KEY`, tokeni huba i
+kopija obe baze pre prvog starta.
 
 ## Testovi
 
 - `apps/hotel-hub/src/production-guard.spec.ts`: sva pravila gore, pojedinačno. Svaki odbijeni slučaj
   menja jednu vrednost prihvaćenog produkcionog okruženja.
+- `apps/hotel-hub/src/production-compose.spec.ts`: produkciona dopuna compose-a daje `hub-api` servisu
+  `HUB_ENV: production` i produkcioni URL.
 - `apps/hotel-hub/src/tenants/tenant-cli.spec.ts`: bez `--env` i `HUB_ENV` uz produkcione ključeve
   odbijeno; `--env production` sa ispravnim okruženjem prolazi; staging i development prolaze; razlika
   `--env`/`HUB_ENV` i prazna zastavica odbijeni.
