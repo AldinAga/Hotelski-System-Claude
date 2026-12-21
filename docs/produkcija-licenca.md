@@ -1,7 +1,7 @@
 # Licenca u produkciji
 
 Produkcioni hotel-api razgovara sa Centralnim Adminom na `https://admin.ald1n.com` i veruje samo
-produkcionom korenu ključeva. Staging (`http://192.168.1.199:4100` i njegov koren) ostaje kakav je.
+produkcionom korenu ključeva. Staging (`http://<NAS>:4100` i njegov koren) ostaje kakav je.
 
 ## `HOTEL_ENV` je obavezan
 
@@ -24,9 +24,16 @@ docker compose -f infrastructure/docker/docker-compose.yml \
   -f infrastructure/docker/docker-compose.production.yml --env-file <env fajl> up -d ...
 ```
 
-Dopuna postavlja `HOTEL_ENV=production`, `CENTRAL_ADMIN_URL=https://admin.ald1n.com` i
+Dopuna postavlja `HOTEL_ENV=production`, `CENTRAL_ADMIN_URL=${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}` i
 `CENTRAL_ADMIN_ALLOW_HTTP=false` za servis `api`. `HOTEL_ROOT_KEYSET` i `HOTEL_SECRET_KEY` dolaze iz
 env fajla. Bez dopune servis `api` je staging, bez obzira na env fajl.
+
+**Adresa Centralnog Admina (jedno mesto).** U produkciji postoji jedna promenljiva, `CENTRAL_ADMIN_URL`, i
+hotel-api (`CENTRAL_ADMIN_URL`) i hub (`HUB_CENTRAL_ADMIN_URL`) je izvode iz nje u istoj dopuni, a isto radi
+`infrastructure/hosted`. Podrazumevano je `https://admin.ald1n.com`; menja se u env fajlu, bez builda. Produkcija
+prihvata samo tačno tu adresu (`PRODUCTION_CENTRAL_ADMIN_URL` u `packages/hub-protocol/src/production-root.ts`,
+jedna konstanta za oba guard-a). Staging adresa u produkcionom env fajlu (npr. prepisan `.env.example`)
+ne preusmerava produkciju nego zaustavlja start; produkcioni env fajl je zato ostavlja praznom ili nepostavljenom.
 
 ## Šta proverava produkcioni start (`apps/hotel-api/src/production-guard.ts`)
 
@@ -34,7 +41,7 @@ Sa `HOTEL_ENV=production` API odbija start kad:
 
 1. `CENTRAL_ADMIN_URL` nije tačno `https://admin.ald1n.com`. Prihvata se još samo završna kosa crta,
    podrazumevani port `:443` i velika slova u hostu (URL ih svodi na isto). Odbijaju se staging
-   `http://192.168.1.199:4100`, svaka LAN ili loopback adresa, `http`, drugi port, korisnik ili lozinka u
+   `http://<NAS>:4100`, svaka LAN ili loopback adresa, `http`, drugi port, korisnik ili lozinka u
    URL-u, putanja, upit (`?x`, i prazan `?`), fragment (`#x`, i prazan `#`) i sličan host
    (`admin.ald1n.com.example.net`).
 2. `CENTRAL_ADMIN_ALLOW_HTTP=true` (i sa razmacima).
@@ -75,7 +82,8 @@ ključeva; vrednosti tajni, koren i korisnik ili lozinka iz URL-a nikad.
    modulima i limitima `rooms` i `users`). Unosi se pri prvom podešavanju; nije promenljiva okruženja i
    ne ide u repo.
 
-URL se ne dostavlja: `https://admin.ald1n.com` je upisan u kodu i u produkcionoj dopuni compose fajla.
+URL se ne dostavlja: `https://admin.ald1n.com` je konstanta u kodu i podrazumevana vrednost `CENTRAL_ADMIN_URL` u
+produkcionoj dopuni compose fajla.
 
 ## Kako se proverava
 
@@ -84,7 +92,7 @@ ceo env, i `HOTEL_SECRET_KEY` i lozinke baza.
 
 - Pre puštanja, bez env fajla i bez zamene promenljivih, samo tri ključa:
   `docker compose -f infrastructure/docker/docker-compose.yml -f infrastructure/docker/docker-compose.production.yml config --no-interpolate | grep -E 'HOTEL_ENV|CENTRAL_ADMIN_'`
-  pokazuje `HOTEL_ENV: production`, `CENTRAL_ADMIN_URL: https://admin.ald1n.com` i
+  pokazuje `HOTEL_ENV: production`, `CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}` i
   `CENTRAL_ADMIN_ALLOW_HTTP: "false"`.
 - Posle starta, samo te tri promenljive iz kontejnera:
   `docker exec <hotel-api kontejner> printenv HOTEL_ENV CENTRAL_ADMIN_URL CENTRAL_ADMIN_ALLOW_HTTP`.
@@ -108,8 +116,8 @@ Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni
    i u `HUB_ROOT_KEYSET`.
 3. **Produkciona dopuna compose-a.** Pokretanje uvek sa oba fajla:
    `docker compose -f infrastructure/docker/docker-compose.yml -f infrastructure/docker/docker-compose.production.yml --env-file <env fajl> up -d …`.
-   Dopuna postavlja `HOTEL_ENV: production` i `CENTRAL_ADMIN_URL: https://admin.ald1n.com` za `api`, i
-   `HUB_ENV: production` i `HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com` za `hub-api`. Bez nje oba servisa
+   Dopuna postavlja `HOTEL_ENV: production` i `CENTRAL_ADMIN_URL` za `api`, i `HUB_ENV: production` i
+   `HUB_CENTRAL_ADMIN_URL` za `hub-api`, oba iz `${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}`. Bez nje oba servisa
    rade kao staging i preskaču sve provere. Provera pre puštanja, bez tajni:
    `docker compose -f … -f … config --no-interpolate | grep -E '_ENV:|CENTRAL_ADMIN_URL'`.
 4. **`HOTEL_SECRET_KEY`** (32 nasumična bajta, base64url, pravi se jednom na mašini instalacije, ne menja se

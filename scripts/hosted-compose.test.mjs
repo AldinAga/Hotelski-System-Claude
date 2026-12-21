@@ -87,9 +87,9 @@ test('the api runs with HOTEL_ENV=production, and a hub service (if one is added
 });
 
 test('one CENTRAL_ADMIN_URL variable whose default is the production centre the guard accepts', () => {
-  const guard = readFileSync(join(dir, '..', '..', 'apps', 'hotel-api', 'src', 'production-guard.ts'), 'utf8');
-  const prod = guard.match(/PRODUCTION_CENTRAL_ADMIN_URL\s*=\s*'([^']+)'/);
-  assert.ok(prod, 'PRODUCTION_CENTRAL_ADMIN_URL not found in production-guard.ts');
+  const root = readFileSync(join(dir, '..', '..', 'packages', 'hub-protocol', 'src', 'production-root.ts'), 'utf8');
+  const prod = root.match(/PRODUCTION_CENTRAL_ADMIN_URL\s*=\s*'([^']+)'/);
+  assert.ok(prod, 'PRODUCTION_CENTRAL_ADMIN_URL not found in production-root.ts');
   const uses = code.split('\n').filter((l) => /CENTRAL_ADMIN_URL:/.test(l));
   assert.deepEqual(
     uses.map((l) => l.trim()),
