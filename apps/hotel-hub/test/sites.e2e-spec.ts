@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import type { SitePackage } from '@hotel/hub-protocol';
 import request from 'supertest';
+import { LICENCE_CACHE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { DomainsService } from '../src/sites/domains.service';
 import { SyncService } from '../src/sync/sync.service';
 import { TenantsService } from '../src/tenants/tenants.service';
@@ -224,6 +225,43 @@ describe('sites on the hub', () => {
     const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [c.tenantId]);
     fake.setAnswer(rows[0].client_id, { status: 'suspended' });
     expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-c`)).status).toBe(404);
+  });
+
+  it('media: an expired licence is 404; with the Admin Panel down 48 h a licence running 10 more days still serves, past its graceUntil 404', async () => {
+    const img = png('expiry');
+    const d = await tenant('hotel-d');
+    expect((await upload(d.auth, img)).status).toBe(204);
+    const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [d.tenantId]);
+    fake.setAnswer(rows[0].client_id, { status: 'expired' });
+    expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(404);
+
+    const e = await tenant('hotel-e');
+    expect((await upload(e.auth, img)).status).toBe(204);
+    const licence = app.get(TenantLicenceService);
+    let clock = Date.now();
+    const graceUntil = clock + 10 * 86_400_000;
+    const { rows: er } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [e.tenantId]);
+    fake.setAnswer(er[0].client_id, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.core', 'hotel.website'],
+      limits: {},
+      graceUntil: new Date(graceUntil).toISOString(),
+    });
+    licence.now = () => clock;
+    try {
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(200);
+      fake.setDown(true);
+      clock += 48 * 3_600_000; // two days without the Admin Panel: the licence's own term still runs
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(200);
+      expect((await internal('/v1/sites/resolve?slug=hotel-e')).body.available).toBe(true);
+      clock = graceUntil + LICENCE_CACHE_MS; // past graceUntil: closed, outage or not
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(404);
+      expect((await internal('/v1/sites/resolve?slug=hotel-e')).body.available).toBe(false);
+    } finally {
+      fake.setDown(false);
+      licence.now = Date.now;
+    }
   });
 
   it('resolve: the tenant comes from the host or slug asked for; without hotel.website the site is unavailable and empty', async () => {

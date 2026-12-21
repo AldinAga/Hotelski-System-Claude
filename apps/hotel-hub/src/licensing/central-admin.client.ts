@@ -15,13 +15,25 @@ export type Limits = Record<string, number | null>;
 
 /**
  * An active answer: subscription trial, active or past_due, including the grace
- * after currentPeriodEnd. subscriptionStatus, currentPeriodEnd and graceUntil
- * are also sent; the hub does not use them yet, so it does not require them.
+ * after currentPeriodEnd. subscriptionStatus is also sent and not used.
  */
 export interface ActiveAnswer {
   status: 'active';
   modules: string[];
   limits: Limits;
+  /**
+   * Until when this licence holds by its own terms: graceUntil, else currentPeriodEnd (ISO), or null when
+   * neither is a readable time. Bounds how long the hub keeps the answer while the Admin Panel is down.
+   */
+  holdsUntil: string | null;
+}
+
+/** The first of `values` that is an ISO time Date.parse reads, normalised; null otherwise. */
+function isoTime(...values: unknown[]): string | null {
+  for (const v of values) {
+    if (typeof v === 'string' && Number.isFinite(Date.parse(v))) return new Date(Date.parse(v)).toISOString();
+  }
+  return null;
 }
 
 /** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. Not active: no modules, no limits. */
@@ -87,7 +99,7 @@ export class CentralAdminClient {
         const { modules, limits } = body;
         if (!isStrings(modules)) throw new AdminPanelUnavailable('modules');
         if (!isLimits(limits)) throw new AdminPanelUnavailable('limits');
-        return { status: 'active', modules, limits };
+        return { status: 'active', modules, limits, holdsUntil: isoTime(body.graceUntil, body.currentPeriodEnd) };
       }
       case 'expired':
       case 'suspended':

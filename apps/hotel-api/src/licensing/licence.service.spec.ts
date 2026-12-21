@@ -157,6 +157,12 @@ describe('LicenceService', () => {
     clock = new Date(Date.parse(payload.grace_until) + 1);
     await service.heartbeat();
     expect(service.snapshot()).toMatchObject({ state: 'EXPIRED', modules: ['hotel.core'] });
+    // Expired: the module is off for optional work, but the licence still lists it for a guard-approved route.
+    expect([service.isModuleEnabled('hotel.core'), service.licenceIncludes('hotel.core'), service.licenceIncludes('hotel.b2b')]).toEqual([
+      false,
+      true,
+      false,
+    ]);
 
     // The heartbeats did reach the (down) Admin Panel, and nothing was stored.
     expect(requestsTo('/v1/heartbeat')).toHaveLength(3);
@@ -178,6 +184,7 @@ describe('LicenceService', () => {
     // One day back: still a day after issued_at, so only the serverTime can catch it.
     clock = new Date(serverTime.getTime() - DAY_MS);
     expect(service.snapshot()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback', modules: [] });
+    expect(service.licenceIncludes('hotel.core')).toBe(false);
 
     // Control: without that serverTime, the same clock is VALID.
     await store.saveMemory({ ...(await store.get())!.memory, lastServerTime: null });
