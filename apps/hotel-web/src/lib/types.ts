@@ -468,6 +468,23 @@ export interface Issue {
   resolvedAt: string | null;
 }
 
+/** GET /licence/details (owner and manager): the licence screen's data. `used` is filled for rooms and users only. */
+export interface LicenceDetails {
+  installationId: string | null;
+  state: 'VALID' | 'GRACE' | 'EXPIRED' | 'INVALID' | 'NOT_ACTIVATED';
+  reason: string | null;
+  validUntil: string | null;
+  graceUntil: string | null;
+  /** safe_mode or hard_lock (null before activation). */
+  expiryMode: string | null;
+  modules: string[];
+  limits: Array<{ key: string; limit: number | null; used: number | null }>;
+  lastContactAt: string | null;
+  update: { version: string; channel: string; notes: string | null } | null;
+  /** Centralni admin odbija puno telo heartbeat-a (422): licenca se obnavlja, podaci o radu ne stižu. */
+  telemetryRefusal: { code: string; since: string } | null;
+}
+
 /** 1 osoba, 2–4 osobe, 5+ osoba (11–14 osoba). */
 export function persons(n: number): string {
   const ten = n % 10;

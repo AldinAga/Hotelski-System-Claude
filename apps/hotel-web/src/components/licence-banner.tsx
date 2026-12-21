@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { dayInZone, formatDate, formatDateTime } from '@/lib/format';
-import { MESSAGES } from '@/lib/messages';
+import { INVALID_LICENCE_REASONS, MESSAGES, ownEntry } from '@/lib/messages';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 
 export type RenewalError = 'unavailable' | 'refused' | 'not_renewed' | 'invalid_licence';
@@ -142,7 +142,6 @@ export function LicenceBanner() {
   }, [justHidden]);
 
   if (!licence) return null;
-  const safeMode = licence.expiryMode === 'safe_mode';
   switch (licence.state) {
     case 'VALID': {
       const warning = licence.expiryWarning;
@@ -185,20 +184,18 @@ export function LicenceBanner() {
         </div>
       );
     }
-    case 'GRACE': {
-      const until = licence.graceUntil ? ` do ${formatDate(licence.graceUntil)}` : '';
+    case 'GRACE':
       return (
         <div role="status" className="banner grace">
-          {`Licenca je istekla. Sistem radi bez ograničenja${until}, ${safeMode ? GRACE_THEN_SAFE : GRACE_THEN_LOCK}`}
+          {licenceSentence(licence)}
           <WhatToDo />
           <LastAttempt renewal={licence.renewal} />
         </div>
       );
-    }
     case 'EXPIRED':
       return (
         <div role="alert" className="banner expired">
-          {safeMode ? SAFE_MODE_TEXT : HARD_LOCK_TEXT}
+          {licenceSentence(licence)}
           <WhatToDo />
           <LastAttempt renewal={licence.renewal} />
         </div>
@@ -206,7 +203,7 @@ export function LicenceBanner() {
     case 'INVALID':
       return (
         <div role="alert" className="banner expired">
-          {MESSAGES.invalid_license}
+          {licenceSentence(licence)}
         </div>
       );
     case 'NOT_ACTIVATED':
@@ -217,5 +214,29 @@ export function LicenceBanner() {
       );
     default:
       return null;
+  }
+}
+
+/** The one sentence for a licence state, shared by the banner and the licence screen. */
+export function licenceSentence(licence: {
+  state: LicenceSnapshot['state'];
+  graceUntil?: string | null;
+  expiryMode?: string | null;
+  reason?: string | null;
+}): string {
+  const safeMode = licence.expiryMode === 'safe_mode';
+  switch (licence.state) {
+    case 'GRACE': {
+      const until = licence.graceUntil ? ` do ${formatDate(licence.graceUntil)}` : '';
+      return `Licenca je istekla. Sistem radi bez ograničenja${until}, ${safeMode ? GRACE_THEN_SAFE : GRACE_THEN_LOCK}`;
+    }
+    case 'EXPIRED':
+      return safeMode ? SAFE_MODE_TEXT : HARD_LOCK_TEXT;
+    case 'INVALID':
+      return ownEntry(INVALID_LICENCE_REASONS, licence.reason) ?? MESSAGES.invalid_license;
+    case 'NOT_ACTIVATED':
+      return MESSAGES.not_activated;
+    default:
+      return 'Licenca je važeća.';
   }
 }

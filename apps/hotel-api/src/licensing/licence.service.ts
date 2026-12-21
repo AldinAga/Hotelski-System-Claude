@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, type OnApplicationShutdown } from '@nestjs/common';
 import {
   evaluateLicense,
   type KeySet,
@@ -8,7 +8,7 @@ import {
   type LicenseEvaluation,
   type SignedKeySet,
 } from '@platform/licensing';
-import { DomainError } from '../common/domain-error';
+import { DomainError, errorSummary } from '../common/domain-error';
 import { PRODUCT } from './activation.service';
 import {
   ParentRefusal,
@@ -16,6 +16,14 @@ import {
   type CentralAdminClient,
   type InstallationAuth,
 } from './central-admin.client';
+import {
+  acknowledgeAll,
+  buildHeartbeatBody,
+  contributedBy,
+  HEARTBEAT_CONTRIBUTORS,
+  type HeartbeatAnswer,
+  type HeartbeatContributor,
+} from './heartbeat-payload';
 import { replayKeyChain, walkKeyChain } from './key-chain';
 import { LicenceStore, type LicenceRecord } from './licence.store';
 import { LICENSING_CONFIG, type LicensingConfig } from './licensing.config';
@@ -24,6 +32,25 @@ export const HEARTBEAT_INTERVAL_MS = 5 * 60_000;
 export const KEY_REFRESH_INTERVAL_MS = 24 * 60 * 60_000;
 /** How long an evaluation is reused; any licence or key change drops it at once. */
 export const SNAPSHOT_TTL_MS = 60_000;
+/** After the centre refused the full heartbeat body with a 422, only {version} is sent for this long (H14). */
+export const VERSION_ONLY_FALLBACK_MS = 6 * 60 * 60_000;
+/** A full body refused again and again is tried once a day, not every 6 h for ever. */
+export const REPEATED_REFUSAL_FALLBACK_MS = 24 * 60 * 60_000;
+/** The seq floor counts minutes from here; see heartbeatSeqFloor. */
+const SEQ_EPOCH_MS = Date.UTC(2026, 0, 1);
+
+/**
+ * Minutes since 2026-01-01 (UTC), from the service clock. The stored seq plus
+ * one is the normal next value; this floor lifts it above everything sent
+ * before when the database was restored from an older dump (a beat is 5
+ * minutes after the last, so the floor rises by 5 per beat and always
+ * overtakes the +1 steps). Not epoch seconds, as decision H13 first said: CA
+ * refuses a first counted seq above 1,000,000 (docs/installation-api.md), and
+ * the store caps every step at that window, so the value stays valid for good.
+ */
+export function heartbeatSeqFloor(now: Date): number {
+  return Math.max(0, Math.floor((now.getTime() - SEQ_EPOCH_MS) / 60_000));
+}
 
 /** apps/hotel-api/package.json, from src/licensing and from dist/licensing alike. */
 function readVersion(): string {
@@ -175,10 +202,21 @@ export class LicenceService implements OnApplicationShutdown {
   /** Consecutive failed fetches, when the next may run, and the revision announced at the last failure. */
   private retry: { failures: number; at: number; revision: number | null } | null = null;
   private renewal: RenewalStatus | null = null;
+  /** In memory on purpose (H14): a restart tries the full body again at once. */
+  private versionOnlyUntil = 0;
+  /** The 422 the centre last refused the full body with, and since when; null while it takes the body. For the licence screen. */
+  private bodyRefusal: { code: string; since: Date } | null = null;
+  private bodyRefusalStreak = 0;
+
+  /** Set while the centre refuses the full heartbeat body (usage data does not arrive), null otherwise. */
+  telemetryRefusal(): { code: string; since: string } | null {
+    return this.bodyRefusal ? { code: this.bodyRefusal.code, since: this.bodyRefusal.since.toISOString() } : null;
+  }
 
   constructor(
     private readonly store: LicenceStore,
     @Inject(LICENSING_CONFIG) private readonly config: LicensingConfig,
+    @Optional() @Inject(HEARTBEAT_CONTRIBUTORS) private readonly contributors: readonly HeartbeatContributor[] = [],
   ) {}
 
   /** Loads the licence and starts the timers. Called by main.ts after migrations. */
@@ -404,7 +442,12 @@ export class LicenceService implements OnApplicationShutdown {
     if (snapshot.state === 'INVALID' && snapshot.reason === 'unknown_key') await this.refreshKeys();
   }
 
-  private auth(): { client: CentralAdminClient; auth: InstallationAuth } | null {
+  /**
+   * The client and the installation's signing key, or null while not activated
+   * or without a client or secret box. Public for the crash sender, which
+   * signs its reports like the heartbeat does.
+   */
+  auth(): { client: CentralAdminClient; auth: InstallationAuth } | null {
     const { client, secretBox } = this.config;
     if (!this.held || !client || !secretBox) return null;
     try {
@@ -421,25 +464,8 @@ export class LicenceService implements OnApplicationShutdown {
     if (!signed || !this.held) return;
     const { client, auth } = signed;
 
-    let beat: { serverTime: string; latestRevision: number | null };
-    try {
-      beat = await client.heartbeat(auth, APP_VERSION);
-    } catch (err) {
-      if (err instanceof ParentUnavailable || err instanceof ParentRefusal) {
-        this.logger.warn(`Heartbeat not answered: ${err.message}`);
-        const now = this.now();
-        // A renewal that is due could not even be asked for: the reception should know.
-        if (this.held && renewalDue(this.held.record.envelope.payload, now)) {
-          this.renewal = {
-            lastAttemptAt: now.toISOString(),
-            ok: false,
-            error: err instanceof ParentRefusal ? 'refused' : 'unavailable',
-          };
-        }
-        return;
-      }
-      throw err;
-    }
+    const beat = await this.sendHeartbeat(client, auth);
+    if (!beat) return;
 
     await this.recordServerTime(beat.serverTime);
     if (!this.held) return;
@@ -462,6 +488,95 @@ export class LicenceService implements OnApplicationShutdown {
     const at = now.getTime() + RENEWAL_BACKOFF_MS[Math.min(failures, RENEWAL_BACKOFF_MS.length) - 1];
     this.retry = { failures, at, revision: latest };
     this.renewal = { lastAttemptAt: now.toISOString(), ok: false, error, nextAttemptAt: new Date(at).toISOString() };
+  }
+
+  /**
+   * One heartbeat to the centre, null when it did not answer with a 200.
+   *
+   * The licence renews only through a successful heartbeat, so a body the
+   * centre refuses must never end the exchange: a 422 on the full body (a
+   * centre from before phase 3 says unknown_field; a contributor bug would
+   * say validation_error or invalid_timestamp) sends the same beat again as
+   * {version} at once, and for the next 6 h only {version} is sent. Any other
+   * refusal (403 revoked, 429) is handled as it always was.
+   */
+  private async sendHeartbeat(client: CentralAdminClient, auth: InstallationAuth): Promise<HeartbeatAnswer | null> {
+    const now = this.now();
+    const shortOnly = now.getTime() < this.versionOnlyUntil;
+    let full: Awaited<ReturnType<typeof buildHeartbeatBody>> | null = null;
+    if (!shortOnly) {
+      try {
+        const seq = await this.store.nextHeartbeatSeq(heartbeatSeqFloor(now));
+        full = await buildHeartbeatBody({
+          version: APP_VERSION,
+          seq,
+          contributors: this.contributors,
+          logger: this.logger,
+        });
+      } catch (err) {
+        // The licence must still renew: without a seq the short body goes.
+        this.logger.warn(`Heartbeat body not built, sending {version} only: ${errorSummary(err)}`);
+      }
+    }
+
+    let answer: HeartbeatAnswer;
+    let delivered: boolean;
+    try {
+      answer = await client.heartbeat(auth, full ?? { version: APP_VERSION });
+      delivered = full !== null;
+    } catch (err) {
+      if (full && err instanceof ParentRefusal && err.status === 422) {
+        // A body refused again is retried less often: 6 h the first time, then daily. It is said once (log and licence screen).
+        this.bodyRefusalStreak += 1;
+        const waitMs = this.bodyRefusalStreak === 1 ? VERSION_ONLY_FALLBACK_MS : REPEATED_REFUSAL_FALLBACK_MS;
+        this.versionOnlyUntil = now.getTime() + waitMs;
+        if (!this.bodyRefusal || this.bodyRefusal.code !== err.code) {
+          this.bodyRefusal = { code: err.code, since: this.bodyRefusal?.since ?? now };
+          this.logger.warn(
+            `Heartbeat body refused (${err.code}); sending {version} only, the full body is tried again every ${waitMs / 3_600_000} h or more. Usage data does not reach the centre.`,
+          );
+        }
+        try {
+          answer = await client.heartbeat(auth, { version: APP_VERSION });
+          delivered = false;
+        } catch (err2) {
+          return this.heartbeatNotAnswered(err2);
+        }
+      } else {
+        return this.heartbeatNotAnswered(err);
+      }
+    }
+
+    await this.store.setLastContact(now).catch((e) => this.logger.warn(`last_contact_at not stored: ${errorSummary(e)}`));
+    // Only a body that carried the contributors' fields counts for them: an error count
+    // reset by a {version} beat would be lost.
+    if (delivered && full) {
+      // The centre's seq window is measured from what it took, not from what was only tried.
+      await this.store.acceptHeartbeatSeq(full.seq).catch((e) => this.logger.warn(`accepted seq not stored: ${errorSummary(e)}`));
+      if (this.bodyRefusal) this.logger.log('Heartbeat body accepted again; usage data reaches the centre');
+      this.bodyRefusal = null;
+      this.bodyRefusalStreak = 0;
+      const included = contributedBy(full);
+      await acknowledgeAll(this.contributors.filter((c) => included.has(c.name)), answer, this.logger);
+    }
+    return answer;
+  }
+
+  private heartbeatNotAnswered(err: unknown): null {
+    if (err instanceof ParentUnavailable || err instanceof ParentRefusal) {
+      this.logger.warn(`Heartbeat not answered: ${err.message}`);
+      const now = this.now();
+      // A renewal that is due could not even be asked for: the reception should know.
+      if (this.held && renewalDue(this.held.record.envelope.payload, now)) {
+        this.renewal = {
+          lastAttemptAt: now.toISOString(),
+          ok: false,
+          error: err instanceof ParentRefusal ? 'refused' : 'unavailable',
+        };
+      }
+      return null;
+    }
+    throw err;
   }
 
   /** memory.lastServerTime only moves forward: the rollback guard never weakens. */

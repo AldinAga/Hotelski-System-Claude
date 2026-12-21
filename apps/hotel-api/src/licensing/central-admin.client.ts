@@ -1,4 +1,5 @@
 import { signRequest, type LicenseEnvelope, type SignedKeySet } from '@platform/licensing';
+import type { HeartbeatAnswer, HeartbeatBody, UpdateTarget, VersionOnlyBody } from './heartbeat-payload';
 
 // HTTP transport to the Central Admin Panel's installation API. It signs,
 // sends and classifies answers; it decides nothing about the licence.
@@ -38,7 +39,19 @@ export interface ActivationResponse {
   keySet: SignedKeySet;
 }
 
-export type LicenceFetch = { status: 'unchanged' } | { status: 'changed'; envelope: unknown };
+/** POST /v1/crash-reports body (H10: message, stack and a context of kind and route, never data). */
+export interface CrashReportBody {
+  product: string;
+  version: string;
+  occurredAt: string;
+  message: string;
+  stack?: string;
+  context?: Record<string, unknown>;
+  /** UUID chosen once per crash and kept for every resend. */
+  reportId?: string;
+}
+
+export type LicenceFetch ={ status: 'unchanged' } | { status: 'changed'; envelope: unknown };
 
 export interface CentralAdminClientOptions {
   baseUrl: string;
@@ -110,12 +123,13 @@ export class CentralAdminClient {
     return { status: 'changed', envelope };
   }
 
-  /** POST /v1/heartbeat; the body is exactly {version}. */
-  async heartbeat(
-    auth: InstallationAuth,
-    version: string,
-  ): Promise<{ serverTime: string; latestRevision: number | null }> {
-    const res = await this.send('POST', '/v1/heartbeat', JSON.stringify({ version }), auth);
+  /**
+   * POST /v1/heartbeat. Reads serverTime and latestRevision as before and,
+   * new, releaseChannel and target. A missing or malformed target is "unknown"
+   * (undefined), never null: an old centre must not clear a stored target.
+   */
+  async heartbeat(auth: InstallationAuth, heartbeat: HeartbeatBody | VersionOnlyBody): Promise<HeartbeatAnswer> {
+    const res = await this.send('POST', '/v1/heartbeat', JSON.stringify(heartbeat), auth);
     const body = await readJson(res);
     const latest = body?.latestRevision;
     if (
@@ -124,7 +138,24 @@ export class CentralAdminClient {
     ) {
       throw new ParentUnavailable('Centralni admin je vratio neočekivan odgovor na heartbeat.');
     }
-    return { serverTime: body.serverTime, latestRevision: latest };
+    const answer: HeartbeatAnswer = { serverTime: body.serverTime, latestRevision: latest };
+    if (body.releaseChannel === 'stable' || body.releaseChannel === 'beta') answer.releaseChannel = body.releaseChannel;
+    if (body.target === null) answer.target = null;
+    else {
+      const target = parseTarget(body.target);
+      if (target) answer.target = target;
+    }
+    return answer;
+  }
+
+  /** POST /v1/crash-reports; 202 with the id of the stored report. A repeat of a reportId answers the same id. */
+  async crashReport(auth: InstallationAuth, report: CrashReportBody): Promise<{ id: string }> {
+    const res = await this.send('POST', '/v1/crash-reports', JSON.stringify(report), auth);
+    const body = await readJson(res);
+    if (typeof body?.id !== 'string') {
+      throw new ParentUnavailable('Centralni admin je vratio neočekivan odgovor na izveštaj o padu.');
+    }
+    return { id: body.id };
   }
 
   /** Public route: every key set published after `issuedAt`, oldest first. */
@@ -192,6 +223,33 @@ export class CentralAdminClient {
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+/** The target of the heartbeat answer, or undefined when it is not what the centre documents. */
+function parseTarget(raw: unknown): UpdateTarget | undefined {
+  if (!isObject(raw)) return undefined;
+  const { version, channel, artifacts, protocolMin, protocolMax, notes } = raw;
+  if (typeof version !== 'string' || version === '') return undefined;
+  if (channel !== 'stable' && channel !== 'beta') return undefined;
+  if (!Array.isArray(artifacts)) return undefined;
+  if (!Number.isSafeInteger(protocolMin) || !Number.isSafeInteger(protocolMax)) return undefined;
+  if (!(notes === null || notes === undefined || typeof notes === 'string')) return undefined;
+  const parsed: UpdateTarget['artifacts'] = [];
+  for (const a of artifacts) {
+    if (!isObject(a) || typeof a.name !== 'string' || typeof a.ref !== 'string') return undefined;
+    if (typeof a.digest !== 'string' || !DIGEST.test(a.digest)) return undefined;
+    parsed.push({ name: a.name, ref: a.ref, digest: a.digest });
+  }
+  return {
+    version,
+    channel,
+    artifacts: parsed,
+    protocolMin: protocolMin as number,
+    protocolMax: protocolMax as number,
+    notes: notes ?? null,
+  };
 }
 
 // Parsed with this realm's JSON, not res.json(): the SDK's canonicalizer only
