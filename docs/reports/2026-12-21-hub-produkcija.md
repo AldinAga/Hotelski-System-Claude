@@ -5,7 +5,7 @@ Grana `phase-lic4-hub` (od `origin/master` `c7102b6`), lokalno, nije pushovana.
 ## Pre i posle
 
 Pre: hub je startovao sa bilo kojim `HUB_CENTRAL_ADMIN_URL` i `HUB_ROOT_KEYSET`. `.env.example` i
-compose daju staging vrednosti (`http://192.168.1.199:4100`), pa je produkcioni hub mogao tiho da
+compose daju staging vrednosti (Admin Panel na LAN-u, preko `http`), pa je produkcioni hub mogao tiho da
 radi prema staging Admin Panelu i da uparuje instalacije potpisane staging korenom.
 
 Posle: `HUB_ENV` je obavezan (`production`, `staging`, `development`). Bez njega, ili sa drugom
