@@ -196,11 +196,19 @@ describe('publish-release', () => {
       { status: 201, body: { id: 'r1', version: '9.9.9', channel: 'stable' } },
       { status: 201, body: { id: 'r1', version: '1.2.3', channel: 'beta' } },
       { status: 204, body: undefined },
+      // PR #19 review, finding 8: a 2xx whose body is valid JSON but no object, or no JSON at all.
+      { status: 201, raw: 'null' },
+      { status: 201, raw: '[]' },
+      { status: 201, raw: '7' },
+      { status: 200, raw: 'null' },
+      { status: 201, raw: 'ok' },
     ]) {
       reset(() => answer);
       const r = await run(goodArgs);
       assert.equal(r.code, 1, JSON.stringify(answer));
       assert.doesNotMatch(r.stdout, /Objavljeno/);
+      assert.match(r.stderr, /ne potvrđuje izdanje 1\.2\.3/, JSON.stringify(answer));
+      assert.doesNotMatch(r.stderr, /TypeError/, JSON.stringify(answer));
     }
   });
 
