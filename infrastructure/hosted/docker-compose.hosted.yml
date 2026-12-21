@@ -43,6 +43,8 @@ services:
       # A crash that ends the process is written here and reported at the next start; the volume keeps it
       # when `docker compose up -d` recreates the container after an image update.
       HOTEL_CRASH_SPOOL_DIR: /var/lib/hotel-spool
+      # false in <slug>.env switches crash reports off (listener and sender); without it they are on.
+      HOTEL_CRASH_REPORTS: ${HOTEL_CRASH_REPORTS:-true}
     volumes:
       - hotel-spool:/var/lib/hotel-spool
     ports:

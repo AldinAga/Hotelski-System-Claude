@@ -107,6 +107,24 @@ test('env example lists the per-client secrets empty and the runbook is honest a
   for (const k of ['HOTEL_CLIENT_SLUG', 'HOTEL_IMAGE', 'HOTEL_ROOT_KEYSET', 'HOTEL_SECRET_KEY', 'HOTEL_POSTGRES_PASSWORD']) {
     assert.match(e, new RegExp('^' + k + '=\\s*$', 'm'), `${k} must be present and empty`);
   }
-  assert.match(readme, /nema rezervnih kopija|no backup/i);
-  assert.match(readme, /kind: hosted|hosted/);
+  assert.match(readme, /^- There is no backup\./m);
+  // The installation in the Centralni admin must be of kind hosted: the exact runbook sentence, not any "hosted".
+  assert.match(readme, /an\s+installation with kind `hosted` and copy its activation code/);
+});
+
+test('HOTEL_CRASH_REPORTS from the env file reaches the api container, on by default', () => {
+  const api = code.slice(code.indexOf('\n  api:'), code.indexOf('\n  web:'));
+  assert.ok(api.length > 0, 'api service not found');
+  assert.match(api, /^\s+HOTEL_CRASH_REPORTS:\s*\$\{HOTEL_CRASH_REPORTS:-true\}\s*$/m);
+  assert.match(live(env), /^HOTEL_CRASH_REPORTS=(true|false)\s*$/m);
+});
+
+test('the image user can write the spool volume (no USER without a chown of the spool directory)', () => {
+  const dockerfile = readFileSync(join(dir, '..', 'docker', 'Dockerfile'), 'utf8');
+  const finalStage = live(dockerfile).split(/^FROM /m).pop();
+  const user = finalStage.match(/^USER\s+(\S+)/m);
+  if (user && user[1] !== 'root' && user[1] !== '0') {
+    // A named volume takes the owner of the image directory: it must exist and belong to that user.
+    assert.match(finalStage, new RegExp(`chown[^\\n]*${user[1]}[^\\n]*/var/lib/hotel-spool`));
+  }
 });
