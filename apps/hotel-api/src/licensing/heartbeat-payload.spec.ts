@@ -1,5 +1,6 @@
 import {
   acknowledgeAll,
+  assertNestedShape,
   assertOwnership,
   buildHeartbeatBody,
   CONTRIBUTOR_TIMEOUT_MS,
@@ -11,6 +12,7 @@ import {
   type HeartbeatAnswer,
   type HeartbeatContributor,
 } from './heartbeat-payload';
+import type { LicenceState } from './licence.service';
 import { HOTEL_PROTOCOL_VERSION } from './protocol';
 
 const logger = () => ({ warn: jest.fn(), error: jest.fn() });
@@ -78,6 +80,14 @@ describe('heartbeat body', () => {
       expect(body).toEqual({ version: '0.1.0', protocolVersion: 1, seq: 1 });
       expect(JSON.stringify(body)).not.toMatch(/Petar|primer/);
       expect(String(log.error.mock.calls[0]?.[0])).toContain(field);
+    });
+
+    it('every licence state the metrics contributor can report passes (a new state fails typecheck here first)', () => {
+      const states: Record<LicenceState, true> = { VALID: true, GRACE: true, EXPIRED: true, INVALID: true, NOT_ACTIVATED: true };
+      for (const state of Object.keys(states)) {
+        expect(() => assertNestedShape('metrics', { metrics: { units_active: 0, licence_state: state } })).not.toThrow();
+      }
+      expect(() => assertNestedShape('telemetry', { services: { db: 'down', outbox: 'degraded' } })).not.toThrow();
     });
 
     it('every metric the metrics contributor may send is on the list, and only those', () => {
