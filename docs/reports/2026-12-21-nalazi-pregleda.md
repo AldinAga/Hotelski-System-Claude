@@ -121,9 +121,24 @@ ali nisu pokrenuti na računaru i nisu provereni mutacijom; za svaki je navedeno
    „an equal issued_at" (oba redosleda) i „a verified row dated ahead of the hub"; stari kod je redosled vodio po
    satu huba i pustio kasniji upis kod jednakog vremena.
 3. **`/health` (srednji).** 503 `credential_refused` dok Centralni admin odbija token, i 503 `licence_never_verified`
-   dok tenanti postoje, a nijedan nema proveren red posle neuspele provere u tom procesu. Odluka: bez tenanta i pre
-   prve provere ostaje 200 (nov hub i deploy bez saobraćaja nisu greška). Go-live korak 6 to opisuje. Testovi: 401/403
-   test sada traži 503, novi test „licence_never_verified" (stari kod je vraćao 200).
+   dok tenanti postoje, a nijedan nema proveren red. Uslov „posle neuspele provere u tom procesu" je zamenjen u
+   follow-up-u (dole): 3 min posle starta je 200, posle toga 503 i bez saobraćaja, a hub sam proverava jednog tenanta.
+   Testovi: 401/403 test traži 503, „licence_never_verified" i testovi startnog roka.
+
+## Follow-up posle spajanja #18 (grana `phase-followup`)
+
+Po jedan commit po temi. Nalazi sa izmenom ponašanja imaju test koji pada na kodu pre izmene: držanje kroz 429 i sat
+unazad (A1, A4), startni rok i provera pri startu (A2), budžet šetnje ključeva (A5), `HubNotConfigured` i upozorenje
+za `installationId` (A6), `CheckRejected` i NaN sat (B), isključivanje izveštaja o padu, kapa poslatih redova, 404
+bez koda i telo `null` u `publish-release` (C). Testovi iz A3 (supersedes u memoriji, sat unazad u `modules()`, red
+pre `0010`, gornja granica jittera, redosled težine) i testovi za 404 provere i `GET /v1/keys` 500 sa `keySets`
+**prolaze i na starom kodu**: čuvaju postojeće ponašanje i padaju tek na mutaciji (npr. bez uslova za red ispred
+sata u `supersedes`, bez `now < checkedAt` u `modules()`, `received_at` null čitan kao 0, jitter bez donje ili gornje
+granice, `if (status === 404) return none`, čitanje tela na 500).
+
+Odluke: 429 produžava držanje samo ako je `active` odgovor bio važeći ili je prestao da važi manje od 5 min pre te
+provere (tihi sajt bez zahteva duže od toga ostaje `none` kroz razmak, kao kod ispada). `seq_out_of_range` posle
+vraćanja baze centra se ne popravlja sam; ručni postupak je u `docs/produkcija-licenca.md`.
 4. **Stanje ispada (srednji).** Ispad se vodi po tenantu, poruka je za najteži ishod, obrisan tenant ne drži `/health`.
    429 poštuje `Retry-After` (najviše 1 h), i na `GET /v1/keys`. Fake Centralni admin dobio je opciono polje
    `headers` (aditivno). Testovi: „outage state is per tenant", „a 429 with Retry-After", i u `signed-check`

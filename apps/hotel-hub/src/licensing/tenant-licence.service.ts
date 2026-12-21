@@ -304,7 +304,10 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       const retryAt = wait === null ? undefined : now + wait + Math.floor(this.random() * THROTTLE_JITTER_MS);
       // Held now, or it stopped being held less than LICENCE_CACHE_MS ago (its window, or the previous 429's backoff,
       // ran out just before this check): a long-gone answer is not revived by a 429.
-      const heldEnd = last?.answer?.status === 'active' ? Math.max(last.receivedAt + LICENCE_CACHE_MS, last.heldUntil ?? 0) : null;
+      // heldUntil lives only in this process's cache: keep it when the newest answer is that same answer from the database.
+      const cached = this.cache.get(tenantId);
+      const lastHeldUntil = last && cached && cached.answeredAt === last.answeredAt ? (cached.heldUntil ?? last.heldUntil) : last?.heldUntil;
+      const heldEnd = last?.answer?.status === 'active' ? Math.max(last.receivedAt + LICENCE_CACHE_MS, lastHeldUntil ?? 0) : null;
       const stillHeld =
         !!last && (held(last, now).status === 'active' || (heldEnd !== null && now >= heldEnd && now - heldEnd < LICENCE_CACHE_MS));
       const kept: Entry = {

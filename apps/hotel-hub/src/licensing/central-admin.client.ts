@@ -299,7 +299,14 @@ export class CentralAdminClient {
     for (let page = 0; page < MAX_KEY_PAGES; page++) {
       const left = deadline - Date.now();
       if (left <= 0) throw new AdminPanelUnavailable(`GET /v1/keys: key walk took longer than ${this.keyWalkBudgetMs} ms`);
-      const res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' }, Math.min(this.timeoutMs, left));
+      let res: Response;
+      try {
+        res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' }, Math.min(this.timeoutMs, left));
+      } catch (err) {
+        // The page was cut at the end of the budget: say so, not just "aborted".
+        if (Date.now() >= deadline) throw new AdminPanelUnavailable(`GET /v1/keys: key walk took longer than ${this.keyWalkBudgetMs} ms`);
+        throw err;
+      }
       // A 429 here backs the tenant off exactly as one on the check itself.
       if (res.status === 429) throw new AdminPanelThrottled(retryAfterMs(res.headers.get('retry-after'), this.now()), 'GET /v1/keys');
       const body = res.status === 200 ? await readJson(res) : null;

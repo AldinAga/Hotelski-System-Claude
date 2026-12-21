@@ -797,6 +797,16 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     } finally {
       process.env.HUB_CENTRAL_ADMIN_URL = saved;
     }
+    // The same for HUB_ROOT_KEYSET, which only the answer's verification reads.
+    const root = process.env.HUB_ROOT_KEYSET;
+    delete process.env.HUB_ROOT_KEYSET;
+    try {
+      clock += LICENCE_CACHE_MS;
+      await licence.modules(id);
+      expect(await licence.adminPanelOutage()).toMatchObject({ kind: 'not_configured' });
+    } finally {
+      process.env.HUB_ROOT_KEYSET = root;
+    }
   });
 
   // Follow-up of #18, A2: inside the startup grace (deploy.sh waits for healthy) licence faults are named with 200.
@@ -840,9 +850,10 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     const { id, clientId } = await tenant('a');
     fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
     await licence.modules(id);
-    licence.startedAt = clock;
     fake.setRefusal({ status: 403, code: 'forbidden_role' });
     clock += LICENCE_CACHE_MS;
+    // A process that has just started (and is still in its grace) sees the refusal.
+    licence.startedAt = clock;
     await licence.modules(id);
     await request(app.getHttpServer())
       .get('/health')
