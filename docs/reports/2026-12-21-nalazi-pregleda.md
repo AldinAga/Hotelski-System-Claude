@@ -20,10 +20,12 @@ stare module); bez provere u memoriji isti proces u okviru 5 min vraća stariji 
 
 ## 2. Svaki ne-200 je držao tenanta otvorenim do `graceUntil`
 
-Promena: `central-admin.client.ts` razlikuje vrstu greške. Novi `AdminPanelRejected` dobijaju 404, 422, 429 i svaki
-drugi 4xx osim 401/403, kao i 200 koji hub ne može da pročita. `tenant-licence.service.ts` tada zatvara tenanta
+Promena: `central-admin.client.ts` razlikuje vrstu greške. Novi `AdminPanelRejected` dobijaju 404, 422 i svaki
+drugi 4xx osim 401/403/429, kao i 200 koji hub ne može da pročita. `tenant-licence.service.ts` tada zatvara tenanta
 (`none`), upisuje to i u `tenant_licence` i ne prijavljuje ispad na `/health`. Ispad (poslednji `active` važi do
-`graceUntil`) su još samo mreža, istek, 5xx i 200 `status: "error"`. 401/403 ostaju kao do sada: odbijen token
+`graceUntil`) su još samo mreža, istek, 5xx, 429 i 200 `status: "error"`. Po odluci orkestratora (2026-12-21) 429
+je prekid, a ne odbijanje (`AdminPanelThrottled`): stanje ostaje, a taj tenant (ne ceo token) se ponovo pita tek
+posle 5 min plus nasumičnih 0–60 s (`random` je ubrizgan, pa je test deterministički). 401/403 ostaju kao do sada: odbijen token
 huba, tenant zadržava poslednji odgovor po svom roku. Tabela „HTTP ishod → ponašanje huba" je u
 `docs/contracts/admin-panel.md`, odeljak „Faza 3: hotel-hub pita za module tenanta".
 
@@ -31,9 +33,10 @@ Testovi (`test/tenant-licence.e2e-spec.ts`):
 
 | Test | Pada bez popravke jer |
 |---|---|
-| „404 (deleted client) / 422 / 429 / an unreadable 200 closes a tenant whose licence runs 30 more days" | stari kod drži `active` do `graceUntil` (30 dana): prvi `toEqual(none)` pada |
+| „404 (deleted client) / 422 / an unreadable 200 closes a tenant whose licence runs 30 more days" | stari kod drži `active` do `graceUntil` (30 dana): prvi `toEqual(none)` pada |
 | isti test, drugi poziv u okviru 5 min, javna ruta 403 i restart tokom kasnijeg ispada | proverava da keš i `tenant_licence` ne vraćaju stari `active` |
-| „502 / 503 / a timeout is an outage: the active answer holds until graceUntil, then none" | čuva ponašanje koje mora da ostane: drži do `graceUntil - 1`, zatvara tačno u `graceUntil` |
+| „502 / 503 / 429 / a timeout is an outage: the active answer holds until graceUntil, then none" | čuva ponašanje koje mora da ostane: drži do `graceUntil - 1`, zatvara tačno u `graceUntil`; 429 bi kao odbijanje dao `none` |
+| „429 backs off only that tenant, 5 minutes plus its own jitter" | bez razmaka tenant b (jitter 30 s) pita već posle 5 min (jedan zahtev više); razmak za ceo token bi zadržao i tenanta c |
 
 Otvorena stavka (pretpostavka huba): da Centralni Admin za obrisanog ili opozvanog klijenta na
 `/v1/licenses/check` vraća 404 (a ne 5xx) nije potvrđeno; to je pitanje za Centralni Admin.
@@ -106,13 +109,12 @@ lokalnim putanjama: nijedan dodat red ih nema.
 
 ## Šta je ostalo
 
-- 429 zatvara tenanta do sledeće provere (5 min). Ako Centralni Admin ograničava ceo token, preopterećenje zatvara
-  sve tenante na 5 min. To traži zadatak; ako nije željeno, 429 treba vratiti među ispade.
-- Zatvoren tenant (`none`) se upisuje u `tenant_licence` i prepisuje poslednji dobar red. Ako posle 429 ili 404 od
-  proksija (npr. HTML stranica) dođe ispad, tenant sa plaćenom licencom ostaje zatvoren ceo ispad. Bez upisa bi
-  restart tokom ispada vratio stari `active`, pa i obrisan klijent ostao otvoren. Odluku po statusu donosi vlasnik.
-- `apps/hotel-hub/src/licensing/central-admin.client.ts` dira i paralelna grana `phase-hub-signed-check`: nova
-  klasa `AdminPanelRejected`, linija statusa (5xx / ostali ne-200), tri mesta koja bacaju grešku za telo odgovora,
+- Zatvoren tenant (`none`) se upisuje u `tenant_licence` i prepisuje poslednji dobar red; ostaje zatvoren i kroz
+  kasniji ispad (odluka orkestratora 2026-12-21). Rizik: 404 od proksija (npr. HTML stranica) zatvara i tenanta sa
+  plaćenom licencom do sledećeg pravog odgovora.
+- 429 se na `/health` vidi kao ispad („Centralni admin nije dostupan"), iako Admin Panel odgovara.
+- `apps/hotel-hub/src/licensing/central-admin.client.ts` dira i paralelna grana `phase-hub-signed-check`: nove
+  klase `AdminPanelRejected` i `AdminPanelThrottled`, linije statusa (5xx / 429 / ostali ne-200), tri mesta koja bacaju grešku za telo odgovora,
   nov `case 'error'` i komentari. `test/fake-central-admin.ts` nije menjan. Očekivati konflikt pri spajanju.
 - 200 `status: "error"` je i dalje ispad (greška kataloga u Centralnom Adminu, ne tenanta); zadatak to nije imenovao.
 - IP adresa NAS-a ostaje u `docs/produkcija-*.md`, ugovorima i test fajlovima (staging vrednosti u testovima); ova

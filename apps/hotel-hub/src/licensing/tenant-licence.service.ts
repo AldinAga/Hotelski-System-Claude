@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
-import { AdminPanelRefused, AdminPanelRejected, AdminPanelUnavailable, CentralAdminClient, type Limits } from './central-admin.client';
+import { AdminPanelRefused, AdminPanelRejected, AdminPanelThrottled, AdminPanelUnavailable, CentralAdminClient, type Limits } from './central-admin.client';
 
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
@@ -22,9 +22,10 @@ import { AdminPanelRefused, AdminPanelRejected, AdminPanelUnavailable, CentralAd
 //
 // A 401/403 (our token refused) is logged once at error level with the Admin
 // Panel's code, and /health shows it until an answer comes back; the last answer
-// keeps its terms as in an outage. Only a network failure, a timeout, a 5xx and
-// a 200 `error` are an outage: /health shows since when (status stays 200). Any
-// other 4xx (404 deleted client, 422, 429) or an unreadable 200 is no outage and
+// keeps its terms as in an outage. Only a network failure, a timeout, a 5xx, a
+// 429 and a 200 `error` are an outage: /health shows since when (status stays
+// 200). A 429 also backs off that tenant alone for 5 min plus a random 0-60 s.
+// Any other 4xx (404 deleted client, 422) or an unreadable 200 is no outage and
 // holds nothing: the tenant is `none` until the next answer, also in tenant_licence.
 // The table: docs/contracts/admin-panel.md, "Faza 3: hotel-hub pita za module tenanta".
 
@@ -53,7 +54,12 @@ interface Entry {
   holdsUntil: number | null;
   /** Last attempt, answered or not. */
   checkedAt: number;
+  /** After a 429: the next attempt for this tenant (5 min plus jitter); otherwise checkedAt + LICENCE_CACHE_MS. */
+  retryAt?: number;
 }
+
+/** The most a 429 backoff adds to LICENCE_CACHE_MS, drawn per tenant so throttled tenants do not retry together. */
+export const THROTTLE_JITTER_MS = 60_000;
 
 // A type alias, not an interface: drizzle's execute<T> needs T assignable to Record<string, unknown>.
 type StoredRow = {
@@ -75,6 +81,8 @@ export class TenantLicenceService {
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
   now: () => number = Date.now;
+  /** [0, 1) for the 429 jitter; the e2e spec fixes it. */
+  random: () => number = Math.random;
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -95,7 +103,7 @@ export class TenantLicenceService {
   async modules(tenantId: string): Promise<TenantModules> {
     const now = this.now();
     const entry = this.cache.get(tenantId);
-    if (!entry || now - entry.checkedAt >= LICENCE_CACHE_MS) return this.refresh(tenantId, entry, now);
+    if (!entry || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS)) return this.refresh(tenantId, entry, now);
     return held(entry, now);
   }
 
@@ -134,7 +142,7 @@ export class TenantLicenceService {
       return answer;
     } catch (err) {
       if (err instanceof AdminPanelRejected) {
-        // It answered, just not with a licence (404 deleted client, 422, 429, unreadable): closed, and kept so, also
+        // It answered, just not with a licence (404 deleted client, 422, unreadable): closed, and kept so, also
         // in tenant_licence, so a later outage or restart cannot fall back to an older active answer.
         this.unreachable = null;
         this.log.warn(`tenant ${tenantId}: ${err.message}; closed until the next answer`);
@@ -163,6 +171,8 @@ export class TenantLicenceService {
         answeredAt: last?.answeredAt ?? 0,
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
+        // 429: back off this tenant only, 5 min plus up to THROTTLE_JITTER_MS so throttled tenants spread out.
+        ...(err instanceof AdminPanelThrottled ? { retryAt: now + LICENCE_CACHE_MS + Math.floor(this.random() * THROTTLE_JITTER_MS) } : {}),
       };
       this.remember(tenantId, kept);
       return held(kept, now);

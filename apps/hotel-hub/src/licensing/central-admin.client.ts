@@ -37,8 +37,8 @@ function isoTime(...values: unknown[]): string | null {
 }
 
 /**
- * An answer the hub acts on. `error`, a network failure and 5xx throw AdminPanelUnavailable; another 4xx and an
- * unreadable 200 throw AdminPanelRejected. Not active: no modules, no limits.
+ * An answer the hub acts on. `error`, a network failure, 5xx and 429 (AdminPanelThrottled) throw
+ * AdminPanelUnavailable; another 4xx and an unreadable 200 throw AdminPanelRejected. Not active: no modules, no limits.
  */
 export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none' };
 
@@ -69,7 +69,18 @@ export class AdminPanelRefused extends AdminPanelUnavailable {
 }
 
 /**
- * The Admin Panel answered, but not with a licence: a 4xx other than 401/403 (404 deleted client, 422, 429) or a
+ * 429 rate_limited: an interruption, not a licence answer (orchestrator ruling 2026-12-21). The last answer keeps its
+ * terms as in an outage, and TenantLicenceService backs off this tenant for 5 min plus a per-tenant jitter.
+ */
+export class AdminPanelThrottled extends AdminPanelUnavailable {
+  constructor() {
+    super('HTTP 429 rate_limited');
+    this.name = 'AdminPanelThrottled';
+  }
+}
+
+/**
+ * The Admin Panel answered, but not with a licence: a 4xx other than 401/403/429 (404 deleted client, 422) or a
  * 200 the hub cannot read. Not an outage, so nothing is held: the tenant is closed (TenantLicenceService).
  */
 export class AdminPanelRejected extends Error {
@@ -107,6 +118,7 @@ export class CentralAdminClient {
       throw new AdminPanelRefused(res.status, typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : `http_${res.status}`);
     }
     if (res.status >= 500) throw new AdminPanelUnavailable(`HTTP ${res.status}`);
+    if (res.status === 429) throw new AdminPanelThrottled();
     if (res.status !== 200) throw new AdminPanelRejected(`HTTP ${res.status}`);
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     switch (body?.status) {

@@ -66,6 +66,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     jest.restoreAllMocks();
     clock = Date.parse('2026-12-09T10:00:00Z');
     licence.now = () => clock;
+    licence.random = Math.random;
   });
 
   async function tenant(slug: string, publicKey: string | null = null): Promise<{ id: string; clientId: string }> {
@@ -255,7 +256,6 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   it.each([
     ['404 (deleted client)', (_c: string) => fake.setRefusal({ status: 404, code: 'not_found' })],
     ['422', (_c: string) => fake.setRefusal({ status: 422, code: 'validation_failed' })],
-    ['429', (_c: string) => fake.setRefusal({ status: 429, code: 'rate_limited' })],
     ['an unreadable 200', (c: string) => fake.setAnswer(c, { status: 'active', modules: 'hotel.booking_engine', limits: {} })],
   ])('%s closes a tenant whose licence runs 30 more days: none, kept so, also after a restart, and no outage', async (_name, fail) => {
     const { id, clientId } = await tenant('a', 'pk_a');
@@ -287,6 +287,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   it.each([
     ['502', () => fake.setRefusal({ status: 502, code: 'bad_gateway' })],
     ['503', () => fake.setDown(true)],
+    // Orchestrator ruling 2026-12-21: 429 is an interruption, not a licence refusal.
+    ['429', () => fake.setRefusal({ status: 429, code: 'rate_limited' })],
     ['a timeout', () => jest.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))],
   ])('%s is an outage: the active answer holds until graceUntil, then none', async (_name, fail) => {
     const start = clock;
@@ -304,6 +306,43 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     clock = graceUntil;
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
     fake.setDown(false);
+  });
+
+  it('429 backs off only that tenant, 5 minutes plus its own jitter: no request before, then one; other tenants are asked', async () => {
+    const start = clock;
+    const a = await tenant('a');
+    const b = await tenant('b');
+    const c = await tenant('c');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    const answer = { ...active, subscriptionStatus: 'active', graceUntil: new Date(start + 30 * DAY_MS).toISOString() };
+    for (const t of [a, b, c]) fake.setAnswer(t.clientId, answer);
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+
+    // a draws 0 (no jitter), b draws 0.5 (30 s).
+    licence.random = jest.fn().mockReturnValueOnce(0).mockReturnValueOnce(0.5);
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    clock = start + LICENCE_CACHE_MS;
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+    const throttled = start + LICENCE_CACHE_MS;
+    fake.setRefusal(null);
+
+    // Inside the backoff: the held answer, no request for a or b.
+    const hits = fake.hits();
+    clock = throttled + LICENCE_CACHE_MS - 1;
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+    expect(fake.hits()).toBe(hits);
+    // The backoff is per tenant, not per token: c, never throttled, is asked at once.
+    expect(await licence.modules(c.id)).toEqual(active);
+    expect(fake.hits()).toBe(hits + 1);
+
+    // a after 5 minutes; b only 30 s later, by its own jitter.
+    clock = throttled + LICENCE_CACHE_MS;
+    await licence.modules(a.id);
+    await licence.modules(b.id);
+    expect(fake.hits()).toBe(hits + 2);
+    clock = throttled + LICENCE_CACHE_MS + 30_000;
+    expect(await licence.modules(b.id)).toEqual(active);
+    expect(fake.hits()).toBe(hits + 3);
   });
 
   // Review finding 1: a check that started earlier and finishes later must not overwrite the newer answer, neither

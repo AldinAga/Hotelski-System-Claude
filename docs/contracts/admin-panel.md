@@ -166,16 +166,18 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi postojeću rutu Admin Panela, b
 | 200 `status: "error"` (npr. promena kataloga) | ispad (greška Admin Panela, ne tenanta) | isto kao gore |
 | 401 `token_invalid`, 403 `forbidden_role` | odbijen token huba, nije ispad (`/health` ga prikazuje) | isto kao kod ispada: kvar je u tokenu huba, ne u licenci tenanta |
 | 404 (npr. obrisan klijent) | odbijeno, nije ispad | `none` odmah; upisuje se i u `tenant_licence`, pa ga ni kasniji ispad ni restart ne vraćaju na stari `active` |
-| 422, 429 i svaki drugi 4xx | odbijeno, nije ispad | isto kao 404 |
+| 429 `rate_limited` | prekid, kao ispad (odluka orkestratora 2026-12-21) | poslednji `active` važi do `graceUntil`; taj tenant se ponovo pita tek posle 5 min plus nasumičnih 0–60 s (po tenantu, ne za ceo token) |
+| 422 i svaki drugi 4xx | odbijeno, nije ispad | isto kao 404 |
 | 200 koji hub ne može da pročita (nije JSON, nepoznat `status`, loši `modules` ili `limits`) | odbijeno, nije ispad | isto kao 404 |
 | `HUB_CENTRAL_ADMIN_URL` ili `HUB_CENTRAL_ADMIN_TOKEN` nije postavljen | ispad | isto kao kod ispada |
 
 - **Otvoreno, pretpostavka hub-a:** da Admin Panel za obrisanog ili opozvanog klijenta na ovoj ruti vraća 404 (ili drugi
   4xx), a ne 200 `none` ili 5xx, nije potvrđeno iz Admin Panela. Hub oba slučaja zatvara (`none` je odgovor, 404 je
   odbijanje), ali 5xx bi tenanta držao do `graceUntil`. Potvrdu daje Centralni Admin.
-- 429 (`rate_limited`, `HostedThrottlerGuard`) po ovoj tabeli zatvara tenanta do sledeće provere (5 min). Ako Admin
-  Panel ograničava ceo token, a ne klijenta, preopterećenje zatvara sve tenante na 5 min; to je svesna odluka iz
-  pregleda (2026-12-21), a ne ispad.
+- 429 (`rate_limited`, `HostedThrottlerGuard`) ne zatvara tenanta: to je prekid, ne odgovor o licenci. Razmak od
+  5 min plus nasumičnih 0–60 s po tenantu sprečava da svi ograničeni tenanti pitaju u istom trenutku.
+- Zatvoren tenant (404, 422, nečitljiv 200) upisuje se u `tenant_licence` preko poslednjeg dobrog reda i ostaje
+  zatvoren i kroz kasniji ispad (odluka orkestratora 2026-12-21).
 - **Dok Admin Panel ne odgovara (od 2026-12-21, odluka orkestratora):** poslednji `active` odgovor važi po svom roku,
   do `graceUntil` (ako ga nema, do `currentPeriodEnd`), nikad duže. Globalnog prekidača od 24 h više nema: ispad sam
   ne zatvara sajt, booking, portal ni plaćanja tenanta čija licenca još traje. `active` odgovor bez ta dva datuma važi
@@ -222,7 +224,8 @@ Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e
   instalacije, proverljivu sa `HUB_ROOT_KEYSET`), ili da instalacija hubu preko sync kanala šalje svoju tekuću
   potpisanu licencu. To je zaseban zadatak u Admin Panel repou ili u protokolu huba.
 - Telo koje nije tačno `{ clientId: <UUID> }` (drugo polje, ne-UUID) je 422. Ruta ima `HostedThrottlerGuard`: prekoračenje
-  je 429 `rate_limited`. Oba hub tretira kao odbijanje (tabela gore): tenant je `none` do sledećeg odgovora.
+  je 429 `rate_limited`. Hub 422 tretira kao odbijanje (tenant `none`), a 429 kao prekid sa razmakom po tenantu
+(tabela gore).
 - `hotel-api` ovu rutu ne zove (koristi `/v1/installations/activate`, `/v1/license`, `/v1/heartbeat`, `/v1/keys`).
 
 **Pin korenog skupa (`HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET`):** isti parser (`@hotel/hub-protocol` `parseRootKeySet`,
