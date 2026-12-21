@@ -7,7 +7,7 @@
 # ključeva koji nije produkcioni, servis ne startuje, /health vraća 503, a log kaže šta ne valja (bez
 # vrednosti tajni). HOTEL_ROOT_KEYSET, HOTEL_SECRET_KEY, HUB_ROOT_KEYSET, HUB_CENTRAL_ADMIN_TOKEN i
 # HUB_INTERNAL_TOKEN i dalje dolaze iz env fajla (docker-compose.yml ih prosleđuje imenom).
-# hub-web ne čita HUB_ENV ni Centralni Admin, pa ovde nema blok.
+# hub-web danas ne čita HUB_ENV; dobija ga ipak, da obe usluge huba nose isto okruženje kad ga počne čitati.
 services:
   api:
     environment:
@@ -18,3 +18,6 @@ services:
     environment:
       HUB_ENV: production
       HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com
+  hub-web:
+    environment:
+      HUB_ENV: production

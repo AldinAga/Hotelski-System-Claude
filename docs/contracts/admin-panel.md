@@ -205,11 +205,11 @@ Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e
 | `active` | `subscriptionStatus` (`trial`, `active` ili `past_due`), `modules`, `limits`, `currentPeriodEnd`, `graceUntil` | moduli i limiti važe; grace posle `currentPeriodEnd` i dalje stiže kao `active` |
 | `expired` | `modules: []`, `limits: {}`, `currentPeriodEnd`, `graceUntil` | suspendovan |
 | `suspended`, `none` | `modules: []`, `limits: {}` | suspendovan / bez pretplate |
-| `error` | `code` (npr. promena kataloga) | „ne odgovara" |
+| `error` | `code` (npr. promena kataloga) | ispad (tabela gore) |
 
 - `limits`: broj je gornja granica, `null` je neograničeno, **ključ koji nedostaje je zabrana** (nikad neograničeno; isto
   kao `assertLimit` u `hotel-api`, `licence.service.ts`). Hub limite proverava po obliku (broj ≥ 0 ili `null`, inače
-  „ne odgovara") i nosi ih u `TenantModules.limits`; nijedna hub ruta ih još ne troši.
+  nečitljiv odgovor: tenant je `none`, tabela gore) i nosi ih u `TenantModules.limits`; nijedna hub ruta ih još ne troši.
 - `graceUntil` (inače `currentPeriodEnd`) određuje koliko `active` odgovor važi dok Admin Panel ne odgovara; bez njih
   odgovor važi samo 5 min. `subscriptionStatus` hub ne koristi (prikaz grace/past_due nije urađen: `/health` je javan
   i nije po tenantu). **Hub traži od Admin Panela:** `active` odgovor treba uvek da nosi `graceUntil` ili

@@ -129,9 +129,7 @@ export class TenantLicenceService {
           : { status: a.status === 'none' ? 'none' : 'suspended', modules: [], limits: {} };
       const holdsUntil = a.status === 'active' && a.holdsUntil !== null ? Date.parse(a.holdsUntil) : null;
       const fresh: Entry = { answer, answeredAt: now, holdsUntil, checkedAt: now };
-      // A slower check that started earlier does not replace a newer answer (here, nor in tenant_licence: store()).
-      const current = this.cache.get(tenantId);
-      if (!current || current.answeredAt <= now) this.cache.set(tenantId, fresh);
+      this.remember(tenantId, fresh);
       await this.store(tenantId, fresh);
       return answer;
     } catch (err) {
@@ -141,7 +139,7 @@ export class TenantLicenceService {
         this.unreachable = null;
         this.log.warn(`tenant ${tenantId}: ${err.message}; closed until the next answer`);
         const closed: Entry = { answer: NONE, answeredAt: now, holdsUntil: null, checkedAt: now };
-        this.cache.set(tenantId, closed);
+        this.remember(tenantId, closed);
         await this.store(tenantId, closed);
         return NONE;
       }
@@ -166,9 +164,15 @@ export class TenantLicenceService {
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
       };
-      this.cache.set(tenantId, kept);
+      this.remember(tenantId, kept);
       return held(kept, now);
     }
+  }
+
+  /** A slower check that started earlier does not replace what a later one already found (tenant_licence: store()). */
+  private remember(tenantId: string, e: Entry): void {
+    const current = this.cache.get(tenantId);
+    if (!current || current.checkedAt <= e.checkedAt) this.cache.set(tenantId, e);
   }
 
   private async store(tenantId: string, e: Entry): Promise<void> {

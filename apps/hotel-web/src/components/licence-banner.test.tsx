@@ -127,6 +127,8 @@ describe('LicenceBanner', () => {
     it.each([
       ['not_renewed', 'Centralni admin nije izdao novu licencu (pretplata nije produžena).'],
       ['invalid_licence', 'nova licenca nije prošla proveru potpisa i nije prihvaćena.'],
+      // fetchLicence's ParentRefusal: refused, with the backoff's next attempt.
+      ['refused', 'Centralni admin je odbio zahtev.'],
     ])('a failed fetch (%s) names its reason and the next check', async (error, reason) => {
       mockFetch({
         'GET /api/licence': {

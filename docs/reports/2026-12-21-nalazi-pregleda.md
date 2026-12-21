@@ -10,7 +10,8 @@ kaže zašto test po svojoj konstrukciji pada na kodu pre popravke; mutacije nis
 
 Promena: `apps/hotel-hub/src/licensing/tenant-licence.service.ts`. Upis u `tenant_licence` je uslovan
 (`ON CONFLICT … DO UPDATE … WHERE tenant_licence.answered_at <= EXCLUDED.answered_at`). Isto pravilo važi i za
-keš u memoriji: provera koja je počela ranije, a završila se kasnije, ne menja noviji odgovor.
+keš u memoriji, za svaki ishod provere (odgovor, odbijanje, ispad): provera koja je počela ranije, a završila se
+kasnije, ne menja ono što je kasnija provera već našla.
 
 Test: `test/tenant-licence.e2e-spec.ts`, „an older answer that arrives after a newer one does not replace it".
 Prva provera (počela u t1) se zadržava, druga (t2) dobija noviji odgovor, pa se prva pušta sa starijim. Pada bez
@@ -65,9 +66,10 @@ Testovi: `apps/hotel-hub/src/production-guard.spec.ts` i `apps/hotel-api/src/pro
 ## 5. Baner bez sata
 
 Promena: `apps/hotel-web/src/components/licence-banner.tsx`. GRACE („radi bez ograničenja do …") i upozorenje
-od 14 i 7 dana sada imaju i sat po vremenu objekta (`formatDateTime`), ne samo datum. U `lib/messages.ts`
-`safe_mode_blocked` više ne kaže „izmene nisu": po `SAFE_MODE_ALLOWED` (`safe-mode.ts`) odjava, naplata, računi i
-zatvaranje dana i dalje rade, pa poruka kaže da nije dozvoljena ova radnja.
+od 14 i 7 dana sada imaju i sat po vremenu objekta (`formatDateTime`), ne samo datum. Van samog nalaza: u
+`lib/messages.ts` `safe_mode_blocked` više ne kaže „izmene nisu". Po `SAFE_MODE_ALLOWED` (`safe-mode.ts`, pročitan
+ceo) odjava (`stay.check_out`), naplata (`folio.pay`), računi (`folio.document`) i zatvaranje dana
+(`business_day.close`) i dalje rade, pa poruka kaže da nije dozvoljena ova radnja.
 
 Testovi (`licence-banner.test.tsx`, `lib/api.test.ts`):
 
@@ -76,12 +78,12 @@ Testovi (`licence-banner.test.tsx`, `lib/api.test.ts`):
 | GRACE i upozorenja od 14/7 dana očekuju `… 11:00` | stari tekst je imao samo datum |
 | „GRACE shows the hour in the property zone" i upozorenje sa `23:30 UTC` | očekuju `4.11.2026 00:30` i `1.1.2027 00:30`: i stari kod i prikaz u UTC-u padaju |
 | `safe_mode_blocked` | stari tekst „izmene nisu" |
-| `not_renewed`, `invalid_licence`, `refused` (grana `ParentRefusal` heartbeat-a, bez `nextAttemptAt`) | samo pokrivenost: ova stanja su i ranije radila; testovi čuvaju tekst razloga i to da `refused` ne obećava sledeću proveru |
+| `not_renewed`, `invalid_licence`, `refused` iz `fetchLicence` (sa `nextAttemptAt`) i `refused` iz grane `ParentRefusal` heartbeat-a (bez `nextAttemptAt`) | samo pokrivenost: ova stanja su i ranije radila; testovi čuvaju tekst razloga i to da `refused` ne obećava sledeću proveru |
 
 ## 6. Produkcioni hub je radio kao staging
 
 Promena: `infrastructure/docker/docker-compose.production.yml` dobija blok `hub-api` sa `HUB_ENV: production` i
-`HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com`. `hub-web` ne čita `HUB_ENV`, pa nema blok. U
+`HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com`, i blok `hub-web` sa `HUB_ENV: production` (danas ga ne čita). U
 `docs/produkcija-licenca.md` je nova „Go-live lista" (koren u jednoj listi, koren u oba env ključa, oba compose
 fajla, `HOTEL_SECRET_KEY` i tokeni huba, kopija obe baze, provera posle starta); `docs/produkcija-hub.md` pokazuje na
 nju.
@@ -98,13 +100,20 @@ i `2026-12-21-vendor-licensing-040.md`. Test nije kod: provera je pretraga izve�
 
 ## Gitleaks
 
-`gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`, 2026-12-21: 6 commitova pre ovog
-izveštaja, „no leaks found". Ponovljeno i posle commita izveštaja.
+`gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`, 2026-12-21: „no leaks found"
+za sve commitove grane, i posle poslednjeg. Diff grane je pretražen i po IP adresi NAS-a, `ssh -i`, nalogu i
+lokalnim putanjama: nijedan dodat red ih nema.
 
 ## Šta je ostalo
 
 - 429 zatvara tenanta do sledeće provere (5 min). Ako Centralni Admin ograničava ceo token, preopterećenje zatvara
   sve tenante na 5 min. To traži zadatak; ako nije željeno, 429 treba vratiti među ispade.
+- Zatvoren tenant (`none`) se upisuje u `tenant_licence` i prepisuje poslednji dobar red. Ako posle 429 ili 404 od
+  proksija (npr. HTML stranica) dođe ispad, tenant sa plaćenom licencom ostaje zatvoren ceo ispad. Bez upisa bi
+  restart tokom ispada vratio stari `active`, pa i obrisan klijent ostao otvoren. Odluku po statusu donosi vlasnik.
+- `apps/hotel-hub/src/licensing/central-admin.client.ts` dira i paralelna grana `phase-hub-signed-check`: nova
+  klasa `AdminPanelRejected`, linija statusa (5xx / ostali ne-200), tri mesta koja bacaju grešku za telo odgovora,
+  nov `case 'error'` i komentari. `test/fake-central-admin.ts` nije menjan. Očekivati konflikt pri spajanju.
 - 200 `status: "error"` je i dalje ispad (greška kataloga u Centralnom Adminu, ne tenanta); zadatak to nije imenovao.
 - IP adresa NAS-a ostaje u `docs/produkcija-*.md`, ugovorima i test fajlovima (staging vrednosti u testovima); ova
   grana nije dodala nijednu.
