@@ -169,9 +169,10 @@ ne popravlja sam; ručni postupak je u `docs/produkcija-licenca.md`.
 2. Plafon lanca 429: `heldUntil` najviše prijem + 1 h. Pada na starom kodu: „a chain of short 429s" i izmenjen „a 429
    with a long Retry-After … at most an hour from its receipt".
 3. Proba pri startu: pokriveni su `onApplicationBootstrap` i interval (lažni tajmeri). Proba sada preskače prozor keša
-   (interval je jednak kešu, pa bi otkucaj padao tik unutar prozora), ali poštuje razmak posle 429, i bira tenanta sa
-   najstarijom proverom umesto uvek prvog po id-u. Pada na starom kodu: „the probe takes the tenant checked longest
-   ago". Test povezivanja prolazi i na starom kodu (pada bez `setInterval`).
+   (interval je jednak kešu, pa bi otkucaj padao tik unutar prozora), preskače tenante u razmaku posle 429 i bira
+   tenanta sa najstarijom proverom umesto uvek prvog po id-u. Padaju na starom kodu: „the probe takes the tenant
+   checked longest ago" i „a tenant in its 429 backoff does not hold the probe away". Test povezivanja prolazi i na
+   starom kodu (pada bez `setInterval`).
 4. Startni rok meri `performance.now()` (zamenljiv `uptime()`), ne sat zida. Test „the startup grace runs on a
    monotonic clock" ne prevodi se na starom kodu.
 5. Provere svežine su u `staleness()`; test proverava NaN u svakom operandu, i grananje `expired` posebno (kroz klijent
