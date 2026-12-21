@@ -744,24 +744,22 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   // Follow-up of #18, A1: the hub may not ask before retryAt, so an active answer without dates must not drop to none
   // 5 minutes into an hour-long backoff; a 429 again at retryAt keeps holding it.
   // PR #19 review, finding 2: never more than MAX_THROTTLE_HOLD_MS after the answer was received.
-  // With @platform/licensing 0.5.x the kit refuses a signed active answer without both dates, so an answer without
-  // dates (holdsUntil null) can no longer come from the fake Admin Panel: the next check of the client returns one.
-  const datelessOnce = () =>
-    jest.spyOn(app.get(CentralAdminClient), 'check').mockResolvedValueOnce({
-      status: 'active',
-      modules: ['hotel.core'],
-      limits: {},
-      holdsUntil: null,
-      issuedAt: new Date(clock).toISOString(),
-    });
+  // With @platform/licensing 0.5.x a signed active answer always has both dates, but tenant_licence.holds_until is
+  // nullable: a verified row written before the kit (or by an older image) holds an active answer without dates.
+  // These tests start from such a row, the way a restarted hub reads it, not from a mocked client.
+  const datelessRow = (tenantId: string, received: number) =>
+    db.pool.query(
+      `INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at, received_at, verified)
+       VALUES ($1, 'active', '["hotel.core"]', '{}', NULL, $2, $2, true)`,
+      [tenantId, new Date(received).toISOString()],
+    );
 
   it('a 429 with a long Retry-After holds an active answer without dates until the next attempt, at most an hour from its receipt', async () => {
     const { id } = await tenant('a');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
     const none = { status: 'none', modules: [], limits: {} };
-    datelessOnce();
     const received = clock;
-    expect(await licence.modules(id)).toEqual(active);
+    await datelessRow(id, received);
     licence.random = () => 0;
     // The 5 minute window has just run out: the next check is due and comes back 429 (next attempt at received + 65 min).
     clock = received + LICENCE_CACHE_MS;
@@ -785,9 +783,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   it('a chain of short 429s does not hold an active answer without dates past an hour from its receipt', async () => {
     const { id } = await tenant('a');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
-    datelessOnce();
     const received = clock;
-    await licence.modules(id);
+    await datelessRow(id, received);
     licence.random = () => 0;
     fake.setRefusal({ status: 429, code: 'rate_limited' });
     // A 429 at every attempt, each 5 minutes after the last.
@@ -854,10 +851,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     const b = await tenant('b');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
     const received = clock;
-    datelessOnce();
-    await licence.modules(a.id);
-    datelessOnce();
-    await licence.modules(b.id);
+    await datelessRow(a.id, received);
+    await datelessRow(b.id, received);
     licence.random = () => 0;
     fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
     clock = received + 2 * LICENCE_CACHE_MS - 1;
