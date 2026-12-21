@@ -52,9 +52,9 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrus
 // a random 0 to THROTTLE_JITTER_MS, so throttled tenants do not retry in step.
 // An active answer WITHOUT dates that was still held when the 429 came (or ran
 // out less than LICENCE_CACHE_MS before) holds until that next attempt, also
-// through another 429 (follow-up of #18). An answer with holdsUntil keeps its own
-// terms and is never held past them. A restart during the backoff forgets this
-// (not stored).
+// through another 429, but never more than MAX_THROTTLE_HOLD_MS after it was
+// received (follow-up of #18). An answer with holdsUntil keeps its own terms and is
+// never held past them. A restart during the backoff forgets this (not stored).
 //
 // Which answer is newer: the one with the later signed issued_at (the Admin
 // Panel's clock, not the hub's: an answer to a check that started earlier but was
@@ -74,6 +74,8 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrus
 export const LICENCE_CACHE_MS = 5 * 60_000;
 /** The most a 429 backoff adds on top of its wait, drawn per tenant. */
 export const THROTTLE_JITTER_MS = 60_000;
+/** The most a chain of 429s holds an active answer without dates, counted from when the hub received it. */
+export const MAX_THROTTLE_HOLD_MS = 60 * 60_000;
 /** After start, licence faults on /health stay 200 this long: deploy.sh waits for healthy (--wait) and must not fail. */
 export const STARTUP_GRACE_MS = 3 * 60_000;
 
@@ -321,7 +323,8 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
         retryAt,
-        heldUntil: retryAt !== undefined && stillHeld ? retryAt : undefined,
+        // Capped: a chain of 429s holds an answer without dates at most MAX_THROTTLE_HOLD_MS after it was received.
+        heldUntil: retryAt !== undefined && stillHeld ? Math.min(retryAt, last!.receivedAt + MAX_THROTTLE_HOLD_MS) : undefined,
       };
       this.cache.set(tenantId, kept);
       return held(kept, now);

@@ -9,7 +9,7 @@ import { DB, PG_POOL } from '../src/db/tokens';
 import { DomainErrorFilter } from '../src/domain-error';
 import { configureHttp, HTTP_OPTIONS } from '../src/http';
 import { CentralAdminClient, type CheckAnswer, MAX_RETRY_AFTER_MS } from '../src/licensing/central-admin.client';
-import { LICENCE_CACHE_MS, STARTUP_GRACE_MS, THROTTLE_JITTER_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
+import { LICENCE_CACHE_MS, MAX_THROTTLE_HOLD_MS, STARTUP_GRACE_MS, THROTTLE_JITTER_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { HealthController } from '../src/health.controller';
 import { TenantModule, tenantOf } from '../src/licensing/tenant-module.guard';
 import { TenantsModule } from '../src/tenants/tenants.module';
@@ -725,28 +725,48 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   // Review of #18, finding 3: a hub whose tenants never got one verified answer is misconfigured, not degraded.
   // Follow-up of #18, A1: the hub may not ask before retryAt, so an active answer without dates must not drop to none
   // 5 minutes into an hour-long backoff; a 429 again at retryAt keeps holding it.
-  it('a 429 with a long Retry-After holds an active answer without dates until the next attempt, and through a 429 again', async () => {
+  // PR #19 review, finding 2: never more than MAX_THROTTLE_HOLD_MS after the answer was received.
+  it('a 429 with a long Retry-After holds an active answer without dates until the next attempt, at most an hour from its receipt', async () => {
+    const { id, clientId } = await tenant('a');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    const none = { status: 'none', modules: [], limits: {} };
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active' });
+    const received = clock;
+    expect(await licence.modules(id)).toEqual(active);
+    licence.random = () => 0;
+    // The 5 minute window has just run out: the next check is due and comes back 429 (next attempt at received + 65 min).
+    clock = received + LICENCE_CACHE_MS;
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    expect(await licence.modules(id)).toEqual(active);
+    clock = received + 35 * 60_000;
+    expect(await licence.modules(id)).toEqual(active);
+    const hits = fake.hits();
+    clock = received + MAX_THROTTLE_HOLD_MS - 1;
+    expect(await licence.modules(id)).toEqual(active);
+    // The ceiling, before the next attempt: none, without asking.
+    clock = received + MAX_THROTTLE_HOLD_MS;
+    expect(await licence.modules(id)).toEqual(none);
+    expect(fake.hits()).toBe(hits);
+    // The next attempt is throttled again: still none.
+    clock = received + 65 * 60_000;
+    expect(await licence.modules(id)).toEqual(none);
+    expect(fake.hits()).toBeGreaterThan(hits);
+  });
+
+  it('a chain of short 429s does not hold an active answer without dates past an hour from its receipt', async () => {
     const { id, clientId } = await tenant('a');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
     fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active' });
-    expect(await licence.modules(id)).toEqual(active);
+    const received = clock;
+    await licence.modules(id);
     licence.random = () => 0;
-    // The 5 minute window has just run out: the next check is due and comes back 429.
-    clock += LICENCE_CACHE_MS;
-    const throttled = clock;
-    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
-    expect(await licence.modules(id)).toEqual(active);
-    clock = throttled + 30 * 60_000;
-    expect(await licence.modules(id)).toEqual(active);
-    // retryAt: throttled again, still held for the next hour.
-    clock = throttled + 60 * 60_000;
-    expect(await licence.modules(id)).toEqual(active);
-    clock = throttled + 90 * 60_000;
-    expect(await licence.modules(id)).toEqual(active);
-    // An outage (not a 429) after that: the usual rule, an answer without dates is not held.
-    fake.setRefusal(null);
-    fake.setDown(true);
-    clock = throttled + 120 * 60_000;
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    // A 429 at every attempt, each 5 minutes after the last.
+    for (let t = received + LICENCE_CACHE_MS; t < received + MAX_THROTTLE_HOLD_MS; t += LICENCE_CACHE_MS) {
+      clock = t;
+      expect(await licence.modules(id)).toEqual(active);
+    }
+    clock = received + MAX_THROTTLE_HOLD_MS;
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
   });
 
