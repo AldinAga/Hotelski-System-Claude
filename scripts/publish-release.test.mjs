@@ -47,7 +47,7 @@ before(async () => {
       requests.push({ method: req.method, url: req.url, headers: req.headers, body: raw ? JSON.parse(raw) : null });
       const r = respond(requests.length);
       res.writeHead(r.status, { 'content-type': 'application/json', ...(r.headers ?? {}) });
-      res.end(JSON.stringify(r.body ?? {}));
+      res.end(r.raw ?? JSON.stringify(r.body ?? {}));
     });
   });
   bystander = createServer((req, res) => {
@@ -126,6 +126,17 @@ describe('publish-release', () => {
     assert.equal(requests[0].body.notes, '');
   });
 
+  // Follow-up of the #17 review (C e): a body of null is valid JSON, and reading .code from it threw a TypeError.
+  it('a centre that answers the body null is a refusal with its status, not a crash', async () => {
+    for (const raw of ['null', '[]', '7']) {
+      reset(() => ({ status: 500, raw }));
+      const r = await run(goodArgs);
+      assert.equal(r.code, 1, raw);
+      assert.match(r.stderr, /odbio izdanje \(HTTP 500\)/, raw);
+      assert.doesNotMatch(r.stderr, /TypeError/, raw);
+    }
+  });
+
   it('refuses a malformed digest before anything is sent', async () => {
     const bad = [`sha256:${'AB12'.repeat(16)}`, `sha256:${'ab12'.repeat(16).slice(1)}`, 'ab12'.repeat(16), `md5:${'ab12'.repeat(16)}`, ''];
     for (const digest of bad) {
@@ -185,11 +196,19 @@ describe('publish-release', () => {
       { status: 201, body: { id: 'r1', version: '9.9.9', channel: 'stable' } },
       { status: 201, body: { id: 'r1', version: '1.2.3', channel: 'beta' } },
       { status: 204, body: undefined },
+      // PR #19 review, finding 8: a 2xx whose body is valid JSON but no object, or no JSON at all.
+      { status: 201, raw: 'null' },
+      { status: 201, raw: '[]' },
+      { status: 201, raw: '7' },
+      { status: 200, raw: 'null' },
+      { status: 201, raw: 'ok' },
     ]) {
       reset(() => answer);
       const r = await run(goodArgs);
       assert.equal(r.code, 1, JSON.stringify(answer));
       assert.doesNotMatch(r.stdout, /Objavljeno/);
+      assert.match(r.stderr, /ne potvrđuje izdanje 1\.2\.3/, JSON.stringify(answer));
+      assert.doesNotMatch(r.stderr, /TypeError/, JSON.stringify(answer));
     }
   });
 

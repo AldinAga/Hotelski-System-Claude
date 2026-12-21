@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import {
   AdminPanelUnavailable,
   CentralAdminClient,
+  CheckRejected,
   MAX_RETRY_AFTER_MS,
   retryAfterMs,
   SignedAnswerRefused,
   SignedCheckUnsupported,
+  staleness,
 } from '../src/licensing/central-admin.client';
 import { CHECK_MAX_AGE_MS, type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
 
@@ -144,12 +147,17 @@ describe('signed licence check (CentralAdminClient)', () => {
   it('an expired answer is refused past expires_at plus 5 minutes of skew, and accepted inside it', async () => {
     const at = (ms: number) => new Date(ms).toISOString();
     // Signed 16 minutes ago (after k2's active_from, 59 minutes ago), so the key is valid and only the age fails.
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() - 16 * MIN), expires_at: at(Date.now() - 16 * MIN + CHECK_MAX_AGE_MS) }) });
+    // One clock read per answer: two reads a millisecond apart made the lifetime 10 min + 1 ms, refused as `lifetime`.
+    const dated = (issued: number, expires: number) => fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(issued), expires_at: at(expires) }) });
+    let t = Date.now();
+    dated(t - 16 * MIN, t - 16 * MIN + CHECK_MAX_AGE_MS);
     await refused(/signed answer refused: expired/);
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() - 14 * MIN), expires_at: at(Date.now() - 14 * MIN + CHECK_MAX_AGE_MS) }) });
+    t = Date.now();
+    dated(t - 14 * MIN, t - 14 * MIN + CHECK_MAX_AGE_MS);
     await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
     // Issued more than the skew in the future.
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) }) });
+    t = Date.now();
+    dated(t + 6 * MIN, t + 16 * MIN);
     await refused(/issued_at in the future/);
   });
 
@@ -178,6 +186,8 @@ describe('signed licence check (CentralAdminClient)', () => {
     delete process.env.HUB_ROOT_KEYSET;
     try {
       await refused(/HUB_ROOT_KEYSET/);
+      // Follow-up of #18, A6: its own class, so /health can name it instead of "Centralni admin nije dostupan".
+      await expect(client.check(clientId, installationId)).rejects.toMatchObject({ name: 'HubNotConfigured' });
     } finally {
       process.env.HUB_ROOT_KEYSET = saved;
     }
@@ -208,6 +218,27 @@ describe('signed licence check (CentralAdminClient)', () => {
       client = new CentralAdminClient();
       fake.setTamper({ signer: chain.signers[9] });
       await refused(/unknown key_id/);
+    });
+
+    // Follow-up of #18, A5: 10 pages of 5 s each would hold one tenant's check for almost a minute.
+    it('stops a key walk that takes longer than its budget, all pages together', async () => {
+      const chain = fake.rotations(5);
+      fake.setKeysOverride({ extra: chain.sets, onePerPage: true, delayMs: 60 });
+      // c5 is six pages away: about 360 ms, over a 200 ms budget though every page is far inside timeoutMs.
+      client.keyWalkBudgetMs = 200;
+      fake.setTamper({ signer: chain.signers[4] });
+      await expect(client.check(clientId, installationId)).rejects.toThrow(/key walk took longer than 200 ms/);
+      // The same walk inside its budget is accepted (positive control).
+      client = new CentralAdminClient();
+      await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
+    });
+
+    // Follow-up of #14 review: a keySets body on an error status is still no answer.
+    it('GET /v1/keys 500 whose body carries keySets is no answer, never a trusted set', async () => {
+      const chain = fake.rotations(1);
+      fake.setKeysOverride({ status: 500, extra: chain.sets });
+      fake.setTamper({ signer: chain.signers[0] });
+      await refused(/GET \/v1\/keys HTTP 500/);
     });
 
     it('GET /v1/keys 5xx or not JSON is no answer, never a trusted set', async () => {
@@ -247,6 +278,41 @@ describe('signed licence check (CentralAdminClient)', () => {
       const err = await client.check(clientId, installationId).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(SignedCheckUnsupported);
       expect((err as Error).message).toMatch(/HTTP 422 unknown_field.*PR #45/);
+    });
+
+    // Follow-up of #14 review: a 422 for our own bad request is not "update the Admin Panel".
+    it('422 validation_error (e.g. a client id that is not a UUID) is CheckRejected, without the update advice', async () => {
+      fake.setRefusal({ status: 422, code: 'validation_error' });
+      const err = await client.check(clientId, installationId).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(CheckRejected);
+      expect(err).not.toBeInstanceOf(SignedCheckUnsupported);
+      expect((err as Error).message).not.toMatch(/PR #45|update/i);
+    });
+
+    // Follow-up of #14 review: a 404 is a wrong route or URL, never "no such client" (that is a signed none).
+    it('404 is an outage (AdminPanelUnavailable naming HTTP 404), never an answer', async () => {
+      fake.setRefusal({ status: 404, code: 'not_found' });
+      const err = await client.check(clientId, installationId).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AdminPanelUnavailable);
+      expect((err as Error).message).toMatch(/HTTP 404 not_found/);
+    });
+
+    // Follow-up of #14 review: freshness checks written so that NaN fails them.
+    it('a hub clock that is not a number refuses every answer instead of letting it through', async () => {
+      client.now = () => Number.NaN;
+      await refused(/signed answer refused: (issued_at in the future|expired).*not a time/);
+    });
+
+    // PR #19 review, finding 5: through the client a NaN clock stops at the issued_at check, so each check is tested
+    // on its own here, with NaN in each operand.
+    it('each freshness check refuses a NaN on its own: issued_at, expires_at and the clock', () => {
+      const t = Date.parse('2026-12-09T10:00:00Z');
+      expect(staleness(t, t + 60_000, t)).toBeNull();
+      expect(staleness(Number.NaN, t + 60_000, t)).toBe('issued_at in the future');
+      expect(staleness(t, Number.NaN, t)).toBe('expired');
+      expect(staleness(t, t + 60_000, Number.NaN)).toBe('issued_at in the future');
+      // A day past expires_at (far beyond the allowed skew): the expired check with ordinary numbers.
+      expect(staleness(t, t + 60_000, t + 24 * 3_600_000)).toBe('expired');
     });
   });
 
@@ -288,7 +354,9 @@ describe('signed licence check (CentralAdminClient)', () => {
 
     it('a stale or future answer names the hub clock', async () => {
       const at = (ms: number) => new Date(ms).toISOString();
-      patch({ issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) });
+      // One clock read: two could differ by a millisecond and make the lifetime 10 min + 1 ms (`lifetime`).
+      const t = Date.now();
+      patch({ issued_at: at(t + 6 * MIN), expires_at: at(t + 16 * MIN) });
       await refused(/issued_at in the future.*proverite sat servera/);
     });
   });
@@ -296,5 +364,21 @@ describe('signed licence check (CentralAdminClient)', () => {
   it('an installation id that is not a UUID is left out of the request (and the payload must say null)', async () => {
     await expect(client.check(clientId, 'not-a-uuid')).resolves.toMatchObject({ status: 'active' });
     expect(Object.keys(fake.checks[fake.checks.length - 1]).sort()).toEqual(['clientId', 'nonce']);
+  });
+
+  // Follow-up of #18, A6: not silently; the log says so, without the value.
+  it('an installation id that is not a UUID is logged as a warning, without its value', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      await client.check(clientId, 'not-a-uuid-SECRETISH');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(/not a UUID/);
+      expect(String(warn.mock.calls[0][0])).not.toContain('SECRETISH');
+      warn.mockClear();
+      await client.check(clientId, installationId);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

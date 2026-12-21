@@ -3,7 +3,8 @@ import { Pool } from 'pg';
 import request from 'supertest';
 import { migrate } from '../src/db/migrate';
 import { createTestApp } from './app';
-import { createScratchPool } from './db';
+import { TenantLicenceService } from '../src/licensing/tenant-licence.service';
+import { createScratchPool, type TestDb } from './db';
 
 describe('hub /health', () => {
   let app: INestApplication;
@@ -12,9 +13,33 @@ describe('hub /health', () => {
     await app?.close();
   });
 
+  // The worker's database may hold tenants of an earlier spec, and the startup probe checks one of them against a hub
+  // without licence settings. Emptied first: an outage of a tenant that no longer exists is not reported.
   it('answers 200 with the database', async () => {
-    ({ app } = await createTestApp());
+    let testDb: TestDb | null;
+    ({ app, testDb } = await createTestApp());
+    await testDb!.truncate();
     await request(app.getHttpServer()).get('/health').expect(200, { status: 'ok' });
+  });
+
+  // Follow-up of #18, A6: a production hub without its licence settings must show on /health (200 in the startup
+  // grace, with the cause; 503 licence_never_verified after it).
+  it('names a hub without licence settings once a tenant is checked', async () => {
+    const saved = { url: process.env.HUB_CENTRAL_ADMIN_URL, token: process.env.HUB_CENTRAL_ADMIN_TOKEN };
+    delete process.env.HUB_CENTRAL_ADMIN_URL;
+    delete process.env.HUB_CENTRAL_ADMIN_TOKEN;
+    try {
+      let testDb: TestDb | null;
+      ({ app, testDb } = await createTestApp());
+      await testDb!.truncate();
+      await testDb!.pool.query("INSERT INTO tenant (client_id, slug) VALUES (gen_random_uuid(), 'nepodesen')");
+      await app.get(TenantLicenceService).probe();
+      const res = await request(app.getHttpServer()).get('/health').expect(200);
+      expect(res.body.adminPanel).toMatchObject({ reachable: false, message: expect.stringMatching(/^Provera licence na hubu nije podešena/) });
+    } finally {
+      if (saved.url !== undefined) process.env.HUB_CENTRAL_ADMIN_URL = saved.url;
+      if (saved.token !== undefined) process.env.HUB_CENTRAL_ADMIN_TOKEN = saved.token;
+    }
   });
 
   it('answers 503 without the database', async () => {

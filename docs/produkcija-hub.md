@@ -93,6 +93,52 @@ Obavezni koraci pre produkcije, zajednički za hotel-api i hub, su u `docs/produ
 `CENTRAL_ADMIN_URL` i `HUB_CENTRAL_ADMIN_URL` = `https://admin.ald1n.com`), `HOTEL_SECRET_KEY`, tokeni huba i
 kopija obe baze pre prvog starta.
 
+## Licenca tenanata: prvo puštanje, povratak slike i povučen ključ
+
+### Prvo puštanje posle `0009`
+
+Posle `0009` nijedan red u `tenant_licence` nije `verified`, pa hub nema šta da drži: ako prva potpisana provera ne
+uspe (Centralni admin bez potpisane provere, bez aktivnog ključa za potpis, pogrešan `HUB_ROOT_KEYSET`, sat), **svaki
+tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanja su zatvoreni. Zato pre deploy-a:
+
+1. Centralni admin sa potpisanom proverom (Admin Panel PR #45 ili noviji) radi, i ima aktivan ključ za potpis
+   (`GET /v1/keys` vraća skup sa aktivnim ključem; `POST /v1/licenses/check` ne vraća `503 no_signing_key`).
+2. `HUB_ROOT_KEYSET` je postavljen u env fajlu (potpisan koren iz `GET /v1/keys`, kao za hotel-api).
+3. Probna potpisana provera pre puštanja: na stagingu isti Centralni admin i isti koren, jedan tenant sa pravom
+   licencom, `/health` huba posle prvog zahteva na sajt tenanta.
+4. Posle deploy-a: posle 3 min (`STARTUP_GRACE_MS`) `/health` huba je 200 bez `licence_never_verified`; hub sam
+   proverava jednog tenanta pri startu, pa ne treba čekati saobraćaj. Vidi „Provera posle starta" ispod.
+
+### Provera posle starta
+
+Prva 3 min posle starta (`STARTUP_GRACE_MS`) hub na `/health` imenuje grešku licence, ali odgovara 200. Zato
+`docker compose up --wait` prolazi pre nego što bi se `unhealthy` uopšte mogao pojaviti. Na stagingu
+`infrastructure/nas/deploy.sh` zato na kraju čeka 240 s (`POST_GRACE_WAIT`, `0` preskače) i jednom čita `/health`
+huba: 200 javlja, a sve drugo ispisuje telo odgovora i izlazi sa 1. Ništa ne vraća; kontejneri ostaju kako su
+pušteni. U produkciji, ili kad je `POST_GRACE_WAIT=0`, to je ručni korak: 4 min posle starta pročitati `/health`
+huba (`curl -s http://127.0.0.1:4210/health` na hostu). Ako nije 200, razlog je u telu (`reason`, `adminPanel`), a
+lek u odeljcima ispod.
+
+### Povučen ili rotiran ključ
+
+Hub veruje samo ključevima do kojih stigne od `HUB_ROOT_KEYSET` kroz `GET /v1/keys?since=`. Kad Centralni admin
+povuče ključ ili zameni koren, odgovori potpisani novim ključem do kog lanac ne vodi se odbijaju („Potpis … nije
+prihvaćen" na `/health`), a tenanti drže poslednje provereno stanje do svog `grace_until`. Lek: novi potpisan koren
+iz `GET /v1/keys` upisati u `HUB_ROOT_KEYSET` (i u `PRODUCTION_ROOT_PUBLIC_KEYS` ako se promenio koren), pa restart
+`hub-api`.
+
+### Povratak slike posle migracija `0009` i `0010`
+
+Migracije se ne vraćaju: kolone `verified` (`0009`) i `received_at` (`0010`) ostaju, a starija slika ih ne čita.
+Starija slika (pre `0009`) upisuje nepotpisane odgovore. Novi red dobija `verified = false` (podrazumevano) i nova
+slika ga nikad ne čita. Ali `ON CONFLICT … DO UPDATE` starije slike ne dira `verified`: red koji je već bio
+`verified = true` dobija nepotpisan sadržaj, a ostaje označen kao proveren. Zato, pre nego što se posle povratka
+ponovo pusti nova slika, vlasnik u bazi huba izvrši
+`UPDATE tenant_licence SET verified = false;` (kroz `docker exec` u kontejner baze huba). Tako se svaki red ponovo
+proverava, a do prvog potpisanog odgovora tenant je `none` (isto kao prvo puštanje posle `0009`, gore). Slika
+između `0009` i `0010` ne upisuje `received_at`: postojeća vrednost ostaje stara, pa je prozor od 5 min za
+`active` bez datuma kraći dok sledeća provera ne upiše novu. To ne otvara ništa što ne bi trebalo.
+
 ## Testovi
 
 - `apps/hotel-hub/src/production-guard.spec.ts`: sva pravila gore, pojedinačno. Svaki odbijeni slučaj

@@ -21,7 +21,11 @@ export class ParentRefusal extends Error {
 }
 
 export class ParentUnavailable extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The HTTP status when the centre did answer, just not in a shape we read (e.g. a 404 without a code). */
+    readonly status?: number,
+  ) {
     super(message);
     this.name = 'ParentUnavailable';
   }
@@ -51,7 +55,7 @@ export interface CrashReportBody {
   reportId?: string;
 }
 
-export type LicenceFetch ={ status: 'unchanged' } | { status: 'changed'; envelope: unknown };
+export type LicenceFetch = { status: 'unchanged' } | { status: 'changed'; envelope: unknown };
 
 export interface CentralAdminClientOptions {
   baseUrl: string;
@@ -217,7 +221,7 @@ export class CentralAdminClient {
         typeof refusal.message === 'string' ? refusal.message : refusal.code,
       );
     }
-    throw new ParentUnavailable(`Centralni admin je odgovorio neočekivano (HTTP ${res.status}).`);
+    throw new ParentUnavailable(`Centralni admin je odgovorio neočekivano (HTTP ${res.status}).`, res.status);
   }
 }
 

@@ -1,4 +1,5 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { performance } from 'node:perf_hooks';
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { MAX_CLOCK_SKEW_MS } from '@platform/licensing';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
@@ -7,6 +8,8 @@ import {
   AdminPanelThrottled,
   AdminPanelUnavailable,
   CentralAdminClient,
+  CheckRejected,
+  HubNotConfigured,
   type Limits,
   SignedAnswerRefused,
   SignedCheckUnsupported,
@@ -16,10 +19,10 @@ import {
  * Why the Admin Panel gives no usable answer: down, a signed answer the hub refused, a 422 (no signed check yet),
  * or a 429 (rate limited).
  */
-export type OutageKind = 'unreachable' | 'untrusted' | 'unsupported' | 'throttled';
+export type OutageKind = 'not_configured' | 'unreachable' | 'untrusted' | 'unsupported' | 'rejected' | 'throttled';
 
 /** /health names the most severe kind among the tenants in an outage, not the last one seen. */
-export const OUTAGE_SEVERITY: readonly OutageKind[] = ['untrusted', 'unsupported', 'unreachable', 'throttled'];
+export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrusted', 'unsupported', 'rejected', 'unreachable', 'throttled'];
 
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
@@ -48,6 +51,11 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['untrusted', 'unsupported
 // its own terms. A 429 (on the check or on GET /v1/keys) also backs off that
 // tenant alone for the larger of LICENCE_CACHE_MS and Retry-After (capped), plus
 // a random 0 to THROTTLE_JITTER_MS, so throttled tenants do not retry in step.
+// An active answer WITHOUT dates that was still held when the 429 came (or ran
+// out less than LICENCE_CACHE_MS before) holds until that next attempt, also
+// through another 429, but never more than MAX_THROTTLE_HOLD_MS after it was
+// received (follow-up of #18). An answer with holdsUntil keeps its own terms and is
+// never held past them. A restart during the backoff forgets this (not stored).
 //
 // Which answer is newer: the one with the later signed issued_at (the Admin
 // Panel's clock, not the hub's: an answer to a check that started earlier but was
@@ -67,6 +75,10 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['untrusted', 'unsupported
 export const LICENCE_CACHE_MS = 5 * 60_000;
 /** The most a 429 backoff adds on top of its wait, drawn per tenant. */
 export const THROTTLE_JITTER_MS = 60_000;
+/** The most a chain of 429s holds an active answer without dates, counted from when the hub received it. */
+export const MAX_THROTTLE_HOLD_MS = 60 * 60_000;
+/** After start, licence faults on /health stay 200 this long: deploy.sh waits for healthy (--wait) and must not fail. */
+export const STARTUP_GRACE_MS = 3 * 60_000;
 
 export interface TenantModules {
   status: 'active' | 'suspended' | 'none';
@@ -96,6 +108,11 @@ interface Entry {
   checkedAt: number;
   /** After a 429: the next attempt for this tenant; otherwise checkedAt + LICENCE_CACHE_MS. */
   retryAt?: number;
+  /**
+   * After a 429 while an active answer was still held: it holds until retryAt too, since the hub may not ask
+   * before then (an active answer without dates would otherwise drop to none for the rest of the backoff).
+   */
+  heldUntil?: number;
 }
 
 // A type alias, not an interface: drizzle's execute<T> needs T assignable to Record<string, unknown>.
@@ -109,7 +126,7 @@ type StoredRow = {
 };
 
 @Injectable()
-export class TenantLicenceService {
+export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(TenantLicenceService.name);
   private readonly cache = new Map<string, Entry>();
   /** The check in flight per tenant; others wait for it instead of asking again. */
@@ -117,8 +134,11 @@ export class TenantLicenceService {
   private refused: CredentialRefusal | null = null;
   /** Per tenant: since when its checks fail and the kind of the last failure. */
   private readonly outages = new Map<string, { since: number; kind: OutageKind }>();
-  /** True once a check failed in this process (any kind, a refused token included): /health then asks the database. */
-  private failedSinceStart = false;
+  /** A monotonic clock for the startup grace: a wall clock set back or forward neither stretches nor ends it. The e2e spec replaces it. */
+  uptime: () => number = () => performance.now();
+  /** When this process started, on uptime(); the e2e spec moves it with its clock. */
+  startedAt = performance.now();
+  private probeTimer?: NodeJS.Timeout;
   /** The last non-hotel.* module list logged, so it is logged once per change. */
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
@@ -155,16 +175,64 @@ export class TenantLicenceService {
     return { since: new Date(since).toISOString(), hours: Math.floor((this.now() - since) / 3_600_000), kind };
   }
 
+  /** Inside STARTUP_GRACE_MS after start: /health reports licence faults with 200, so a deploy's --wait is not failed. */
+  inStartupGrace(): boolean {
+    return this.uptime() - this.startedAt < STARTUP_GRACE_MS;
+  }
+
   /**
-   * True when this process saw a check fail, tenants exist, and not one of them has a verified answer in
-   * tenant_licence: the hub has never had a working licence check since 0009. False with no tenant at all (a new
-   * hub before `tenant-cli create` is healthy) and before any check was tried (checks are lazy).
+   * True after the startup grace while tenants exist and not one of them has a verified answer in tenant_licence:
+   * the hub has never had a working licence check since 0009. False with no tenant at all (a new hub before
+   * `tenant-cli create` is healthy). The probe below makes sure a check is tried even without traffic, so this
+   * clears by itself once the Admin Panel answers.
    */
   async neverVerified(): Promise<boolean> {
-    if (!this.failedSinceStart) return false;
+    if (this.inStartupGrace()) return false;
+    return this.unverifiedTenants();
+  }
+
+  private async unverifiedTenants(): Promise<boolean> {
     const { rows } = await this.db.execute<{ tenants: boolean; verified: boolean }>(sql`
       SELECT EXISTS (SELECT 1 FROM tenant) AS tenants, EXISTS (SELECT 1 FROM tenant_licence WHERE verified) AS verified`);
     return rows[0].tenants && !rows[0].verified;
+  }
+
+  onApplicationBootstrap(): void {
+    void this.probe();
+    // unref: the probe never keeps a process (or a spec) alive.
+    this.probeTimer = setInterval(() => void this.probe(), LICENCE_CACHE_MS);
+    this.probeTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.probeTimer);
+  }
+
+  /**
+   * While tenants exist and none is verified, check one, so /health recovers without traffic: the one this process
+   * checked longest ago (never checked first), so a broken first tenant does not hide the others. It skips the cache
+   * window (a tick every LICENCE_CACHE_MS would otherwise land just inside it and wait a second period), never a 429
+   * backoff.
+   */
+  async probe(): Promise<void> {
+    try {
+      if (!(await this.unverifiedTenants())) return;
+      // shortcut: reads every tenant id; fine while the probe only runs on a hub with no verified answer at all.
+      const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id`);
+      const now = this.now();
+      const last = (id: string) => this.cache.get(id)?.checkedAt ?? -Infinity;
+      // A tenant inside its 429 backoff is skipped, so it cannot hold the probe away from the others.
+      const throttled = (id: string) => {
+        const e = this.cache.get(id);
+        return e?.retryAt !== undefined && now >= e.checkedAt && now < e.retryAt;
+      };
+      const id = rows
+        .filter((r) => !throttled(r.id))
+        .reduce<string | null>((pick, r) => (pick === null || last(r.id) < last(pick) ? r.id : pick), null);
+      if (id !== null) await this.ask(id, now);
+    } catch (err) {
+      this.log.warn(`licence probe failed: ${(err as Error).name}`);
+    }
   }
 
   async modules(tenantId: string): Promise<TenantModules> {
@@ -173,6 +241,11 @@ export class TenantLicenceService {
     // A hub clock that went back (now < checkedAt) asks again instead of waiting for it to catch up.
     const due = !entry || now < entry.checkedAt || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS);
     if (entry && !due) return held(entry, now);
+    return this.ask(tenantId, now);
+  }
+
+  /** One check per tenant in flight: a caller during it waits for that answer. */
+  private ask(tenantId: string, now: number): Promise<TenantModules> {
     let flight = this.inflight.get(tenantId);
     if (!flight) {
       flight = this.refresh(tenantId, now).finally(() => this.inflight.delete(tenantId));
@@ -223,11 +296,10 @@ export class TenantLicenceService {
       // When tenant_licence already has a newer answer (another hub process), that one is in force here too.
       const kept = (await this.store(tenantId, fresh, now)) ? fresh : (newest(now, fresh, await this.stored(tenantId)) ?? fresh);
       const inForce = newest(now, this.cache.get(tenantId), kept) ?? kept;
-      this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined });
+      this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined, heldUntil: undefined });
       return held(inForce, now);
     } catch (err) {
       if (!(err instanceof AdminPanelUnavailable)) throw err;
-      this.failedSinceStart = true;
       if (err instanceof AdminPanelRefused) {
         if (this.refused?.code !== err.code || this.refused.httpStatus !== err.httpStatus) {
           this.log.error(
@@ -239,13 +311,17 @@ export class TenantLicenceService {
         this.outages.delete(tenantId);
       } else {
         const kind: OutageKind =
-          err instanceof SignedAnswerRefused
-            ? 'untrusted'
-            : err instanceof SignedCheckUnsupported
-              ? 'unsupported'
-              : err instanceof AdminPanelThrottled
-                ? 'throttled'
-                : 'unreachable';
+          err instanceof HubNotConfigured
+            ? 'not_configured'
+            : err instanceof SignedAnswerRefused
+              ? 'untrusted'
+              : err instanceof SignedCheckUnsupported
+                ? 'unsupported'
+                : err instanceof CheckRejected
+                  ? 'rejected'
+                  : err instanceof AdminPanelThrottled
+                    ? 'throttled'
+                    : 'unreachable';
         this.outages.set(tenantId, { since: this.outages.get(tenantId)?.since ?? now, kind });
         this.log.warn(`tenant ${tenantId}: ${err.message}`);
       }
@@ -253,13 +329,26 @@ export class TenantLicenceService {
       // newer one, e.g. a signed suspended, while this one held an older active answer).
       const last = newest(now, this.cache.get(tenantId), await this.stored(tenantId));
       const wait = err instanceof AdminPanelThrottled ? Math.max(LICENCE_CACHE_MS, err.retryAfterMs ?? 0) : null;
+      const retryAt = wait === null ? undefined : now + wait + Math.floor(this.random() * THROTTLE_JITTER_MS);
+      // Held now, or it stopped being held less than LICENCE_CACHE_MS ago (its window, or the previous 429's backoff,
+      // ran out just before this check): a long-gone answer is not revived by a 429.
+      // heldUntil lives only in this process's cache: keep it when the newest answer is that same answer from the database.
+      const cached = this.cache.get(tenantId);
+      const lastHeldUntil = last && cached && cached.answeredAt === last.answeredAt ? (cached.heldUntil ?? last.heldUntil) : last?.heldUntil;
+      // Only an active answer without dates: one with holdsUntil already holds by its own terms and never past them.
+      const datesless = last?.answer?.status === 'active' && last.holdsUntil === null;
+      const heldEnd = datesless ? Math.max(last!.receivedAt + LICENCE_CACHE_MS, lastHeldUntil ?? 0) : null;
+      const stillHeld =
+        datesless && (held(last!, now).status === 'active' || (heldEnd !== null && now >= heldEnd && now - heldEnd < LICENCE_CACHE_MS));
       const kept: Entry = {
         answer: last?.answer ?? null,
         answeredAt: last?.answeredAt ?? 0,
         receivedAt: last?.receivedAt ?? 0,
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
-        retryAt: wait === null ? undefined : now + wait + Math.floor(this.random() * THROTTLE_JITTER_MS),
+        retryAt,
+        // Capped: a chain of 429s holds an answer without dates at most MAX_THROTTLE_HOLD_MS after it was received.
+        heldUntil: retryAt !== undefined && stillHeld ? Math.min(retryAt, last!.receivedAt + MAX_THROTTLE_HOLD_MS) : undefined,
       };
       this.cache.set(tenantId, kept);
       return held(kept, now);
@@ -329,6 +418,10 @@ function held(entry: Entry, now: number): TenantModules {
   const a = entry.answer;
   if (!a) return NONE;
   if (a.status !== 'active') return a;
-  if (now - entry.receivedAt < LICENCE_CACHE_MS) return a;
-  return entry.holdsUntil !== null && now < entry.holdsUntil ? a : NONE;
+  // A hub clock set back before the receipt must not stretch the window (a negative age is not "fresh").
+  const age = now - entry.receivedAt;
+  if (age >= 0 && age < LICENCE_CACHE_MS) return a;
+  // The 429 hold is only for an answer without dates; an answer with holdsUntil never holds past it.
+  if (entry.holdsUntil === null && entry.heldUntil !== undefined && now >= entry.checkedAt && now < entry.heldUntil) return a;
+  return entry.holdsUntil !== null && Math.max(now, entry.receivedAt) < entry.holdsUntil ? a : NONE;
 }

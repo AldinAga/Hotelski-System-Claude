@@ -10,18 +10,18 @@ kaže zašto test po svojoj konstrukciji pada na kodu pre popravke; mutacije nis
 
 ## 1. Stariji odgovor Admin Panela je mogao da pregazi noviji
 
-Promena: `apps/hotel-hub/src/licensing/tenant-licence.service.ts`. Upis u `tenant_licence` je uslovan
-(`ON CONFLICT … DO UPDATE … WHERE NOT tenant_licence.verified OR tenant_licence.answered_at <= EXCLUDED.answered_at`):
-nepotvrđen red od pre `0009` se uvek prepisuje, potvrđen samo novijim odgovorom. Isto pravilo važi i za
-keš u memoriji, za svaki ishod provere (odgovor, odbijanje, ispad): provera koja je počela ranije, a završila se
-kasnije, ne menja ono što je kasnija provera već našla.
+Stanje posle spajanja (#18, master `92dd4a3`). Prvobitni opis ovog nalaza (uslov sa `<=` i test sa dve provere u
+jednom procesu) više ne važi. Promena: `apps/hotel-hub/src/licensing/tenant-licence.service.ts`. Redosled određuje
+potpisan `issued_at` (`answered_at`). Upis u `tenant_licence` je uslovan: red se prepisuje kad nije `verified`, kad
+je novi `issued_at` strogo kasniji, kad je vreme jednako a stari red `active` a novi nije, i kad je red datiran više
+od `MAX_CLOCK_SKEW_MS` posle sata huba. Isto pravilo (`supersedes`) važi u memoriji. Po tenantu je u toku najviše
+jedna provera, a neuspela provera drži najnoviji odgovor između keša i baze.
 
-Test: `test/tenant-licence.e2e-spec.ts`, „an older answer that arrives after a newer one does not replace it".
-Prva provera (počela u t1) se zadržava, druga (t2) dobija noviji odgovor, pa se prva pušta sa starijim. Pada bez
-popravke na dva nezavisna mesta: bez uslova u SQL-u hub restartovan tokom ispada čita stariji red (i red u bazi ima
-stare module); bez provere u memoriji isti proces u okviru 5 min vraća stariji odgovor. Drugi test, „the conditional
-upsert still replaces an unverified row from before 0009", pada ako uslov zaboravi `NOT verified`: red sa
-`answered_at` u 2099 bi ostao nepotvrđen.
+Testovi (`test/tenant-licence.e2e-spec.ts`, opis „which answer is in force"): „one check per tenant in flight",
+„a failed check (429, 503) holds the newest answer known", „latency inversion", „an equal issued_at" (oba
+redosleda), „a verified row dated ahead of the hub", i van tog opisa „the conditional upsert still replaces an
+unverified row from before 0009". Mutacije na lokalnim granama `mut/hub-catch-stale`, `mut/hub-tie` i
+`mut/hub-inflight` treba da obore drugi, četvrti (redosled „suspended, then active") i prvi test.
 
 ## 2. Kada se tenant zatvara
 
@@ -121,9 +121,9 @@ ali nisu pokrenuti na računaru i nisu provereni mutacijom; za svaki je navedeno
    „an equal issued_at" (oba redosleda) i „a verified row dated ahead of the hub"; stari kod je redosled vodio po
    satu huba i pustio kasniji upis kod jednakog vremena.
 3. **`/health` (srednji).** 503 `credential_refused` dok Centralni admin odbija token, i 503 `licence_never_verified`
-   dok tenanti postoje, a nijedan nema proveren red posle neuspele provere u tom procesu. Odluka: bez tenanta i pre
-   prve provere ostaje 200 (nov hub i deploy bez saobraćaja nisu greška). Go-live korak 6 to opisuje. Testovi: 401/403
-   test sada traži 503, novi test „licence_never_verified" (stari kod je vraćao 200).
+   dok tenanti postoje, a nijedan nema proveren red. Uslov „posle neuspele provere u tom procesu" je zamenjen u
+   follow-up-u (dole): 3 min posle starta je 200, posle toga 503 i bez saobraćaja, a hub sam proverava jednog tenanta.
+   Testovi: 401/403 test traži 503, „licence_never_verified" i testovi startnog roka.
 4. **Stanje ispada (srednji).** Ispad se vodi po tenantu, poruka je za najteži ishod, obrisan tenant ne drži `/health`.
    429 poštuje `Retry-After` (najviše 1 h), i na `GET /v1/keys`. Fake Centralni admin dobio je opciono polje
    `headers` (aditivno). Testovi: „outage state is per tenant", „a 429 with Retry-After", i u `signed-check`
@@ -142,6 +142,50 @@ baze: mora pasti „a failed check (429, 503)"; (b) u `store()` zameniti `answer
 i obrisati uslov za jednako vreme: mora pasti „an equal issued_at (suspended, then active)"; (c) u `modules()` obrisati
 `inflight` (svaki poziv svoj `refresh`): mora pasti „one check per tenant in flight".
 
+## Follow-up posle spajanja #18 (grana `phase-followup`)
+
+Po jedan commit po temi. Nalazi sa izmenom ponašanja imaju test koji pada na kodu pre izmene: držanje kroz 429 i sat
+unazad (A1, A4), startni rok i provera pri startu (A2), budžet šetnje ključeva (A5), `HubNotConfigured` i upozorenje
+za `installationId` (A6), `CheckRejected` i NaN sat (B), isključivanje izveštaja o padu, kapa poslatih redova, 404
+bez koda i telo `null` u `publish-release` (C). Testovi iz A3 (supersedes u memoriji, sat unazad u `modules()`, red
+pre `0010`, gornja granica jittera, redosled težine) i testovi za 404 provere i `GET /v1/keys` 500 sa `keySets`
+**prolaze i na starom kodu**: čuvaju postojeće ponašanje i padaju tek na mutaciji (npr. bez uslova za red ispred
+sata u `supersedes`, bez `now < checkedAt` u `modules()`, `received_at` null čitan kao 0, jitter bez donje ili gornje
+granice, `if (status === 404) return none`, čitanje tela na 500).
+
+Pravilo za 429 (posle pregleda #19): kroz razmak posle 429 drži se samo `active` odgovor **bez datuma**
+(`graceUntil` i `currentPeriodEnd` prazni), i to samo ako je važio ili je prestao da važi manje od 5 min pre te
+provere, i najviše 1 h od prijema tog odgovora (`MAX_THROTTLE_HOLD_MS`), ma koliko 429 došlo zaredom. Odgovor sa
+datumom važi po svom roku i 429 ga ne produžava preko `graceUntil`, niti oživljava kad je rok već prošao. Tihi sajt
+bez zahteva duže od 5 min ostaje `none` kroz razmak, kao kod ispada. `seq_out_of_range` posle vraćanja baze centra se
+ne popravlja sam; ručni postupak je u `docs/produkcija-licenca.md`.
+
+### Ispravke posle pregleda #19
+
+1. 429 drži samo odgovor bez datuma (`held()` gleda `heldUntil` samo kad je `holdsUntil` prazan). Testovi koji padaju
+   na starom kodu: „a 429 does not hold an answer with graceUntil past its graceUntil" (stari kod je držao do
+   `retryAt`, 85 min) i „a 429 does not revive an answer whose graceUntil ran out just before it". Uz njih „a 429
+   after a signed suspended keeps it suspended" i granica od 10 min za odgovor bez datuma (čuvaju ponašanje).
+2. Plafon lanca 429: `heldUntil` najviše prijem + 1 h. Pada na starom kodu: „a chain of short 429s" i izmenjen „a 429
+   with a long Retry-After … at most an hour from its receipt".
+3. Proba pri startu: pokriveni su `onApplicationBootstrap` i interval (lažni tajmeri). Proba sada preskače prozor keša
+   (interval je jednak kešu, pa bi otkucaj padao tik unutar prozora), preskače tenante u razmaku posle 429 i bira
+   tenanta sa najstarijom proverom umesto uvek prvog po id-u. Padaju na starom kodu: „the probe takes the tenant
+   checked longest ago" i „a tenant in its 429 backoff does not hold the probe away". Test povezivanja prolazi i na
+   starom kodu (pada bez `setInterval`).
+4. Startni rok meri `performance.now()` (zamenljiv `uptime()`), ne sat zida. Test „the startup grace runs on a
+   monotonic clock" ne prevodi se na starom kodu.
+5. Provere svežine su u `staleness()`; test proverava NaN u svakom operandu, i grananje `expired` posebno (kroz klijent
+   ga NaN sat nikad ne dostiže).
+6. Redosled težine sada pokriva svih šest vrsta, a red pre `0010` granicu prozora (`LICENCE_CACHE_MS - 60 s`).
+   Oba prolaze i na starom kodu.
+7. Dokumenti: ovaj odeljak je izmešten iz numerisane liste, opis pravila za 429 je ispravljen ovde i u ugovoru,
+   `produkcija-hub.md` upućuje „gore" na prvo puštanje.
+8. `publish-release`: 2xx sa telom `null`, `[]`, `7` ili tekstom nije objava. Ponašanje je već bilo ispravno; test ga
+   čuva.
+9. `deploy.sh` posle starta čeka 240 s i jednom čita `/health` huba (opis u `produkcija-hub.md`, „Provera posle
+   starta"). Skripta nije pokretana.
+
 ## Gitleaks
 
 `gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`, 2026-12-21: „no leaks found"
@@ -155,8 +199,10 @@ lokalnim putanjama: nijedan dodat red ih nema.
   grace-a, uz alarm na `/health` i u logu.
 - U `central-admin.client.ts` ova grana dodaje klasu `AdminPanelThrottled` sa `Retry-After`, 429 na proveri i na
   `GET /v1/keys`, i `issuedAt` u odgovoru.
-- `/health` 503 ne zaustavlja deploy: provere su lenje i stanje je u memoriji, pa je hub posle starta 200, a
-  kontejner postaje `unhealthy` tek posle prve neuspele provere tenanta.
+- `/health` posle follow-up-a: prva 3 min posle starta licencne greške su 200 sa razlogom u telu, posle toga 503.
+  Hub sam proverava jednog tenanta pri startu i na 5 min dok nijedan nije proveren, pa se 503 povlači bez saobraćaja.
+- Povratak na stariju sliku posle migracija `0009` i `0010`: `docs/produkcija-hub.md`, odeljak „Licenca tenanata:
+  prvo puštanje, povratak slike i povučen ključ".
 - Redovi upisani pre `0010` imaju `answered_at` po satu huba. Ako sat Centralnog admina kasni, prvi odgovor posle
   deploy-a može da izgubi od tog reda u jednom prozoru od 5 min.
 - IP adresa NAS-a ostaje u `docs/produkcija-*.md`, ugovorima i test fajlovima (staging vrednosti u testovima); ova

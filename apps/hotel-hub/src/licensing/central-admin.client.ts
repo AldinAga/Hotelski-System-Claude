@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { acceptKeySet, findKey, type KeySet, MAX_CLOCK_SKEW_MS, type PublicKeyEntry, verifyPayloadSignature } from '@platform/licensing';
 import { parseRootKeySet } from '../tenants/tenants.service';
 
@@ -19,6 +19,8 @@ const PRODUCT = 'hotel';
 const CHECK_MAX_AGE_MS = 10 * 60_000;
 /** Upper bound on GET /v1/keys?since= pages walked in one go (as hotel-api key-chain.ts). */
 const MAX_KEY_PAGES = 10;
+/** All pages of one key walk together: 10 pages x 5 s would hold a tenant's check for almost a minute. */
+export const KEY_WALK_BUDGET_MS = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -64,11 +66,29 @@ export function retryAfterMs(header: string | null, now: number): number | null 
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : null;
 }
 
+/**
+ * Why a signed check is not fresh at `now` (ms epoch), or null. Written to pass only on a positive comparison, so a
+ * NaN in any operand (clock or date) fails each check on its own.
+ */
+export function staleness(issued: number, expires: number, now: number): 'issued_at in the future' | 'expired' | null {
+  if (!(issued <= now + MAX_CLOCK_SKEW_MS)) return 'issued_at in the future';
+  if (!(now < expires + MAX_CLOCK_SKEW_MS)) return 'expired';
+  return null;
+}
+
 /** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, unsigned or unverified, not configured). */
 export class AdminPanelUnavailable extends Error {
   constructor(reason: string) {
     super(`Admin Panel licence check unavailable: ${reason}`);
     this.name = 'AdminPanelUnavailable';
+  }
+}
+
+/** The hub itself is not set up for the check: HUB_CENTRAL_ADMIN_URL, HUB_CENTRAL_ADMIN_TOKEN or HUB_ROOT_KEYSET missing or unreadable. */
+export class HubNotConfigured extends AdminPanelUnavailable {
+  constructor(what: string) {
+    super(what);
+    this.name = 'HubNotConfigured';
   }
 }
 
@@ -88,6 +108,14 @@ export class SignedCheckUnsupported extends AdminPanelUnavailable {
   constructor(code: string | null) {
     super(`HTTP 422${code ? ` ${code}` : ''}: the Admin Panel does not take the signed check (update it to PR #45 or later)`);
     this.name = 'SignedCheckUnsupported';
+  }
+}
+
+/** A 422 that is not unknown_field: the Admin Panel refuses this request as invalid (e.g. validation_error). An outage. */
+export class CheckRejected extends AdminPanelUnavailable {
+  constructor(readonly code: string) {
+    super(`HTTP 422 ${code}: the Admin Panel refuses the check request as invalid`);
+    this.name = 'CheckRejected';
   }
 }
 
@@ -145,10 +173,13 @@ const codeOf = (body: unknown): string | null => {
 
 @Injectable()
 export class CentralAdminClient {
+  private readonly log = new Logger(CentralAdminClient.name);
   /** Wall clock for the freshness of signed answers; a spec may move it. */
   now: () => number = Date.now;
   /** Per request; a spec shortens it. */
   timeoutMs = CHECK_TIMEOUT_MS;
+  /** For one GET /v1/keys walk, all pages together; a spec shortens it. */
+  keyWalkBudgetMs = KEY_WALK_BUDGET_MS;
   /** The key set trusted so far, and the HUB_ROOT_KEYSET it was walked from. */
   private trusted: { root: string; keySet: KeySet } | null = null;
 
@@ -156,8 +187,12 @@ export class CentralAdminClient {
     // Read per call: the e2e specs point it at their fake Admin Panel.
     const base = process.env.HUB_CENTRAL_ADMIN_URL?.trim();
     const token = process.env.HUB_CENTRAL_ADMIN_TOKEN?.trim();
-    if (!base || !token) throw new AdminPanelUnavailable('HUB_CENTRAL_ADMIN_URL or HUB_CENTRAL_ADMIN_TOKEN is not set');
+    if (!base || !token) throw new HubNotConfigured('HUB_CENTRAL_ADMIN_URL or HUB_CENTRAL_ADMIN_TOKEN is not set');
     const sentInstallation = installationId !== undefined && UUID.test(installationId) ? installationId.toLowerCase() : null;
+    // Never the value: it came from the installation table and may be anything.
+    if (installationId !== undefined && sentInstallation === null) {
+      this.log.warn('the live installation id of this tenant is not a UUID; the check is sent without it, so the signed answer names no installation');
+    }
     // 32 characters of [A-Za-z0-9_-]: inside NONCE_PATTERN (16-64).
     const nonce = randomBytes(24).toString('base64url');
     const res = await this.fetch(base, '/v1/licenses/check', {
@@ -168,7 +203,12 @@ export class CentralAdminClient {
     if (res.status === 401 || res.status === 403) {
       throw new AdminPanelRefused(res.status, codeOf(await readJson(res)) ?? `http_${res.status}`);
     }
-    if (res.status === 422) throw new SignedCheckUnsupported(codeOf(await readJson(res)));
+    if (res.status === 422) {
+      // unknown_field: an Admin Panel before PR #45 does not know nonce or installationId. Any other 422 says our request
+      // itself is wrong (validation_error: a client id that is not a UUID); updating the Admin Panel would not help.
+      const code = codeOf(await readJson(res));
+      throw code === 'unknown_field' || code === null ? new SignedCheckUnsupported(code) : new CheckRejected(code);
+    }
     if (res.status === 429) throw new AdminPanelThrottled(retryAfterMs(res.headers.get('retry-after'), this.now()));
     // 503 no_signing_key / signing_key_unavailable land here: an outage, the last verified answer holds.
     if (res.status !== 200) {
@@ -223,11 +263,12 @@ export class CentralAdminClient {
     const issued = Date.parse(issuedAt);
     const expires = Date.parse(expiresAt);
     // issued_at picks the key window (findKey), so a long lifetime would let a retired key sign "now" with an old date.
-    if (expires <= issued || expires - issued > CHECK_MAX_AGE_MS) throw bad('lifetime');
+    if (!(expires > issued && expires - issued <= CHECK_MAX_AGE_MS)) throw bad('lifetime');
     const now = this.now();
-    const clock = `hub clock ${new Date(now).toISOString()}; check the server clock (proverite sat servera)`;
-    if (issued > now + MAX_CLOCK_SKEW_MS) throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
-    if (now >= expires + MAX_CLOCK_SKEW_MS) throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
+    const clock = `hub clock ${Number.isFinite(now) ? new Date(now).toISOString() : 'not a time'}; check the server clock (proverite sat servera)`;
+    const stale = staleness(issued, expires, now);
+    if (stale === 'issued_at in the future') throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
+    if (stale === 'expired') throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
     const key = await this.key(base, keyId, new Date(issued));
     if (!key) throw bad('unknown key_id');
     let ok = false;
@@ -245,7 +286,7 @@ export class CentralAdminClient {
     const root = process.env.HUB_ROOT_KEYSET ?? '';
     if (this.trusted?.root !== root) {
       const keySet = parseRootKeySet(root);
-      if (!keySet) throw new AdminPanelUnavailable('HUB_ROOT_KEYSET is not set or not a valid key set');
+      if (!keySet) throw new HubNotConfigured('HUB_ROOT_KEYSET is not set or not a valid key set');
       this.trusted = { root, keySet };
     }
     const lookup = () => {
@@ -264,8 +305,18 @@ export class CentralAdminClient {
   /** Accepts published key sets strictly in order (stale ones skipped, any other refusal stops), as hotel-api walkKeyChain. */
   private async walkKeys(base: string): Promise<void> {
     const state = this.trusted!;
+    const deadline = Date.now() + this.keyWalkBudgetMs;
     for (let page = 0; page < MAX_KEY_PAGES; page++) {
-      const res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' });
+      const left = deadline - Date.now();
+      if (left <= 0) throw new AdminPanelUnavailable(`GET /v1/keys: key walk took longer than ${this.keyWalkBudgetMs} ms`);
+      let res: Response;
+      try {
+        res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' }, Math.min(this.timeoutMs, left));
+      } catch (err) {
+        // The page was cut at the end of the budget: say so, not just "aborted".
+        if (Date.now() >= deadline) throw new AdminPanelUnavailable(`GET /v1/keys: key walk took longer than ${this.keyWalkBudgetMs} ms`);
+        throw err;
+      }
       // A 429 here backs the tenant off exactly as one on the check itself.
       if (res.status === 429) throw new AdminPanelThrottled(retryAfterMs(res.headers.get('retry-after'), this.now()), 'GET /v1/keys');
       const body = res.status === 200 ? await readJson(res) : null;
@@ -288,9 +339,14 @@ export class CentralAdminClient {
     }
   }
 
-  private async fetch(base: string, path: string, init: { method: string; headers?: Record<string, string>; body?: string }): Promise<Response> {
+  private async fetch(
+    base: string,
+    path: string,
+    init: { method: string; headers?: Record<string, string>; body?: string },
+    timeoutMs = this.timeoutMs,
+  ): Promise<Response> {
     try {
-      return await fetch(new URL(path, base), { ...init, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) });
+      return await fetch(new URL(path, base), { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       throw new AdminPanelUnavailable((err as Error).message);
     }
