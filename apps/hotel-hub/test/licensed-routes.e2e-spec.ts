@@ -247,6 +247,8 @@ describe('hub module routes refuse a tenant without the module', () => {
       HUB_MEDIA_DIR: mediaDir,
       HUB_INTERNAL_TOKEN: INTERNAL,
     });
+    // The start probe expects no payment provider (503); another spec's setting must not leak in.
+    delete process.env.HUB_PAYMENT_PROVIDER;
     const t = await createTestApp();
     app = t.app;
     await t.testDb!.truncate();

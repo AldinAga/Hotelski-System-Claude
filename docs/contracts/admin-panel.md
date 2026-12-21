@@ -182,7 +182,13 @@ Oblik odgovora (proveren 2026-12-19 prema lokalnom Admin Panel `master` `fa2bb0e
   odgovor važi samo 5 min. `subscriptionStatus` hub ne koristi (prikaz grace/past_due nije urađen: `/health` je javan
   i nije po tenantu). **Hub traži od Admin Panela:** `active` odgovor treba uvek da nosi `graceUntil` ili
   `currentPeriodEnd` (po tabeli gore već nosi). Ako ih ne nosi, ispad Admin Panela posle 5 min zatvara i tenante
-  sa važećom licencom.
+  sa važećom licencom. Provereno 2026-12-21 u `hosted-api.service.ts` (Admin Panel `master`): oba polja su uvek
+  string za `active` (`graceUntil` = `currentPeriodEnd` + `graceDays` proizvoda).
+- **Otvoren zahtev (nije urađeno, traži odobrenje):** orkestrator je tražio da hub tokom ispada drži poslednje
+  *potpisom provereno* stanje licence. Hub ga danas nema: `/v1/licenses/check` nije potpisan, a licenca iz uparivanja
+  je stara. Za pravi potpis je potreban potpisan odgovor po tenantu (npr. `licenses/check` vraća i potpisanu licencu
+  instalacije, proverljivu sa `HUB_ROOT_KEYSET`), ili da instalacija hubu preko sync kanala šalje svoju tekuću
+  potpisanu licencu. To je zaseban zadatak u Admin Panel repou ili u protokolu huba.
 - Telo koje nije tačno `{ clientId: <UUID> }` (drugo polje, ne-UUID) je 422. Ruta ima `HostedThrottlerGuard`: prekoračenje
   je 429 `rate_limited`, za hub „ne odgovara".
 - `hotel-api` ovu rutu ne zove (koristi `/v1/installations/activate`, `/v1/license`, `/v1/heartbeat`, `/v1/keys`).

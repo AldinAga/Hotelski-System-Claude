@@ -175,6 +175,24 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     fake.setDown(false);
   });
 
+  it('without graceUntil the answer holds to currentPeriodEnd; an unreadable date holds only for the cache', async () => {
+    const start = clock;
+    const a = await tenant('a');
+    const b = await tenant('b');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    const none = { status: 'none', modules: [], limits: {} };
+    fake.setAnswer(a.clientId, { ...active, subscriptionStatus: 'active', currentPeriodEnd: new Date(start + 5 * DAY_MS).toISOString() });
+    fake.setAnswer(b.clientId, { ...active, subscriptionStatus: 'active', graceUntil: 'not-a-date', currentPeriodEnd: 'soon' });
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+
+    fake.setDown(true);
+    clock = start + 2 * DAY_MS;
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, none]);
+    clock = start + 5 * DAY_MS;
+    expect(await licence.modules(a.id)).toEqual(none);
+    fake.setDown(false);
+  });
+
   it('an expired answer closes the tenant, and stays closed while the Admin Panel is down', async () => {
     const { id, clientId } = await tenant('a');
     fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' });

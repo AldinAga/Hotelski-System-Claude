@@ -84,7 +84,15 @@ stiže od Admin Panela uz `hosted_service` token. Potpisana licenca koju instala
 dokazuje ko je tenant; njen `valid_until` je iz vremena uparivanja i hub ga ne čuva. Ako treba pravi potpis po
 tenantu, to je nova ruta u Admin Panelu (potpisan odgovor). To je zaseban zadatak i nije urađen.
 
+Admin Panel (`hosted-api.service.ts`, `master`) za svaki `active` šalje oba datuma kao string, pa ne postoji aktivna
+pretplata koja bi se zatvorila posle 5 min ispada.
+
+**Ograničenje upozorenja na `/health`:** svaki neuspeli poziv (ne samo pad) pali upozorenje: nepodešen URL ili
+token, 429, nečitljiv odgovor za jednog tenanta. Uspešan odgovor za bilo kog tenanta ga gasi. Kod delimičnih kvarova
+upozorenje zato može da se pali i gasi, a kod pogrešnog podešavanja piše „nije dostupan".
+
 **Testovi** (`apps/hotel-hub/test/tenant-licence.e2e-spec.ts`, `sites.e2e-spec.ts`):
+- Bez `graceUntil` odgovor važi do `currentPeriodEnd`. Nečitljiv datum važi samo 5 min.
 - Admin Panel ne odgovara 48 h, a licenci ostaje 10 dana: tenant je `active`, booking prolazi kroz
   `@TenantModule`, slika se služi, a `resolve` vraća `available: true`.
 - `/health` je 200 sa `hours: 47` (ispad je počeo na prvom neuspelom pokušaju).
