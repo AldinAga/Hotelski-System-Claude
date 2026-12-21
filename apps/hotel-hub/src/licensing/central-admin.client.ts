@@ -246,7 +246,10 @@ export class CentralAdminClient {
     }
     // The kit has checked freshness with the same skew; a NaN or out-of-range clock never gets here (refused above).
     if (verdict.ok) return verdict.payload;
-    // Same wording as before the kit, so logs and /health read the same.
+    // Same wording as before the kit, so logs and /health read the same. The answer's own times go into the clock
+    // messages (to see how far the clocks drift), and only when they are UTC timestamps: nothing else of the payload.
+    const payload = isObject(signed) && isObject(signed.payload) ? signed.payload : {};
+    const timeOf = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) ? v : 'unreadable');
     const what: Record<LicenseCheckRejection, string> = {
       missing_signed: 'missing',
       bad_format: 'format',
@@ -256,8 +259,8 @@ export class CentralAdminClient {
       wrong_client: 'client_id',
       wrong_installation: 'installation_id',
       wrong_nonce: 'nonce',
-      not_yet_valid: `issued_at in the future (${clock})`,
-      expired: `expired (${clock})`,
+      not_yet_valid: `issued_at in the future (${timeOf(payload.issued_at)}, ${clock})`,
+      expired: `expired (expires_at ${timeOf(payload.expires_at)}, ${clock})`,
     };
     throw new SignedAnswerRefused(what[verdict.reason]);
   }

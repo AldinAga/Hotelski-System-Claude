@@ -152,6 +152,8 @@ describe('signed licence check (CentralAdminClient)', () => {
     let t = Date.now();
     dated(t - 16 * MIN, t - 16 * MIN + CHECK_MAX_AGE_MS);
     await refused(/signed answer refused: expired/);
+    // After #20, finding 2: the message names the answer's expires_at next to the hub clock.
+    await expect(client.check(clientId, installationId)).rejects.toThrow(`expired (expires_at ${at(t - 16 * MIN + CHECK_MAX_AGE_MS)}, hub clock `);
     t = Date.now();
     dated(t - 14 * MIN, t - 14 * MIN + CHECK_MAX_AGE_MS);
     await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
@@ -386,6 +388,8 @@ describe('signed licence check (CentralAdminClient)', () => {
       const t = Date.now();
       patch({ issued_at: at(t + 6 * MIN), expires_at: at(t + 16 * MIN) });
       await refused(/issued_at in the future.*proverite sat servera/);
+      // After #20, finding 2: the answer's issued_at, to see how far the clocks drift.
+      await refused(new RegExp(`issued_at in the future \\(${at(t + 6 * MIN).replace(/\./g, '\\.')}, hub clock `));
     });
   });
 

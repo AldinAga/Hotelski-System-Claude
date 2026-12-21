@@ -32,6 +32,11 @@ Ostalo u hubu, jer kit to ne pokriva:
   `AdminPanelUnavailable`. `ok: true` se ne tretira kao licenca.
 - Nevažeći sat huba (NaN): kit baca `TypeError`, pa hub to hvata unapred i odbija odgovor kao ranije.
 - Poruke grešaka ostaju iste (`signed answer refused: nonce | signature | client_id | ...`, ista napomena o satu).
+  Posle spajanja u `phase-probe-fix` vraćena su i vremena odgovora u porukama o satu (`issued_at in the future
+  (<issued_at>, hub clock …)`, `expired (expires_at <expires_at>, hub clock …)`), samo kad su UTC vremena; ostatak
+  payload-a ne ulazi u poruku. Do te ispravke kitova verzija ih nije imala.
+- Bacanje iz kitovog verifikatora (npr. sat huba van opsega `Date`) hub pretvara u `signed answer refused: verifier
+  threw <klasa>` (ispad koji drži stanje), bez teksta izuzetka.
   Izuzetak: tip, datumi, rok od 10 min i oblik payload-a sada su svi `format` (kit ih ne razlikuje).
 
 Razlike u ponašanju (sve ostaju ispadi, nijedna ne otvara tenanta):
