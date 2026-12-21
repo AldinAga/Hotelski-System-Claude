@@ -1,7 +1,14 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { PG_POOL } from './db/tokens';
-import { type CredentialRefusal, TenantLicenceService } from './licensing/tenant-licence.service';
+import { type CredentialRefusal, type OutageKind, TenantLicenceService } from './licensing/tenant-licence.service';
+
+/** The /health warning per kind of outage; tenants keep their last verified answer in every case. */
+export const OUTAGE_MESSAGE: Record<OutageKind, (hours: number) => string> = {
+  unreachable: (h) => `Centralni admin nije dostupan ${h} h.`,
+  untrusted: (h) => `Potpis odgovora Centralnog admina nije prihvaćen ${h} h (proverite sat servera i HUB_ROOT_KEYSET).`,
+  unsupported: (h) => `Centralni admin ne podržava potpisanu proveru ${h} h; ažurirajte Admin Panel.`,
+};
 
 /** How long /health waits for the database; the compose healthcheck gives the request 3 s. */
 export const HEALTH_DB_TIMEOUT_MS = 2_000;
@@ -48,10 +55,8 @@ export class HealthController {
     if (refused) return { status: 'ok', adminPanel: { credential: 'refused', ...refused } };
     const outage = this.licence.adminPanelOutage();
     if (outage) {
-      return {
-        status: 'ok',
-        adminPanel: { reachable: false, ...outage, message: `Centralni admin nije dostupan ${outage.hours} h.` },
-      };
+      const { since, hours, kind } = outage;
+      return { status: 'ok', adminPanel: { reachable: false, since, hours, message: OUTAGE_MESSAGE[kind](hours) } };
     }
     return { status: 'ok' };
   }

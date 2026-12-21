@@ -113,7 +113,11 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   it("sends the tenant's live installation, and the signed answer must name it", async () => {
     const { id, clientId } = await tenant('a');
     const installationId = randomUUID();
+    // A revoked earlier installation of the same tenant must not be the one sent.
+    await db.pool.query("INSERT INTO installation (tenant_id, installation_id, credential_hash, revoked_at) VALUES ($1, $2, 'h0', now())", [id, randomUUID()]);
     await db.pool.query("INSERT INTO installation (tenant_id, installation_id, credential_hash) VALUES ($1, $2, 'h1')", [id, installationId]);
+    // The fake answers `none` to any other installation id, so a wrong id fails here, not just in the body check.
+    fake.setInstallation(clientId, installationId);
     fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
     const before = fake.checks.length;
     expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
@@ -125,6 +129,87 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     fake.setAnswer(other.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
     await db.pool.query("INSERT INTO installation (tenant_id, installation_id, credential_hash) VALUES ($1, $2, 'h2')", [other.id, randomUUID()]);
     expect(await licence.modules(other.id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('a signed none because the Admin Panel no longer has this installation active is a real refusal: it closes the tenant and clears the held state', async () => {
+    const { id, clientId } = await tenant('a');
+    const installationId = randomUUID();
+    await db.pool.query("INSERT INTO installation (tenant_id, installation_id, credential_hash) VALUES ($1, $2, 'h1')", [id, installationId]);
+    fake.setInstallation(clientId, installationId);
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
+
+    // Re-activated in the Admin Panel without pairing again: the hub's installation is not the active one there.
+    fake.setInstallation(clientId, randomUUID());
+    clock += LICENCE_CACHE_MS;
+    const none = { status: 'none', modules: [], limits: {} };
+    expect(await licence.modules(id)).toEqual(none);
+    // Not an outage, and nothing held: an outage right after keeps the tenant closed, also after a restart.
+    expect(licence.adminPanelOutage()).toBeNull();
+    fake.setDown(true);
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(none);
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    expect(await restarted.modules(id)).toEqual(none);
+  });
+
+  it('a row from before 0009 (unsigned, verified = false) is never held through an outage, even if it says active until 2099', async () => {
+    const { id } = await tenant('a', 'pk_a');
+    // What an unsigned (forgeable) answer left behind; verified takes its default, false, as for rows that existed at 0009.
+    await db.pool.query(
+      `INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at)
+       VALUES ($1, 'active', '["hotel.booking_engine"]', '{}', '2099-01-01T00:00:00Z', $2)`,
+      [id, new Date(clock - 60_000).toISOString()],
+    );
+    fake.setDown(true);
+    const none = { status: 'none', modules: [], limits: {} };
+    expect(await licence.modules(id)).toEqual(none);
+    const res = await request(app.getHttpServer()).get('/v1/public/pk_a/probe').expect(403);
+    expect(res.body.code).toBe('module_not_licensed');
+  });
+
+  it('a bad signed answer after a good one keeps the good one (memory and database), and /health names the signature', async () => {
+    const { id, clientId } = await tenant('a');
+    const graceUntil = new Date(clock + 3 * DAY_MS).toISOString();
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil });
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    expect(await licence.modules(id)).toEqual(active);
+    const row = async () =>
+      (await db.pool.query('SELECT status, modules, holds_until, answered_at, verified FROM tenant_licence WHERE tenant_id = $1', [id])).rows[0];
+    const good = await row();
+
+    // The Admin Panel now says suspended, but under a key nobody vouched for: not believed.
+    fake.setAnswer(clientId, { status: 'suspended' });
+    fake.setTamper({ signer: 'foreign' });
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(active);
+    expect(await row()).toEqual(good);
+    expect(licence.adminPanelOutage()?.kind).toBe('untrusted');
+    const health = await request(app.getHttpServer()).get('/health').expect(200);
+    expect(health.body.adminPanel.message).toMatch(/^Potpis odgovora Centralnog admina nije prihvaćen 0 h/);
+
+    // Still never past the good answer's own graceUntil.
+    clock = Date.parse(graceUntil);
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('422 to the check (Admin Panel without PR #45) is an outage with its own /health message, not a closed tenant', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 3 * DAY_MS).toISOString() });
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    expect(await licence.modules(id)).toEqual(active);
+    fake.setRefusal({ status: 422, code: 'unknown_field' });
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(active);
+    expect(licence.credentialRefusal()).toBeNull();
+    const health = await request(app.getHttpServer()).get('/health').expect(200);
+    expect(health.body.adminPanel).toEqual({
+      reachable: false,
+      since: new Date(clock).toISOString(),
+      hours: 0,
+      message: 'Centralni admin ne podržava potpisanu proveru 0 h; ažurirajte Admin Panel.',
+    });
   });
 
   it('503 no_signing_key is an outage: the last verified answer holds until its graceUntil, never longer', async () => {
@@ -139,7 +224,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     clock += LICENCE_CACHE_MS;
     expect(await licence.modules(id)).toEqual(active);
     expect(licence.credentialRefusal()).toBeNull();
-    expect(licence.adminPanelOutage()).toEqual({ since: new Date(clock).toISOString(), hours: 0 });
+    expect(licence.adminPanelOutage()).toEqual({ since: new Date(clock).toISOString(), hours: 0, kind: 'unreachable' });
     // Each new attempt during the 503 does not move the hold.
     clock = Date.parse(graceUntil) - 1;
     expect(await licence.modules(id)).toEqual(active);
@@ -225,7 +310,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     fake.setDown(false);
   });
 
-  it('without graceUntil the answer holds to currentPeriodEnd; an unreadable date holds only for the cache', async () => {
+  it('without graceUntil the answer holds to currentPeriodEnd; an unreadable date makes the signed answer no answer at all', async () => {
     const start = clock;
     const a = await tenant('a');
     const b = await tenant('b');
@@ -233,7 +318,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     const none = { status: 'none', modules: [], limits: {} };
     fake.setAnswer(a.clientId, { ...active, subscriptionStatus: 'active', currentPeriodEnd: new Date(start + 5 * DAY_MS).toISOString() });
     fake.setAnswer(b.clientId, { ...active, subscriptionStatus: 'active', graceUntil: 'not-a-date', currentPeriodEnd: 'soon' });
-    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, none]);
 
     fake.setDown(true);
     clock = start + 2 * DAY_MS;

@@ -42,13 +42,11 @@ export interface ActiveAnswer {
   holdsUntil: string | null;
 }
 
-/** The first of `values` that is an ISO time Date.parse reads, normalised; null otherwise. */
-function isoTime(...values: unknown[]): string | null {
-  for (const v of values) {
-    if (typeof v === 'string' && Number.isFinite(Date.parse(v))) return new Date(Date.parse(v)).toISOString();
-  }
-  return null;
-}
+// Strict ISO 8601 UTC with the Z, as ISO_UTC in @hotel/hub-protocol root-keyset.ts: no Date.parse leniency.
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const isUtc = (v: unknown): v is string => typeof v === 'string' && ISO_UTC.test(v) && Number.isFinite(Date.parse(v));
+/** subscription_status of an active answer (Admin Panel signed-license-check.md); null otherwise. */
+const SUBSCRIPTION_STATUSES = new Set(['trial', 'active', 'past_due']);
 
 /** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. Not active: no modules, no limits. */
 export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none' };
@@ -58,6 +56,25 @@ export class AdminPanelUnavailable extends Error {
   constructor(reason: string) {
     super(`Admin Panel licence check unavailable: ${reason}`);
     this.name = 'AdminPanelUnavailable';
+  }
+}
+
+/** A 200 whose `signed` the hub does not accept (missing, malformed, wrong request, stale, unknown key, bad signature). */
+export class SignedAnswerRefused extends AdminPanelUnavailable {
+  constructor(what: string) {
+    super(`signed answer refused: ${what}`);
+    this.name = 'SignedAnswerRefused';
+  }
+}
+
+/**
+ * 422 to our check: an Admin Panel without signed checks (before PR #45) rejects nonce and installationId as
+ * unknown fields. An outage, never a licence refusal: tenants keep their last verified answer.
+ */
+export class SignedCheckUnsupported extends AdminPanelUnavailable {
+  constructor(code: string | null) {
+    super(`HTTP 422${code ? ` ${code}` : ''}: the Admin Panel does not take the signed check (update it to PR #45 or later)`);
+    this.name = 'SignedCheckUnsupported';
   }
 }
 
@@ -81,8 +98,7 @@ export class AdminPanelRefused extends AdminPanelUnavailable {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((m) => typeof m === 'string');
-const isLimits = (v: unknown): v is Limits =>
-  isObject(v) && Object.values(v).every((x) => x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0));
+const isLimits = (v: unknown): v is Limits => isObject(v) && Object.values(v).every((x) => x === null || (Number.isInteger(x) && (x as number) >= 0));
 /**
  * The body as JSON, or null. Parsed here, not with res.json(): fetch builds those objects in Node's own realm,
  * which under a VM sandbox such as Jest's fails canonicalize's plain-object check (as hotel-api readJson).
@@ -103,6 +119,8 @@ const codeOf = (body: unknown): string | null => {
 export class CentralAdminClient {
   /** Wall clock for the freshness of signed answers; a spec may move it. */
   now: () => number = Date.now;
+  /** Per request; a spec shortens it. */
+  timeoutMs = CHECK_TIMEOUT_MS;
   /** The key set trusted so far, and the HUB_ROOT_KEYSET it was walked from. */
   private trusted: { root: string; keySet: KeySet } | null = null;
 
@@ -122,6 +140,7 @@ export class CentralAdminClient {
     if (res.status === 401 || res.status === 403) {
       throw new AdminPanelRefused(res.status, codeOf(await readJson(res)) ?? `http_${res.status}`);
     }
+    if (res.status === 422) throw new SignedCheckUnsupported(codeOf(await readJson(res)));
     // 503 no_signing_key / signing_key_unavailable land here: an outage, the last verified answer holds.
     if (res.status !== 200) {
       const code = codeOf(await readJson(res));
@@ -129,12 +148,20 @@ export class CentralAdminClient {
     }
     const body = await readJson(res);
     const p = await this.verified(isObject(body) ? body.signed : undefined, base, { clientId, installationId: sentInstallation, nonce });
+    // Signed, but still the shapes of the contract; anything else is contract drift, not a licence.
+    // shortcut: hand-written shape checks; when @platform/licensing 0.5.0 (PK #12) is vendored, use its verifier helper.
+    const nullOr = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || v === null || ok(v);
+    if (!nullOr(p.current_period_end, isUtc)) throw new SignedAnswerRefused('current_period_end');
+    if (!nullOr(p.grace_until, isUtc)) throw new SignedAnswerRefused('grace_until');
+    if (!nullOr(p.subscription_status, (s) => typeof s === 'string' && SUBSCRIPTION_STATUSES.has(s))) throw new SignedAnswerRefused('subscription_status');
+    if (!nullOr(p.error_code, (c) => typeof c === 'string')) throw new SignedAnswerRefused('error_code');
     switch (p.result) {
       case 'active': {
-        const { modules, limits } = p;
-        if (!isStrings(modules)) throw new AdminPanelUnavailable('modules');
-        if (!isLimits(limits)) throw new AdminPanelUnavailable('limits');
-        return { status: 'active', modules, limits, holdsUntil: isoTime(p.grace_until, p.current_period_end) };
+        const { modules, limits, grace_until: grace, current_period_end: periodEnd } = p;
+        if (!isStrings(modules)) throw new SignedAnswerRefused('modules');
+        if (!isLimits(limits)) throw new SignedAnswerRefused('limits');
+        const holdsUntil = isUtc(grace) ? grace : isUtc(periodEnd) ? periodEnd : null;
+        return { status: 'active', modules, limits, holdsUntil };
       }
       case 'expired':
       case 'suspended':
@@ -151,7 +178,7 @@ export class CentralAdminClient {
     base: string,
     asked: { clientId: string; installationId: string | null; nonce: string },
   ): Promise<Record<string, unknown>> {
-    const bad = (what: string) => new AdminPanelUnavailable(`signed answer refused: ${what}`);
+    const bad = (what: string) => new SignedAnswerRefused(what);
     if (!isObject(signed)) throw bad('missing');
     const { payload: p, key_id: keyId, signature } = signed;
     if (signed.format !== 1 || typeof keyId !== 'string' || typeof signature !== 'string' || !isObject(p)) throw bad('format');
@@ -160,14 +187,16 @@ export class CentralAdminClient {
     if (p.client_id !== asked.clientId) throw bad('client_id');
     if (p.installation_id !== asked.installationId) throw bad('installation_id');
     if (p.nonce !== asked.nonce) throw bad('nonce');
-    const issued = typeof p.issued_at === 'string' ? Date.parse(p.issued_at) : NaN;
-    const expires = typeof p.expires_at === 'string' ? Date.parse(p.expires_at) : NaN;
-    if (!Number.isFinite(issued) || !Number.isFinite(expires)) throw bad('dates');
+    const { issued_at: issuedAt, expires_at: expiresAt } = p;
+    if (!isUtc(issuedAt) || !isUtc(expiresAt)) throw bad('dates');
+    const issued = Date.parse(issuedAt);
+    const expires = Date.parse(expiresAt);
     // issued_at picks the key window (findKey), so a long lifetime would let a retired key sign "now" with an old date.
     if (expires <= issued || expires - issued > CHECK_MAX_AGE_MS) throw bad('lifetime');
     const now = this.now();
-    if (issued > now + MAX_CLOCK_SKEW_MS) throw bad('issued_at in the future');
-    if (now >= expires + MAX_CLOCK_SKEW_MS) throw bad('expired');
+    const clock = `hub clock ${new Date(now).toISOString()}; check the server clock (proverite sat servera)`;
+    if (issued > now + MAX_CLOCK_SKEW_MS) throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
+    if (now >= expires + MAX_CLOCK_SKEW_MS) throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
     const key = await this.key(base, keyId, new Date(issued));
     if (!key) throw bad('unknown key_id');
     let ok = false;
@@ -228,7 +257,7 @@ export class CentralAdminClient {
 
   private async fetch(base: string, path: string, init: { method: string; headers?: Record<string, string>; body?: string }): Promise<Response> {
     try {
-      return await fetch(new URL(path, base), { ...init, redirect: 'error', signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+      return await fetch(new URL(path, base), { ...init, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) });
     } catch (err) {
       throw new AdminPanelUnavailable((err as Error).message);
     }

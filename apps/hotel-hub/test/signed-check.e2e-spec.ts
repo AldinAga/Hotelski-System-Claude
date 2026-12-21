@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AdminPanelUnavailable, CentralAdminClient } from '../src/licensing/central-admin.client';
+import { AdminPanelUnavailable, CentralAdminClient, SignedAnswerRefused, SignedCheckUnsupported } from '../src/licensing/central-admin.client';
 import { CHECK_MAX_AGE_MS, type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
 
 // The hub side of the signed POST /v1/licenses/check (Admin Panel
@@ -32,6 +32,8 @@ describe('signed licence check (CentralAdminClient)', () => {
     client = new CentralAdminClient();
     fake.setTamper(null);
     fake.setRefusal(null);
+    fake.setKeysOverride(null);
+    fake.setDelay(0);
     fake.setAnswer(clientId, { ...ACTIVE, currentPeriodEnd: '2027-01-31T00:00:00.000Z', graceUntil: '2027-02-07T00:00:00.000Z' });
   });
 
@@ -144,6 +146,108 @@ describe('signed licence check (CentralAdminClient)', () => {
     expect(err).toBeInstanceOf(AdminPanelUnavailable);
     expect((err as Error).name).toBe('AdminPanelUnavailable');
     expect((err as Error).message).toMatch(/HTTP 503 no_signing_key/);
+  });
+
+  describe('the key set changes only through the signed chain', () => {
+    it('a published set signed with a forged k2 that adds k9 is not trusted: an answer signed by k9 is refused', async () => {
+      const forged = fake.forgedKeySet();
+      fake.setKeysOverride({ extra: [forged.set] });
+      fake.setTamper({ signer: forged.signer });
+      await refused(/signed answer refused: unknown key_id/);
+    });
+
+    it(`walks at most ${10} pages: the key 9 rotations past k2 is reached, the 10th is not`, async () => {
+      const chain = fake.rotations(12);
+      fake.setKeysOverride({ extra: chain.sets, onePerPage: true });
+      // Page 1 brings k2, pages 2-10 bring c1..c9.
+      fake.setTamper({ signer: chain.signers[8] });
+      await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
+      client = new CentralAdminClient();
+      fake.setTamper({ signer: chain.signers[9] });
+      await refused(/unknown key_id/);
+    });
+
+    it('GET /v1/keys 5xx or not JSON is no answer, never a trusted set', async () => {
+      fake.setKeysOverride({ status: 500, raw: '{"code":"internal"}' });
+      await refused(/GET \/v1\/keys HTTP 500/);
+      fake.setKeysOverride({ raw: 'not json' });
+      await refused(/GET \/v1\/keys HTTP 200/);
+    });
+  });
+
+  describe('transport failures are outages, not licence answers', () => {
+    const outage = async (what: RegExp) => {
+      const err = await client.check(clientId, installationId).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AdminPanelUnavailable);
+      expect(err).not.toBeInstanceOf(SignedAnswerRefused);
+      expect((err as Error).message).toMatch(what);
+    };
+
+    it('500, 503 signing_key_unavailable and a timeout', async () => {
+      fake.setRefusal({ status: 500, code: 'internal' });
+      await outage(/HTTP 500 internal/);
+      fake.setRefusal({ status: 503, code: 'signing_key_unavailable' });
+      await outage(/HTTP 503 signing_key_unavailable/);
+      fake.setRefusal(null);
+      client.timeoutMs = 100;
+      fake.setDelay(500);
+      await outage(/timeout|abort/i);
+    });
+
+    it('200 that is not JSON is a refused signed answer (nothing signed in it)', async () => {
+      fake.setTamper({ raw: '{"status":"active",' });
+      await refused(/signed answer refused: missing/);
+    });
+
+    it('422 (an Admin Panel before PR #45 rejects nonce and installationId) is SignedCheckUnsupported', async () => {
+      fake.setRefusal({ status: 422, code: 'unknown_field' });
+      const err = await client.check(clientId, installationId).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(SignedCheckUnsupported);
+      expect((err as Error).message).toMatch(/HTTP 422 unknown_field.*PR #45/);
+    });
+  });
+
+  describe('strict shapes inside the signed payload', () => {
+    const patch = (fields: Record<string, unknown>) => fake.setTamper({ payload: (p) => ({ ...p, ...fields }) });
+
+    it('issued_at and expires_at must be UTC with Z (no Date.parse leniency)', async () => {
+      const issued = new Date();
+      patch({ issued_at: issued.toISOString().replace('Z', '') });
+      await refused(/signed answer refused: dates/);
+      patch({ expires_at: new Date(issued.getTime() + 60_000).toISOString().replace('Z', '+00:00') });
+      await refused(/signed answer refused: dates/);
+    });
+
+    it('grace_until and current_period_end must be null or UTC with Z', async () => {
+      patch({ grace_until: '2027-02-07' });
+      await refused(/signed answer refused: grace_until/);
+      patch({ current_period_end: 'soon' });
+      await refused(/signed answer refused: current_period_end/);
+    });
+
+    it('limits are whole numbers of at least 0, or null', async () => {
+      patch({ limits: { rooms: 1.5 } });
+      await refused(/signed answer refused: limits/);
+      patch({ limits: { rooms: -1 } });
+      await refused(/signed answer refused: limits/);
+      patch({ limits: { rooms: 0, users: null } });
+      await expect(client.check(clientId, installationId)).resolves.toMatchObject({ limits: { rooms: 0, users: null } });
+    });
+
+    it('subscription_status is trial, active, past_due or null; error_code a string or null', async () => {
+      patch({ subscription_status: 'cancelled' });
+      await refused(/signed answer refused: subscription_status/);
+      patch({ subscription_status: 'trial' });
+      await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
+      patch({ error_code: 42 });
+      await refused(/signed answer refused: error_code/);
+    });
+
+    it('a stale or future answer names the hub clock', async () => {
+      const at = (ms: number) => new Date(ms).toISOString();
+      patch({ issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) });
+      await refused(/issued_at in the future.*proverite sat servera/);
+    });
   });
 
   it('an installation id that is not a UUID is left out of the request (and the payload must say null)', async () => {

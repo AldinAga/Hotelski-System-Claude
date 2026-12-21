@@ -38,8 +38,22 @@ export type CheckAnswer = Record<string, unknown>;
  */
 export interface CheckTamper {
   payload?: (p: Record<string, unknown>) => Record<string, unknown>;
-  signer?: 'k2' | 'root' | 'foreign' | 'stranger';
+  /** A named key, or any signer (e.g. one of rotations() or forgedKeySet()). */
+  signer?: 'k2' | 'root' | 'foreign' | 'stranger' | Signer;
   body?: (b: Record<string, unknown>) => unknown;
+  /** Sent as the 200 body instead, verbatim (e.g. not JSON). */
+  raw?: string;
+}
+
+/**
+ * Changes GET /v1/keys?since=: `raw` (with `status`, default 200) replaces the body outright; otherwise `extra`
+ * sets are published after the real ones, `onePerPage` gives one set per page, and `status` overrides 200.
+ */
+export interface KeysOverride {
+  status?: number;
+  raw?: string;
+  extra?: SignedKeySet[];
+  onePerPage?: boolean;
 }
 
 export interface FakeCentralAdmin {
@@ -57,6 +71,19 @@ export interface FakeCentralAdmin {
   setRefusal(refusal: { status: number; code: string } | null): void;
   /** While set, every signed answer is tampered with as described; null clears it. */
   setTamper(tamper: CheckTamper | null): void;
+  /** While set, GET /v1/keys?since= answers as described; null clears it. */
+  setKeysOverride(override: KeysOverride | null): void;
+  /** `n` further genuine rotations after k2 (c1 signed by k2, c2 by c1, ...), not published; and the signer of each. */
+  rotations(n: number): { sets: SignedKeySet[]; signers: Signer[] };
+  /** A key set claiming to be signed by k2 (really by a key nobody vouched for) that adds k9; and k9's signer. */
+  forgedKeySet(): { set: SignedKeySet; signer: Signer };
+  /** Delays the answer to every check by `ms` (timeouts); 0 clears it. */
+  setDelay(ms: number): void;
+  /**
+   * The client's active installation in the Admin Panel. As hosted-api.service.ts: a check that names another
+   * installation gets a signed `none`; a check that names none is not tied to one. null forgets it.
+   */
+  setInstallation(clientId: string, installationId: string | null): void;
   /** Bodies of the licence checks answered, in order. */
   checks: Array<Record<string, unknown>>;
   /** Every request received, answered or not (down). */
@@ -101,6 +128,9 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   let down = false;
   let refusal: { status: number; code: string } | null = null;
   let tamper: CheckTamper | null = null;
+  let keysOverride: KeysOverride | null = null;
+  let delay = 0;
+  const installations = new Map<string, string>();
   let hits = 0;
 
   // hosted-api.service.ts check(): every payload field present, null where it does not apply.
@@ -126,7 +156,8 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       expires_at: new Date(issued + CHECK_MAX_AGE_MS).toISOString(),
     };
     if (tamper?.payload) payload = tamper.payload(payload);
-    const signer = signers[tamper?.signer ?? 'k2'];
+    const choice = tamper?.signer ?? 'k2';
+    const signer = typeof choice === 'string' ? signers[choice] : choice;
     const signature = sign(null, Buffer.from(canonicalize(payload), 'utf8'), createPrivateKey(signer.privateKeyPem));
     return { format: 1, key_id: signer.keyId, payload, signature: toBase64Url(signature) };
   };
@@ -148,7 +179,13 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
         if (since === null) return send(res, 200, published[published.length - 1]);
         const at = Date.parse(since);
         if (Number.isNaN(at)) return send(res, 400, { code: 'invalid_since' });
-        return send(res, 200, { keySets: published.filter((s) => Date.parse(s.payload.issued_at) > at) });
+        const o = keysOverride;
+        if (o?.raw !== undefined) {
+          res.writeHead(o.status ?? 200, { 'content-type': 'application/json' });
+          return res.end(o.raw);
+        }
+        const newer = [...published, ...(o?.extra ?? [])].filter((s) => Date.parse(s.payload.issued_at) > at);
+        return send(res, o?.status ?? 200, { keySets: o?.onePerPage ? newer.slice(0, 1) : newer });
       }
       if (req.method !== 'POST' || req.url !== '/v1/licenses/check') return send(res, 404, { code: 'not_found' });
       // Codes as service-token.guard.ts on Admin Panel master: 401 token_invalid, 403 forbidden_role. No
@@ -173,10 +210,19 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
         return send(res, 422, { code: 'validation_error' });
       }
       checks.push(body);
-      // The fake does not model installation status: every installation asked about is taken as active.
-      const answer = answers.get(clientId) ?? { status: 'none', modules: [], limits: {} };
+      // As hosted-api.service.ts: the client table is not read (an unknown UUID is a signed `none`), and an
+      // installation that is not this subscription's active one is a signed `none` too.
+      const live = installations.get(clientId);
+      const wrongInstallation = installationId !== null && live !== undefined && installationId !== live;
+      const answer = wrongInstallation ? { status: 'none', modules: [], limits: {} } : (answers.get(clientId) ?? { status: 'none', modules: [], limits: {} });
       const full = { ...answer, signed: signedCheck(clientId, installationId as string | null, nonce as string | null, answer) };
-      send(res, 200, tamper?.body ? tamper.body(full) : full);
+      const reply = () => {
+        if (tamper?.raw === undefined) return send(res, 200, tamper?.body ? tamper.body(full) : full);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(tamper.raw);
+      };
+      if (delay > 0) setTimeout(reply, delay);
+      else reply();
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -218,6 +264,58 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     },
     setTamper(value) {
       tamper = value;
+    },
+    setKeysOverride(value) {
+      keysOverride = value;
+    },
+    rotations(n) {
+      const sets: SignedKeySet[] = [];
+      const chainSigners: Signer[] = [];
+      let prev = { signer: signers.k2, publicKey: k2.publicKey, from: t1 };
+      for (let i = 1; i <= n; i++) {
+        const next = generateSigningKeyPair();
+        // After k2 (t1, 59 minutes ago) and before now, one second apart.
+        const issued = new Date(Date.parse(t1) + i * 1000).toISOString();
+        sets.push(
+          signKeySet(
+            {
+              type: 'keyset',
+              issued_at: issued,
+              keys: [
+                { key_id: prev.signer.keyId, public_key: prev.publicKey, active_from: prev.from, active_until: issued },
+                { key_id: `c${i}`, public_key: next.publicKey, active_from: issued, active_until: null },
+              ],
+            },
+            prev.signer,
+          ),
+        );
+        const signer = { keyId: `c${i}`, privateKeyPem: next.privateKeyPem };
+        chainSigners.push(signer);
+        prev = { signer, publicKey: next.publicKey, from: issued };
+      }
+      return { sets, signers: chainSigners };
+    },
+    forgedKeySet() {
+      const issued = new Date(Date.now() - 30 * 60_000).toISOString();
+      const set = signKeySet(
+        {
+          type: 'keyset',
+          issued_at: issued,
+          keys: [
+            { key_id: 'k2', public_key: k2.publicKey, active_from: t1, active_until: null },
+            { key_id: 'k9', public_key: stranger.publicKey, active_from: issued, active_until: null },
+          ],
+        },
+        signers.foreign,
+      );
+      return { set, signer: signers.stranger };
+    },
+    setDelay(ms) {
+      delay = ms;
+    },
+    setInstallation(clientId, installationId) {
+      if (installationId === null) installations.delete(clientId);
+      else installations.set(clientId, installationId);
     },
     checks,
     hits: () => hits,

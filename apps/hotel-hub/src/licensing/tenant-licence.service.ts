@@ -1,7 +1,17 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
-import { AdminPanelRefused, AdminPanelUnavailable, CentralAdminClient, type Limits } from './central-admin.client';
+import {
+  AdminPanelRefused,
+  AdminPanelUnavailable,
+  CentralAdminClient,
+  type Limits,
+  SignedAnswerRefused,
+  SignedCheckUnsupported,
+} from './central-admin.client';
+
+/** Why the Admin Panel gives no usable answer: down, a signed answer the hub refused, or a 422 (no signed check yet). */
+export type OutageKind = 'unreachable' | 'untrusted' | 'unsupported';
 
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
@@ -70,6 +80,8 @@ export class TenantLicenceService {
   private refused: CredentialRefusal | null = null;
   /** When the current outage began (first failed check after an answer); null while the Admin Panel answers. */
   private unreachable: number | null = null;
+  /** What the last failed check was, for /health: no answer, an answer whose signature was refused, or a 422 (Admin Panel without signed checks). */
+  private failure: OutageKind = 'unreachable';
   /** The last non-hotel.* module list logged, so it is logged once per change. */
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
@@ -85,10 +97,10 @@ export class TenantLicenceService {
     return this.refused;
   }
 
-  /** Since when (ISO) and for how many whole hours the Admin Panel has not answered; null while it answers. */
-  adminPanelOutage(): { since: string; hours: number } | null {
+  /** Since when (ISO) and for how many whole hours the Admin Panel has not given a usable answer, and why the last one failed; null while it answers. */
+  adminPanelOutage(): { since: string; hours: number; kind: OutageKind } | null {
     if (this.unreachable === null) return null;
-    return { since: new Date(this.unreachable).toISOString(), hours: Math.floor((this.now() - this.unreachable) / 3_600_000) };
+    return { since: new Date(this.unreachable).toISOString(), hours: Math.floor((this.now() - this.unreachable) / 3_600_000), kind: this.failure };
   }
 
   async modules(tenantId: string): Promise<TenantModules> {
@@ -148,6 +160,7 @@ export class TenantLicenceService {
         this.unreachable = null;
       } else {
         if (this.unreachable === null) this.unreachable = now;
+        this.failure = err instanceof SignedAnswerRefused ? 'untrusted' : err instanceof SignedCheckUnsupported ? 'unsupported' : 'unreachable';
         this.log.warn(`tenant ${tenantId}: ${err.message}`);
       }
       const last = entry ?? (await this.stored(tenantId));
@@ -165,21 +178,21 @@ export class TenantLicenceService {
   private async store(tenantId: string, e: Entry): Promise<void> {
     const a = e.answer!;
     await this.db.execute(sql`
-      INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at)
+      INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at, verified)
       VALUES (${tenantId}, ${a.status}, ${JSON.stringify(a.modules)}::jsonb, ${JSON.stringify(a.limits)}::jsonb,
-              ${e.holdsUntil === null ? null : new Date(e.holdsUntil).toISOString()}::timestamptz, ${new Date(e.answeredAt).toISOString()}::timestamptz)
+              ${e.holdsUntil === null ? null : new Date(e.holdsUntil).toISOString()}::timestamptz, ${new Date(e.answeredAt).toISOString()}::timestamptz, true)
       ON CONFLICT (tenant_id) DO UPDATE SET status = EXCLUDED.status, modules = EXCLUDED.modules, limits = EXCLUDED.limits,
-        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at`);
+        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at, verified = true`);
   }
 
-  /** The last answer kept in the database (a restart during an outage), or null. */
+  /** The last verified answer kept in the database (a restart during an outage), or null. Unsigned rows from before 0009 are never read. */
   private async stored(tenantId: string): Promise<Entry | null> {
     // Epoch milliseconds as float8 (a JS number), so no timestamp text has to be parsed back.
     const { rows } = await this.db.execute<StoredRow>(sql`
       SELECT status, modules, limits,
              (extract(epoch FROM holds_until) * 1000)::float8 AS holds_until_ms,
              (extract(epoch FROM answered_at) * 1000)::float8 AS answered_at_ms
-        FROM tenant_licence WHERE tenant_id = ${tenantId}`);
+        FROM tenant_licence WHERE tenant_id = ${tenantId} AND verified`);
     const r = rows[0];
     if (!r) return null;
     return {
