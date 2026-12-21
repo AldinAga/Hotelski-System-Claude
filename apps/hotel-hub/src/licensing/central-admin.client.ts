@@ -66,6 +66,16 @@ export function retryAfterMs(header: string | null, now: number): number | null 
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : null;
 }
 
+/**
+ * Why a signed check is not fresh at `now` (ms epoch), or null. Written to pass only on a positive comparison, so a
+ * NaN in any operand (clock or date) fails each check on its own.
+ */
+export function staleness(issued: number, expires: number, now: number): 'issued_at in the future' | 'expired' | null {
+  if (!(issued <= now + MAX_CLOCK_SKEW_MS)) return 'issued_at in the future';
+  if (!(now < expires + MAX_CLOCK_SKEW_MS)) return 'expired';
+  return null;
+}
+
 /** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, unsigned or unverified, not configured). */
 export class AdminPanelUnavailable extends Error {
   constructor(reason: string) {
@@ -256,9 +266,9 @@ export class CentralAdminClient {
     if (!(expires > issued && expires - issued <= CHECK_MAX_AGE_MS)) throw bad('lifetime');
     const now = this.now();
     const clock = `hub clock ${Number.isFinite(now) ? new Date(now).toISOString() : 'not a time'}; check the server clock (proverite sat servera)`;
-    // Written to pass only on a positive comparison: a NaN clock (or date) fails every one of them.
-    if (!(issued <= now + MAX_CLOCK_SKEW_MS)) throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
-    if (!(now < expires + MAX_CLOCK_SKEW_MS)) throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
+    const stale = staleness(issued, expires, now);
+    if (stale === 'issued_at in the future') throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
+    if (stale === 'expired') throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
     const key = await this.key(base, keyId, new Date(issued));
     if (!key) throw bad('unknown key_id');
     let ok = false;
