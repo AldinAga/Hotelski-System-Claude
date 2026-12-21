@@ -360,13 +360,27 @@ export const LIMIT_NAMES: Record<string, string> = {
   installations: 'Instalacije',
 };
 
-/** Why the Centralni admin refuses the full heartbeat (422 codes of POST /v1/heartbeat), in Serbian. */
+/**
+ * Why the Centralni admin refuses the full heartbeat, in Serbian. Only codes its heartbeat path really sends
+ * (Admin Panel origin/master f8239fd): validation_error is the default of unprocessable (common/validation.ts:5,
+ * used in installation-api/heartbeat-input.ts:39, 53–59, 74–78, 97, 123), unknown_field common/validation.ts:53
+ * (heartbeat-input.ts:76, 121), invalid_timestamp heartbeat-input.ts:45, seq_out_of_range
+ * installation-api.service.ts:157. Any other code gets the generic sentence of telemetryRefusalText.
+ */
 export const TELEMETRY_REFUSALS: Record<string, string> = {
   unknown_field: 'Centralni admin je stariji i ne zna nova polja',
   validation_error: 'Centralni admin ne prihvata oblik podataka',
   invalid_timestamp: 'Centralni admin ne prihvata vreme u podacima',
   seq_out_of_range: 'redni broj izveštaja je van dozvoljenog opsega',
 };
+
+/** The refusal sentence: a confirmed code in Serbian, any other code shown only as a short safe word. */
+export function telemetryRefusalText(code: string): string {
+  const known = ownEntry(TELEMETRY_REFUSALS, code);
+  if (known) return `Centralni admin odbija izveštaje o radu ove instalacije: ${known}.`;
+  const safe = String(code).replace(/[^\w.-]/g, '?').slice(0, 40) || '?';
+  return `Centralni admin je odbio telemetriju (šifra: ${safe}).`;
+}
 
 /**
  * The entry of `dict` for `key`, or undefined. Own keys only: a key from the server such as

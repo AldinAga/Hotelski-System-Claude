@@ -189,5 +189,27 @@ samo sopstvene ključeve (`Object.hasOwn`), testirano sa `constructor`, `__proto
 `{ code, message }` (`common/errors.ts` red 33), pa je ponovljena objava sada izlaz 1. `argValue` ne vraća sledeći
 flag, kod i digest iz odgovora se ispisuju kao kratka bezbedna reč, adresa sa kredencijalima se odbija.
 
+**Dopuna: testovi za grane spoola.** U `crash-reporter.spec.ts`, opis „what the sender does with the spool path":
+- Spool stariji od 7 dana, uz `HOTEL_CRASH_REPORTS=false`: fajl star 6 dana ostaje, star 8 dana se briše. Pada
+  na starom kodu (pre `e1d7689` se sa isključenim izveštajima ništa ne čisti, pa fajl od 8 dana ostaje). Obara ga
+  i uklanjanje uslova starosti u `expireSpool` (briše se i fajl od 6 dana) i vraćanje provere `enabled()` ispred
+  čišćenja.
+- Simbolička veza na putanji spoola: veza se briše, cilj ostaje netaknut, nijedan `INSERT`. Bez `O_NOFOLLOW`
+  open prati vezu, izveštaj iz cilja se uvozi (`INSERT`) i test pada.
+- Direktorijum na putanji spoola: ostaje, upozorenje „not a plain file", run se završava. Open direktorijuma
+  daje `EISDIR`; ta grana je dodata u ovom commitu. Bez nje greška izlazi kao „crash spool not imported",
+  upozorenja nema i test pada.
+- Imenovana cev (`mkfifo`) na putanji: open uspeva, pa je samo `fstat` zaustavlja. Bez provere `isFile()` čita
+  se 0 bajtova, „prazan" spool se briše `rmSync`-om i test pada jer cevi više nema.
+Testovi sa vezom, direktorijumom i cevi rade samo na Linuxu (`unix`), kao postojeći testovi spoola.
+
+**Dopuna: šifre odbijanja.** Sve četiri postoje na putanji heartbeata Admin Panela (`origin/master` `f8239fd`):
+`validation_error` je podrazumevana šifra `unprocessable` (`common/validation.ts:5`), koju
+`installation-api/heartbeat-input.ts` baca na redovima 39, 53–59, 74–78, 97 i 123; `unknown_field`
+`common/validation.ts:53` (iz `heartbeat-input.ts:76` i `121`); `invalid_timestamp` `heartbeat-input.ts:45`;
+`seq_out_of_range` `installation-api.service.ts:157`. Prevod ostaje samo za te četiri. Svaka druga šifra daje
+opštu rečenicu „Centralni admin je odbio telemetriju (šifra: …)", a šifra je ograničena na `[\w.-]` (ostalo
+`?`) i 40 znakova; test to proverava sa HTML-om, e-mailom i dugom šifrom.
+
 Ni ovde nisu pokretani testovi ni typecheck; prvi pravi dokaz je CI posle push-a. Poruka commita `de0b239` ima
 izgubljen `${…}` (PowerShell ga je proširio); sadržaj commita je ispravan.

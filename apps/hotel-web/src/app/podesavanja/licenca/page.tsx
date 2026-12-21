@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { licenceSentence } from '@/components/licence-banner';
 import { ApiError, api } from '@/lib/api';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { LIMIT_NAMES, MODULE_NAMES, TELEMETRY_REFUSALS, messageFor, ownEntry } from '@/lib/messages';
+import { LIMIT_NAMES, MODULE_NAMES, messageFor, ownEntry, telemetryRefusalText } from '@/lib/messages';
 import type { LicenceDetails } from '@/lib/types';
 
 const STATE_LABEL: Record<LicenceDetails['state'], string> = {
@@ -137,7 +137,7 @@ export default function LicencePage() {
             )}
             {details.telemetryRefusal && (
               <p role="status" aria-label="Upozorenje o izveštajima" className="warn">
-                {`Centralni admin odbija izveštaje o radu ove instalacije (${ownEntry(TELEMETRY_REFUSALS, details.telemetryRefusal.code) ?? 'nepoznat razlog'}, od ${formatDateTime(details.telemetryRefusal.since)}). Licenca se i dalje obnavlja, ali podaci o radu ne stižu. Javite se administratoru servera.`}
+                {`${telemetryRefusalText(details.telemetryRefusal.code)} Od ${formatDateTime(details.telemetryRefusal.since)}. Licenca se i dalje obnavlja, ali podaci o radu ne stižu. Javite se administratoru servera.`}
               </p>
             )}
           </section>

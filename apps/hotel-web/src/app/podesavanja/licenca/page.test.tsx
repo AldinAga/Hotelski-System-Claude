@@ -137,8 +137,31 @@ describe('Licenca: the details', () => {
     expect(within(screen.getByRole('list', { name: 'Moduli' })).getByRole('listitem').textContent).toBe(key);
     expect(within(screen.getByRole('table')).getAllByRole('cell')[0].textContent).toBe(key);
     const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
-    expect(warning).toHaveTextContent('nepoznat razlog');
+    expect(warning).toHaveTextContent(`Centralni admin je odbio telemetriju (šifra: ${key})`);
     expect(warning).not.toHaveTextContent(/function|native code|object Object/);
+  });
+
+  // Only codes confirmed in the Admin Panel heartbeat path are translated; nothing is invented for the rest.
+  it('an unconfirmed code gets the generic sentence, the code cut to safe characters and 40 of them', async () => {
+    const code = `novi_kod <b>ana@primer.test</b>${'x'.repeat(80)}`;
+    setup({ body: { ...DETAILS, telemetryRefusal: { code, since: '2026-12-08T09:00:00Z' } } });
+    await open();
+    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    expect(warning).toHaveTextContent('Centralni admin je odbio telemetriju (šifra: novi_kod??b?ana?primer.test??b?xxxx');
+    expect(warning).not.toHaveTextContent(/[<>@]|x{40}/);
+    expect(warning).toHaveTextContent('Licenca se i dalje obnavlja');
+  });
+
+  it.each([
+    ['validation_error', 'ne prihvata oblik podataka'],
+    ['invalid_timestamp', 'ne prihvata vreme u podacima'],
+    ['seq_out_of_range', 'redni broj izveštaja je van dozvoljenog opsega'],
+  ])('the confirmed code %s is shown in Serbian', async (code, text) => {
+    setup({ body: { ...DETAILS, telemetryRefusal: { code, since: '2026-12-08T09:00:00Z' } } });
+    await open();
+    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    expect(warning).toHaveTextContent(text);
+    expect(warning).not.toHaveTextContent(code);
   });
 
   it('no such warning while the centre takes the report', async () => {

@@ -266,6 +266,10 @@ export class CrashReporter implements OnModuleDestroy {
     } catch (err) {
       const code = (err as { code?: string }).code;
       if (code === 'ENOENT') return null;
+      if (code === 'EISDIR') {
+        this.log.warn('crash spool is not a plain file: not read');
+        return null;
+      }
       if (code === 'ELOOP' || lstatOrNull(file)?.isSymbolicLink()) {
         rmSync(file, { force: true }); // removes the link, not what it points to
         this.log.warn('crash spool was a symbolic link: removed, not read');

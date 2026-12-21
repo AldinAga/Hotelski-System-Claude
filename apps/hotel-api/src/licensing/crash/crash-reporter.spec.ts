@@ -1,4 +1,17 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
@@ -11,7 +24,9 @@ describe('CrashReporter (unit)', () => {
   const make = (execute: jest.Mock) => {
     // enqueue runs in a transaction: the fake one hands the same execute to the callback.
     const transaction = (fn: (tx: { execute: jest.Mock }) => Promise<unknown>) => fn({ execute });
-    reporter = new CrashReporter({ execute, transaction } as never, () => new Date(), {} as never);
+    // Not activated (auth() is null): runOnce stops after the spool, nothing is sent.
+    const moduleRef = { get: () => ({ auth: () => null }) };
+    reporter = new CrashReporter({ execute, transaction } as never, () => new Date(), moduleRef as never);
     reporter.start();
   };
 
@@ -52,6 +67,82 @@ describe('CrashReporter (unit)', () => {
     make(jest.fn());
     ServerErrors.emit({ kind: 'uncaught_exception', error: new Error('x'), route: null });
     expect(readFileSync(target, 'utf8')).toBe('');
+  });
+
+  // Review: these branches had no test that fails on the old code. Mutations each test catches are in the report.
+  describe('what the sender does with the spool path', () => {
+    const spoolPath = () => join(dir, 'hotel-crash-spool.jsonl');
+    const line = () =>
+      `${JSON.stringify({
+        reportId: '6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f',
+        at: new Date(Date.now() - 1000).toISOString(),
+        kind: 'uncaught_exception',
+        message: 'Error',
+        stack: 'Error\n    at f (a.js:1:1)',
+        fingerprint: 'fp',
+      })}\n`;
+    const inserts = (execute: jest.Mock) =>
+      execute.mock.calls.filter((c) => /INSERT INTO crash_report_outbox/.test(JSON.stringify(c[0]?.queryChunks ?? ''))).length;
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000);
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      warn.mockRestore();
+      delete process.env.HOTEL_CRASH_REPORTS;
+    });
+    const warned = (re: RegExp) => warn.mock.calls.some((c) => re.test(String(c[0])));
+
+    it('with reports off, removes a spool file older than 7 days and keeps a 6 day old one', async () => {
+      process.env.HOTEL_CRASH_REPORTS = 'false';
+      const execute = jest.fn().mockResolvedValue({ rows: [] });
+      make(execute);
+
+      writeFileSync(spoolPath(), line());
+      utimesSync(spoolPath(), daysAgo(6), daysAgo(6));
+      await reporter.runOnce();
+      expect(existsSync(spoolPath())).toBe(true);
+
+      reporter.forgetRecent(); // the cleanup runs once an hour; this is the next hour
+      utimesSync(spoolPath(), daysAgo(8), daysAgo(8));
+      await reporter.runOnce();
+      expect(existsSync(spoolPath())).toBe(false);
+      expect(warned(/older than 7 days/)).toBe(true);
+      expect(inserts(execute)).toBe(0);
+    });
+
+    unix('a symbolic link at the spool path is removed and never read, its target untouched', async () => {
+      const target = join(dir, 'elsewhere.jsonl');
+      writeFileSync(target, line());
+      symlinkSync(target, spoolPath());
+      const execute = jest.fn().mockResolvedValue({ rows: [{ n: '0' }] });
+      make(execute);
+      await reporter.runOnce();
+      expect(inserts(execute)).toBe(0);
+      expect(existsSync(spoolPath())).toBe(false);
+      expect(readFileSync(target, 'utf8')).toMatch(/^\{"reportId":"6f1c2d3e[^\n]+\n$/);
+      expect(warned(/symbolic link: removed, not read/)).toBe(true);
+    });
+
+    unix('a directory at the spool path is left alone and reported, and the run goes on', async () => {
+      mkdirSync(spoolPath());
+      const execute = jest.fn().mockResolvedValue({ rows: [{ n: '0' }] });
+      make(execute);
+      await expect(reporter.runOnce()).resolves.toBeDefined();
+      expect(statSync(spoolPath()).isDirectory()).toBe(true);
+      expect(warned(/not a plain file: not read/)).toBe(true);
+      expect(inserts(execute)).toBe(0);
+    });
+
+    unix('a named pipe at the spool path is not read and not removed (the fstat check)', async () => {
+      execFileSync('mkfifo', [spoolPath()]);
+      const execute = jest.fn().mockResolvedValue({ rows: [{ n: '0' }] });
+      make(execute);
+      await reporter.runOnce();
+      expect(lstatSync(spoolPath()).isFIFO()).toBe(true);
+      expect(warned(/not a plain file: not read/)).toBe(true);
+    });
   });
 
   it('says so when a crash is dropped because the queue is full', async () => {
