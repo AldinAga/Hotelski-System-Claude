@@ -46,6 +46,8 @@ describe('public API /v1/public/:publicKey', () => {
     fake = await startFakeCentralAdmin();
     process.env.HUB_CENTRAL_ADMIN_URL = fake.url;
     process.env.HUB_CENTRAL_ADMIN_TOKEN = HUB_TOKEN;
+    // The signed licence check verifies against this key set.
+    process.env.HUB_ROOT_KEYSET = JSON.stringify(fake.rootKeySet);
     process.env.HUB_PUBLIC_URL = `${PLATFORM}/`;
     // The hub behind hotel-hub-web: supertest connects from loopback, the trusted proxy here.
     const t = await createTestApp({ env: { HUB_TRUSTED_PROXY: 'loopback' } });
@@ -61,6 +63,7 @@ describe('public API /v1/public/:publicKey', () => {
     await fake.close();
     delete process.env.HUB_CENTRAL_ADMIN_URL;
     delete process.env.HUB_CENTRAL_ADMIN_TOKEN;
+    delete process.env.HUB_ROOT_KEYSET;
     delete process.env.HUB_PUBLIC_URL;
   });
 

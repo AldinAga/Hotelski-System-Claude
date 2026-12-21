@@ -29,6 +29,8 @@ describe('card payments (e2e)', () => {
     fake = await startFakeCentralAdmin();
     process.env.HUB_CENTRAL_ADMIN_URL = fake.url;
     process.env.HUB_CENTRAL_ADMIN_TOKEN = HUB_TOKEN;
+    // The signed licence check verifies against this key set.
+    process.env.HUB_ROOT_KEYSET = JSON.stringify(fake.rootKeySet);
     process.env.HUB_PAYMENT_PROVIDER = 'mock';
     process.env.HUB_PAYMENT_MOCK_SECRET = SECRET;
     process.env.HUB_PUBLIC_URL = 'http://hub.test';
@@ -41,7 +43,7 @@ describe('card payments (e2e)', () => {
   afterAll(async () => {
     await app.close();
     await fake.close();
-    for (const k of ['HUB_CENTRAL_ADMIN_URL', 'HUB_CENTRAL_ADMIN_TOKEN', 'HUB_PAYMENT_PROVIDER', 'HUB_PAYMENT_MOCK_SECRET', 'HUB_PUBLIC_URL']) delete process.env[k];
+    for (const k of ['HUB_CENTRAL_ADMIN_URL', 'HUB_CENTRAL_ADMIN_TOKEN', 'HUB_ROOT_KEYSET', 'HUB_PAYMENT_PROVIDER', 'HUB_PAYMENT_MOCK_SECRET', 'HUB_PUBLIC_URL']) delete process.env[k];
   });
 
   beforeEach(() => testDb.truncate());

@@ -29,7 +29,8 @@ function newSecret(): string {
 /**
  * HUB_ROOT_KEYSET, parsed exactly as HOTEL_ROOT_KEYSET (@hotel/hub-protocol
  * parseRootKeySet). Unset: null. Malformed: null with the reason in `why`
- * (the hub keeps serving sites without it; pairing fails and logs).
+ * (pairing fails and logs; the signed licence check in CentralAdminClient
+ * verifies nothing either, so every tenant falls back to its held answer).
  */
 export function parseRootKeySet(raw: string | undefined, why?: (reason: string) => void): KeySet | null {
   const r = parseShared(raw, { acceptKeySet, findKey });
