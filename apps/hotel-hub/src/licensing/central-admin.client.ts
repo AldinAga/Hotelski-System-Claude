@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { acceptKeySet, findKey, type KeySet, MAX_CLOCK_SKEW_MS, type PublicKeyEntry, verifyPayloadSignature } from '@platform/licensing';
+import { acceptKeySet, type KeySet, type LicenseCheckPayload, type LicenseCheckRejection, verifySignedLicenseCheck } from '@platform/licensing';
 import { parseRootKeySet } from '../tenants/tenants.service';
 
 // POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check with a hosted_service token of
@@ -15,13 +15,12 @@ import { parseRootKeySet } from '../tenants/tenants.service';
 
 export const CHECK_TIMEOUT_MS = 5_000;
 const PRODUCT = 'hotel';
-/** CHECK_MAX_AGE_MS of the Admin Panel (signed-check.ts): expires_at = issued_at + 10 min. */
-const CHECK_MAX_AGE_MS = 10 * 60_000;
 /** Upper bound on GET /v1/keys?since= pages walked in one go (as hotel-api key-chain.ts). */
 const MAX_KEY_PAGES = 10;
 /** All pages of one key walk together: 10 pages x 5 s would hold a tenant's check for almost a minute. */
 export const KEY_WALK_BUDGET_MS = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Verification of the signed answer is the kit's verifySignedLicenseCheck (@platform/licensing 0.5.x).
 
 /**
  * Limits as the Admin Panel gives them: a number is the cap, null is unlimited,
@@ -45,12 +44,6 @@ export interface ActiveAnswer {
   /** payload.issued_at of the signed answer (strict UTC ISO): orders answers, never the hub's own clock. */
   issuedAt: string;
 }
-
-// Strict ISO 8601 UTC with the Z, as ISO_UTC in @hotel/hub-protocol root-keyset.ts: no Date.parse leniency.
-const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
-const isUtc = (v: unknown): v is string => typeof v === 'string' && ISO_UTC.test(v) && Number.isFinite(Date.parse(v));
-/** subscription_status of an active answer (Admin Panel signed-license-check.md); null otherwise. */
-const SUBSCRIPTION_STATUSES = new Set(['trial', 'active', 'past_due']);
 
 /** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. Not active: no modules, no limits. */
 export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none'; issuedAt: string };
@@ -143,8 +136,6 @@ export class AdminPanelRefused extends AdminPanelUnavailable {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((m) => typeof m === 'string');
-const isLimits = (v: unknown): v is Limits => isObject(v) && Object.values(v).every((x) => x === null || (Number.isInteger(x) && (x as number) >= 0));
 /**
  * The body as JSON, or null. Parsed here, not with res.json(): fetch builds those objects in Node's own realm,
  * which under a VM sandbox such as Jest's fails canonicalize's plain-object check (as hotel-api readJson).
@@ -207,23 +198,12 @@ export class CentralAdminClient {
     }
     const body = await readJson(res);
     const p = await this.verified(isObject(body) ? body.signed : undefined, base, { clientId, installationId: sentInstallation, nonce });
-    // Signed, but still the shapes of the contract; anything else is contract drift, not a licence.
-    // shortcut: hand-written shape checks; when @platform/licensing 0.5.0 (PK #12) is vendored, use its verifier helper.
-    const nullOr = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || v === null || ok(v);
-    // verified() has checked it is strict UTC ISO.
-    const issuedAt = p.issued_at as string;
-    if (!nullOr(p.current_period_end, isUtc)) throw new SignedAnswerRefused('current_period_end');
-    if (!nullOr(p.grace_until, isUtc)) throw new SignedAnswerRefused('grace_until');
-    if (!nullOr(p.subscription_status, (s) => typeof s === 'string' && SUBSCRIPTION_STATUSES.has(s))) throw new SignedAnswerRefused('subscription_status');
-    if (!nullOr(p.error_code, (c) => typeof c === 'string')) throw new SignedAnswerRefused('error_code');
+    // The kit has checked the whole payload shape (UTC dates, limits, statuses, lifetime); ok is not "licensed", result is.
+    const issuedAt = p.issued_at;
     switch (p.result) {
-      case 'active': {
-        const { modules, limits, grace_until: grace, current_period_end: periodEnd } = p;
-        if (!isStrings(modules)) throw new SignedAnswerRefused('modules');
-        if (!isLimits(limits)) throw new SignedAnswerRefused('limits');
-        const holdsUntil = isUtc(grace) ? grace : isUtc(periodEnd) ? periodEnd : null;
-        return { status: 'active', modules, limits, holdsUntil, issuedAt };
-      }
+      case 'active':
+        // grace_until and current_period_end are both set when result is active (kit shape rule).
+        return { status: 'active', modules: p.modules, limits: p.limits, holdsUntil: p.grace_until ?? p.current_period_end, issuedAt };
       case 'expired':
       case 'suspended':
       case 'none':
@@ -233,63 +213,51 @@ export class CentralAdminClient {
     }
   }
 
-  /** The payload of `signed` when it is a fresh, authentic answer to exactly this request; throws otherwise. */
+  /**
+   * The payload of `signed` when it is a fresh, authentic answer to exactly this request (kit verifySignedLicenseCheck:
+   * nonce, 10 min lifetime, 5 min skew); throws otherwise. An unknown key walks GET /v1/keys?since= once, then asks again.
+   */
   private async verified(
     signed: unknown,
     base: string,
     asked: { clientId: string; installationId: string | null; nonce: string },
-  ): Promise<Record<string, unknown>> {
-    const bad = (what: string) => new SignedAnswerRefused(what);
-    if (!isObject(signed)) throw bad('missing');
-    const { payload: p, key_id: keyId, signature } = signed;
-    if (signed.format !== 1 || typeof keyId !== 'string' || typeof signature !== 'string' || !isObject(p)) throw bad('format');
-    if (p.type !== 'license_check') throw bad('type');
-    if (p.product !== PRODUCT) throw bad('product');
-    if (p.client_id !== asked.clientId) throw bad('client_id');
-    if (p.installation_id !== asked.installationId) throw bad('installation_id');
-    if (p.nonce !== asked.nonce) throw bad('nonce');
-    const { issued_at: issuedAt, expires_at: expiresAt } = p;
-    if (!isUtc(issuedAt) || !isUtc(expiresAt)) throw bad('dates');
-    const issued = Date.parse(issuedAt);
-    const expires = Date.parse(expiresAt);
-    // issued_at picks the key window (findKey), so a long lifetime would let a retired key sign "now" with an old date.
-    if (!(expires > issued && expires - issued <= CHECK_MAX_AGE_MS)) throw bad('lifetime');
+  ): Promise<LicenseCheckPayload> {
     const now = this.now();
     const clock = `hub clock ${Number.isFinite(now) ? new Date(now).toISOString() : 'not a time'}; check the server clock (proverite sat servera)`;
-    // Written to pass only on a positive comparison: a NaN clock (or date) fails every one of them.
-    if (!(issued <= now + MAX_CLOCK_SKEW_MS)) throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
-    if (!(now < expires + MAX_CLOCK_SKEW_MS)) throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
-    const key = await this.key(base, keyId, new Date(issued));
-    if (!key) throw bad('unknown key_id');
-    let ok = false;
-    try {
-      ok = verifyPayloadSignature(p, signature, key.public_key);
-    } catch {
-      ok = false;
+    // The kit throws on an invalid clock; a NaN clock refuses every answer instead.
+    if (!Number.isFinite(now)) throw new SignedAnswerRefused(`expired (${clock})`);
+    const expected = { product: PRODUCT, clientId: asked.clientId, installationId: asked.installationId, nonce: asked.nonce };
+    let verdict = verifySignedLicenseCheck({ signed, keySet: this.trustedKeySet(), expected, now: new Date(now) });
+    if (!verdict.ok && verdict.reason === 'unknown_key') {
+      await this.walkKeys(base);
+      verdict = verifySignedLicenseCheck({ signed, keySet: this.trustedKeySet(), expected, now: new Date(now) });
     }
-    if (!ok) throw bad('signature');
-    return p;
+    if (verdict.ok) return verdict.payload;
+    // Same wording as before the kit, so logs and /health read the same.
+    const what: Record<LicenseCheckRejection, string> = {
+      missing_signed: 'missing',
+      bad_format: 'format',
+      unknown_key: 'unknown key_id',
+      bad_signature: 'signature',
+      wrong_product: 'product',
+      wrong_client: 'client_id',
+      wrong_installation: 'installation_id',
+      wrong_nonce: 'nonce',
+      not_yet_valid: `issued_at in the future (${clock})`,
+      expired: `expired (${clock})`,
+    };
+    throw new SignedAnswerRefused(what[verdict.reason]);
   }
 
-  /** The key `keyId` valid at `at` in the trusted set; an unknown key walks GET /v1/keys?since= once, then asks again. */
-  private async key(base: string, keyId: string, at: Date): Promise<PublicKeyEntry | null> {
+  /** The key set trusted so far: HUB_ROOT_KEYSET, extended by the signed chain from GET /v1/keys. */
+  private trustedKeySet(): KeySet {
     const root = process.env.HUB_ROOT_KEYSET ?? '';
     if (this.trusted?.root !== root) {
       const keySet = parseRootKeySet(root);
       if (!keySet) throw new HubNotConfigured('HUB_ROOT_KEYSET is not set or not a valid key set');
       this.trusted = { root, keySet };
     }
-    const lookup = () => {
-      try {
-        return findKey(this.trusted!.keySet, keyId, at);
-      } catch {
-        return null;
-      }
-    };
-    const known = lookup();
-    if (known) return known;
-    await this.walkKeys(base);
-    return lookup();
+    return this.trusted.keySet;
   }
 
   /** Accepts published key sets strictly in order (stale ones skipped, any other refusal stops), as hotel-api walkKeyChain. */

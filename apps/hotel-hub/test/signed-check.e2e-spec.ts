@@ -104,8 +104,9 @@ describe('signed licence check (CentralAdminClient)', () => {
     await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'suspended', issuedAt: expect.stringMatching(ISSUED) });
     fake.setAnswer(clientId, { status: 'error', code: 'catalogue_drift' });
     await refused(/result error/);
+    // An unknown result is refused by the kit's shape check, before the hub maps it.
     fake.setAnswer(clientId, { status: 'ACTIVE', modules: ['hotel.core'], limits: {} });
-    await refused(/result ACTIVE/);
+    await refused(/signed answer refused: format/);
   });
 
   it('an answer without signed is refused (no fallback to the unsigned fields)', async () => {
@@ -120,8 +121,7 @@ describe('signed licence check (CentralAdminClient)', () => {
   });
 
   it('a payload changed after signing is refused', async () => {
-    fake.setAnswer(clientId, { status: 'suspended' });
-    fake.setTamper({ body: (b) => ({ ...b, signed: { ...(b.signed as object), payload: { ...(b.signed as { payload: object }).payload, result: 'active' } } }) });
+    fake.setTamper({ body: (b) => ({ ...b, signed: { ...(b.signed as object), payload: { ...(b.signed as { payload: object }).payload, modules: ['hotel.everything'] } } }) });
     await refused(/signed answer refused: signature/);
   });
 
@@ -137,8 +137,9 @@ describe('signed licence check (CentralAdminClient)', () => {
     await refused(/installation_id/);
     fake.setTamper({ payload: (p) => ({ ...p, product: 'pos' }) });
     await refused(/product/);
+    // The kit reports a wrong type, a bad date, a lifetime over 10 minutes and a bad shape alike as bad_format.
     fake.setTamper({ payload: (p) => ({ ...p, type: 'license' }) });
-    await refused(/type/);
+    await refused(/signed answer refused: format/);
     fake.setTamper({ body: (b) => ({ ...b, signed: { ...(b.signed as object), format: 2 } }) });
     await refused(/format/);
   });
@@ -153,6 +154,33 @@ describe('signed licence check (CentralAdminClient)', () => {
     // Issued more than the skew in the future.
     fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) }) });
     await refused(/issued_at in the future/);
+  });
+
+  // Vendoring @platform/licensing 0.5.2: the hub verifies through the kit's verifySignedLicenseCheck. Each case below
+  // fails if the hub trusted `ok` as "licensed", ignored the nonce or the skew, or read the unsigned top-level fields.
+  it('a genuine suspended or none answer opens nothing, whatever the unsigned fields claim', async () => {
+    const lie = { body: (b: Record<string, unknown>) => ({ ...b, status: 'active', result: 'active', modules: ['hotel.core'], limits: { rooms: 99 } }) };
+    fake.setAnswer(clientId, { status: 'suspended' });
+    fake.setTamper(lie);
+    await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'suspended', issuedAt: expect.stringMatching(ISSUED) });
+    fake.setAnswer(clientId, { status: 'none' });
+    await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'none', issuedAt: expect.stringMatching(ISSUED) });
+  });
+
+  it('a signed answer with no nonce, or naming an installation the hub did not send, is refused', async () => {
+    fake.setTamper({ payload: (p) => ({ ...p, nonce: null }) });
+    await refused(/signed answer refused: nonce/);
+    // An installation id that is not a UUID is not sent, so the answer must say null.
+    fake.setTamper({ payload: (p) => ({ ...p, installation_id: installationId }) });
+    await expect(client.check(clientId, 'not-a-uuid')).rejects.toThrow(/signed answer refused: installation_id/);
+  });
+
+  it('issued_at up to 5 minutes ahead of the hub clock is accepted, 6 minutes is not', async () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() + 4 * MIN), expires_at: at(Date.now() + 14 * MIN) }) });
+    await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
+    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) }) });
+    await refused(/signed answer refused: issued_at in the future/);
   });
 
   it('an unknown key_id is refused after one walk of GET /v1/keys finds nothing new', async () => {
@@ -172,7 +200,7 @@ describe('signed licence check (CentralAdminClient)', () => {
     // Backdated into root-1's window (before the rotation 59 minutes ago) with a lifetime long enough to be "fresh" now.
     const at = (ms: number) => new Date(ms).toISOString();
     fake.setTamper({ signer: 'root', payload: (p) => ({ ...p, issued_at: at(Date.now() - 2 * 60 * MIN), expires_at: at(Date.now() + CHECK_MAX_AGE_MS) }) });
-    await refused(/signed answer refused: lifetime/);
+    await refused(/signed answer refused: format/);
   });
 
   it('without HUB_ROOT_KEYSET nothing verifies', async () => {
@@ -304,34 +332,37 @@ describe('signed licence check (CentralAdminClient)', () => {
     it('issued_at and expires_at must be UTC with Z (no Date.parse leniency)', async () => {
       const issued = new Date();
       patch({ issued_at: issued.toISOString().replace('Z', '') });
-      await refused(/signed answer refused: dates/);
+      await refused(/signed answer refused: format/);
       patch({ expires_at: new Date(issued.getTime() + 60_000).toISOString().replace('Z', '+00:00') });
-      await refused(/signed answer refused: dates/);
+      await refused(/signed answer refused: format/);
     });
 
-    it('grace_until and current_period_end must be null or UTC with Z', async () => {
+    // These shape rules are the kit's now (bad_format); the tests pin that the hub still refuses each of them.
+    it('grace_until and current_period_end must be UTC with Z on an active answer', async () => {
       patch({ grace_until: '2027-02-07' });
-      await refused(/signed answer refused: grace_until/);
+      await refused(/signed answer refused: format/);
       patch({ current_period_end: 'soon' });
-      await refused(/signed answer refused: current_period_end/);
+      await refused(/signed answer refused: format/);
+      patch({ grace_until: null });
+      await refused(/signed answer refused: format/);
     });
 
     it('limits are whole numbers of at least 0, or null', async () => {
       patch({ limits: { rooms: 1.5 } });
-      await refused(/signed answer refused: limits/);
+      await refused(/signed answer refused: format/);
       patch({ limits: { rooms: -1 } });
-      await refused(/signed answer refused: limits/);
+      await refused(/signed answer refused: format/);
       patch({ limits: { rooms: 0, users: null } });
       await expect(client.check(clientId, installationId)).resolves.toMatchObject({ limits: { rooms: 0, users: null } });
     });
 
-    it('subscription_status is trial, active, past_due or null; error_code a string or null', async () => {
+    it('subscription_status is trial, active or past_due; error_code a string or null', async () => {
       patch({ subscription_status: 'cancelled' });
-      await refused(/signed answer refused: subscription_status/);
+      await refused(/signed answer refused: format/);
       patch({ subscription_status: 'trial' });
       await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
       patch({ error_code: 42 });
-      await refused(/signed answer refused: error_code/);
+      await refused(/signed answer refused: format/);
     });
 
     it('a stale or future answer names the hub clock', async () => {
