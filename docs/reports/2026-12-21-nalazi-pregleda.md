@@ -155,7 +155,9 @@ lokalnim putanjama: nijedan dodat red ih nema.
   grace-a, uz alarm na `/health` i u logu.
 - U `central-admin.client.ts` ova grana dodaje klasu `AdminPanelThrottled` sa `Retry-After`, 429 na proveri i na
   `GET /v1/keys`, i `issuedAt` u odgovoru.
-- `/health` 503 zaustavlja `hub-web` (`depends_on: service_healthy`) i `deploy.sh` (`--wait`) dok se token ili koren
-  ne isprave.
+- `/health` 503 ne zaustavlja deploy: provere su lenje i stanje je u memoriji, pa je hub posle starta 200, a
+  kontejner postaje `unhealthy` tek posle prve neuspele provere tenanta.
+- Redovi upisani pre `0010` imaju `answered_at` po satu huba. Ako sat Centralnog admina kasni, prvi odgovor posle
+  deploy-a može da izgubi od tog reda u jednom prozoru od 5 min.
 - IP adresa NAS-a ostaje u `docs/produkcija-*.md`, ugovorima i test fajlovima (staging vrednosti u testovima); ova
   grana nije dodala nijednu.

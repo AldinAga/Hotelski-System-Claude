@@ -186,7 +186,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     clock += LICENCE_CACHE_MS;
     expect(await licence.modules(id)).toEqual(active);
     expect(await row()).toEqual(good);
-    expect(await licence.adminPanelOutage()?.kind).toBe('untrusted');
+    expect((await licence.adminPanelOutage())?.kind).toBe('untrusted');
     const health = await request(app.getHttpServer()).get('/health').expect(200);
     expect(health.body.adminPanel.message).toMatch(/^Potpis odgovora Centralnog admina nije prihvaćen 0 h/);
 
@@ -402,7 +402,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     fake.setRefusal({ status, code });
     clock += LICENCE_CACHE_MS;
     expect(await licence.modules(id)).toEqual(active);
-    expect(await licence.adminPanelOutage()?.kind).toBe('unreachable');
+    expect((await licence.adminPanelOutage())?.kind).toBe('unreachable');
     const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
     restarted.now = () => clock;
     expect(await restarted.modules(id)).toEqual(active);

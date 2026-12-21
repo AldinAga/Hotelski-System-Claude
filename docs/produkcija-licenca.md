@@ -124,8 +124,9 @@ Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni
    `reason: "credential_refused"` znači da Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN` (401/403); 503 sa
    `reason: "licence_never_verified"` znači da tenanti postoje, a nijedan još nije dobio potpisom proveren odgovor
    (pogrešan `HUB_ROOT_KEYSET`, sat servera, URL ili Admin Panel bez potpisane provere; razlog je u `adminPanel.message`
-   i u logu). U oba slučaja `hub-web` ne kreće dok se uzrok ne ispravi. Ispad Centralnog admina posle bar jednog
-   proverenog odgovora ostaje 200 sa upozorenjem `adminPanel`.
+   i u logu). Provere su lenje, pa je hub odmah posle starta 200 i u tim slučajevima; kontejner postaje
+   `unhealthy` tek posle prve provere tenanta, zato se `/health` gleda i posle prvog zahteva. Ispad Centralnog
+   admina posle bar jednog proverenog odgovora ostaje 200 sa upozorenjem `adminPanel`.
 
 ## Šta nije pokriveno
 

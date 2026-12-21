@@ -254,8 +254,9 @@ odgovor koji zna ovaj proces ili `tenant_licence` (drugi proces huba je možda u
 `reason: "credential_refused"`) i dok tenanti postoje, a nijedan nema potpisom proveren odgovor posle neuspele provere
 u tom procesu (`reason: "licence_never_verified"`): hub nikad nije imao ispravnu proveru licence. Bez ijednog tenanta
 (nov hub pre `tenant-cli create`) i pre prve provere (provere su lenje) ostaje 200. Ispad Centralnog admina posle bar
-jednog proverenog odgovora ostaje 200 sa upozorenjem. Posledica: `hub-web` čeka zdrav `hub-api` (`depends_on`), pa
-deploy sa pogrešnim tokenom ili ključem staje na tom koraku.
+jednog proverenog odgovora ostaje 200 sa upozorenjem. Provere su lenje, a stanje je u memoriji procesa, pa je
+`/health` odmah posle starta 200 i deploy ne staje; kontejner postaje `unhealthy` tek posle prve neuspele provere
+tenanta.
 
 Oblik potpisanog payload-a (proveren 2026-12-21 prema Admin Panel `origin/master` `aa78f20`,
 `apps/admin-api/src/hosted-api/signed-check.ts`; sva polja su uvek prisutna, `null` znači „ne važi"). Hub čita
