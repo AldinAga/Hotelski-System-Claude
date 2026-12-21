@@ -53,6 +53,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     app.useGlobalFilters(new DomainErrorFilter());
     await app.init();
     licence = app.get(TenantLicenceService);
+    // No interval probe of the app racing the checks a test counts (the probe tests drive their own service).
+    licence.onModuleDestroy();
   });
 
   afterAll(async () => {
@@ -930,6 +932,57 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     clock += LICENCE_CACHE_MS;
     await restarted.probe();
     await expect(health.check()).resolves.toEqual({ status: 'ok' });
+  });
+
+  // PR #19 review, finding 3: the wiring (bootstrap and interval) and which tenant the probe picks.
+  it('the probe runs at bootstrap and then every LICENCE_CACHE_MS until the module is destroyed', () => {
+    const s = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    const probe = jest.spyOn(s, 'probe').mockResolvedValue(undefined);
+    jest.useFakeTimers();
+    try {
+      s.onApplicationBootstrap();
+      expect(probe).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(LICENCE_CACHE_MS - 1);
+      expect(probe).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(probe).toHaveBeenCalledTimes(2);
+      jest.advanceTimersByTime(LICENCE_CACHE_MS);
+      expect(probe).toHaveBeenCalledTimes(3);
+      s.onModuleDestroy();
+      jest.advanceTimersByTime(10 * LICENCE_CACHE_MS);
+      expect(probe).toHaveBeenCalledTimes(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('the probe takes the tenant checked longest ago, skips the cache window and keeps a 429 backoff', async () => {
+    const a = await tenant('a');
+    const b = await tenant('b');
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    restarted.random = () => 0;
+    const check = jest.spyOn(app.get(CentralAdminClient), 'check');
+    fake.setDown(true);
+    // Two ticks reach both tenants, not the first by id twice.
+    await restarted.probe();
+    await restarted.probe();
+    expect(new Set(check.mock.calls.map((c) => c[0]))).toEqual(new Set([a.clientId, b.clientId]));
+    // A tick one minute later still checks, inside the 5 minute window.
+    clock += 60_000;
+    await restarted.probe();
+    expect(check).toHaveBeenCalledTimes(3);
+    // A 429 backs the probe off like any check: no check before retryAt.
+    fake.setDown(false);
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    clock += 60_000;
+    await restarted.probe();
+    await restarted.probe();
+    const throttled = check.mock.calls.length;
+    clock += 30 * 60_000;
+    await restarted.probe();
+    await restarted.probe();
+    expect(check).toHaveBeenCalledTimes(throttled);
   });
 
   it('a refused credential inside the startup grace is named on /health with 200', async () => {

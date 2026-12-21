@@ -205,12 +205,24 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
     clearInterval(this.probeTimer);
   }
 
-  /** While tenants exist and none is verified, check one (the first by id), so /health recovers without traffic. */
+  /**
+   * While tenants exist and none is verified, check one, so /health recovers without traffic: the one this process
+   * checked longest ago (never checked first), so a broken first tenant does not hide the others. It skips the cache
+   * window (a tick every LICENCE_CACHE_MS would otherwise land just inside it and wait a second period), never a 429
+   * backoff.
+   */
   async probe(): Promise<void> {
     try {
       if (!(await this.unverifiedTenants())) return;
-      const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id LIMIT 1`);
-      if (rows[0]) await this.modules(rows[0].id);
+      // shortcut: reads every tenant id; fine while the probe only runs on a hub with no verified answer at all.
+      const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id`);
+      const last = (id: string) => this.cache.get(id)?.checkedAt ?? -Infinity;
+      const id = rows.reduce<string | null>((pick, r) => (pick === null || last(r.id) < last(pick) ? r.id : pick), null);
+      if (id === null) return;
+      const now = this.now();
+      const entry = this.cache.get(id);
+      if (entry?.retryAt !== undefined && now >= entry.checkedAt && now < entry.retryAt) return;
+      await this.ask(id, now);
     } catch (err) {
       this.log.warn(`licence probe failed: ${(err as Error).name}`);
     }
@@ -222,6 +234,11 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
     // A hub clock that went back (now < checkedAt) asks again instead of waiting for it to catch up.
     const due = !entry || now < entry.checkedAt || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS);
     if (entry && !due) return held(entry, now);
+    return this.ask(tenantId, now);
+  }
+
+  /** One check per tenant in flight: a caller during it waits for that answer. */
+  private ask(tenantId: string, now: number): Promise<TenantModules> {
     let flight = this.inflight.get(tenantId);
     if (!flight) {
       flight = this.refresh(tenantId, now).finally(() => this.inflight.delete(tenantId));
