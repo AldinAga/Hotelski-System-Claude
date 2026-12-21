@@ -1,4 +1,4 @@
-# Istek licence staging instalacije 87c686a5
+# Istek licence staging instalacije
 
 Datum: 2026-12-20. Grana `phase-lic3-expiry` (iz `origin/master` 68a96c6).
 
@@ -10,7 +10,7 @@ javlja samo posle izmene pretplate ili rotacije ključeva. Bez takve izmene svak
 poslednjeg izdavanja, a posle još 7 dana grace-a prelazi u `EXPIRED`. Recepcija pre toga nije dobijala nikakvo
 upozorenje: baner se pojavljivao tek u grace-u.
 
-Da li je baš ova greška oborila 87c686a5, ili je istekao plaćeni period pretplate, kod ne može da kaže. To razlikuju
+Da li je baš ova greška oborila staging instalaciju, ili je istekao plaćeni period pretplate, kod ne može da kaže. To razlikuju
 podaci iz Admin Panel UI-ja (vidi „Komande za vlasnika", korak 3). Vremenska linija ispod ostavlja oba objašnjenja
 mogućim.
 
@@ -150,12 +150,12 @@ Sesija ništa od ovoga nije pokrenula.
 
 1. Stanje licence u hotelu (prijavljen vlasnik u recepciji, ili kroz API sa kolačićem sesije):
    `<adresa recepcije>/api/licence` u pregledaču posle prijave. Polja `state`, `validUntil`, `graceUntil`.
-2. Log heartbeat-a i licence na NAS-u (preko SSH naloga za NAS):
-   `docker logs hotel-api-claude 2>&1 | grep -E "Heartbeat not answered|Licence not fetched|New licence refused|CENTRAL_ADMIN_URL|HOTEL_SECRET_KEY|HOTEL_ROOT_KEYSET" | tail -n 50`
+2. Log heartbeat-a i licence na NAS-u (preko SSH naloga za NAS; `<kontejner>` je kontejner hotel-api):
+   `docker logs <kontejner> 2>&1 | grep -E "Heartbeat not answered|Licence not fetched|New licence refused|CENTRAL_ADMIN_URL|HOTEL_SECRET_KEY|HOTEL_ROOT_KEYSET" | tail -n 50`
    Prazan izlaz znači samo da su heartbeat-ovi prolazili; to važi za oba objašnjenja, pa ne presuđuje. Log seže
    samo do poslednjeg ponovnog pravljenja kontejnera. `401 request_unauthenticated` znači pogrešan sat NAS-a (Admin
    Panel prihvata ±5 min); `403 installation_revoked` znači opozvanu instalaciju.
-3. U Admin Panel UI (staging), instalacija 87c686a5: `lastHeartbeatAt`, poslednja licenca
+3. U Admin Panel UI (staging), ta instalacija: `lastHeartbeatAt`, poslednja licenca
    (`issued_at`, `valid_until`), pretplata (`status`, `currentPeriodEnd`) i proizvod `hotel` (`lease_days`,
    `grace_days`). Čitanje:
    - `valid_until` = `issued_at` + `lease_days` i pre `currentPeriodEnd`: uzrok je greška hotela iz ovog izveštaja.
