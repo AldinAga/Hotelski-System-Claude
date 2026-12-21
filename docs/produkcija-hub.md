@@ -81,8 +81,8 @@ services:
 
 `HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN` i dalje dolaze imenom iz env fajla
 produkcije. Blok je u `infrastructure/docker/docker-compose.production.yml`, zajedno sa blokom za hotel-api,
-pa jedno pokretanje sa oba `-f` fajla prebacuje oba servisa u produkciju. `hub-web` ne čita `HUB_ENV` i nema
-blok. `apps/hotel-hub/src/production-compose.spec.ts` pada ako `hub-api` u tom fajlu izgubi
+pa jedno pokretanje sa oba `-f` fajla prebacuje oba servisa u produkciju. `hub-web` dobija `HUB_ENV: production`,
+iako ga danas ne čita. `apps/hotel-hub/src/production-compose.spec.ts` pada ako `hub-api` u tom fajlu izgubi
 `HUB_ENV: production` ili produkcioni URL.
 
 ## Go-live lista

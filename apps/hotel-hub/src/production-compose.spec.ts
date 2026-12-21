@@ -24,6 +24,7 @@ describe('docker-compose.production.yml', () => {
     expect(hub).toContain('HUB_ENV: production');
     expect(hub).toContain(`HUB_CENTRAL_ADMIN_URL: ${PRODUCTION_CENTRAL_ADMIN_URL}`);
     expect(hub).not.toContain('HUB_ENV: staging');
+    expect(service(text, 'hub-web')).toContain('HUB_ENV: production');
   });
 
   it('still runs hotel-api as production (positive control: the reader finds a service block)', () => {

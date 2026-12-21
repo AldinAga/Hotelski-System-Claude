@@ -97,7 +97,8 @@ ceo env, i `HOTEL_SECRET_KEY` i lozinke baza.
 
 ## Go-live lista
 
-Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve tri ni hotel-api ni hub ne startuju (namerno).
+Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni start oba servisa se odbija
+(namerno); bez treće oba servisa rade kao staging i ne proveravaju ništa, što je opasnije.
 
 1. **Pinovani koren u jednoj listi za oba servisa.** Javni ključevi produkcionog korena (izlaz
    `GET https://admin.ald1n.com/v1/keys`, CA go-live lista, tačka 9) upisuju se u `PRODUCTION_ROOT_PUBLIC_KEYS`
