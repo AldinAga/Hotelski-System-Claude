@@ -1,3 +1,4 @@
+import { pinnedRootKeys, PRODUCTION_ROOT_PUBLIC_KEYS } from '@hotel/hub-protocol';
 import { parseRootKeySet } from './licensing/licensing.config';
 
 // Produkcioni start hotel-api-ja (docs/produkcija-licenca.md). HOTEL_ENV je obavezan
@@ -11,14 +12,9 @@ import { parseRootKeySet } from './licensing/licensing.config';
 export const PRODUCTION_CENTRAL_ADMIN_URL = 'https://admin.ald1n.com';
 const PRODUCTION_HOST = 'admin.ald1n.com';
 
-/**
- * Javni ključevi (polje public_key) produkcionog korena Centralnog Admina, tačno
- * kako ih vraća GET https://admin.ald1n.com/v1/keys. Vlasnik ih dostavlja iz CA
- * go-live liste, tačka 9; ne preuzimaju se automatski i ne izmišljaju se. Dok je
- * lista prazna, produkcioni start se odbija. Svaki ključ u HOTEL_ROOT_KEYSET mora
- * biti ovde, pa staging ili test koren (drugi ključevi) ne prolazi.
- */
-export const PRODUCTION_ROOT_PUBLIC_KEYS: readonly string[] = [];
+// Produkcioni koren: jedna lista za hotel-api i hub (packages/hub-protocol/src/production-root.ts).
+// Svaki ključ u HOTEL_ROOT_KEYSET mora biti na njoj, pa staging ili test koren ne prolazi.
+export { PRODUCTION_ROOT_PUBLIC_KEYS };
 
 const MODES = ['production', 'staging', 'development'] as const;
 
@@ -86,13 +82,13 @@ export function assertProductionConfig(
     problems.push(err instanceof Error ? err.message : 'HOTEL_ROOT_KEYSET nije ispravan skup ključeva');
   }
   if (root) {
-    if (productionRootKeys.length === 0) {
+    const pinned = pinnedRootKeys(productionRootKeys);
+    if (pinned.length === 0) {
       problems.push(
-        'produkcioni koren ključeva nije upisan u kod (PRODUCTION_ROOT_PUBLIC_KEYS u apps/hotel-api/src/production-guard.ts); ' +
+        'produkcioni koren ključeva nije upisan u kod (PRODUCTION_ROOT_PUBLIC_KEYS u packages/hub-protocol/src/production-root.ts); ' +
           'vlasnik ga dostavlja iz CA go-live liste, tačka 9',
       );
     } else {
-      const pinned = productionRootKeys.map((k) => k.trim());
       const foreign = root.keys.filter((k) => !pinned.includes(k.public_key.trim()));
       if (foreign.length > 0) {
         problems.push(

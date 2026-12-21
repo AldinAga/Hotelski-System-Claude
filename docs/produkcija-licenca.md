@@ -39,8 +39,10 @@ Sa `HOTEL_ENV=production` API odbija start kad:
    (`admin.ald1n.com.example.net`).
 2. `CENTRAL_ADMIN_ALLOW_HTTP=true` (i sa razmacima).
 3. `HOTEL_ROOT_KEYSET` nedostaje, nije ispravan, ili sadrži ijedan ključ čiji `public_key` nije na
-   listi `PRODUCTION_ROOT_PUBLIC_KEYS` u istom fajlu. Staging i test koreni imaju druge ključeve, pa
-   ne prolaze. Lista je u repou prazna, pa produkcija ne startuje dok se produkcioni koren ne upiše.
+   listi `PRODUCTION_ROOT_PUBLIC_KEYS` (`packages/hub-protocol/src/production-root.ts`, jedna lista za
+   hotel-api i hub). Unosi se porede bez razmaka oko vrednosti, a prazni unosi se ne broje. Staging i test
+   koreni imaju druge ključeve, pa ne prolaze. Lista je u repou prazna, pa produkcija ne startuje dok se
+   produkcioni koren ne upiše.
 4. `HOTEL_SECRET_KEY` nedostaje.
 
 Provera radi pre podizanja Nest-a. Greška ide kroz `bootOrDegrade` (`boot.ts`): kontejner ostaje
@@ -54,8 +56,8 @@ ključeva; vrednosti tajni, koren i korisnik ili lozinka iz URL-a nikad.
 1. **Produkcioni koren ključeva** iz CA go-live liste, tačka 9: izlaz
    `GET https://admin.ald1n.com/v1/keys` bez `since` (potpisan key set, `docs/contracts/admin-panel.md`).
    - Svaki `payload.keys[].public_key` iz njega se upisuje u `PRODUCTION_ROOT_PUBLIC_KEYS`
-     (`apps/hotel-api/src/production-guard.ts`), pa commit i nova slika. To su javni ključevi i smeju u
-     javni repo.
+     (`packages/hub-protocol/src/production-root.ts`; istu listu čita i hub), pa commit i nova slika. To su
+     javni ključevi i smeju u javni repo.
    - Isti izlaz, neizmenjen, ide u `HOTEL_ROOT_KEYSET` u produkcionom env fajlu, kao base64 u jednom
      redu (`base64 -w0`, isto kao `hotel-env.sh` na stagingu); sirov JSON sa navodnicima u env fajlu je
      krhak. Parser (`@hotel/hub-protocol` `parseRootKeySet`, kroz `licensing.config.ts`) prima taj
