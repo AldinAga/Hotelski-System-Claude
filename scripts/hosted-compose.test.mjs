@@ -78,6 +78,26 @@ test('HTTPS only: plain http to the centre is never enabled', () => {
   assert.match(live(env), /^CENTRAL_ADMIN_URL=https:\/\//m);
 });
 
+test('the api runs with HOTEL_ENV=production, and a hub service (if one is added) with HUB_ENV=production', () => {
+  assert.match(code, /^\s+HOTEL_ENV:\s*['"]?production['"]?\s*$/m);
+  assert.ok(!/HOTEL_ENV:\s*\$\{/.test(code), 'HOTEL_ENV must be fixed, not taken from the env file');
+  if (/hub/i.test(code.replace(/hotel-api-claude/g, ''))) {
+    assert.match(code, /^\s+HUB_ENV:\s*['"]?production['"]?\s*$/m);
+  }
+});
+
+test('one CENTRAL_ADMIN_URL variable whose default is the production centre the guard accepts', () => {
+  const guard = readFileSync(join(dir, '..', '..', 'apps', 'hotel-api', 'src', 'production-guard.ts'), 'utf8');
+  const prod = guard.match(/PRODUCTION_CENTRAL_ADMIN_URL\s*=\s*'([^']+)'/);
+  assert.ok(prod, 'PRODUCTION_CENTRAL_ADMIN_URL not found in production-guard.ts');
+  const uses = code.split('\n').filter((l) => /CENTRAL_ADMIN_URL:/.test(l));
+  assert.deepEqual(
+    uses.map((l) => l.trim()),
+    [`CENTRAL_ADMIN_URL: \${CENTRAL_ADMIN_URL:-${prod[1]}}`],
+  );
+  assert.match(live(env), new RegExp('^CENTRAL_ADMIN_URL=' + prod[1].replace(/[.]/g, '\\.') + '\\s*$', 'm'));
+});
+
 test('the web image keeps its baked api host through a network alias', () => {
   assert.match(code, /aliases:\s*\n\s*-\s*hotel-api-claude/);
 });

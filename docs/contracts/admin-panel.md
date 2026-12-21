@@ -67,7 +67,7 @@ Pun oblik tela (`HeartbeatBody` u `licensing/heartbeat-payload.ts`):
 
 | Polje | Šta je i ko ga piše |
 |---|---|
-| `version` | Verzija iz `apps/hotel-api/package.json` (sada `0.2.0`; `hotel-web` ima istu, `version.spec.ts` pada kad se razlikuju). |
+| `version` | Verzija iz `apps/hotel-api/package.json` (sada `0.1.0`, ista kao manifest, jer `publish-release.mjs` traži da se poklapaju; `hotel-web` ima istu, `version.spec.ts` pada kad se razlikuju). |
 | `protocolVersion` | `HOTEL_PROTOCOL_VERSION` iz `licensing/protocol.ts`, sada `1`. Podiže se kad izdanje ne može da radi na podacima ili ugovoru prethodnog; Admin Panel zadržava cilj čiji opseg ne obuhvata instalaciju (nije proverano). |
 | `seq` | Rastući broj, vidi dole. |
 | `uptimeSec` | `process.uptime()`, ceo broj (`TelemetryContributor`). |

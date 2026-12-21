@@ -46,6 +46,37 @@ describe('scrubError', () => {
     expect(scrubError(err).message).toBe('Error');
   });
 
+  // Privacy floor (rebase 2026-12-21): every kind of personal or secret value at once, in an
+  // ordinary error, a system error with a code, and a PostgreSQL-shaped error.
+  it('lets out no user, e-mail, IP, path, Bearer token or URL query, whatever the error shape', () => {
+    const LEAKS = [
+      'korisnik=ana.markovic',
+      EMAIL,
+      '203.0.113.77',
+      '2001:db8::5',
+      'C:\\Users\\Ana Markovic\\hotel',
+      '/home/ana/hotel',
+      'Bearer izmisljen-token-za-test',
+      'https://hub.primer.test/portal?token=a1b2c3d4e5f6&email=ana%40primer.test',
+    ];
+    const text = `neuspelo za ${LEAKS.join(' | ')}`;
+    const shapes = [
+      new Error(text),
+      Object.assign(new Error(`connect ECONNREFUSED ${text}`), { code: 'ECONNREFUSED', address: '203.0.113.77' }),
+      pgError(text, '42501'),
+      Object.assign(new Error('Failed query: select 1\nparams: ' + text), { cause: pgError(text, '23505') }),
+    ];
+    for (const err of shapes) {
+      const out = scrubError(err);
+      const sent = out.message + '\n' + out.stack;
+      // The message must also say nothing beyond the class or the code, and the frames carry no directory.
+      expect(out.message).toMatch(/^(Error|error|database error|Error \[ECONNREFUSED\]|.*\[\d{5}\]|Failed query)$/);
+      for (const leak of [...LEAKS, 'ana.markovic', 'Markovic', 'Bearer', 'izmisljen-token', 'token=', 'a1b2c3d4e5f6', 'primer.test', '203.0.113', '\\Users']) {
+        expect(sent).not.toContain(leak);
+      }
+    }
+  });
+
   it('a JWT in a message goes nowhere', () => {
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJl';
     expect(scrubError(new Error(`bad token ${jwt}`)).message).not.toContain('eyJ');
