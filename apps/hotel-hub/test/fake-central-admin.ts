@@ -56,6 +56,8 @@ export interface KeysOverride {
   headers?: Record<string, string>;
   extra?: SignedKeySet[];
   onePerPage?: boolean;
+  /** Each page answers this many ms late. */
+  delayMs?: number;
 }
 
 export interface FakeCentralAdmin {
@@ -187,7 +189,9 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
           return res.end(o.raw);
         }
         const newer = [...published, ...(o?.extra ?? [])].filter((s) => Date.parse(s.payload.issued_at) > at);
-        return send(res, o?.status ?? 200, { keySets: o?.onePerPage ? newer.slice(0, 1) : newer });
+        const page = () => send(res, o?.status ?? 200, { keySets: o?.onePerPage ? newer.slice(0, 1) : newer });
+        if (o?.delayMs) return void setTimeout(page, o.delayMs);
+        return page();
       }
       if (req.method !== 'POST' || req.url !== '/v1/licenses/check') return send(res, 404, { code: 'not_found' });
       // Codes as service-token.guard.ts on Admin Panel master: 401 token_invalid, 403 forbidden_role. No

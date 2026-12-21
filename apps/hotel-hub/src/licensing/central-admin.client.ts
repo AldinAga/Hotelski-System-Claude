@@ -19,6 +19,8 @@ const PRODUCT = 'hotel';
 const CHECK_MAX_AGE_MS = 10 * 60_000;
 /** Upper bound on GET /v1/keys?since= pages walked in one go (as hotel-api key-chain.ts). */
 const MAX_KEY_PAGES = 10;
+/** All pages of one key walk together: 10 pages x 5 s would hold a tenant's check for almost a minute. */
+export const KEY_WALK_BUDGET_MS = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -149,6 +151,8 @@ export class CentralAdminClient {
   now: () => number = Date.now;
   /** Per request; a spec shortens it. */
   timeoutMs = CHECK_TIMEOUT_MS;
+  /** For one GET /v1/keys walk, all pages together; a spec shortens it. */
+  keyWalkBudgetMs = KEY_WALK_BUDGET_MS;
   /** The key set trusted so far, and the HUB_ROOT_KEYSET it was walked from. */
   private trusted: { root: string; keySet: KeySet } | null = null;
 
@@ -264,8 +268,11 @@ export class CentralAdminClient {
   /** Accepts published key sets strictly in order (stale ones skipped, any other refusal stops), as hotel-api walkKeyChain. */
   private async walkKeys(base: string): Promise<void> {
     const state = this.trusted!;
+    const deadline = Date.now() + this.keyWalkBudgetMs;
     for (let page = 0; page < MAX_KEY_PAGES; page++) {
-      const res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' });
+      const left = deadline - Date.now();
+      if (left <= 0) throw new AdminPanelUnavailable(`GET /v1/keys: key walk took longer than ${this.keyWalkBudgetMs} ms`);
+      const res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' }, Math.min(this.timeoutMs, left));
       // A 429 here backs the tenant off exactly as one on the check itself.
       if (res.status === 429) throw new AdminPanelThrottled(retryAfterMs(res.headers.get('retry-after'), this.now()), 'GET /v1/keys');
       const body = res.status === 200 ? await readJson(res) : null;
@@ -288,9 +295,14 @@ export class CentralAdminClient {
     }
   }
 
-  private async fetch(base: string, path: string, init: { method: string; headers?: Record<string, string>; body?: string }): Promise<Response> {
+  private async fetch(
+    base: string,
+    path: string,
+    init: { method: string; headers?: Record<string, string>; body?: string },
+    timeoutMs = this.timeoutMs,
+  ): Promise<Response> {
     try {
-      return await fetch(new URL(path, base), { ...init, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) });
+      return await fetch(new URL(path, base), { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       throw new AdminPanelUnavailable((err as Error).message);
     }

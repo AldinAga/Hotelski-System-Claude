@@ -210,6 +210,27 @@ describe('signed licence check (CentralAdminClient)', () => {
       await refused(/unknown key_id/);
     });
 
+    // Follow-up of #18, A5: 10 pages of 5 s each would hold one tenant's check for almost a minute.
+    it('stops a key walk that takes longer than its budget, all pages together', async () => {
+      const chain = fake.rotations(5);
+      fake.setKeysOverride({ extra: chain.sets, onePerPage: true, delayMs: 60 });
+      // c5 is six pages away: about 360 ms, over a 200 ms budget though every page is far inside timeoutMs.
+      client.keyWalkBudgetMs = 200;
+      fake.setTamper({ signer: chain.signers[4] });
+      await expect(client.check(clientId, installationId)).rejects.toThrow(/key walk took longer than 200 ms/);
+      // The same walk inside its budget is accepted (positive control).
+      client = new CentralAdminClient();
+      await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
+    });
+
+    // Follow-up of #14 review: a keySets body on an error status is still no answer.
+    it('GET /v1/keys 500 whose body carries keySets is no answer, never a trusted set', async () => {
+      const chain = fake.rotations(1);
+      fake.setKeysOverride({ status: 500, extra: chain.sets });
+      fake.setTamper({ signer: chain.signers[0] });
+      await refused(/GET \/v1\/keys HTTP 500/);
+    });
+
     it('GET /v1/keys 5xx or not JSON is no answer, never a trusted set', async () => {
       fake.setKeysOverride({ status: 500, raw: '{"code":"internal"}' });
       await refused(/GET \/v1\/keys HTTP 500/);
