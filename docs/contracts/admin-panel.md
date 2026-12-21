@@ -37,13 +37,25 @@ Svi pozivi hotela idu sa `redirect: 'error'` (3xx ne prenosi aktivacioni kod ni 
 
 - `If-None-Match: "<revizija koju hotel drži>"` → `304` ako se nije promenila; inače `200` sa envelope-om i
   `ETag: "<revizija>"`. Admin Panel može da obnovi licencu pri ovom pozivu (zakup koji ističe).
+- **Obnova zakupa postoji samo ovde.** Admin Panel izdaje novi zakup samo u `GET /v1/license`, i to tek kad licenci
+  ostane manje od pola njenog trajanja (`installation-api.service.ts`, `refreshDue`), pretplata je `trial`, `active`
+  ili `past_due`, a `valid_until` je pre kraja plaćenog perioda. Heartbeat ne obnavlja ništa i vraća samo najveću
+  postojeću reviziju. Zato hotel (`licence.service.ts`, `renewalDue`, isti strogi uslov) posle pola trajanja licence
+  zove ovu rutu uz heartbeat, dok ne stigne nova revizija. Posle neuspeha (mreža, 5xx, 4xx, `304` dok je obnova na
+  redu, licenca koja ne prolazi proveru) čeka 5, 10, 20, 40 min, pa po 1 h (`RENEWAL_BACKOFF_MS`); revizija objavljena
+  posle poslednjeg neuspeha preuzima se odmah. Daleko je ispod limita `INSTALLATION_LIMIT` = 120. Poslednji pokušaj
+  hotel prikazuje u `GET /licence` (`renewal`). Do 2026-12-20 hotel to nije radio, pa je svaka licenca bez izmene plana
+  isticala 30 + 7 dana posle poslednjeg izdavanja (podrazumevani `lease_days` 30, `grace_days` 7); izveštaj
+  `docs/reports/2026-12-21-licenca-istek.md`.
 - Hotel envelope proverava sa `@platform/licensing` pre nego što ga sačuva.
 
 ### `POST /v1/heartbeat` (potpisan zahtev)
 
 - Telo tačno `{ "version": "<verzija hotel-api>" }` (Admin Panel odbija druga polja; najviše 64 znaka).
-- Odgovor 200: `{ serverTime, latestRevision }`. Kad je `latestRevision` veća od držane, hotel odmah zove
-  `GET /v1/license`.
+- Odgovor 200: `{ serverTime, latestRevision }`. Kad je `latestRevision` veća od držane, ili kad je prošla
+  polovina trajanja držane licence, hotel odmah zove `GET /v1/license`.
+- Proizvod sa `lease_days` kraćim od 29 dana daje upozorenje „ističe za 14 dana" i u redovnom radu (obnova
+  počinje tek na pola zakupa). Za hotel ostaje podrazumevanih 30 dana.
 - Interval: 5 min (`HEARTBEAT_INTERVAL_MS`), prvi odmah pri pokretanju.
 - Napomena: `apps/hotel-api/package.json` je još `0.0.0`, pa heartbeat šalje tu verziju (odloženo; ugovor o
   ciljnoj verziji traži pravu verziju).

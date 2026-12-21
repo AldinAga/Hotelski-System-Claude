@@ -25,6 +25,20 @@ import {
 // accepted the rotated set from the root. A second rotation a minute after
 // that, signed by k2, retires k2 and adds "k3"; it is the latest published set
 // and cannot be accepted from the root directly, only by walking the chain.
+//
+// Leases follow the Admin Panel (read 2026-12-21, local master):
+//  - license-issuer.ts:72-84: valid_until = min(issued_at + lease_days, currentPeriodEnd),
+//    grace_until = valid_until + grace_days (defaults 30 and 7, migrations/0001_init.sql:130-131).
+//  - installation-api.service.ts:50-67 (refreshDue) and :69-88 (currentLicense): a new
+//    lease is issued ONLY inside GET /v1/license, when valid_until is before the period
+//    end and valid_until - now < (valid_until - issued_at) / 2.
+//  - installation-api.controller.ts:25-45: ETag "<revision>" compared AFTER that
+//    renewal; Cache-Control private, no-cache.
+//  - installation-api.service.ts:106-125: the heartbeat answers {serverTime,
+//    latestRevision = max(revision)} and renews nothing.
+// Subscription status (always active here) and the 90-day span clamp are not modelled.
+const LEASE_DAYS = 30;
+const GRACE_DAYS = 7;
 
 export interface RecordedRequest {
   method: string;
@@ -69,6 +83,23 @@ export interface FakeCentralAdmin {
   rotateKeys(): string;
   /** The serverTime heartbeats report; null (default) is the real clock. */
   setServerTime(at: Date | null): void;
+  /**
+   * The Admin Panel's clock: issued_at of every licence issued from now on, the
+   * lease renewal decision and the default serverTime. null (default) is the real clock.
+   */
+  setNow(at: Date | null): void;
+  /**
+   * The subscription's currentPeriodEnd (default: none, i.e. far away). A lease
+   * never runs past it, and a licence already ending there is not renewed.
+   */
+  setPeriodEnd(at: Date | null): void;
+  /**
+   * The owner paid: the period moves to `periodEnd` and every installation gets
+   * a new licence (revision bumped), as the subscription.changed outbox event does.
+   */
+  renewSubscription(periodEnd: Date): void;
+  /** GET /v1/license only: answer 503, or a licence whose signature was tampered with; null clears it. */
+  setLicenceFault(fault: 'unavailable' | 'bad_signature' | null): void;
   requests: RecordedRequest[];
   close(): Promise<void>;
 }
@@ -163,9 +194,15 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   let down = false;
   let redirectTo: string | null = null;
   let latencyMs = 0;
+  let fakeNow: Date | null = null;
+  let periodEnd: Date | null = null;
+  let licenceFault: 'unavailable' | 'bad_signature' | null = null;
+  const nowMs = () => (fakeNow ?? new Date()).getTime();
 
   function issue(inst: Omit<Installation, 'envelope'>): LicenseEnvelope {
-    const issued = Date.now();
+    const issued = nowMs();
+    const lease = issued + LEASE_DAYS * DAY_MS;
+    const validUntil = periodEnd !== null && periodEnd.getTime() < lease ? periodEnd.getTime() : lease;
     const payload: LicensePayload = {
       type: 'license',
       license_id: `lic-${inst.id}`,
@@ -177,8 +214,8 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       modules: ['hotel.core'],
       limits: { rooms: 20 },
       issued_at: new Date(issued).toISOString(),
-      valid_until: new Date(issued + 30 * DAY_MS).toISOString(),
-      grace_until: new Date(issued + 37 * DAY_MS).toISOString(),
+      valid_until: new Date(validUntil).toISOString(),
+      grace_until: new Date(validUntil + GRACE_DAYS * DAY_MS).toISOString(),
       expiry_mode: 'hard_lock',
       claims: {},
       ...inst.overrides,
@@ -273,16 +310,31 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       if (!inst) return refuse(res, 401, 'request_unauthenticated', 'Potpis zahteva nije ispravan.');
 
       if (rec.method === 'GET' && url.pathname === '/v1/license') {
+        if (licenceFault === 'unavailable') return send(res, 503, { code: 'unavailable', message: 'down' });
+        // refreshDue: the only place a lease is renewed.
+        const p = inst.envelope.payload;
+        const issued = Date.parse(p.issued_at);
+        const until = Date.parse(p.valid_until);
+        const beforePeriodEnd = periodEnd === null || until < periodEnd.getTime();
+        if (beforePeriodEnd && until - nowMs() < (until - issued) / 2) {
+          inst.revision += 1;
+          inst.envelope = issue(inst);
+        }
         const etag = `"${inst.revision}"`;
-        if (rec.headers['if-none-match'] === etag) return send(res, 304, undefined, { etag });
-        return send(res, 200, inst.envelope, { etag });
+        const headers = { etag, 'cache-control': 'private, no-cache' };
+        if (rec.headers['if-none-match'] === etag) return send(res, 304, undefined, headers);
+        const body =
+          licenceFault === 'bad_signature'
+            ? { ...inst.envelope, signature: (inst.envelope.signature[0] === 'A' ? 'B' : 'A') + inst.envelope.signature.slice(1) }
+            : inst.envelope;
+        return send(res, 200, body, headers);
       }
       if (rec.method === 'POST' && url.pathname === '/v1/heartbeat') {
         const body = parseJson(rec.body);
         if (!body || Object.keys(body).join(',') !== 'version' || typeof body.version !== 'string') {
           return refuse(res, 422, 'validation_failed', 'Telo mora biti tačno {version}.');
         }
-        return send(res, 200, { serverTime: (serverTime ?? new Date()).toISOString(), latestRevision: inst.revision });
+        return send(res, 200, { serverTime: (serverTime ?? new Date(nowMs())).toISOString(), latestRevision: inst.revision });
       }
     }
 
@@ -369,6 +421,22 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     },
     setServerTime(at: Date | null): void {
       serverTime = at;
+    },
+    setNow(at: Date | null): void {
+      fakeNow = at;
+    },
+    setPeriodEnd(at: Date | null): void {
+      periodEnd = at;
+    },
+    renewSubscription(end: Date): void {
+      periodEnd = end;
+      for (const inst of installations.values()) {
+        inst.revision += 1;
+        inst.envelope = issue(inst);
+      }
+    },
+    setLicenceFault(fault: 'unavailable' | 'bad_signature' | null): void {
+      licenceFault = fault;
     },
     requests,
     close(): Promise<void> {

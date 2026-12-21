@@ -297,7 +297,17 @@ describe('licensed routes (e2e)', () => {
       const res = await get('/licence');
       expect(res.status).toBe(200);
       expect(res.body).toEqual(app.get(LicenceService).snapshot());
-      expect(Object.keys(res.body).sort()).toEqual(['activated', 'graceUntil', 'limits', 'modules', 'state', 'validUntil']);
+      expect(Object.keys(res.body).sort()).toEqual([
+        'activated',
+        'daysLeft',
+        'expiryMode',
+        'expiryWarning',
+        'graceUntil',
+        'limits',
+        'modules',
+        'state',
+        'validUntil',
+      ]);
       const text = JSON.stringify(res.body);
       for (const secret of ['signature', 'public_key', 'key_id', 'installation_id', 'k2']) {
         expect(text).not.toContain(secret);

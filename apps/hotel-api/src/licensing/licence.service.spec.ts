@@ -90,6 +90,8 @@ describe('LicenceService', () => {
     await activate();
     await service.reload();
     const record = await store.get();
+    // The fake issues 30 days of lease from issued_at.
+    clock = new Date(Date.parse(record!.envelope.payload.issued_at));
     expect(service.snapshot()).toEqual({
       activated: true,
       state: 'VALID',
@@ -97,6 +99,176 @@ describe('LicenceService', () => {
       limits: { rooms: 20 },
       validUntil: record!.envelope.payload.valid_until,
       graceUntil: record!.envelope.payload.grace_until,
+      expiryMode: 'hard_lock',
+      daysLeft: 30,
+      expiryWarning: null,
+    });
+  });
+
+  describe('expiry warning (14, 7 and 1 days before valid_until)', () => {
+    // [time left before valid_until, daysLeft, expiryWarning]
+    const CASES: Array<[number, number, 14 | 7 | 1 | null]> = [
+      [15 * DAY_MS, 15, null],
+      [14 * DAY_MS + 1, 15, null],
+      [14 * DAY_MS, 14, 14],
+      [8 * DAY_MS, 8, 14],
+      [7 * DAY_MS, 7, 7],
+      [2 * DAY_MS, 2, 7],
+      [DAY_MS, 1, 1],
+      [3 * 3_600_000, 1, 1],
+    ];
+
+    it.each(CASES)('%i ms left: daysLeft %i, expiryWarning %p', async (left, daysLeft, warning) => {
+      await activate();
+      await service.reload();
+      const validUntil = Date.parse((await store.get())!.envelope.payload.valid_until);
+      clock = new Date(validUntil - left);
+      expect(service.snapshot()).toMatchObject({ state: 'VALID', daysLeft, expiryWarning: warning });
+    });
+
+    it('GRACE and EXPIRED carry the expiry mode, but no daysLeft or expiryWarning', async () => {
+      await activate({ licence: { expiry_mode: 'safe_mode' } });
+      await service.reload();
+      const payload = (await store.get())!.envelope.payload;
+      for (const [at, state] of [
+        [Date.parse(payload.valid_until) + 1, 'GRACE'],
+        [Date.parse(payload.grace_until) + 1, 'EXPIRED'],
+      ] as const) {
+        clock = new Date(at);
+        const snap = service.snapshot();
+        expect([state, snap.state, snap.expiryMode]).toEqual([state, state, 'safe_mode']);
+        expect(snap).not.toHaveProperty('daysLeft');
+        expect(snap).not.toHaveProperty('expiryWarning');
+      }
+    });
+  });
+
+  describe('lease renewal (the fake renews only inside GET /v1/license, as the Admin Panel does)', () => {
+    /** Moves the hotel's clock and the Admin Panel's clock together. */
+    function at(ms: number): void {
+      clock = new Date(ms);
+      fake.setNow(clock);
+    }
+    const MIN = 60_000;
+
+    async function activated() {
+      await activate();
+      await service.reload();
+      const payload = (await store.get())!.envelope.payload;
+      const issued = Date.parse(payload.issued_at);
+      return { payload, issued, half: issued + (Date.parse(payload.valid_until) - issued) / 2 };
+    }
+
+    it('exactly at half span nothing is asked; 1 ms later the heartbeat fetches and the new lease is stored', async () => {
+      const { half } = await activated();
+
+      at(half);
+      await service.heartbeat();
+      expect(requestsTo('/v1/heartbeat')).toHaveLength(1);
+      expect(requestsTo('/v1/license')).toHaveLength(0);
+
+      at(half + 1);
+      await service.heartbeat();
+      // The heartbeat reported revision 1 (it renews nothing); only the GET renewed.
+      const fetches = requestsTo('/v1/license');
+      expect(fetches).toHaveLength(1);
+      expect(fetches[0].headers['if-none-match']).toBe('"1"');
+      const renewed = (await store.get())!.envelope.payload;
+      expect(renewed.revision).toBe(2);
+      expect(renewed.issued_at).toBe(new Date(half + 1).toISOString());
+      expect(service.snapshot()).toMatchObject({
+        state: 'VALID',
+        daysLeft: 30,
+        renewal: { lastAttemptAt: new Date(half + 1).toISOString(), ok: true },
+      });
+    });
+
+    it('licence expired, the owner pays, the next heartbeat brings a VALID licence', async () => {
+      const { payload } = await activated();
+      // The paid period ends with this licence: the Admin Panel has nothing to renew.
+      fake.setPeriodEnd(new Date(Date.parse(payload.valid_until)));
+      const expiredAt = Date.parse(payload.grace_until) + MIN;
+      at(expiredAt);
+      await service.heartbeat();
+      expect(requestsTo('/v1/license')).toHaveLength(1);
+      expect(service.snapshot()).toMatchObject({
+        state: 'EXPIRED',
+        renewal: { ok: false, error: 'not_renewed', nextAttemptAt: new Date(expiredAt + 5 * MIN).toISOString() },
+      });
+
+      // The owner pays a year; the outbox issues revision 2 at once. One minute
+      // later, inside the backoff, the heartbeat still fetches the new revision.
+      fake.renewSubscription(new Date(expiredAt + 365 * DAY_MS));
+      at(expiredAt + MIN);
+      await service.heartbeat();
+      expect(requestsTo('/v1/license')).toHaveLength(2);
+      const held = (await store.get())!.envelope.payload;
+      expect(held.revision).toBe(2);
+      expect(held.issued_at).toBe(new Date(expiredAt).toISOString());
+      expect(service.snapshot()).toMatchObject({ state: 'VALID', daysLeft: 30, renewal: { ok: true } });
+    });
+
+    it.each([
+      ['unavailable', 'unavailable'],
+      ['bad_signature', 'invalid_licence'],
+    ] as const)('renewal refused (%s): the held licence stays untouched', async (fault, error) => {
+      await activated();
+      const before = (await store.get())!;
+      fake.setLicence({ modules: ['hotel.core', 'hotel.channel'] });
+      fake.setLicenceFault(fault);
+      await service.heartbeat();
+      expect(requestsTo('/v1/license')).toHaveLength(1);
+      const after = (await store.get())!;
+      expect(after.envelope).toEqual(before.envelope);
+      expect(after.memory.highestRevision).toBe(before.memory.highestRevision);
+      expect(service.snapshot()).toMatchObject({ state: 'VALID', modules: ['hotel.core'], renewal: { ok: false, error } });
+    });
+
+    it('failed fetches back off 5, 10, 20, 40 minutes, then every hour', async () => {
+      const { payload, half } = await activated();
+      // The Admin Panel answers, but cannot renew (the period ends with this licence): 304 each time.
+      fake.setPeriodEnd(new Date(Date.parse(payload.valid_until)));
+      const start = half + MIN;
+      // [minutes after start of a heartbeat, GET /v1/license count after it]
+      const STEPS: Array<[number, number]> = [
+        [0, 1],
+        [4, 1],
+        [5, 2], // 5 min after the 1st failure
+        [14, 2],
+        [15, 3], // 10 min after the 2nd
+        [34, 3],
+        [35, 4], // 20 min after the 3rd
+        [74, 4],
+        [75, 5], // 40 min after the 4th
+        [134, 5],
+        [135, 6], // 60 min after the 5th
+        [194, 6],
+        [195, 7], // and 60 min again
+      ];
+      for (const [minutes, gets] of STEPS) {
+        at(start + minutes * MIN);
+        await service.heartbeat();
+        expect([minutes, requestsTo('/v1/license').length]).toEqual([minutes, gets]);
+      }
+      expect(requestsTo('/v1/heartbeat')).toHaveLength(STEPS.length);
+      expect(service.snapshot().renewal).toEqual({
+        lastAttemptAt: new Date(start + 195 * MIN).toISOString(),
+        ok: false,
+        error: 'not_renewed',
+        nextAttemptAt: new Date(start + 255 * MIN).toISOString(),
+      });
+    });
+
+    it('a heartbeat that fails while renewal is due is shown as the last attempt', async () => {
+      const { half } = await activated();
+      fake.setDown(true);
+      at(half + MIN);
+      await service.heartbeat();
+      expect(service.snapshot().renewal).toEqual({
+        lastAttemptAt: new Date(half + MIN).toISOString(),
+        ok: false,
+        error: 'unavailable',
+      });
     });
   });
 
