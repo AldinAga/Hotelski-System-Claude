@@ -782,6 +782,23 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     await request(server).get('/health').expect(200, { status: 'ok' });
   });
 
+  // Follow-up of #18, A6: a hub without its own settings is not "Centralni admin nije dostupan".
+  it('/health names a hub that is not configured for the check, not an unreachable Admin Panel', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    await licence.modules(id);
+    const saved = process.env.HUB_CENTRAL_ADMIN_URL;
+    delete process.env.HUB_CENTRAL_ADMIN_URL;
+    try {
+      clock += LICENCE_CACHE_MS;
+      await licence.modules(id);
+      const health = await request(app.getHttpServer()).get('/health').expect(200);
+      expect(health.body.adminPanel.message).toMatch(/^Provera licence na hubu nije podešena 0 h/);
+    } finally {
+      process.env.HUB_CENTRAL_ADMIN_URL = saved;
+    }
+  });
+
   // Follow-up of #18, A2: inside the startup grace (deploy.sh waits for healthy) licence faults are named with 200.
   it('/health is 200 inside the startup grace, before and after a first failed check, and 503 once it is over', async () => {
     const server = app.getHttpServer();

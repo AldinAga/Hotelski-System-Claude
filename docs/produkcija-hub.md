@@ -93,6 +93,20 @@ Obavezni koraci pre produkcije, zajednički za hotel-api i hub, su u `docs/produ
 `CENTRAL_ADMIN_URL` i `HUB_CENTRAL_ADMIN_URL` = `https://admin.ald1n.com`), `HOTEL_SECRET_KEY`, tokeni huba i
 kopija obe baze pre prvog starta.
 
+## Licenca tenanata: prvo puštanje, povratak slike i povučen ključ
+
+### Povratak slike posle migracija `0009` i `0010`
+
+Migracije se ne vraćaju: kolone `verified` (`0009`) i `received_at` (`0010`) ostaju, a starija slika ih ne čita.
+Starija slika (pre `0009`) upisuje nepotpisane odgovore. Novi red dobija `verified = false` (podrazumevano) i nova
+slika ga nikad ne čita. Ali `ON CONFLICT … DO UPDATE` starije slike ne dira `verified`: red koji je već bio
+`verified = true` dobija nepotpisan sadržaj, a ostaje označen kao proveren. Zato, pre nego što se posle povratka
+ponovo pusti nova slika, vlasnik u bazi huba izvrši
+`UPDATE tenant_licence SET verified = false;` (kroz `docker exec` u kontejner baze huba). Tako se svaki red ponovo
+proverava, a do prvog potpisanog odgovora tenant je `none` (isto kao prvo puštanje posle `0009`, dole). Slika
+između `0009` i `0010` ne upisuje `received_at`: postojeća vrednost ostaje stara, pa je prozor od 5 min za
+`active` bez datuma kraći dok sledeća provera ne upiše novu. To ne otvara ništa što ne bi trebalo.
+
 ## Testovi
 
 - `apps/hotel-hub/src/production-guard.spec.ts`: sva pravila gore, pojedinačno. Svaki odbijeni slučaj

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import {
   AdminPanelUnavailable,
   CentralAdminClient,
@@ -178,6 +179,8 @@ describe('signed licence check (CentralAdminClient)', () => {
     delete process.env.HUB_ROOT_KEYSET;
     try {
       await refused(/HUB_ROOT_KEYSET/);
+      // Follow-up of #18, A6: its own class, so /health can name it instead of "Centralni admin nije dostupan".
+      await expect(client.check(clientId, installationId)).rejects.toMatchObject({ name: 'HubNotConfigured' });
     } finally {
       process.env.HUB_ROOT_KEYSET = saved;
     }
@@ -317,5 +320,21 @@ describe('signed licence check (CentralAdminClient)', () => {
   it('an installation id that is not a UUID is left out of the request (and the payload must say null)', async () => {
     await expect(client.check(clientId, 'not-a-uuid')).resolves.toMatchObject({ status: 'active' });
     expect(Object.keys(fake.checks[fake.checks.length - 1]).sort()).toEqual(['clientId', 'nonce']);
+  });
+
+  // Follow-up of #18, A6: not silently; the log says so, without the value.
+  it('an installation id that is not a UUID is logged as a warning, without its value', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      await client.check(clientId, 'not-a-uuid-SECRETISH');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(/not a UUID/);
+      expect(String(warn.mock.calls[0][0])).not.toContain('SECRETISH');
+      warn.mockClear();
+      await client.check(clientId, installationId);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

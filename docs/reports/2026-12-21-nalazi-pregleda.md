@@ -10,18 +10,18 @@ kaže zašto test po svojoj konstrukciji pada na kodu pre popravke; mutacije nis
 
 ## 1. Stariji odgovor Admin Panela je mogao da pregazi noviji
 
-Promena: `apps/hotel-hub/src/licensing/tenant-licence.service.ts`. Upis u `tenant_licence` je uslovan
-(`ON CONFLICT … DO UPDATE … WHERE NOT tenant_licence.verified OR tenant_licence.answered_at <= EXCLUDED.answered_at`):
-nepotvrđen red od pre `0009` se uvek prepisuje, potvrđen samo novijim odgovorom. Isto pravilo važi i za
-keš u memoriji, za svaki ishod provere (odgovor, odbijanje, ispad): provera koja je počela ranije, a završila se
-kasnije, ne menja ono što je kasnija provera već našla.
+Stanje posle spajanja (#18, master `92dd4a3`). Prvobitni opis ovog nalaza (uslov sa `<=` i test sa dve provere u
+jednom procesu) više ne važi. Promena: `apps/hotel-hub/src/licensing/tenant-licence.service.ts`. Redosled određuje
+potpisan `issued_at` (`answered_at`). Upis u `tenant_licence` je uslovan: red se prepisuje kad nije `verified`, kad
+je novi `issued_at` strogo kasniji, kad je vreme jednako a stari red `active` a novi nije, i kad je red datiran više
+od `MAX_CLOCK_SKEW_MS` posle sata huba. Isto pravilo (`supersedes`) važi u memoriji. Po tenantu je u toku najviše
+jedna provera, a neuspela provera drži najnoviji odgovor između keša i baze.
 
-Test: `test/tenant-licence.e2e-spec.ts`, „an older answer that arrives after a newer one does not replace it".
-Prva provera (počela u t1) se zadržava, druga (t2) dobija noviji odgovor, pa se prva pušta sa starijim. Pada bez
-popravke na dva nezavisna mesta: bez uslova u SQL-u hub restartovan tokom ispada čita stariji red (i red u bazi ima
-stare module); bez provere u memoriji isti proces u okviru 5 min vraća stariji odgovor. Drugi test, „the conditional
-upsert still replaces an unverified row from before 0009", pada ako uslov zaboravi `NOT verified`: red sa
-`answered_at` u 2099 bi ostao nepotvrđen.
+Testovi (`test/tenant-licence.e2e-spec.ts`, opis „which answer is in force"): „one check per tenant in flight",
+„a failed check (429, 503) holds the newest answer known", „latency inversion", „an equal issued_at" (oba
+redosleda), „a verified row dated ahead of the hub", i van tog opisa „the conditional upsert still replaces an
+unverified row from before 0009". Mutacije na lokalnim granama `mut/hub-catch-stale`, `mut/hub-tie` i
+`mut/hub-inflight` treba da obore drugi, četvrti (redosled „suspended, then active") i prvi test.
 
 ## 2. Kada se tenant zatvara
 
@@ -155,8 +155,10 @@ lokalnim putanjama: nijedan dodat red ih nema.
   grace-a, uz alarm na `/health` i u logu.
 - U `central-admin.client.ts` ova grana dodaje klasu `AdminPanelThrottled` sa `Retry-After`, 429 na proveri i na
   `GET /v1/keys`, i `issuedAt` u odgovoru.
-- `/health` 503 ne zaustavlja deploy: provere su lenje i stanje je u memoriji, pa je hub posle starta 200, a
-  kontejner postaje `unhealthy` tek posle prve neuspele provere tenanta.
+- `/health` posle follow-up-a: prva 3 min posle starta licencne greške su 200 sa razlogom u telu, posle toga 503.
+  Hub sam proverava jednog tenanta pri startu i na 5 min dok nijedan nije proveren, pa se 503 povlači bez saobraćaja.
+- Povratak na stariju sliku posle migracija `0009` i `0010`: `docs/produkcija-hub.md`, odeljak „Licenca tenanata:
+  prvo puštanje, povratak slike i povučen ključ".
 - Redovi upisani pre `0010` imaju `answered_at` po satu huba. Ako sat Centralnog admina kasni, prvi odgovor posle
   deploy-a može da izgubi od tog reda u jednom prozoru od 5 min.
 - IP adresa NAS-a ostaje u `docs/produkcija-*.md`, ugovorima i test fajlovima (staging vrednosti u testovima); ova

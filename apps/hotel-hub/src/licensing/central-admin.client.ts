@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { acceptKeySet, findKey, type KeySet, MAX_CLOCK_SKEW_MS, type PublicKeyEntry, verifyPayloadSignature } from '@platform/licensing';
 import { parseRootKeySet } from '../tenants/tenants.service';
 
@@ -71,6 +71,14 @@ export class AdminPanelUnavailable extends Error {
   constructor(reason: string) {
     super(`Admin Panel licence check unavailable: ${reason}`);
     this.name = 'AdminPanelUnavailable';
+  }
+}
+
+/** The hub itself is not set up for the check: HUB_CENTRAL_ADMIN_URL, HUB_CENTRAL_ADMIN_TOKEN or HUB_ROOT_KEYSET missing or unreadable. */
+export class HubNotConfigured extends AdminPanelUnavailable {
+  constructor(what: string) {
+    super(what);
+    this.name = 'HubNotConfigured';
   }
 }
 
@@ -147,6 +155,7 @@ const codeOf = (body: unknown): string | null => {
 
 @Injectable()
 export class CentralAdminClient {
+  private readonly log = new Logger(CentralAdminClient.name);
   /** Wall clock for the freshness of signed answers; a spec may move it. */
   now: () => number = Date.now;
   /** Per request; a spec shortens it. */
@@ -160,8 +169,12 @@ export class CentralAdminClient {
     // Read per call: the e2e specs point it at their fake Admin Panel.
     const base = process.env.HUB_CENTRAL_ADMIN_URL?.trim();
     const token = process.env.HUB_CENTRAL_ADMIN_TOKEN?.trim();
-    if (!base || !token) throw new AdminPanelUnavailable('HUB_CENTRAL_ADMIN_URL or HUB_CENTRAL_ADMIN_TOKEN is not set');
+    if (!base || !token) throw new HubNotConfigured('HUB_CENTRAL_ADMIN_URL or HUB_CENTRAL_ADMIN_TOKEN is not set');
     const sentInstallation = installationId !== undefined && UUID.test(installationId) ? installationId.toLowerCase() : null;
+    // Never the value: it came from the installation table and may be anything.
+    if (installationId !== undefined && sentInstallation === null) {
+      this.log.warn('the live installation id of this tenant is not a UUID; the check is sent without it, so the signed answer names no installation');
+    }
     // 32 characters of [A-Za-z0-9_-]: inside NONCE_PATTERN (16-64).
     const nonce = randomBytes(24).toString('base64url');
     const res = await this.fetch(base, '/v1/licenses/check', {
@@ -249,7 +262,7 @@ export class CentralAdminClient {
     const root = process.env.HUB_ROOT_KEYSET ?? '';
     if (this.trusted?.root !== root) {
       const keySet = parseRootKeySet(root);
-      if (!keySet) throw new AdminPanelUnavailable('HUB_ROOT_KEYSET is not set or not a valid key set');
+      if (!keySet) throw new HubNotConfigured('HUB_ROOT_KEYSET is not set or not a valid key set');
       this.trusted = { root, keySet };
     }
     const lookup = () => {

@@ -5,6 +5,8 @@ import { type CredentialRefusal, type OutageKind, TenantLicenceService } from '.
 
 /** The /health warning per kind of outage; tenants keep their last verified answer in every case. */
 export const OUTAGE_MESSAGE: Record<OutageKind, (hours: number) => string> = {
+  not_configured: (h) =>
+    `Provera licence na hubu nije podešena ${h} h: HUB_ROOT_KEYSET, HUB_CENTRAL_ADMIN_URL ili HUB_CENTRAL_ADMIN_TOKEN nedostaje ili nije ispravan (razlog je u logu).`,
   unreachable: (h) => `Centralni admin nije dostupan ${h} h.`,
   untrusted: (h) => `Potpis odgovora Centralnog admina nije prihvaćen ${h} h (proverite sat servera i HUB_ROOT_KEYSET).`,
   unsupported: (h) => `Centralni admin ne podržava potpisanu proveru ${h} h; ažurirajte Admin Panel.`,

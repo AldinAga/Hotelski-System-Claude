@@ -7,6 +7,7 @@ import {
   AdminPanelThrottled,
   AdminPanelUnavailable,
   CentralAdminClient,
+  HubNotConfigured,
   type Limits,
   SignedAnswerRefused,
   SignedCheckUnsupported,
@@ -16,10 +17,10 @@ import {
  * Why the Admin Panel gives no usable answer: down, a signed answer the hub refused, a 422 (no signed check yet),
  * or a 429 (rate limited).
  */
-export type OutageKind = 'unreachable' | 'untrusted' | 'unsupported' | 'throttled';
+export type OutageKind = 'not_configured' | 'unreachable' | 'untrusted' | 'unsupported' | 'throttled';
 
 /** /health names the most severe kind among the tenants in an outage, not the last one seen. */
-export const OUTAGE_SEVERITY: readonly OutageKind[] = ['untrusted', 'unsupported', 'unreachable', 'throttled'];
+export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrusted', 'unsupported', 'unreachable', 'throttled'];
 
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
@@ -281,7 +282,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
         this.outages.delete(tenantId);
       } else {
         const kind: OutageKind =
-          err instanceof SignedAnswerRefused
+          err instanceof HubNotConfigured
+            ? 'not_configured'
+            : err instanceof SignedAnswerRefused
             ? 'untrusted'
             : err instanceof SignedCheckUnsupported
               ? 'unsupported'
