@@ -5,7 +5,7 @@ u chatu, samo za ovu zamenu tarballa.
 
 ## Tarball
 
-Izvor: `D:\ClaudeData\pk-master-pack\platform-licensing-0.4.0.tgz` (samo pročitan). Provera posle kopiranja u
+Izvor: lokalna kopija paketa `platform-licensing-0.4.0.tgz` (samo pročitana). Provera posle kopiranja u
 `vendor/platform/` (PowerShell, `SHA512.ComputeHash`, base64):
 
 | | Očekivano | Dobijeno |

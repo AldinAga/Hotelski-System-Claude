@@ -22,7 +22,7 @@ recepciji upozorava svaku ulogu, kaže ko treba da reaguje i tačno šta posle i
 
 Strana Admin Panela (repo samo za čitanje, lokalni `master`; postavljeni staging može biti stariji):
 
-- `D:\Claude\Admin Panel\apps\admin-api\src\installation-api\installation-api.service.ts:69-88`:
+- `apps/admin-api/src/installation-api/installation-api.service.ts:69-88` (Admin Panel repo):
   `currentLicense()` (ruta `GET /v1/license`) jedino je mesto gde se zakup obnavlja (`refreshDue`, red 50-67:
   pretplata `trial`/`active`/`past_due`, manje od pola trajanja licence, `valid_until` pre kraja perioda).
 - Isti fajl, red 106-125: `heartbeat()` upisuje `lastHeartbeatAt` i vraća `max(revision)`. Ne obnavlja.
@@ -149,13 +149,13 @@ Od Admin Panela se ne traži ništa novo: ruta i pravilo obnove već postoje.
 Sesija ništa od ovoga nije pokrenula.
 
 1. Stanje licence u hotelu (prijavljen vlasnik u recepciji, ili kroz API sa kolačićem sesije):
-   `http://192.168.1.199:4202/api/licence` u pregledaču posle prijave. Polja `state`, `validUntil`, `graceUntil`.
-2. Log heartbeat-a i licence na NAS-u:
-   `ssh -i ~/.ssh/synology_claude_ci claude-ci@192.168.1.199 '/usr/local/bin/docker logs hotel-api-claude 2>&1 | grep -E "Heartbeat not answered|Licence not fetched|New licence refused|CENTRAL_ADMIN_URL|HOTEL_SECRET_KEY|HOTEL_ROOT_KEYSET" | tail -n 50'`
+   `<adresa recepcije>/api/licence` u pregledaču posle prijave. Polja `state`, `validUntil`, `graceUntil`.
+2. Log heartbeat-a i licence na NAS-u (preko SSH naloga za NAS):
+   `docker logs hotel-api-claude 2>&1 | grep -E "Heartbeat not answered|Licence not fetched|New licence refused|CENTRAL_ADMIN_URL|HOTEL_SECRET_KEY|HOTEL_ROOT_KEYSET" | tail -n 50`
    Prazan izlaz znači samo da su heartbeat-ovi prolazili; to važi za oba objašnjenja, pa ne presuđuje. Log seže
    samo do poslednjeg ponovnog pravljenja kontejnera. `401 request_unauthenticated` znači pogrešan sat NAS-a (Admin
    Panel prihvata ±5 min); `403 installation_revoked` znači opozvanu instalaciju.
-3. U Admin Panel UI (`http://192.168.1.199:3100`), instalacija 87c686a5: `lastHeartbeatAt`, poslednja licenca
+3. U Admin Panel UI (staging), instalacija 87c686a5: `lastHeartbeatAt`, poslednja licenca
    (`issued_at`, `valid_until`), pretplata (`status`, `currentPeriodEnd`) i proizvod `hotel` (`lease_days`,
    `grace_days`). Čitanje:
    - `valid_until` = `issued_at` + `lease_days` i pre `currentPeriodEnd`: uzrok je greška hotela iz ovog izveštaja.

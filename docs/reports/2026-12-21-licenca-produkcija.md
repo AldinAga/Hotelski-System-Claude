@@ -7,8 +7,8 @@ komitovane lokalno i nisu pushovane. Na NAS-u i živim sistemima ništa nije men
 
 | Mesto | Vrednost | Uloga | Posle izmene |
 |---|---|---|---|
-| `infrastructure/docker/docker-compose.yml`, servis `api` | `CENTRAL_ADMIN_URL: http://192.168.1.199:4100`, `CENTRAL_ADMIN_ALLOW_HTTP: 'true'` | zakucano za svaki kontejner iz ovog fajla | ostaje; fajl dobija `HOTEL_ENV: staging`, produkcija ide preko `docker-compose.production.yml` |
-| `infrastructure/nas/hotel-env.sh` | `KEYS_URL=http://192.168.1.199:4100/v1/keys` | jednom upisuje staging koren u `hotel.env` na NAS-u | ostaje; u zaglavlju piše da je samo za staging |
+| `infrastructure/docker/docker-compose.yml`, servis `api` | `CENTRAL_ADMIN_URL: http://<NAS>:4100`, `CENTRAL_ADMIN_ALLOW_HTTP: 'true'` | zakucano za svaki kontejner iz ovog fajla | ostaje; fajl dobija `HOTEL_ENV: staging`, produkcija ide preko `docker-compose.production.yml` |
+| `infrastructure/nas/hotel-env.sh` | `KEYS_URL=http://<NAS>:4100/v1/keys` | jednom upisuje staging koren u `hotel.env` na NAS-u | ostaje; u zaglavlju piše da je samo za staging |
 | `.env.example` | `CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_URL` = staging, `ALLOW_HTTP=true` | primer za razvoj | ostaje, uz napomenu i `HOTEL_ENV=development` |
 | `apps/hotel-api/src/licensing/licensing.config.ts` | bez podrazumevanog URL-a; prazno daje `null` | čita `CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_ALLOW_HTTP`, `HOTEL_ROOT_KEYSET`, `HOTEL_SECRET_KEY` | nije diran |
 | `infrastructure/docker/Dockerfile` | ne upisuje URL ni koren (samo `HOTEL_API_URL`/`HUB_API_URL` za Next rewrite) | — | nije diran |
@@ -83,7 +83,7 @@ Prolaz potvrđuje tek CI run.
 |---|---|---|
 | Prazan/nepostavljen `HOTEL_ENV` ponovo znači „bez provere" | `refuses to start when HOTEL_ENV is unset or blank` (svi `toThrow(/HOTEL_ENV nije postavljen/)`, i za potpuno produkciono okruženje) i e2e `HOTEL_ENV unset` (`toContain('HOTEL_ENV nije postavljen; start je odbijen')`) | zaboravljen `HOTEL_ENV` pušta produkciju sa staging URL-om ili korenom |
 | Nepoznata vrednost prolazi kao staging | `refuses an unknown value instead of guessing` | `prod` ili `Production` radi bez provera |
-| Uklonjena provera URL-a | 15 slučajeva `refuses CENTRAL_ADMIN_URL with %s`, `toContain('CENTRAL_ADMIN_URL pokazuje na http://192.168.1.199:4100')`, e2e produkcioni slučaj | aktivacija i heartbeat idu staging Admin Panelu na LAN-u |
+| Uklonjena provera URL-a | 15 slučajeva `refuses CENTRAL_ADMIN_URL with %s`, `toContain('CENTRAL_ADMIN_URL pokazuje na http://<NAS>:4100')`, e2e produkcioni slučaj | aktivacija i heartbeat idu staging Admin Panelu na LAN-u |
 | Uklonjena provera `?`/`#` (regex) | slučajevi `a query`, `an empty query`, `a fragment`, `an empty fragment` | URL sa upitom ili fragmentom prolazi kao produkcioni |
 | Uklonjena provera korisnika/lozinke | `a username only`, `a password only` | kredencijal u URL-u prolazi |
 | Uklonjena provera `ALLOW_HTTP` ili njen trim | `refuses CENTRAL_ADMIN_ALLOW_HTTP=true …` (oba asserta) | produkcija dozvoljava http |
