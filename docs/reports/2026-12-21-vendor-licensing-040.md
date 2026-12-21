@@ -47,14 +47,16 @@ Tačno osam redova, ništa drugo:
 - `apps/hotel-api/src/licensing/licensing-contract.spec.ts`
 - `apps/hotel-hub/src/licensing-contract.spec.ts`
 
-Oba pozivaju `runLicenseContract({ describe, it })` iz `@platform/licensing/contract`, kao `licensing-contract.e2e-spec.ts`
-u Admin Panelu. Potpis iz `dist/contract.d.ts`: `runLicenseContract(t?: { describe, it }): void`; test pravi svoje
+Oba pozivaju `runLicenseContract({ describe, it })` iz `@platform/licensing/contract`. Isti obrazac
+(`require` + Jest `describe`/`it`) postoji kao `apps/admin-api/test/licensing-contract.e2e-spec.ts` u radnim stablima
+agenata Admin Panela (`.claude/worktrees/agent-*`); na glavnom stablu Admin Panela taj fajl još ne postoji. Platform Kit
+ga poziva u `packages/licensing/test/contract.test.ts` sa Vitest `describe`/`it`. Potpis iz `dist/contract.d.ts`: `runLicenseContract(t?: { describe, it }): void`; test pravi svoje
 ključeve, proverava sa `node:assert` i ne treba server, pa lažni Central Admin nije potreban.
 
 Uvoz ide kroz `require()`: hotel-api i hub imaju `"moduleResolution": "node"` (iz `tsconfig.base.json`) i
 `"module": "commonjs"`, a takav TypeScript ne čita `exports` mapu, pa `import … from '@platform/licensing/contract'`
-ne bi prošao `tsc --noEmit`. Jest 29 čita `exports` (uslov `require`) i učitava `dist/contract.cjs`, isto kao što
-danas učitava `dist/index.cjs`. Tip je napisan na mestu poziva. `tsconfig` i `jest.config.ts` nisu menjani.
+ne bi prošao `tsc --noEmit`. Lock ima `jest-resolve@29.7.0`, a Jest od verzije 28 čita `exports` (uslov `require`),
+pa bi trebalo da učita `dist/contract.cjs`. To je prva stvar koju CI potvrđuje. Tip je napisan na mestu poziva. `tsconfig` i `jest.config.ts` nisu menjani.
 
 Hub: test ima smisla i tamo, jer hub sam proverava licence zakupaca (`acceptKeySet`, `findKey`, `evaluateLicense`
 u `tenants.service.ts` i `production-guard.ts`). Hub ne koristi `createAccessResolver`; ugovor ga ipak pokriva,
@@ -68,5 +70,8 @@ ostaje na postojećim specovima: `licensing.config.spec.ts`, `licence.service.sp
 
 ### Rezultat
 
-Testovi nisu pokrenuti na računaru (nema `pnpm install` ni Dockera); prvi rezultat daje GitHub Actions. Ako ugovor
-padne, test ostaje uključen, a nalaz se upisuje ovde: koji slučaj pada i šta biblioteka u hotelskom vendoru ne radi.
+Jest nije pokrenut na računaru (nema `pnpm install` ni Dockera). `dist/contract.cjs` iz vendorovanog tarballa je
+pokrenut direktno pod Node v24.19.0, sa malim `describe`/`it` izvan repoa: **25/25 slučajeva prolazi** (15 „licence
+contract", 10 „key rotation contract"), koliko README navodi. Ugovornih nalaza protiv biblioteke zato nema. Ostaje
+da CI potvrdi Jest i ts-jest deo: rezoluciju subpath-a `./contract`, `tsc --noEmit` i Node 20 iz runnera. Ako tamo
+padne, oba testa ostaju uključena, a nalaz se upisuje ovde.
