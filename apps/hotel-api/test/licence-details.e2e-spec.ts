@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { ActivationService } from '../src/licensing/activation.service';
 import { CentralAdminClient } from '../src/licensing/central-admin.client';
-import { LicenceService } from '../src/licensing/licence.service';
+import { expiryWarningFor, LicenceService } from '../src/licensing/licence.service';
 import { LicenceStore } from '../src/licensing/licence.store';
 import { parseRootKeySet, type LicensingConfig } from '../src/licensing/licensing.config';
 import { SecretBox } from '../src/licensing/secret-box';
@@ -256,12 +256,29 @@ describe('GET /licence/details (e2e)', () => {
   // The details route adds nothing to GET /licence: it is master's snapshot (expiryMode, and for a VALID licence
   // daysLeft and expiryWarning, come from master's LicenceService), with no installation id, usage or update.
   it('GET /licence is master snapshot for every role, without the fields only /licence/details has', async () => {
-    await activate();
+    await activate({ rooms: 5, users: 4 });
     const cookies = await signedIn();
-    const res = await request(ta.app.getHttpServer()).get('/licence').set('Cookie', cookies.housekeeping);
-    expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(
-      ['activated', 'daysLeft', 'expiryMode', 'expiryWarning', 'graceUntil', 'limits', 'modules', 'state', 'validUntil'].sort(),
-    );
+    const payload = (await ta.app.get(LicenceStore).get())!.envelope.payload;
+    const daysLeft = Math.ceil((Date.parse(payload.valid_until) - clock.getTime()) / DAY_MS);
+    const expected = {
+      activated: true,
+      state: 'VALID',
+      modules: ['hotel.core'],
+      limits: { rooms: 5, users: 4 },
+      validUntil: payload.valid_until,
+      graceUntil: payload.grace_until,
+      expiryMode: 'safe_mode',
+      daysLeft,
+      expiryWarning: expiryWarningFor(daysLeft),
+    };
+    for (const role of ['owner', 'manager', 'receptionist', 'housekeeping'] as const) {
+      const res = await request(ta.app.getHttpServer()).get('/licence').set('Cookie', cookies[role]);
+      expect([role, res.status]).toEqual([role, 200]);
+      expect(res.body).toEqual(expected);
+      // Nothing that names this installation or anything else: no ids, usage, contact time or update.
+      for (const absent of ['installationId', 'used', 'lastContactAt', 'update', 'telemetryRefusal', 'signature']) {
+        expect(JSON.stringify(res.body)).not.toContain(absent);
+      }
+    }
   });
 });
