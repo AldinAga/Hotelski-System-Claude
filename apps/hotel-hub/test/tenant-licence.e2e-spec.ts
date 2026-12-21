@@ -640,6 +640,44 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   });
 
   // Review of #18, finding 3: a hub whose tenants never got one verified answer is misconfigured, not degraded.
+  // Follow-up of #18, A1: the hub may not ask before retryAt, so an active answer without dates must not drop to none
+  // 5 minutes into an hour-long backoff; a 429 again at retryAt keeps holding it.
+  it('a 429 with a long Retry-After holds an active answer without dates until the next attempt, and through a 429 again', async () => {
+    const { id, clientId } = await tenant('a');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active' });
+    expect(await licence.modules(id)).toEqual(active);
+    licence.random = () => 0;
+    // The 5 minute window has just run out: the next check is due and comes back 429.
+    clock += LICENCE_CACHE_MS;
+    const throttled = clock;
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    expect(await licence.modules(id)).toEqual(active);
+    clock = throttled + 30 * 60_000;
+    expect(await licence.modules(id)).toEqual(active);
+    // retryAt: throttled again, still held for the next hour.
+    clock = throttled + 60 * 60_000;
+    expect(await licence.modules(id)).toEqual(active);
+    clock = throttled + 90 * 60_000;
+    expect(await licence.modules(id)).toEqual(active);
+    // An outage (not a 429) after that: the usual rule, an answer without dates is not held.
+    fake.setRefusal(null);
+    fake.setDown(true);
+    clock = throttled + 120 * 60_000;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  // Follow-up of #18, A4: a hub clock set back before the receipt does not make an old answer fresh again.
+  it('a clock set back before the receipt does not stretch the 5 minute window of an answer without dates', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    const received = clock;
+    expect(await licence.modules(id)).toMatchObject({ status: 'active' });
+    fake.setDown(true);
+    clock = received - 60 * 60_000;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
   it('/health is 503 licence_never_verified while tenants exist and none has a verified answer after a failed check; 200 with no tenants', async () => {
     const server = app.getHttpServer();
     const { id } = await tenant('a');

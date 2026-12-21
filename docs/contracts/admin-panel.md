@@ -422,7 +422,9 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
 - **Dok Admin Panel ne odgovara (od 2026-12-21, odluka orkestratora):** poslednji `active` odgovor važi po svom roku,
   do `graceUntil` (ako ga nema, do `currentPeriodEnd`), nikad duže. Globalnog prekidača od 24 h više nema: ispad sam
   ne zatvara sajt, booking, portal ni plaćanja tenanta čija licenca još traje. `active` odgovor bez ta dva datuma važi
-  samo 5 min keša. Suspendovan ili istekao tenant ostaje zatvoren. Tenant bez ijednog poznatog odgovora je `none`
+  samo 5 min keša, osim u razmaku posle 429: tada važi do sledeće dozvoljene provere (`Retry-After`, najviše 1 h,
+  plus 0–60 s), i kroz ponovljen 429, jer hub pre toga ne sme da pita (posle restarta huba se to zaboravlja).
+  Suspendovan ili istekao tenant ostaje zatvoren. Tenant bez ijednog poznatog odgovora je `none`
   (zatvoren). `GET /health` ostaje 200 i dok traje ispad vraća
   `adminPanel: { reachable: false, since, hours, message }`. Ispad se vodi po tenantu (odgovor za jednog tenanta ne
   briše ispad drugog, a obrisan tenant ne drži `/health`); `since` je najraniji početak među tenantima u ispadu, a
@@ -445,7 +447,8 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
   ne zove Admin Panel; prikazuje poslednje viđeno stanje. Popravka: ispravan `HUB_CENTRAL_ADMIN_TOKEN` u `hotel.env`.
 - **Opoziv hub tokena nije trenutni prekidač.** Tenant koji je ranije dobio odgovor zadržava ta prava do `graceUntil`
   tog odgovora (posle toga `none`); tenant bez ranijeg odgovora odmah dobija `none`. Za trenutno gašenje jednog tenanta služi
-  suspenzija pretplate u Admin Panelu (stiže u roku od 5 min keša), ne opoziv tokena.
+  suspenzija pretplate u Admin Panelu, ne opoziv tokena. Stiže sa sledećom proverom tenanta: najkasnije 5 min keša
+  kad Admin Panel odgovara, a dok vraća 429 tek posle razmaka (`Retry-After`, najviše 1 h, plus 0–60 s).
 
 **Ishod provere → ponašanje huba (odluka orkestratora 2026-12-21).** Tenanta zatvara samo potpisan odgovor `none`,
 `suspended` ili `expired` (legitimni ishodi po ugovoru). Sve ostalo je ispad: tenant drži poslednje potpisom provereno

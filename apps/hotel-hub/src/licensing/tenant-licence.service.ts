@@ -48,6 +48,9 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['untrusted', 'unsupported
 // its own terms. A 429 (on the check or on GET /v1/keys) also backs off that
 // tenant alone for the larger of LICENCE_CACHE_MS and Retry-After (capped), plus
 // a random 0 to THROTTLE_JITTER_MS, so throttled tenants do not retry in step.
+// An active answer that was still held when the 429 came holds until that next
+// attempt (follow-up of #18), also when the next attempt is throttled again; a
+// restart during the backoff forgets this (it is not stored).
 //
 // Which answer is newer: the one with the later signed issued_at (the Admin
 // Panel's clock, not the hub's: an answer to a check that started earlier but was
@@ -96,6 +99,11 @@ interface Entry {
   checkedAt: number;
   /** After a 429: the next attempt for this tenant; otherwise checkedAt + LICENCE_CACHE_MS. */
   retryAt?: number;
+  /**
+   * After a 429 while an active answer was still held: it holds until retryAt too, since the hub may not ask
+   * before then (an active answer without dates would otherwise drop to none for the rest of the backoff).
+   */
+  heldUntil?: number;
 }
 
 // A type alias, not an interface: drizzle's execute<T> needs T assignable to Record<string, unknown>.
@@ -223,7 +231,7 @@ export class TenantLicenceService {
       // When tenant_licence already has a newer answer (another hub process), that one is in force here too.
       const kept = (await this.store(tenantId, fresh, now)) ? fresh : (newest(now, fresh, await this.stored(tenantId)) ?? fresh);
       const inForce = newest(now, this.cache.get(tenantId), kept) ?? kept;
-      this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined });
+      this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined, heldUntil: undefined });
       return held(inForce, now);
     } catch (err) {
       if (!(err instanceof AdminPanelUnavailable)) throw err;
@@ -253,13 +261,20 @@ export class TenantLicenceService {
       // newer one, e.g. a signed suspended, while this one held an older active answer).
       const last = newest(now, this.cache.get(tenantId), await this.stored(tenantId));
       const wait = err instanceof AdminPanelThrottled ? Math.max(LICENCE_CACHE_MS, err.retryAfterMs ?? 0) : null;
+      const retryAt = wait === null ? undefined : now + wait + Math.floor(this.random() * THROTTLE_JITTER_MS);
+      // Held now, or it stopped being held less than LICENCE_CACHE_MS ago (its window, or the previous 429's backoff,
+      // ran out just before this check): a long-gone answer is not revived by a 429.
+      const heldEnd = last?.answer?.status === 'active' ? Math.max(last.receivedAt + LICENCE_CACHE_MS, last.heldUntil ?? 0) : null;
+      const stillHeld =
+        !!last && (held(last, now).status === 'active' || (heldEnd !== null && now >= heldEnd && now - heldEnd < LICENCE_CACHE_MS));
       const kept: Entry = {
         answer: last?.answer ?? null,
         answeredAt: last?.answeredAt ?? 0,
         receivedAt: last?.receivedAt ?? 0,
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
-        retryAt: wait === null ? undefined : now + wait + Math.floor(this.random() * THROTTLE_JITTER_MS),
+        retryAt,
+        heldUntil: retryAt !== undefined && stillHeld ? retryAt : undefined,
       };
       this.cache.set(tenantId, kept);
       return held(kept, now);
@@ -329,6 +344,9 @@ function held(entry: Entry, now: number): TenantModules {
   const a = entry.answer;
   if (!a) return NONE;
   if (a.status !== 'active') return a;
-  if (now - entry.receivedAt < LICENCE_CACHE_MS) return a;
-  return entry.holdsUntil !== null && now < entry.holdsUntil ? a : NONE;
+  // A hub clock set back before the receipt must not stretch the window (a negative age is not "fresh").
+  const age = now - entry.receivedAt;
+  if (age >= 0 && age < LICENCE_CACHE_MS) return a;
+  if (entry.heldUntil !== undefined && now >= entry.checkedAt && now < entry.heldUntil) return a;
+  return entry.holdsUntil !== null && Math.max(now, entry.receivedAt) < entry.holdsUntil ? a : NONE;
 }
