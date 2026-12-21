@@ -137,6 +137,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   const installations = new Map<string, string>();
   let hits = 0;
 
+  const NO_DATE = '2000-01-01T00:00:00.000Z';
   // hosted-api.service.ts check(): every payload field present, null where it does not apply.
   const signedCheck = (clientId: string, installationId: string | null, nonce: string | null, a: CheckAnswer) => {
     const result = typeof a.status === 'string' ? a.status : 'error';
@@ -153,8 +154,10 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       subscription_status: active ? (a.subscriptionStatus ?? null) : null,
       modules: active ? (a.modules ?? []) : [],
       limits: active ? (a.limits ?? {}) : {},
-      current_period_end: dated ? (a.currentPeriodEnd ?? null) : null,
-      grace_until: dated ? (a.graceUntil ?? null) : null,
+      // The kit requires both dates on active and expired answers. A spec that gives one (or none) gets the other
+      // equal to it, or a past date, so holdsUntil stays what the spec meant: the 5 minute cache and no more.
+      current_period_end: dated ? (a.currentPeriodEnd ?? a.graceUntil ?? NO_DATE) : null,
+      grace_until: dated ? (a.graceUntil ?? a.currentPeriodEnd ?? NO_DATE) : null,
       error_code: result === 'error' ? (a.code ?? null) : null,
       issued_at: new Date(issued).toISOString(),
       expires_at: new Date(issued + CHECK_MAX_AGE_MS).toISOString(),

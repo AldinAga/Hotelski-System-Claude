@@ -744,11 +744,22 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   // Follow-up of #18, A1: the hub may not ask before retryAt, so an active answer without dates must not drop to none
   // 5 minutes into an hour-long backoff; a 429 again at retryAt keeps holding it.
   // PR #19 review, finding 2: never more than MAX_THROTTLE_HOLD_MS after the answer was received.
+  // With @platform/licensing 0.5.x the kit refuses a signed active answer without both dates, so an answer without
+  // dates (holdsUntil null) can no longer come from the fake Admin Panel: the next check of the client returns one.
+  const datelessOnce = () =>
+    jest.spyOn(app.get(CentralAdminClient), 'check').mockResolvedValueOnce({
+      status: 'active',
+      modules: ['hotel.core'],
+      limits: {},
+      holdsUntil: null,
+      issuedAt: new Date(clock).toISOString(),
+    });
+
   it('a 429 with a long Retry-After holds an active answer without dates until the next attempt, at most an hour from its receipt', async () => {
-    const { id, clientId } = await tenant('a');
+    const { id } = await tenant('a');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
     const none = { status: 'none', modules: [], limits: {} };
-    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active' });
+    datelessOnce();
     const received = clock;
     expect(await licence.modules(id)).toEqual(active);
     licence.random = () => 0;
@@ -772,9 +783,9 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   });
 
   it('a chain of short 429s does not hold an active answer without dates past an hour from its receipt', async () => {
-    const { id, clientId } = await tenant('a');
+    const { id } = await tenant('a');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
-    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active' });
+    datelessOnce();
     const received = clock;
     await licence.modules(id);
     licence.random = () => 0;
@@ -842,9 +853,10 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     const a = await tenant('a');
     const b = await tenant('b');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
-    for (const t of [a, b]) fake.setAnswer(t.clientId, { ...active, subscriptionStatus: 'active' });
     const received = clock;
+    datelessOnce();
     await licence.modules(a.id);
+    datelessOnce();
     await licence.modules(b.id);
     licence.random = () => 0;
     fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
