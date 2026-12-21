@@ -104,6 +104,44 @@ putanju do Admin Panel repoa. Isto je očišćeno u `2026-12-21-hub-produkcija.m
 i `2026-12-21-vendor-licensing-040.md`. Test nije kod: provera je pretraga izveštaja i diff-a grane po IP adresi,
 `ssh`, nalogu i putanjama, plus gitleaks.
 
+## Drugi krug: pregled #18
+
+Sedam nalaza pregleda ovog PR-a, svaki u novom commitu na vrhu grane (bez rebase-a i amend-a). Testovi su napisani,
+ali nisu pokrenuti na računaru i nisu provereni mutacijom; za svaki je navedeno zašto pada na kodu pre popravke.
+
+1. **Trka keša (visok).** Neuspela provera je gradila zadržano stanje iz zastarelog snimka, pa je 429 ili 5xx mogao da
+   vrati `active` posle novijeg potpisanog `suspended`. Sada je po tenantu u toku najviše jedna provera (single flight),
+   a neuspela provera drži najnoviji odgovor između keša ovog procesa i `tenant_licence`. Testovi: „one check per
+   tenant in flight" (drugi pozivalac je dobijao svoj 429 i `active`) i „a failed check (429, 503) holds the newest
+   answer known" (drugi proces huba je zadržavao svoj stari `active`; proverava i restart).
+2. **Redosled po `issued_at` (srednji).** `CheckAnswer.issuedAt` je potpisan `payload.issued_at`; on je `answered_at`.
+   Vreme prijema po satu huba je novo polje `received_at` (migracija `0010`) i meri 5 min keša. Kod jednakog
+   `issued_at` zatvarajući odgovor zamenjuje `active`, nikad obrnuto. Red datiran više od `MAX_CLOCK_SKEW_MS` posle
+   sata huba ne blokira upis; sat huba koji se vratio unazad pokreće novu proveru. Testovi: „latency inversion",
+   „an equal issued_at" (oba redosleda) i „a verified row dated ahead of the hub"; stari kod je redosled vodio po
+   satu huba i pustio kasniji upis kod jednakog vremena.
+3. **`/health` (srednji).** 503 `credential_refused` dok Centralni admin odbija token, i 503 `licence_never_verified`
+   dok tenanti postoje, a nijedan nema proveren red posle neuspele provere u tom procesu. Odluka: bez tenanta i pre
+   prve provere ostaje 200 (nov hub i deploy bez saobraćaja nisu greška). Go-live korak 6 to opisuje. Testovi: 401/403
+   test sada traži 503, novi test „licence_never_verified" (stari kod je vraćao 200).
+4. **Stanje ispada (srednji).** Ispad se vodi po tenantu, poruka je za najteži ishod, obrisan tenant ne drži `/health`.
+   429 poštuje `Retry-After` (najviše 1 h), i na `GET /v1/keys`. Fake Centralni admin dobio je opciono polje
+   `headers` (aditivno). Testovi: „outage state is per tenant", „a 429 with Retry-After", i u `signed-check`
+   „429 on GET /v1/keys", „retryAfterMs", „carries the signed payload.issued_at".
+5. **Testovi.** Gornja granica jittera koristi `THROTTLE_JITTER_MS`; oba guard speca proveravaju podrazumevanu listu
+   kroz `jest.doMock('@hotel/hub-protocol')`; `production-compose.spec` čita ključ i vrednost u `environment:` bloka
+   tog servisa (sintetički primer sa `HUB_ENV: production` pod drugim ključem mora da ne prođe); `safe_mode_blocked`
+   se proverava kroz `messageFor` sa kodom kakav šalje API, prema tekstu.
+6. **Compose.** `hub-web` postoji u osnovnom fajlu; spec proverava da svaki servis dopune postoji u osnovi. Dopuna
+   prazni `HUB_PAYMENT_PROVIDER` i `HUB_PAYMENT_MOCK_SECRET` za `hub-api`.
+7. **Lični podaci.** Iz `2026-12-21-licenca-istek.md` uklonjeni su prefiks instalacije i ime kontejnera
+   (`<kontejner>`).
+
+Predlog za mutacije (nisu pokretane): (a) u `refresh()` catch vratiti `entry ?? stored()` umesto najnovijeg od keša i
+baze: mora pasti „a failed check (429, 503)"; (b) u `store()` zameniti `answered_at < EXCLUDED.answered_at` sa `<=`
+i obrisati uslov za jednako vreme: mora pasti „an equal issued_at (suspended, then active)"; (c) u `modules()` obrisati
+`inflight` (svaki poziv svoj `refresh`): mora pasti „one check per tenant in flight".
+
 ## Gitleaks
 
 `gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`, 2026-12-21: „no leaks found"
@@ -115,6 +153,9 @@ lokalnim putanjama: nijedan dodat red ih nema.
 - Potpisan `none` se upisuje preko poslednjeg dobrog reda i ostaje kroz kasniji ispad (iz #14, odluka orkestratora).
 - 401/403 drži tenante do `grace_until`: pogrešan token koji niko ne popravi ostavlja hotele otvorene do kraja
   grace-a, uz alarm na `/health` i u logu.
-- U `central-admin.client.ts` ova grana dodaje samo klasu `AdminPanelThrottled` i jednu liniju za 429.
+- U `central-admin.client.ts` ova grana dodaje klasu `AdminPanelThrottled` sa `Retry-After`, 429 na proveri i na
+  `GET /v1/keys`, i `issuedAt` u odgovoru.
+- `/health` 503 zaustavlja `hub-web` (`depends_on: service_healthy`) i `deploy.sh` (`--wait`) dok se token ili koren
+  ne isprave.
 - IP adresa NAS-a ostaje u `docs/produkcija-*.md`, ugovorima i test fajlovima (staging vrednosti u testovima); ova
   grana nije dodala nijednu.
