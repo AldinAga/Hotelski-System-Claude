@@ -5,7 +5,7 @@ Grana `phase-6-licensing-rebased` je `origin/phase-6-licensing` (`bddc55d`) preb
 
 **Drugi rebase (isti dan):** grana je ponovo prebačena na `origin/master` `0979048` (#14, potpisana provera huba).
 Jedini konflikt je bio `docs/contracts/admin-panel.md`, korak 3 podešavanja vlasnika: zadržan je masterov
-`http://<NAS>:4100` i PR-ova rečenica o budućem manifestu `0.2.0`. Jedna PR-ova pomena `192.168.1.199:4100` je
+`http://<NAS>:4100` i PR-ova rečenica o budućem manifestu `0.2.0`. Jedna PR-ova pomena `<NAS>:4100` je
 usklađena na `<NAS>:4100` kao ostatak dokumenta. Svi redovi mastera o hubu i potpisanoj proveri su na mestu (od
 redova mastera fale samo oni koje je PR namerno zamenio: stari opis heartbeata `{ version }`, napomena o `0.0.0` i
 uvod odeljka zahteva). Hub migracija `0009` iz mastera ne sudara se ni sa čim iz PR-a; `0020` ostaje. Otisak
