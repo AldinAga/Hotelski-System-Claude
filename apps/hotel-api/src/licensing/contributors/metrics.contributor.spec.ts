@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { ensureProperty } from '../../../test/auth-helpers';
@@ -123,14 +121,22 @@ describe('MetricsContributor', () => {
     expect(Object.keys(got).length).toBeGreaterThanOrEqual(6);
   });
 
-  it('reports the keys of manifest metric_types and nothing else', async () => {
+  // The agreed fleet metrics (H16, docs/contracts/admin-panel.md): counts and the licence state only.
+  // Exact list, so a new key (or one that carries guest data) fails here before it leaves the hotel.
+  // product/manifest.json stays 0.1.0 (metric_types: []) until the owner publishes 0.2.0 with these keys.
+  it('reports exactly the agreed metric keys and nothing else', async () => {
     await t.pool.query(`INSERT INTO business_day (property_id, day, status) VALUES ($1, ${TODAY}, 'open')`, [propertyId]);
-    const manifest = JSON.parse(readFileSync(join(__dirname, '../../../../../product/manifest.json'), 'utf8')) as {
-      metric_types: Array<{ key: string }>;
-    };
-    const keys = manifest.metric_types.map((m) => m.key).sort();
-    expect(keys.length).toBeGreaterThanOrEqual(7);
-    expect(Object.keys(await metrics()).sort()).toEqual(keys);
+    expect(Object.keys(await metrics()).sort()).toEqual(
+      [
+        'arrivals_today',
+        'business_day_lag_days',
+        'licence_state',
+        'outbox_failed',
+        'stays_in_house',
+        'units_active',
+        'users_active',
+      ],
+    );
   });
 
   it('leaves out only the metric whose query failed', async () => {

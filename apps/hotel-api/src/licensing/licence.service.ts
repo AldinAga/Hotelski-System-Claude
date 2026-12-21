@@ -8,7 +8,7 @@ import {
   type LicenseEvaluation,
   type SignedKeySet,
 } from '@platform/licensing';
-import { DomainError } from '../common/domain-error';
+import { DomainError, errorSummary } from '../common/domain-error';
 import { PRODUCT } from './activation.service';
 import {
   ParentRefusal,
@@ -515,7 +515,7 @@ export class LicenceService implements OnApplicationShutdown {
         });
       } catch (err) {
         // The licence must still renew: without a seq the short body goes.
-        this.logger.warn(`Heartbeat body not built, sending {version} only: ${(err as Error)?.message}`);
+        this.logger.warn(`Heartbeat body not built, sending {version} only: ${errorSummary(err)}`);
       }
     }
 
@@ -547,7 +547,7 @@ export class LicenceService implements OnApplicationShutdown {
       }
     }
 
-    await this.store.setLastContact(now).catch((e) => this.logger.warn(`last_contact_at not stored: ${(e as Error)?.message}`));
+    await this.store.setLastContact(now).catch((e) => this.logger.warn(`last_contact_at not stored: ${errorSummary(e)}`));
     // Only a body that carried the contributors' fields counts for them: an error count
     // reset by a {version} beat would be lost.
     if (delivered && full) {

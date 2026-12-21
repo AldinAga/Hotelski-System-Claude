@@ -9,7 +9,7 @@ import { LicenceService } from '../licence.service';
 export const METRIC_STATEMENT_TIMEOUT_MS = 2_000;
 
 // Counts only (H10): never a name, e-mail, phone, folio line or user value. The
-// keys are those of product/manifest.json metric_types (a spec pins that).
+// keys are the agreed H16 list (a spec pins it); they become manifest metric_types with 0.2.0.
 // "Today" is the property's own date, like the business day itself.
 const COUNTS: Record<string, SQL> = {
   units_active: sql`SELECT count(*)::int AS n FROM unit WHERE active`,

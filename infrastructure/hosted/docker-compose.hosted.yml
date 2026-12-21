@@ -30,9 +30,13 @@ services:
     command: ['node', 'dist/main.js']
     environment:
       NODE_ENV: production
+      # A hosted stack is production: src/production-guard.ts refuses a start with a staging or
+      # local centre, CENTRAL_ADMIN_ALLOW_HTTP=true or a root key set that is not the production one.
+      HOTEL_ENV: production
       HOTEL_API_PORT: '4200'
       DATABASE_URL: postgres://hotel:${HOTEL_POSTGRES_PASSWORD:?set HOTEL_POSTGRES_PASSWORD}@postgres:5432/hotel
-      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:?set CENTRAL_ADMIN_URL (https)}
+      # One variable for the centre; heartbeat, licence and crash reports all use it. The guard accepts only this address.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}
       HOTEL_ROOT_KEYSET: ${HOTEL_ROOT_KEYSET:?set HOTEL_ROOT_KEYSET (output of GET /v1/keys)}
       HOTEL_SECRET_KEY: ${HOTEL_SECRET_KEY:?set HOTEL_SECRET_KEY (32 random bytes, base64url)}
       HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:-}
