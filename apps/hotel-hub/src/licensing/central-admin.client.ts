@@ -36,10 +36,13 @@ function isoTime(...values: unknown[]): string | null {
   return null;
 }
 
-/** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. Not active: no modules, no limits. */
+/**
+ * An answer the hub acts on. `error`, a network failure and 5xx throw AdminPanelUnavailable; another 4xx and an
+ * unreadable 200 throw AdminPanelRejected. Not active: no modules, no limits.
+ */
 export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none' };
 
-/** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, not configured). */
+/** The Admin Panel did not answer (down, timeout, 5xx, `error`, not configured): the last answer keeps its terms. */
 export class AdminPanelUnavailable extends Error {
   constructor(reason: string) {
     super(`Admin Panel licence check unavailable: ${reason}`);
@@ -62,6 +65,17 @@ export class AdminPanelRefused extends AdminPanelUnavailable {
   ) {
     super(`credential refused (HTTP ${httpStatus}, ${code})`);
     this.name = 'AdminPanelRefused';
+  }
+}
+
+/**
+ * The Admin Panel answered, but not with a licence: a 4xx other than 401/403 (404 deleted client, 422, 429) or a
+ * 200 the hub cannot read. Not an outage, so nothing is held: the tenant is closed (TenantLicenceService).
+ */
+export class AdminPanelRejected extends Error {
+  constructor(readonly reason: string) {
+    super(`Admin Panel rejected the licence check: ${reason}`);
+    this.name = 'AdminPanelRejected';
   }
 }
 
@@ -92,21 +106,25 @@ export class CentralAdminClient {
       const code = ((await res.json().catch(() => null)) as { code?: unknown } | null)?.code;
       throw new AdminPanelRefused(res.status, typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : `http_${res.status}`);
     }
-    if (res.status !== 200) throw new AdminPanelUnavailable(`HTTP ${res.status}`);
+    if (res.status >= 500) throw new AdminPanelUnavailable(`HTTP ${res.status}`);
+    if (res.status !== 200) throw new AdminPanelRejected(`HTTP ${res.status}`);
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     switch (body?.status) {
       case 'active': {
         const { modules, limits } = body;
-        if (!isStrings(modules)) throw new AdminPanelUnavailable('modules');
-        if (!isLimits(limits)) throw new AdminPanelUnavailable('limits');
+        if (!isStrings(modules)) throw new AdminPanelRejected('modules');
+        if (!isLimits(limits)) throw new AdminPanelRejected('limits');
         return { status: 'active', modules, limits, holdsUntil: isoTime(body.graceUntil, body.currentPeriodEnd) };
       }
       case 'expired':
       case 'suspended':
       case 'none':
         return { status: body.status };
+      // The Admin Panel's own failure (e.g. catalogue drift), not this tenant's: kept like an outage.
+      case 'error':
+        throw new AdminPanelUnavailable('status error');
       default:
-        throw new AdminPanelUnavailable(`status ${String(body?.status).slice(0, 40)}`);
+        throw new AdminPanelRejected(`status ${String(body?.status).slice(0, 40)}`);
     }
   }
 }

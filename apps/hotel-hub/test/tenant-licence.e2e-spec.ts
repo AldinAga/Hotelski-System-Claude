@@ -8,7 +8,7 @@ import { AppModule } from '../src/app.module';
 import { DB, PG_POOL } from '../src/db/tokens';
 import { DomainErrorFilter } from '../src/domain-error';
 import { configureHttp, HTTP_OPTIONS } from '../src/http';
-import { CentralAdminClient } from '../src/licensing/central-admin.client';
+import { CentralAdminClient, type CheckAnswer } from '../src/licensing/central-admin.client';
 import { LICENCE_CACHE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { TenantModule, tenantOf } from '../src/licensing/tenant-module.guard';
 import { TenantsModule } from '../src/tenants/tenants.module';
@@ -248,6 +248,98 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(errors).toHaveBeenCalledTimes(2);
     expect(String(errors.mock.calls[1][0])).toMatch(/\(pos\.fiscal\)/);
     await request(app.getHttpServer()).get('/v1/public/pk_a/probe').expect(403);
+  });
+
+  // Review finding 2: only a network failure, a timeout and a 5xx are an outage. Before, every non-200 held the
+  // last active answer until graceUntil, so a deleted client (404) stayed open for days.
+  it.each([
+    ['404 (deleted client)', (_c: string) => fake.setRefusal({ status: 404, code: 'not_found' })],
+    ['422', (_c: string) => fake.setRefusal({ status: 422, code: 'validation_failed' })],
+    ['429', (_c: string) => fake.setRefusal({ status: 429, code: 'rate_limited' })],
+    ['an unreadable 200', (c: string) => fake.setAnswer(c, { status: 'active', modules: 'hotel.booking_engine', limits: {} })],
+  ])('%s closes a tenant whose licence runs 30 more days: none, kept so, also after a restart, and no outage', async (_name, fail) => {
+    const { id, clientId } = await tenant('a', 'pk_a');
+    const active = { status: 'active', modules: ['hotel.booking_engine'], limits: {} };
+    const none = { status: 'none', modules: [], limits: {} };
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active', graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    expect(await licence.modules(id)).toEqual(active);
+
+    fail(clientId);
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(none);
+    // Cached as closed: the next call inside 5 minutes does not reopen it.
+    clock += 1;
+    expect(await licence.modules(id)).toEqual(none);
+    expect((await request(app.getHttpServer()).get('/v1/public/pk_a/probe').expect(403)).body.code).toBe('module_not_licensed');
+    await request(app.getHttpServer()).get('/health').expect(200, { status: 'ok' });
+
+    // A later outage and a restart read the closed answer from tenant_licence, not the older active one.
+    fake.setRefusal(null);
+    fake.setDown(true);
+    clock += LICENCE_CACHE_MS;
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    expect(await restarted.modules(id)).toEqual(none);
+    expect(await licence.modules(id)).toEqual(none);
+    fake.setDown(false);
+  });
+
+  it.each([
+    ['502', () => fake.setRefusal({ status: 502, code: 'bad_gateway' })],
+    ['503', () => fake.setDown(true)],
+    ['a timeout', () => jest.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))],
+  ])('%s is an outage: the active answer holds until graceUntil, then none', async (_name, fail) => {
+    const start = clock;
+    const { id, clientId } = await tenant('a');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    const graceUntil = start + 2 * DAY_MS;
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active', graceUntil: new Date(graceUntil).toISOString() });
+    expect(await licence.modules(id)).toEqual(active);
+
+    fail();
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(active);
+    clock = graceUntil - 1;
+    expect(await licence.modules(id)).toEqual(active);
+    clock = graceUntil;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+    fake.setDown(false);
+  });
+
+  // Review finding 1: a check that started earlier and finishes later must not overwrite the newer answer, neither
+  // in tenant_licence (another hub process, a restart) nor in this process's cache.
+  it('an older answer that arrives after a newer one does not replace it, in tenant_licence and in memory', async () => {
+    const t1 = clock;
+    const t2 = t1 + 1_000;
+    const { id, clientId } = await tenant('a');
+    const graceUntil = new Date(t1 + 30 * DAY_MS).toISOString();
+    const newer = { status: 'active', modules: ['hotel.booking_engine'], limits: {} };
+    const older = { status: 'active', modules: ['hotel.website'], limits: {} };
+    fake.setAnswer(clientId, { ...newer, subscriptionStatus: 'active', graceUntil });
+
+    // The first check (started at t1) hangs until released; the second (t2) goes to the fake Admin Panel.
+    let release: (a: CheckAnswer) => void = () => undefined;
+    const check = jest.spyOn(app.get(CentralAdminClient), 'check');
+    check.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    const slow = licence.modules(id);
+    while (check.mock.calls.length === 0) await new Promise((r) => setImmediate(r));
+    clock = t2;
+    expect(await licence.modules(id)).toEqual(newer);
+    release({ status: 'active', modules: ['hotel.website'], limits: {}, holdsUntil: graceUntil });
+    expect(await slow).toEqual(older);
+
+    // In memory: inside the cache window the newer answer still counts.
+    clock = t2 + 1;
+    expect(await licence.modules(id)).toEqual(newer);
+    // In tenant_licence: a hub restarted during an outage reads the newer answer.
+    fake.setDown(true);
+    clock = t2 + LICENCE_CACHE_MS;
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    expect(await restarted.modules(id)).toEqual(newer);
+    const { rows } = await db.pool.query('SELECT modules FROM tenant_licence WHERE tenant_id = $1', [id]);
+    expect(rows).toEqual([{ modules: ['hotel.booking_engine'] }]);
+    fake.setDown(false);
   });
 
   it('401/403 is a refused credential, not an outage: one error log with the code, shown on /health until an answer comes back', async () => {

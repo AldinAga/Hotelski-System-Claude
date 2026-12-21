@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
-import { AdminPanelRefused, AdminPanelUnavailable, CentralAdminClient, type Limits } from './central-admin.client';
+import { AdminPanelRefused, AdminPanelRejected, AdminPanelUnavailable, CentralAdminClient, type Limits } from './central-admin.client';
 
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
@@ -21,8 +21,12 @@ import { AdminPanelRefused, AdminPanelUnavailable, CentralAdminClient, type Limi
 // installation sends at pairing only proves who the tenant is.
 //
 // A 401/403 (our token refused) is logged once at error level with the Admin
-// Panel's code, and /health shows it until an answer comes back. Any other
-// failure is an outage: /health shows since when (status stays 200).
+// Panel's code, and /health shows it until an answer comes back; the last answer
+// keeps its terms as in an outage. Only a network failure, a timeout, a 5xx and
+// a 200 `error` are an outage: /health shows since when (status stays 200). Any
+// other 4xx (404 deleted client, 422, 429) or an unreadable 200 is no outage and
+// holds nothing: the tenant is `none` until the next answer, also in tenant_licence.
+// The table: docs/contracts/admin-panel.md, "Faza 3: hotel-hub pita za module tenanta".
 
 export const LICENCE_CACHE_MS = 5 * 60_000;
 
@@ -125,10 +129,22 @@ export class TenantLicenceService {
           : { status: a.status === 'none' ? 'none' : 'suspended', modules: [], limits: {} };
       const holdsUntil = a.status === 'active' && a.holdsUntil !== null ? Date.parse(a.holdsUntil) : null;
       const fresh: Entry = { answer, answeredAt: now, holdsUntil, checkedAt: now };
-      this.cache.set(tenantId, fresh);
+      // A slower check that started earlier does not replace a newer answer (here, nor in tenant_licence: store()).
+      const current = this.cache.get(tenantId);
+      if (!current || current.answeredAt <= now) this.cache.set(tenantId, fresh);
       await this.store(tenantId, fresh);
       return answer;
     } catch (err) {
+      if (err instanceof AdminPanelRejected) {
+        // It answered, just not with a licence (404 deleted client, 422, 429, unreadable): closed, and kept so, also
+        // in tenant_licence, so a later outage or restart cannot fall back to an older active answer.
+        this.unreachable = null;
+        this.log.warn(`tenant ${tenantId}: ${err.message}; closed until the next answer`);
+        const closed: Entry = { answer: NONE, answeredAt: now, holdsUntil: null, checkedAt: now };
+        this.cache.set(tenantId, closed);
+        await this.store(tenantId, closed);
+        return NONE;
+      }
       if (!(err instanceof AdminPanelUnavailable)) throw err;
       if (err instanceof AdminPanelRefused) {
         if (this.refused?.code !== err.code || this.refused.httpStatus !== err.httpStatus) {
@@ -162,7 +178,8 @@ export class TenantLicenceService {
       VALUES (${tenantId}, ${a.status}, ${JSON.stringify(a.modules)}::jsonb, ${JSON.stringify(a.limits)}::jsonb,
               ${e.holdsUntil === null ? null : new Date(e.holdsUntil).toISOString()}::timestamptz, ${new Date(e.answeredAt).toISOString()}::timestamptz)
       ON CONFLICT (tenant_id) DO UPDATE SET status = EXCLUDED.status, modules = EXCLUDED.modules, limits = EXCLUDED.limits,
-        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at`);
+        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at
+      WHERE tenant_licence.answered_at <= EXCLUDED.answered_at`);
   }
 
   /** The last answer kept in the database (a restart during an outage), or null. */
