@@ -148,8 +148,9 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
 - **Važi samo potpisan odgovor (`signed`).** Hub čita samo `signed.payload`; stara polja na vrhu (`status`,
   `subscriptionStatus`, `modules`, `limits`, `currentPeriodEnd`, `graceUntil`) se ne čitaju. Provera, redom: `format`
   je `1`; `payload.type` je `license_check`; `product` je `hotel`; `client_id`, `installation_id` (ili `null` kad nije
-  poslat) i `nonce` su tačno ono što je hub poslao; `issued_at` nije više od 5 min u budućnosti i `now < expires_at + 5 min`
-  (`MAX_CLOCK_SKEW_MS`); ključ `key_id` postoji u skupu kome hub veruje i aktivan je u `issued_at` (`findKey`); potpis
+  poslat) i `nonce` su tačno ono što je hub poslao; `0 < expires_at - issued_at <= 10 min` (strože od tačke 7 ugovora
+  Admin Panela: `issued_at` bira prozor ključa, pa bi duži rok pustio povučen ključ sa starim datumom); `issued_at` nije
+  više od 5 min u budućnosti i `now < expires_at + 5 min` (`MAX_CLOCK_SKEW_MS`); ključ `key_id` postoji u skupu kome hub veruje i aktivan je u `issued_at` (`findKey`); potpis
   prolazi `verifyPayloadSignature` (`@platform/licensing`). Bilo šta drugo, i odgovor bez `signed`, je „ne odgovara"
   (nikad `active`): hub ne pada nazad na nepotpisan oblik.
 - **Skup ključeva:** hub kreće od `HUB_ROOT_KEYSET` i prihvata novije skupove iz `GET /v1/keys?since=<issued_at>`
@@ -224,7 +225,9 @@ oblik `{issued_at, keys}` nema potpis uopšte.
 
 **Traži od vlasnika (UI Admin Panela, bez izmene koda):** servisni token uloge **`hosted_service`** za proizvod
 `hotel`. Vlasnik ga dopisuje u `/volume1/ci/hotel/hotel.env` kao `HUB_CENTRAL_ADMIN_TOKEN` (vrednost se ne ispisuje i
-ne ide u repo), uz `HUB_CENTRAL_ADMIN_URL=http://192.168.1.199:4100`. Bez njih je svaki tenant `none`.
+ne ide u repo), uz `HUB_CENTRAL_ADMIN_URL=http://192.168.1.199:4100`. Bez njih je svaki tenant `none`. Od potpisane
+provere (2026-12-21) i `HUB_ROOT_KEYSET` je obavezan za module: bez njega hub ne može da proveri nijedan odgovor, pa
+svaki tenant drži samo poslednje provereno stanje (do `grace_until`), a `/health` prikazuje ispad.
 
 ### Faza 3: moduli i limiti u planu staging instalacije
 

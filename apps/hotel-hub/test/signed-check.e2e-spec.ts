@@ -122,6 +122,10 @@ describe('signed licence check (CentralAdminClient)', () => {
     await client.check(clientId, installationId);
     fake.setTamper({ signer: 'root' });
     await refused(/unknown key_id/);
+    // Backdated into root-1's window (before the rotation 59 minutes ago) with a lifetime long enough to be "fresh" now.
+    const at = (ms: number) => new Date(ms).toISOString();
+    fake.setTamper({ signer: 'root', payload: (p) => ({ ...p, issued_at: at(Date.now() - 2 * 60 * MIN), expires_at: at(Date.now() + CHECK_MAX_AGE_MS) }) });
+    await refused(/signed answer refused: lifetime/);
   });
 
   it('without HUB_ROOT_KEYSET nothing verifies', async () => {

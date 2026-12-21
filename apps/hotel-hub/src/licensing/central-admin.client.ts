@@ -15,6 +15,8 @@ import { parseRootKeySet } from '../tenants/tenants.service';
 
 export const CHECK_TIMEOUT_MS = 5_000;
 const PRODUCT = 'hotel';
+/** CHECK_MAX_AGE_MS of the Admin Panel (signed-check.ts): expires_at = issued_at + 10 min. */
+const CHECK_MAX_AGE_MS = 10 * 60_000;
 /** Upper bound on GET /v1/keys?since= pages walked in one go (as hotel-api key-chain.ts). */
 const MAX_KEY_PAGES = 10;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -150,6 +152,8 @@ export class CentralAdminClient {
     const issued = typeof p.issued_at === 'string' ? Date.parse(p.issued_at) : NaN;
     const expires = typeof p.expires_at === 'string' ? Date.parse(p.expires_at) : NaN;
     if (!Number.isFinite(issued) || !Number.isFinite(expires)) throw bad('dates');
+    // issued_at picks the key window (findKey), so a long lifetime would let a retired key sign "now" with an old date.
+    if (expires <= issued || expires - issued > CHECK_MAX_AGE_MS) throw bad('lifetime');
     const now = this.now();
     if (issued > now + MAX_CLOCK_SKEW_MS) throw bad('issued_at in the future');
     if (now >= expires + MAX_CLOCK_SKEW_MS) throw bad('expired');
