@@ -315,3 +315,78 @@ export function messageFor(err: unknown): string {
   }
   return err.message || MESSAGES.unknown;
 }
+
+/**
+ * Why an INVALID licence is invalid, by the reason GET /licence reports. A reason
+ * not listed here (or none) falls back to MESSAGES.invalid_license.
+ */
+export const INVALID_LICENCE_REASONS: Record<string, string> = {
+  unknown_key: 'Licenca nije ispravna: ključ kojim je potpisana nije poznat ovoj instalaciji. Obratite se podršci.',
+  wrong_product: 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.',
+  clock_rollback: 'Licenca nije ispravna: sat na serveru je pomeren unazad. Proverite vreme na serveru.',
+  licensing_not_configured: MESSAGES.licensing_not_configured,
+};
+
+/** Manifest names of the hotel modules (product/manifest.json); a key not listed is shown as it is. */
+export const MODULE_NAMES: Record<string, string> = {
+  'hotel.core': 'Jezgro',
+  'hotel.folio': 'Folio i plaćanja',
+  'hotel.eturista': 'e-Turista',
+  'hotel.fiscal_rs': 'Fiskalizacija',
+  'hotel.card_payments': 'Plaćanje karticom',
+  'hotel.rates_advanced': 'Napredne cene',
+  'hotel.housekeeping': 'Domaćinstvo',
+  'hotel.maintenance': 'Održavanje',
+  'hotel.b2b': 'Firme i agencije',
+  'hotel.booking_engine': 'Online rezervacije',
+  'hotel.website': 'Sajt',
+  'hotel.guest_portal': 'Portal za goste',
+  'hotel.messaging': 'Poruke gostima',
+  'hotel.channels': 'Channel manager',
+  'hotel.pos_link': 'Veza sa POS-om',
+  'hotel.door_locks': 'Brave i pristup',
+  'hotel.rentals': 'Stan na dan',
+  'hotel.owners': 'Vlasnici jedinica',
+};
+
+/** Limit names (manifest `limit_types`), as the licence screen lists them. */
+export const LIMIT_NAMES: Record<string, string> = {
+  rooms: 'Jedinice (sobe ili stanovi)',
+  users: 'Korisnici',
+  devices: 'Uređaji',
+  lock_encoders: 'Enkoderi kartica',
+  website_languages: 'Jezici sajta',
+  gallery_storage_gb: 'Prostor za galeriju',
+  owners: 'Vlasnici jedinica',
+  installations: 'Instalacije',
+};
+
+/**
+ * Why the Centralni admin refuses the full heartbeat, in Serbian. Only codes its heartbeat path really sends
+ * (Admin Panel origin/master f8239fd): validation_error is the default of unprocessable (common/validation.ts:5,
+ * used in installation-api/heartbeat-input.ts:39, 53–59, 74–78, 97, 123), unknown_field common/validation.ts:53
+ * (heartbeat-input.ts:76, 121), invalid_timestamp heartbeat-input.ts:45, seq_out_of_range
+ * installation-api.service.ts:157. Any other code gets the generic sentence of telemetryRefusalText.
+ */
+export const TELEMETRY_REFUSALS: Record<string, string> = {
+  unknown_field: 'Centralni admin je stariji i ne zna nova polja',
+  validation_error: 'Centralni admin ne prihvata oblik podataka',
+  invalid_timestamp: 'Centralni admin ne prihvata vreme u podacima',
+  seq_out_of_range: 'redni broj izveštaja je van dozvoljenog opsega',
+};
+
+/** The refusal sentence: a confirmed code in Serbian, any other code shown only as a short safe word. */
+export function telemetryRefusalText(code: string): string {
+  const known = ownEntry(TELEMETRY_REFUSALS, code);
+  if (known) return `Centralni admin odbija izveštaje o radu ove instalacije: ${known}.`;
+  const safe = String(code).replace(/[^\w.-]/g, '?').slice(0, 40) || '?';
+  return `Centralni admin je odbio telemetriju (šifra: ${safe}).`;
+}
+
+/**
+ * The entry of `dict` for `key`, or undefined. Own keys only: a key from the server such as
+ * "constructor" or "__proto__" must not hit Object.prototype.
+ */
+export function ownEntry(dict: Record<string, string>, key: string | null | undefined): string | undefined {
+  return typeof key === 'string' && Object.hasOwn(dict, key) ? dict[key] : undefined;
+}

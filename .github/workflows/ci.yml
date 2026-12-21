@@ -4,7 +4,7 @@
 # (file: dependencies in apps/hotel-api/package.json, see .npmrc), so `pnpm install`
 # needs no private registry and no token.
 #
-# Steps: install, build, migrations check, test, typecheck.
+# Steps: install, build, migrations check, test, typecheck; a second job scans the new commits with gitleaks.
 #
 # Database: a postgres:16 service container (the same major version as the NAS
 # database). The specs create their own databases there (hotel_test_N,
@@ -87,5 +87,38 @@ jobs:
       - name: Test
         run: pnpm test
 
+      # The owner-run scripts (release publish, hosted compose) test themselves with node --test.
+      # Files are found by name, so no script that is not a test (smoke-*.mjs, publish-manifest.mjs)
+      # is ever executed here, and a repository without such files passes.
+      - name: Script tests
+        run: find scripts -name '*.test.mjs' -print0 | xargs -0 -r node --test
+
       - name: Typecheck
         run: pnpm typecheck
+
+  # Secret scan of the commits this push or pull request brings (not the whole history). No token and no new
+  # secret: the public gitleaks image, pinned by tag, reads the checkout. .gitleaksignore holds fingerprints of
+  # known false positives; a fingerprint names commit, file, rule and line, so a rebase that changes that
+  # commit must update its line.
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags origin master
+          if [ "$GITHUB_REF" = "refs/heads/master" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            RANGE="$BEFORE..HEAD"
+          else
+            RANGE="origin/master..HEAD"
+          fi
+          echo "scanning $RANGE"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.21.2 \
+            detect --source=/repo --no-banner --redact --log-opts="$RANGE"

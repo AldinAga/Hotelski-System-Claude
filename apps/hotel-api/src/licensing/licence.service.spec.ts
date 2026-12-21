@@ -6,9 +6,10 @@ import { startFakeCentralAdmin, type FakeCentralAdmin, type IssueCodeOptions } f
 import { AuditService } from '../common/audit.service';
 import { DomainError } from '../common/domain-error';
 import { ActivationService } from './activation.service';
-import { CentralAdminClient } from './central-admin.client';
+import { CentralAdminClient, ParentRefusal } from './central-admin.client';
 import { LicenceStore } from './licence.store';
 import {
+  APP_VERSION,
   HEARTBEAT_INTERVAL_MS,
   KEY_REFRESH_INTERVAL_MS,
   LicenceService,
@@ -282,7 +283,7 @@ describe('LicenceService', () => {
 
     const hb = requestsTo('/v1/heartbeat');
     expect(hb).toHaveLength(1);
-    expect(JSON.parse(hb[0].body)).toEqual({ version: '0.0.0' });
+    expect(JSON.parse(hb[0].body)).toEqual({ version: APP_VERSION, protocolVersion: 1, seq: expect.any(Number) });
     // Asked with the held revision; the fake answered with revision 2.
     const fetches = requestsTo('/v1/license');
     expect(fetches).toHaveLength(1);
@@ -608,6 +609,248 @@ describe('LicenceService', () => {
     it('fully configured: no such line', async () => {
       const lines = await logsOfStart({});
       expect(lines.filter((l) => NO_CLIENT.test(l) || NO_BOX.test(l))).toEqual([]);
+    });
+  });
+
+  // Review Focus 1 and 3: a refused body must never stop licence renewal, and seq only rises.
+  describe('heartbeat body, older centres and seq', () => {
+    const HOUR_MS = 3_600_000;
+    const MINUTE_MS = 60_000;
+    const bodies = () => requestsTo('/v1/heartbeat').map((r) => JSON.parse(r.body) as Record<string, unknown>);
+    const storedRow = async () =>
+      (await t.pool.query<{ heartbeat_seq: string; last_contact_at: Date | null }>(
+        'SELECT heartbeat_seq, last_contact_at FROM installation_licence',
+      )).rows[0];
+
+    beforeEach(async () => {
+      await activate();
+      await service.reload();
+    });
+
+    it('a phase 3 centre gets the full body once (version, protocolVersion 1, seq) and no fallback happens', async () => {
+      await service.heartbeat();
+      expect(bodies()).toEqual([{ version: APP_VERSION, protocolVersion: 1, seq: expect.any(Number) }]);
+      expect(bodies()[0].seq as number).toBeGreaterThanOrEqual(1);
+      expect(fake.heartbeats().map((h) => h.applied)).toEqual([true]);
+    });
+
+    it('a centre from before phase 3 answers 422 unknown_field: the same beat goes again as {version}, and the new licence is still fetched and stored', async () => {
+      fake.setHeartbeatMode('legacy');
+      fake.setLicence({ modules: ['hotel.core', 'hotel.folio'] });
+      await service.heartbeat();
+
+      const sent = bodies();
+      expect(sent).toHaveLength(2);
+      expect(Object.keys(sent[0]).sort()).toEqual(['protocolVersion', 'seq', 'version']);
+      expect(sent[1]).toEqual({ version: APP_VERSION });
+      // Only the second one was accepted, and renewal went on.
+      expect(fake.heartbeats()).toHaveLength(1);
+      expect(requestsTo('/v1/license')).toHaveLength(1);
+      expect((await store.get())!.envelope.payload.revision).toBe(2);
+      expect(service.snapshot().modules).toEqual(['hotel.core', 'hotel.folio']);
+    });
+
+    it('after a fallback only {version} is sent for 6 h, then the full body is tried again', async () => {
+      fake.setHeartbeatMode('legacy');
+      const start = clock.getTime();
+      await service.heartbeat(); // full (422) + {version}
+      expect(bodies()).toHaveLength(2);
+
+      clock = new Date(start + 5 * MINUTE_MS);
+      await service.heartbeat();
+      clock = new Date(start + 6 * HOUR_MS - 1_000);
+      await service.heartbeat();
+      // One request each, and the body is the short one.
+      expect(bodies().slice(2)).toEqual([{ version: APP_VERSION }, { version: APP_VERSION }]);
+
+      // The centre was updated meanwhile; 6 h are over: the full body goes again and is accepted.
+      fake.setHeartbeatMode('phase3');
+      clock = new Date(start + 6 * HOUR_MS + 1_000);
+      await service.heartbeat();
+      const sent = bodies();
+      expect(sent).toHaveLength(5);
+      expect(sent[4]).toEqual({ version: APP_VERSION, protocolVersion: 1, seq: expect.any(Number) });
+      expect(fake.heartbeats().at(-1)!.body).toEqual(sent[4]);
+    });
+
+    // M3: a body the centre keeps refusing is not retried every 6 h for ever, and it is said once.
+    it('a full body that is refused again waits 24 h before the next try, and the refusal is logged once', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        fake.setHeartbeatMode('legacy'); // answers 422 unknown_field to every full body
+        const start = clock.getTime();
+        await service.heartbeat(); // full (422) + {version}
+        clock = new Date(start + 6 * HOUR_MS + 1_000);
+        await service.heartbeat(); // 6 h over: full (422) + {version}
+        expect(bodies()).toHaveLength(4);
+
+        clock = new Date(start + 6 * HOUR_MS + 1_000 + 23 * HOUR_MS);
+        await service.heartbeat();
+        expect(bodies()).toHaveLength(5);
+        expect(bodies()[4]).toEqual({ version: APP_VERSION });
+
+        clock = new Date(start + 6 * HOUR_MS + 1_000 + 24 * HOUR_MS + 1_000);
+        await service.heartbeat(); // the third try: full (422) + {version}
+        expect(bodies()).toHaveLength(7);
+        expect(bodies()[5]).toMatchObject({ protocolVersion: 1 });
+
+        const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => /Heartbeat body refused/.test(l));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain('unknown_field');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('a body the centre takes again clears the refusal, and a later refusal is logged again', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        fake.setHeartbeatMode('legacy');
+        const start = clock.getTime();
+        await service.heartbeat();
+        fake.setHeartbeatMode('phase3');
+        clock = new Date(start + 6 * HOUR_MS + 1_000);
+        await service.heartbeat(); // accepted: full body again
+        expect(bodies()[2]).toMatchObject({ protocolVersion: 1 });
+
+        fake.setHeartbeatMode('legacy');
+        clock = new Date(start + 7 * HOUR_MS);
+        await service.heartbeat(); // refused again, as a new first refusal: 6 h, not 24 h
+        clock = new Date(start + 7 * HOUR_MS + 6 * HOUR_MS + 1_000);
+        await service.heartbeat();
+        expect(bodies().at(-2)).toMatchObject({ protocolVersion: 1 });
+        expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => /Heartbeat body refused/.test(l))).toHaveLength(2);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it.each(['unknown_field', 'validation_error', 'invalid_timestamp'])(
+      'a 422 %s on the full body falls back to {version} at once',
+      async (code) => {
+        const beat = jest.spyOn(config.client!, 'heartbeat').mockRejectedValueOnce(new ParentRefusal(code, 422, code));
+        await service.heartbeat();
+        expect(beat).toHaveBeenCalledTimes(2);
+        expect(beat.mock.calls[0][1]).toEqual({ version: APP_VERSION, protocolVersion: 1, seq: expect.any(Number) });
+        expect(beat.mock.calls[1][1]).toEqual({ version: APP_VERSION });
+        expect(fake.heartbeats()).toHaveLength(1);
+        // A refused full body is not a reason to skip a licence fetch either.
+        fake.setLicence({ modules: ['hotel.core', 'hotel.folio'] });
+        await service.heartbeat(); // inside the 6 h: {version} only
+        expect(beat.mock.calls[2][1]).toEqual({ version: APP_VERSION });
+        expect((await store.get())!.envelope.payload.revision).toBe(2);
+      },
+    );
+
+    it.each([
+      [403, 'installation_revoked'],
+      [429, 'rate_limited'],
+    ])('a %i %s refusal is not a reason to fall back: one request, no retry', async (status, code) => {
+      const beat = jest.spyOn(config.client!, 'heartbeat').mockRejectedValueOnce(new ParentRefusal(code, status, code));
+      await service.heartbeat();
+      expect(beat).toHaveBeenCalledTimes(1);
+      // The next beat still tries the full body.
+      await service.heartbeat();
+      expect(beat.mock.calls[1][1]).toEqual({ version: APP_VERSION, protocolVersion: 1, seq: expect.any(Number) });
+    });
+
+    it('seq rises across service instances on one database (a restart never goes back)', async () => {
+      const first = newService();
+      await first.reload();
+      await first.heartbeat();
+      const second = newService(); // a restarted API: same database, new memory
+      await second.reload();
+      await second.heartbeat();
+
+      const sent = fake.heartbeats();
+      expect(sent).toHaveLength(2);
+      const seqs = sent.map((h) => h.body.seq as number);
+      expect(seqs[1]).toBeGreaterThan(seqs[0]);
+      expect(sent.every((h) => h.applied)).toBe(true);
+      expect(Number((await storedRow()).heartbeat_seq)).toBe(seqs[1]);
+    });
+
+    it('two instances beating at the same moment get two different seq values', async () => {
+      const a = newService();
+      const b = newService();
+      await Promise.all([a.reload(), b.reload()]);
+      await Promise.all([a.heartbeat(), b.heartbeat()]);
+      const sent = fake.heartbeats();
+      expect(sent).toHaveLength(2);
+      expect(new Set(sent.map((h) => h.body.seq)).size).toBe(2);
+      expect(sent.every((h) => h.applied)).toBe(true);
+    });
+
+    it('a database restored from an older dump still sends a seq above every one sent before', async () => {
+      await service.heartbeat();
+      clock = new Date(clock.getTime() + 5 * MINUTE_MS);
+      await service.heartbeat();
+      const sentBefore = Math.max(...fake.heartbeats().map((h) => h.body.seq as number));
+      expect(fake.highestSeq((await store.get())!.installationId)).toBe(sentBefore);
+
+      // The documented rollback: the dump knows only the first seq values.
+      await t.pool.query('UPDATE installation_licence SET heartbeat_seq = 1');
+      clock = new Date(clock.getTime() + 10 * MINUTE_MS); // a restore takes minutes
+      const restored = newService();
+      await restored.reload();
+      await restored.heartbeat();
+
+      const last = fake.heartbeats().at(-1)!;
+      expect(last.body.seq as number).toBeGreaterThan(sentBefore);
+      expect(last.applied).toBe(true);
+    });
+
+    it('the centre\'s seq window holds: the first counted beat stays under 1,000,000, later ones within 1,000,000 of the last accepted', async () => {
+      // 2030: a clock-based floor alone (minutes since 2026-01-01) is above 2,000,000.
+      clock = new Date('2030-06-01T00:00:00.000Z');
+      await service.heartbeat();
+      await service.heartbeat();
+      const sent = fake.heartbeats();
+      // The fake enforces CA's seq_out_of_range rule; nothing fell back.
+      expect(requestsTo('/v1/heartbeat')).toHaveLength(2);
+      expect(sent.map((h) => h.applied)).toEqual([true, true]);
+      expect(sent[0].body.seq as number).toBeLessThanOrEqual(1_000_000);
+      expect(sent[1].body.seq as number).toBeGreaterThan(sent[0].body.seq as number);
+    });
+
+    // Review finding (26.11.2027): every send used to take a seq and move the window, failed ones too.
+    // Past 1,000,000 minutes since 2026-01-01 a few failed sends made the next "first counted" beat
+    // larger than 1,000,000: 422 seq_out_of_range for ever, telemetry stopped.
+    it('beats that never reached the centre past 26.11.2027 do not use up its window: the next one is counted', async () => {
+      clock = new Date('2028-03-01T00:00:00.000Z');
+      fake.setDown(true);
+      for (let i = 0; i < 3; i++) {
+        clock = new Date(clock.getTime() + 5 * MINUTE_MS);
+        await service.heartbeat();
+      }
+      fake.setDown(false);
+      clock = new Date(clock.getTime() + 5 * MINUTE_MS);
+      await service.heartbeat();
+      clock = new Date(clock.getTime() + 5 * MINUTE_MS);
+      await service.heartbeat();
+
+      // Three failed, two accepted as full bodies: no 422, no fallback to {version}.
+      expect(requestsTo('/v1/heartbeat')).toHaveLength(5);
+      const counted = fake.heartbeats();
+      expect(counted.map((h) => h.applied)).toEqual([true, true]);
+      expect(counted[0].body.seq as number).toBeLessThanOrEqual(1_000_000);
+      expect(counted[1].body.seq as number).toBeGreaterThan(counted[0].body.seq as number);
+      expect(fake.highestSeq((await store.get())!.installationId)).toBe(counted[1].body.seq);
+    });
+
+    it('last_contact_at is set on a 200 and only then', async () => {
+      fake.setDown(true);
+      await service.heartbeat();
+      expect((await storedRow()).last_contact_at).toBeNull();
+
+      fake.setDown(false);
+      fake.setRefusal({ status: 403, code: 'installation_revoked' });
+      await service.heartbeat();
+      expect((await storedRow()).last_contact_at).toBeNull();
+
+      fake.setRefusal(null);
+      await service.heartbeat();
+      expect((await storedRow()).last_contact_at?.getTime()).toBe(clock.getTime());
     });
   });
 
