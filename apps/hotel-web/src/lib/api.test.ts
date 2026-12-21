@@ -106,8 +106,10 @@ describe('messageFor', () => {
 
   // Safe mode still lets check-out, payment, documents and the day close through (SAFE_MODE_ALLOWED in
   // hotel-api safe-mode.ts), so "no changes" was wrong: the refusal is about this action.
+  // Review of #18, finding 5: through messageFor with the code as the API sends it (licence.guard.ts), against the
+  // literal text, so neither a renamed key nor a changed dictionary entry passes.
   it('has the safe-mode text, true to what safe mode still allows', () => {
-    expect(MESSAGES.safe_mode_blocked).toBe(
+    expect(messageFor(new ApiError(403, 'safe_mode_blocked', 'server text', null))).toBe(
       'Licenca je istekla. U sigurnom režimu ova radnja nije dozvoljena; pregled, odjava gostiju, naplata, računi i zatvaranje dana i dalje rade.',
     );
     expect(MESSAGES.safe_mode_blocked).not.toMatch(/izmene nisu/);

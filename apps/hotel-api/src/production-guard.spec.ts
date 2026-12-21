@@ -210,6 +210,16 @@ describe('assertProductionConfig', () => {
     expect(PRODUCTION_ROOT_PUBLIC_KEYS).toBe(SHARED_ROOT_KEYS);
   });
 
+  // Review of #18, finding 5: the export alone proves nothing about the default parameter main.ts relies on.
+  it('without a list argument the guard reads @hotel/hub-protocol: a key put there is accepted', () => {
+    jest.isolateModules(() => {
+      jest.doMock('@hotel/hub-protocol', () => ({ ...jest.requireActual('@hotel/hub-protocol'), PRODUCTION_ROOT_PUBLIC_KEYS: [` ${prod.publicKey} `] }));
+      const guard = require('./production-guard') as typeof import('./production-guard');
+      expect(() => guard.assertProductionConfig(productionEnv())).not.toThrow();
+    });
+    jest.dontMock('@hotel/hub-protocol');
+  });
+
   it('refuses every root while the pinned production list is empty', () => {
     // An explicit [] keeps this test green after the owner fills the real list.
     expect(check(productionEnv(), [])).toThrow(/PRODUCTION_ROOT_PUBLIC_KEYS.*CA go-live liste, tačka 9/);

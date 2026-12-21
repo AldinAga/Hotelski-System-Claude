@@ -177,6 +177,16 @@ describe('assertHubProductionConfig', () => {
     expect(PRODUCTION_ROOT_PUBLIC_KEYS).toBe(SHARED_ROOT_KEYS);
   });
 
+  // Review of #18, finding 5: the export alone proves nothing about the default parameter main.ts relies on.
+  it('without a list argument the guard reads @hotel/hub-protocol: a key put there is accepted', () => {
+    jest.isolateModules(() => {
+      jest.doMock('@hotel/hub-protocol', () => ({ ...jest.requireActual('@hotel/hub-protocol'), PRODUCTION_ROOT_PUBLIC_KEYS: [` ${prod.publicKey} `] }));
+      const guard = require('./production-guard') as typeof import('./production-guard');
+      expect(() => guard.assertHubProductionConfig(productionEnv())).not.toThrow();
+    });
+    jest.dontMock('@hotel/hub-protocol');
+  });
+
   it('refuses missing URL, root or tokens, and a malformed root, each on its own', () => {
     expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_URL: undefined })).toThrow(/HUB_CENTRAL_ADMIN_URL nije postavljen/);
     expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_URL: 'not a url' })).toThrow(/HUB_CENTRAL_ADMIN_URL nije ispravan URL/);
