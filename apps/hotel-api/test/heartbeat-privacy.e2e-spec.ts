@@ -125,7 +125,17 @@ describe('heartbeat privacy (e2e)', () => {
         ['errorCount', 'metrics', 'protocolVersion', 'seq', 'services', 'uptimeSec', 'version'],
       );
       expect(body.services).toEqual({ db: 'ok', outbox: 'degraded' });
-      expect(body.metrics).toMatchObject({ units_active: 1, users_active: 1, stays_in_house: 1, outbox_failed: 1 });
+      // Strict: exactly these keys inside metrics (the lag exists only while a business day is open).
+      const { business_day_lag_days: lag, ...counts } = body.metrics as Record<string, unknown>;
+      expect(counts).toEqual({
+        units_active: 1,
+        users_active: 1,
+        stays_in_house: 1,
+        arrivals_today: expect.any(Number),
+        outbox_failed: 1,
+        licence_state: 'VALID',
+      });
+      if (lag !== undefined) expect(typeof lag).toBe('number');
       for (const value of Object.values(SEEDED)) expect(raw).not.toContain(value);
       for (const word of ['Zdravkolina', 'Pekmezovic', 'Tajnic', 'kikiriki', '381641234567', 'example']) {
         expect(raw).not.toContain(word);

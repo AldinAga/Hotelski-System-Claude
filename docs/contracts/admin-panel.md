@@ -83,6 +83,24 @@ Pun oblik tela (`HeartbeatBody` u `licensing/heartbeat-payload.ts`):
 polja daju contributori. Mapa `FIELD_OWNER` zna ko sme koje polje (`core`, `telemetry`, `metrics`, `update`).
 Contributor koji vrati tuđe polje, baci grešku ili ne odgovori za 3 s se loguje i preskače, a beat ide bez
 njegovih polja. Contributor-i dobijaju odgovor (`acknowledged`) samo posle 200 na pun oblik tela.
+I unutar polja važi spisak: `metrics` sme da nosi samo sedam ključeva iz tabele ispod (brojevi, a
+`licence_state` samo jedno od pet stanja), `services` samo `db` i `outbox` sa `ok`, `degraded` ili `down`, a
+`updateResult` tačno `{ status: 'succeeded', version, at }` (`METRIC_KEYS`, `SERVICE_KEYS`,
+`assertNestedShape`). Contributor koji vrati išta drugo ne doprinosi ništa, kao kod tuđeg polja.
+
+**Broj ključeva.** U mirnom stanju telo ima tačno 7 ključeva: `version`, `protocolVersion`, `seq`, `uptimeSec`,
+`services`, `errorCount`, `metrics` (polje koje contributor ne može da izmeri izostaje, pa ih može biti i manje).
+`updateResult` je osmi ključ, namerno i jednokratno: samo dok čeka rezultat ažuriranja (status, verzija, vreme),
+do prvog 200 na telo koje ga je nosilo.
+
+**Ponovljen beat i potvrda.** Odgovor Admin Panela na heartbeat je uvek `{ serverTime, latestRevision,
+releaseChannel, target, metricsDropped }` (`installation-api.service.ts` na `f8239fd`, `heartbeat()`); beat sa
+`seq` koji nije veći od sačuvanog dobija isti 200, ali centar ništa od njega ne upisuje (`fresh = claimed.length > 0`,
+red 150; `lastUpdateResult` samo kad je `fresh`, redovi 163–170; red u tabeli `heartbeat` samo kad je `fresh`, red 176). Hotel to iz odgovora ne može da zna, pa sprečava uzrok: `seq` se
+uzima pre slanja i nikad se ne ponavlja (i posle neuspelog slanja i posle povratka baze, pod po minutima), pa svaki
+200 koji hotel potvrđuje (i posle kog briše `updateResult`) je za beat koji centar broji. Izuzetak bi bio samo
+izgubljen odgovor posle kog centar ima veći `seq` od hotela; tada je sledeći `seq` ipak veći jer pod po minutima
+raste.
 
 **Metrike** (`MetricsContributor`, svaka u transakciji samo za čitanje sa `statement_timeout` 2 s; metrika
 koja ne uspe se izostavlja, ostale idu):
@@ -100,7 +118,7 @@ koja ne uspe se izostavlja, ostale idu):
 Isti ključevi idu u `metric_types` budućeg manifesta `0.2.0` (vidi objavu manifesta ispod); manifest u repou je i dalje `0.1.0`.
 
 **`seq`.** Pravilo Admin Panela (provereno u kodu, `apps/admin-api/src/installation-api/installation-api.service.ts`
-na `origin/master` `f8239fd`, redovi 19 i 138–158): beat se broji samo kad je `seq` veći od sačuvanog i najviše
+na `origin/master` `f8239fd`, red 19 `MAX_SEQ_JUMP = 1_000_000`, redovi 138–158, odbijanje na redu 157): beat se broji samo kad je `seq` veći od sačuvanog i najviše
 `sačuvani + 1.000.000` (`coalesce(last_heartbeat_seq, 0)`, pa prvi brojani najviše 1.000.000); iznad toga je 422
 `seq_out_of_range`. `seq` jednak ili manji od sačuvanog je ponovljen beat: odgovor je isti 200, ali se ništa ne
 upisuje (ni `updateResult`, ni metrike), a odgovor to ne kaže.

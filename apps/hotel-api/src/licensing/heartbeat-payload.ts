@@ -70,6 +70,57 @@ export const FIELD_OWNER: Readonly<Record<string, string>> = Object.freeze({
   updateResult: 'update',
 });
 
+/**
+ * The keys allowed INSIDE the nested fields (H16 metrics, the two health checks, the one update result).
+ * FIELD_OWNER guards the top level only; without these a contributor could put any key under metrics.
+ */
+export const METRIC_KEYS: ReadonlySet<string> = new Set([
+  'units_active',
+  'users_active',
+  'stays_in_house',
+  'arrivals_today',
+  'business_day_lag_days',
+  'outbox_failed',
+  'licence_state',
+]);
+export const SERVICE_KEYS: ReadonlySet<string> = new Set(['db', 'outbox']);
+const SERVICE_STATES: ReadonlySet<unknown> = new Set(['ok', 'degraded', 'down']);
+const LICENCE_STATES: ReadonlySet<unknown> = new Set(['VALID', 'GRACE', 'EXPIRED', 'INVALID', 'NOT_ACTIVATED']);
+const UPDATE_RESULT_KEYS = ['at', 'status', 'version'];
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Throws (naming keys, never values) when a nested field holds a key or a value outside the allowlists. */
+export function assertNestedShape(contributor: string, fields: Partial<HeartbeatBody>): void {
+  const bad: string[] = [];
+  if (fields.metrics !== undefined) {
+    if (!isPlainObject(fields.metrics)) bad.push('metrics');
+    else
+      for (const [key, value] of Object.entries(fields.metrics)) {
+        const ok =
+          METRIC_KEYS.has(key) &&
+          (key === 'licence_state' ? LICENCE_STATES.has(value) : typeof value === 'number' && Number.isFinite(value));
+        if (!ok) bad.push(`metrics.${key.slice(0, 40)}`);
+      }
+  }
+  if (fields.services !== undefined) {
+    if (!isPlainObject(fields.services)) bad.push('services');
+    else
+      for (const [key, value] of Object.entries(fields.services)) {
+        if (!SERVICE_KEYS.has(key) || !SERVICE_STATES.has(value)) bad.push(`services.${key.slice(0, 40)}`);
+      }
+  }
+  if (fields.updateResult !== undefined) {
+    const u = fields.updateResult as unknown;
+    if (!isPlainObject(u) || Object.keys(u).sort().join() !== UPDATE_RESULT_KEYS.join() || u.status !== 'succeeded') {
+      bad.push('updateResult');
+    }
+  }
+  if (bad.length > 0) throw new Error(`Heartbeat contributor ${contributor} returned keys outside the allowlist: ${bad.join(', ')}`);
+}
+
 export const CONTRIBUTOR_TIMEOUT_MS = 3_000;
 
 type Log = Pick<Logger, 'warn' | 'error'>;
@@ -113,6 +164,7 @@ async function collect(
   }
   try {
     assertOwnership(contributor.name, fields);
+    assertNestedShape(contributor.name, fields);
   } catch (err) {
     // A contributor in breach contributes nothing: its other fields are not trusted either.
     logger.error((err as Error).message);

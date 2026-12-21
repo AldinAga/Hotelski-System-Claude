@@ -127,6 +127,35 @@ describe('UpdateContributor', () => {
       expect(sent.length).toBeGreaterThanOrEqual(1);
       expect(sent[sent.length - 1].updateResult).toMatchObject({ status: 'succeeded', version: APP_VERSION });
       expect((await store.getUpdateState()).pendingResult).toBeNull();
+      // CA answers a repeated seq with the same 200 and stores nothing; the hotel cannot see that in the answer.
+      // So the beat after which the result was cleared must be one the centre counted (a fresh seq).
+      const carried = fake.heartbeats().filter((h) => h.body.updateResult);
+      expect(carried.map((h) => h.applied)).toEqual([true]);
+    });
+
+    it('is not cleared by a 200 to a repeated seq: after a database restored from a dump the next seq is still fresh', async () => {
+      let at = Date.now();
+      config.now = () => new Date(at);
+      const service = new LicenceService(store, config, [new UpdateContributor(store)]);
+      await service.reload();
+      await service.heartbeat();
+      // The dump is taken here; one more beat is counted after it.
+      const dump = (await t.pool.query('SELECT heartbeat_seq, heartbeat_seq_accepted FROM installation_licence')).rows[0];
+      at += 5 * 60_000;
+      await service.heartbeat();
+      await t.pool.query('UPDATE installation_licence SET heartbeat_seq = $1, heartbeat_seq_accepted = $2', [
+        dump.heartbeat_seq,
+        dump.heartbeat_seq_accepted,
+      ]);
+      at += 10 * 60_000; // a restore takes minutes
+      await afterUpdate('0.0.1', APP_VERSION);
+      const restored = new LicenceService(store, config, [new UpdateContributor(store)]);
+      await restored.reload();
+      await restored.heartbeat();
+      const carried = fake.heartbeats().filter((h) => h.body.updateResult);
+      expect(carried).toHaveLength(1);
+      expect(carried[0].applied).toBe(true);
+      expect((await store.getUpdateState()).pendingResult).toBeNull();
     });
 
     it('a restart on the same version queues nothing', async () => {

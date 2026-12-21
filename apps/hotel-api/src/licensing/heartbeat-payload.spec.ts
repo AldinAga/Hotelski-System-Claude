@@ -6,6 +6,8 @@ import {
   contributedBy,
   FIELD_OWNER,
   HEARTBEAT_CONTRIBUTORS,
+  METRIC_KEYS,
+  SERVICE_KEYS,
   type HeartbeatAnswer,
   type HeartbeatContributor,
 } from './heartbeat-payload';
@@ -49,6 +51,41 @@ describe('heartbeat body', () => {
     );
     expect(body.metrics).toEqual({ units_active: 12, users_active: 4 });
     expect(body.seq).toBe(9);
+  });
+
+  // The wire contract in its two states: at rest exactly 7 keys; with a pending update result 8, once.
+  it('at rest the body has exactly 7 keys; while an update result waits it has 8, and the result is only status, version, at', async () => {
+    const rest = await buildHeartbeatBody({ version: '0.1.0', seq: 1, contributors: [telemetry, metrics], logger: logger() });
+    expect(Object.keys(rest).sort()).toEqual(['errorCount', 'metrics', 'protocolVersion', 'seq', 'services', 'uptimeSec', 'version']);
+    const pending = await buildHeartbeatBody({ version: '0.1.0', seq: 2, contributors: [telemetry, metrics, update], logger: logger() });
+    expect(Object.keys(pending)).toHaveLength(8);
+    expect(pending.updateResult).toEqual({ status: 'succeeded', version: '0.2.0', at: '2026-12-08T10:00:00.000Z' });
+  });
+
+  // Review finding: FIELD_OWNER guarded the top level only; any key could ride inside metrics or services.
+  describe('nested allowlists (metrics, services, updateResult)', () => {
+    it.each([
+      ['metrics', contributor('metrics', async () => ({ metrics: { units_active: 1, guest_email: 'ana@primer.test' } }))],
+      ['metrics', contributor('metrics', async () => ({ metrics: { units_active: 'Petar Petrovic' } }))],
+      ['metrics', contributor('metrics', async () => ({ metrics: { licence_state: 'Petar' } }))],
+      ['services', contributor('telemetry', async () => ({ uptimeSec: 1, services: { db: 'ok', 'ana@primer.test': 'ok' } }))],
+      ['services', contributor('telemetry', async () => ({ services: { db: 'Petar' } }))],
+      ['updateResult', contributor('update', async () => ({ updateResult: { status: 'succeeded', version: '0.2.0', at: 'x', note: 'Petar' } }))],
+      ['updateResult', contributor('update', async () => ({ updateResult: { status: 'failed', version: '0.2.0', at: 'x' } }))],
+    ])('a contributor with a %s key or value outside the allowlist contributes nothing', async (field, bad) => {
+      const log = logger();
+      const body = await buildHeartbeatBody({ version: '0.1.0', seq: 1, contributors: [bad], logger: log });
+      expect(body).toEqual({ version: '0.1.0', protocolVersion: 1, seq: 1 });
+      expect(JSON.stringify(body)).not.toMatch(/Petar|primer/);
+      expect(String(log.error.mock.calls[0]?.[0])).toContain(field);
+    });
+
+    it('every metric the metrics contributor may send is on the list, and only those', () => {
+      expect([...METRIC_KEYS].sort()).toEqual(
+        ['arrivals_today', 'business_day_lag_days', 'licence_state', 'outbox_failed', 'stays_in_house', 'units_active', 'users_active'],
+      );
+      expect([...SERVICE_KEYS].sort()).toEqual(['db', 'outbox']);
+    });
   });
 
   describe('field ownership (frozen map)', () => {
