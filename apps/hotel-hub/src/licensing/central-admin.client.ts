@@ -83,6 +83,17 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((m) => typeof m === 'string');
 const isLimits = (v: unknown): v is Limits =>
   isObject(v) && Object.values(v).every((x) => x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0));
+/**
+ * The body as JSON, or null. Parsed here, not with res.json(): fetch builds those objects in Node's own realm,
+ * which under a VM sandbox such as Jest's fails canonicalize's plain-object check (as hotel-api readJson).
+ */
+async function readJson(res: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await res.text()) as unknown;
+  } catch {
+    return null;
+  }
+}
 const codeOf = (body: unknown): string | null => {
   const code = isObject(body) ? body.code : undefined;
   return typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : null;
@@ -109,14 +120,14 @@ export class CentralAdminClient {
       body: JSON.stringify(sentInstallation ? { clientId, installationId: sentInstallation, nonce } : { clientId, nonce }),
     });
     if (res.status === 401 || res.status === 403) {
-      throw new AdminPanelRefused(res.status, codeOf(await res.json().catch(() => null)) ?? `http_${res.status}`);
+      throw new AdminPanelRefused(res.status, codeOf(await readJson(res)) ?? `http_${res.status}`);
     }
     // 503 no_signing_key / signing_key_unavailable land here: an outage, the last verified answer holds.
     if (res.status !== 200) {
-      const code = codeOf(await res.json().catch(() => null));
+      const code = codeOf(await readJson(res));
       throw new AdminPanelUnavailable(`HTTP ${res.status}${code ? ` ${code}` : ''}`);
     }
-    const body = (await res.json().catch(() => null)) as unknown;
+    const body = await readJson(res);
     const p = await this.verified(isObject(body) ? body.signed : undefined, base, { clientId, installationId: sentInstallation, nonce });
     switch (p.result) {
       case 'active': {
@@ -195,7 +206,7 @@ export class CentralAdminClient {
     const state = this.trusted!;
     for (let page = 0; page < MAX_KEY_PAGES; page++) {
       const res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' });
-      const body = res.status === 200 ? ((await res.json().catch(() => null)) as unknown) : null;
+      const body = res.status === 200 ? await readJson(res) : null;
       const sets = isObject(body) && Array.isArray(body.keySets) ? body.keySets : null;
       if (!sets) throw new AdminPanelUnavailable(`GET /v1/keys HTTP ${res.status}`);
       let progressed = false;
