@@ -135,7 +135,7 @@ slika ga nikad ne čita. Ali `ON CONFLICT … DO UPDATE` starije slike ne dira `
 `verified = true` dobija nepotpisan sadržaj, a ostaje označen kao proveren. Zato, pre nego što se posle povratka
 ponovo pusti nova slika, vlasnik u bazi huba izvrši
 `UPDATE tenant_licence SET verified = false;` (kroz `docker exec` u kontejner baze huba). Tako se svaki red ponovo
-proverava, a do prvog potpisanog odgovora tenant je `none` (isto kao prvo puštanje posle `0009`, dole). Slika
+proverava, a do prvog potpisanog odgovora tenant je `none` (isto kao prvo puštanje posle `0009`, gore). Slika
 između `0009` i `0010` ne upisuje `received_at`: postojeća vrednost ostaje stara, pa je prozor od 5 min za
 `active` bez datuma kraći dok sledeća provera ne upiše novu. To ne otvara ništa što ne bi trebalo.
 

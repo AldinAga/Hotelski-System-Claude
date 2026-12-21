@@ -422,8 +422,10 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
 - **Dok Admin Panel ne odgovara (od 2026-12-21, odluka orkestratora):** poslednji `active` odgovor važi po svom roku,
   do `graceUntil` (ako ga nema, do `currentPeriodEnd`), nikad duže. Globalnog prekidača od 24 h više nema: ispad sam
   ne zatvara sajt, booking, portal ni plaćanja tenanta čija licenca još traje. `active` odgovor bez ta dva datuma važi
-  samo 5 min keša, osim u razmaku posle 429: tada važi do sledeće dozvoljene provere (`Retry-After`, najviše 1 h,
-  plus 0–60 s), i kroz ponovljen 429, jer hub pre toga ne sme da pita (posle restarta huba se to zaboravlja).
+  samo 5 min keša, osim u razmaku posle 429: ako je važio ili je prestao da važi manje od 5 min pre tog 429, važi do
+  sledeće dozvoljene provere (`Retry-After`, najviše 1 h, plus 0–60 s), i kroz ponovljen 429, jer hub pre toga ne sme
+  da pita, ali nikad duže od 1 h od prijema tog odgovora (posle restarta huba se to zaboravlja). Odgovor sa datumom
+  429 ne produžava: važi do svog `graceUntil` (ili `currentPeriodEnd`), ni minut duže, i ne oživljava posle njega.
   Suspendovan ili istekao tenant ostaje zatvoren. Tenant bez ijednog poznatog odgovora je `none`
   (zatvoren). `GET /health` ostaje 200 i dok traje ispad vraća
   `adminPanel: { reachable: false, since, hours, message }`. Ispad se vodi po tenantu (odgovor za jednog tenanta ne
@@ -465,7 +467,7 @@ stanje do njegovog `grace_until` (inače `current_period_end`), nikad duže; ten
 | 422 `unknown_field` (Admin Panel pre #45 ne zna `nonce` ni `installationId`), ili 422 bez koda | ispad (`SignedCheckUnsupported`) | drži | „ne podržava potpisanu proveru N h; ažurirajte Admin Panel" |
 | 422 sa drugim kodom (`validation_error`: loš UUID klijenta, polje ili `nonce`, bez `signed`) | ispad (`CheckRejected`, follow-up #18) | drži | „odbija zahtev provere kao neispravan (422) N h; proverite client_id tenanta" |
 | `HUB_CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_TOKEN` ili `HUB_ROOT_KEYSET` nedostaje ili nije ispravan | ispad (`HubNotConfigured`) | drži | „Provera licence na hubu nije podešena N h" |
-| 429 `rate_limited` | ispad (`AdminPanelThrottled`) | drži; taj tenant se ponovo pita tek posle većeg od 5 min i `Retry-After` (najviše 1 h), plus nasumičnih 0–60 s (po tenantu, ne za ceo token); isto i za 429 na `GET /v1/keys` | „ograničava broj provera (429) N h" |
+| 429 `rate_limited` | ispad (`AdminPanelThrottled`) | drži po roku odgovora (odgovor bez datuma do sledeće provere, najviše 1 h od prijema); taj tenant se ponovo pita tek posle većeg od 5 min i `Retry-After` (najviše 1 h), plus nasumičnih 0–60 s (po tenantu, ne za ceo token); isto i za 429 na `GET /v1/keys` | „ograničava broj provera (429) N h" |
 | 5xx (i `503 no_signing_key`), mreža, istek (5 s), preusmerenje | ispad | drži | „nije dostupan N h" |
 
 **Koji odgovor važi (pregled #18).** Redosled određuje potpisan `issued_at` (sat Centralnog admina), ne sat huba ni
