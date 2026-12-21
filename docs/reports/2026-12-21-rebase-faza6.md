@@ -135,3 +135,59 @@ daje samo `A 0020_platform_telemetry.sql`. Nijedna postojeća migracija nije men
   `.gitleaksignore`; vlasnik treba da ih vidi.
 - Contributor-i (`metrics`, `update`, `heartbeat-payload.ts`) i dalje loguju poruku greške lokalno. Upiti su samo
   brojanja bez vrednosti gostiju, pa nije menjano.
+
+## Nalazi pregleda PR-a #17 (novi commitovi, bez rebase-a)
+
+Sedam commitova na `2adcb72`, od `ebc26ae` do `71c5633`. Ništa ranije nije menjano, pa otisak lažnog JWT-a u
+`.gitleaksignore` važi i dalje.
+
+**Scrubber (`ebc26ae`, privatnost).** Okviri su se uzimali iz sirovog `stack`-a, čije zaglavlje nosi celu poruku:
+red poruke oblika „    at ime (ana@primer.test:1:1)" prolazio je kao okvir. Sada se poruka seče sa `stack`-a tačnim
+poređenjem pre uzimanja okvira; ako zaglavlje ne sadrži poruku, okvira nema. Ime fajla je samo `[\w.-]` (bez `@`
+i `+`), ime funkcije identifikator sa opcionim `new`/`async`. Testovi koriste višeredne poruke i proveravaju i
+`.message` i `.stack`.
+
+**Seq posle 26.11.2027 (`eeba827`).** Admin Panel (`origin/master` `f8239fd`,
+`apps/admin-api/src/installation-api/installation-api.service.ts`): red 19 `MAX_SEQ_JUMP = 1_000_000`, redovi 138–158
+uslov `seq <= coalesce(lastHeartbeatSeq, 0) + 1_000_000`, red 157 `422 seq_out_of_range`. Hotel je prozor merio od
+svog poslednjeg uzetog `seq`-a, pa su beatovi koji nikad nisu stigli do centra trošili prozor. Nova migracija
+`0033_heartbeat_seq_accepted.sql` (kolona `heartbeat_seq_accepted`, upisuje se posle 200 na pun oblik tela);
+sledeći `seq` je `greatest(uzet + 1, least(minuti od 2026, prihvaćen + 500_000))`. `0020` nije diran.
+
+**Potvrda i „nije primenjeno".** Odgovor centra je uvek `{ serverTime, latestRevision, releaseChannel, target,
+metricsDropped }` (red 126); ponovljen `seq` dobija isti 200, a centar ništa ne upisuje (`fresh`, red 150; upis
+`lastUpdateResult` redovi 163–170, red u `heartbeat` red 176). Signala nema, pa hotel ne može da ga čita; oslanja
+se na to da se `seq` nikad ne ponavlja. Testovi u `update.contributor.spec.ts` proveravaju da je beat posle kog se
+briše `updateResult` centar brojao, i posle vraćanja baze iz kopije.
+
+**Heartbeat (`58a4973`).** Spisak ključeva važi i unutar polja: `metrics` sedam ključeva (H16), `services` `db` i
+`outbox`, `updateResult` tačno `{ status: 'succeeded', version, at }`. Mirno stanje je tačno 7 ključeva tela,
+`updateResult` je osmi i jednokratan; oba stanja su testirana, a e2e privatnosti poredi `metrics` sa `toEqual`.
+
+**Crash izveštaji (`e1d7689`).** Kapa od 1000 je atomska (transakcija i `pg_advisory_xact_lock`, e2e sa 40
+istovremenih grešaka na 995 popunjenih). Čišćenje posle 7 dana radi i sa `HOTEL_CRASH_REPORTS=false`. Podrazumevani
+spool je privatan `0700` direktorijum korisnika procesa, nikad zajednički temp; zadati direktorijum mora pripadati
+tom korisniku i ne sme biti upisiv drugima. Spool se čita i prepisuje kroz jedan deskriptor otvoren sa
+`O_NOFOLLOW` i proveren `fstat`-om. Neuspeo upis u spool se loguje, bez sadržaja izveštaja. Test „forgets the
+fingerprint" je prolazio i bez `seen.delete`; sada greške dolaze sa jednog mesta, uz kontrolni test.
+
+**Hosted i CI (`de0b239`).** `HOTEL_CRASH_REPORTS: ${HOTEL_CRASH_REPORTS:-true}` u `api` bloku compose-a (vrednost iz
+env fajla ranije nije stizala do kontejnera). Provere README-a traže tačne rečenice. CI dobija posao `secrets`:
+javna slika `zricethezav/gitleaks:v8.21.2`, bez tokena i novih tajni, nad commitovima push-a ili PR-a.
+
+**Vlasnik spool volumena.** `infrastructure/docker/Dockerfile` u završnom stage-u (`node:20-bookworm-slim`) nema
+`USER`, pa proces radi kao root, a imenovani volumen `/var/lib/hotel-spool` je root-ov: vlasnik se poklapa i
+popravka nije potrebna. Rizik je sam root u kontejneru. Statička provera u `hosted-compose.test.mjs` pada ako slika
+dobije ne-root `USER` bez `chown` tog direktorijuma.
+
+**Ekran licence (`2e333f5`).** `telemetryRefusal.code` se prevodi (`TELEMETRY_REFUSALS`); svi rečnici ekrana čitaju
+samo sopstvene ključeve (`Object.hasOwn`), testirano sa `constructor`, `__proto__` i `toString`. Ugovor
+`/licence/details` opisuje `telemetryRefusal` i to da centar do manifesta `0.2.0` odbacuje metrike.
+
+**`publish-release.mjs` (`71c5633`).** Izlaz 0 samo za `201 { id, version, channel }` iste verzije i kanala
+(Admin Panel `releases.service.ts` `publish()`) ili `409 release_exists` sa istim digestom. Pravi `409` je
+`{ code, message }` (`common/errors.ts` red 33), pa je ponovljena objava sada izlaz 1. `argValue` ne vraća sledeći
+flag, kod i digest iz odgovora se ispisuju kao kratka bezbedna reč, adresa sa kredencijalima se odbija.
+
+Ni ovde nisu pokretani testovi ni typecheck; prvi pravi dokaz je CI posle push-a. Poruka commita `de0b239` ima
+izgubljen `${…}` (PowerShell ga je proširio); sadržaj commita je ispravan.
