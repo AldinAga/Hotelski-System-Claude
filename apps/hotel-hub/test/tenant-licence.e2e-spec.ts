@@ -560,6 +560,86 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
       fake.setDown(true);
       expect(await twin().modules(id)).toEqual(active);
     });
+
+    // Follow-up of #18, A3: the same rule in memory (supersedes), where tenant_licence alone would not catch it.
+    it('in memory too: an answer dated ahead of the hub clock gives way to a fresh one', async () => {
+      const { id } = await tenant('a');
+      const check = jest.spyOn(app.get(CentralAdminClient), 'check').mockResolvedValueOnce(suspendedAt(clock + DAY_MS));
+      expect(await licence.modules(id)).toEqual(suspended);
+      clock += LICENCE_CACHE_MS;
+      check.mockResolvedValueOnce(activeAt(clock));
+      expect(await licence.modules(id)).toEqual(active);
+    });
+
+    it('a hub clock set back asks again at once instead of waiting until it catches up', async () => {
+      const { id } = await tenant('a');
+      const check = jest.spyOn(app.get(CentralAdminClient), 'check').mockResolvedValueOnce(activeAt(clock)).mockResolvedValueOnce(activeAt(clock));
+      await licence.modules(id);
+      clock -= 60 * 60_000;
+      await licence.modules(id);
+      expect(check).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('a verified row from before 0010 (received_at null) counts from its answered_at: 5 minutes, then none', async () => {
+    const { id } = await tenant('a');
+    await db.pool.query(
+      `INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at, received_at, verified)
+       VALUES ($1, 'active', '["hotel.core"]', '{}', NULL, $2, NULL, true)`,
+      [id, new Date(clock - 60_000).toISOString()],
+    );
+    fake.setDown(true);
+    expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('the 429 jitter reaches just under THROTTLE_JITTER_MS and no further', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    await licence.modules(id);
+    licence.random = () => 0.999999;
+    clock += LICENCE_CACHE_MS;
+    const throttled = clock;
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    await licence.modules(id);
+    fake.setRefusal(null);
+    const hits = fake.hits();
+    // floor(0.999999 * THROTTLE_JITTER_MS) = THROTTLE_JITTER_MS - 1.
+    clock = throttled + LICENCE_CACHE_MS + THROTTLE_JITTER_MS - 2;
+    await licence.modules(id);
+    expect(fake.hits()).toBe(hits);
+    clock = throttled + LICENCE_CACHE_MS + THROTTLE_JITTER_MS - 1;
+    await licence.modules(id);
+    expect(fake.hits()).toBeGreaterThan(hits);
+  });
+
+  it('/health names the most severe kind in this order: untrusted, unsupported, unreachable, throttled', async () => {
+    const t = [await tenant('a'), await tenant('b'), await tenant('c'), await tenant('d')];
+    const answer = { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 30 * DAY_MS).toISOString() };
+    for (const x of t) fake.setAnswer(x.clientId, answer);
+    for (const x of t) await licence.modules(x.id);
+    clock += LICENCE_CACHE_MS;
+    fake.setTamper({ signer: 'foreign' });
+    await licence.modules(t[0].id);
+    fake.setTamper(null);
+    fake.setRefusal({ status: 422, code: 'unknown_field' });
+    await licence.modules(t[1].id);
+    fake.setRefusal(null);
+    fake.setDown(true);
+    await licence.modules(t[2].id);
+    fake.setDown(false);
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    await licence.modules(t[3].id);
+    fake.setRefusal(null);
+    const kinds: Array<string | undefined> = [(await licence.adminPanelOutage())?.kind];
+    // Each answers again in turn (d stays in its backoff): the next most severe kind is named.
+    clock += LICENCE_CACHE_MS;
+    for (const x of t.slice(0, 3)) {
+      await licence.modules(x.id);
+      kinds.push((await licence.adminPanelOutage())?.kind);
+    }
+    expect(kinds).toEqual(['untrusted', 'unsupported', 'unreachable', 'throttled']);
   });
 
   it('the conditional upsert still replaces an unverified row from before 0009, even one dated in the future', async () => {
