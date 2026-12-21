@@ -39,8 +39,10 @@ Sa `HOTEL_ENV=production` API odbija start kad:
    (`admin.ald1n.com.example.net`).
 2. `CENTRAL_ADMIN_ALLOW_HTTP=true` (i sa razmacima).
 3. `HOTEL_ROOT_KEYSET` nedostaje, nije ispravan, ili sadrži ijedan ključ čiji `public_key` nije na
-   listi `PRODUCTION_ROOT_PUBLIC_KEYS` u istom fajlu. Staging i test koreni imaju druge ključeve, pa
-   ne prolaze. Lista je u repou prazna, pa produkcija ne startuje dok se produkcioni koren ne upiše.
+   listi `PRODUCTION_ROOT_PUBLIC_KEYS` (`packages/hub-protocol/src/production-root.ts`, jedna lista za
+   hotel-api i hub). Unosi se porede bez razmaka oko vrednosti, a prazni unosi se ne broje. Staging i test
+   koreni imaju druge ključeve, pa ne prolaze. Lista je u repou prazna, pa produkcija ne startuje dok se
+   produkcioni koren ne upiše.
 4. `HOTEL_SECRET_KEY` nedostaje.
 
 Provera radi pre podizanja Nest-a. Greška ide kroz `bootOrDegrade` (`boot.ts`): kontejner ostaje
@@ -54,8 +56,8 @@ ključeva; vrednosti tajni, koren i korisnik ili lozinka iz URL-a nikad.
 1. **Produkcioni koren ključeva** iz CA go-live liste, tačka 9: izlaz
    `GET https://admin.ald1n.com/v1/keys` bez `since` (potpisan key set, `docs/contracts/admin-panel.md`).
    - Svaki `payload.keys[].public_key` iz njega se upisuje u `PRODUCTION_ROOT_PUBLIC_KEYS`
-     (`apps/hotel-api/src/production-guard.ts`), pa commit i nova slika. To su javni ključevi i smeju u
-     javni repo.
+     (`packages/hub-protocol/src/production-root.ts`; istu listu čita i hub), pa commit i nova slika. To su
+     javni ključevi i smeju u javni repo.
    - Isti izlaz, neizmenjen, ide u `HOTEL_ROOT_KEYSET` u produkcionom env fajlu, kao base64 u jednom
      redu (`base64 -w0`, isto kao `hotel-env.sh` na stagingu); sirov JSON sa navodnicima u env fajlu je
      krhak. Parser (`@hotel/hub-protocol` `parseRootKeySet`, kroz `licensing.config.ts`) prima taj
@@ -93,9 +95,40 @@ ceo env, i `HOTEL_SECRET_KEY` i lozinke baza.
   `HOTEL_ENV=production` i staging URL-om, ostaje živ sa 503 i navodi razlog). Napisani su za CI
   (GitHub Actions, `pnpm test`); lokalno nisu pokretani, a prolaz potvrđuje tek CI run.
 
+## Go-live lista
+
+Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni start oba servisa se odbija
+(namerno); bez treće oba servisa rade kao staging i ne proveravaju ništa, što je opasnije.
+
+1. **Pinovani koren u jednoj listi za oba servisa.** Javni ključevi produkcionog korena (izlaz
+   `GET https://admin.ald1n.com/v1/keys`, CA go-live lista, tačka 9) upisuju se u `PRODUCTION_ROOT_PUBLIC_KEYS`
+   u `packages/hub-protocol/src/production-root.ts`. Tu listu čitaju i hotel-api i hub, pa jedan commit pokriva
+   oba. Zatim nova slika.
+2. **Koren u env fajlu, za oba servisa.** Isti potpisan izlaz, base64 u jednom redu, ide u `HOTEL_ROOT_KEYSET`
+   i u `HUB_ROOT_KEYSET`.
+3. **Produkciona dopuna compose-a.** Pokretanje uvek sa oba fajla:
+   `docker compose -f infrastructure/docker/docker-compose.yml -f infrastructure/docker/docker-compose.production.yml --env-file <env fajl> up -d …`.
+   Dopuna postavlja `HOTEL_ENV: production` i `CENTRAL_ADMIN_URL: https://admin.ald1n.com` za `api`, i
+   `HUB_ENV: production` i `HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com` za `hub-api`. Bez nje oba servisa
+   rade kao staging i preskaču sve provere. Provera pre puštanja, bez tajni:
+   `docker compose -f … -f … config --no-interpolate | grep -E '_ENV:|CENTRAL_ADMIN_URL'`.
+4. **`HOTEL_SECRET_KEY`** (32 nasumična bajta, base64url, pravi se jednom na mašini instalacije, ne menja se
+   posle aktivacije). Hub još traži `HUB_CENTRAL_ADMIN_TOKEN` (`hosted_service` token proizvoda `hotel` iz
+   produkcionog Centralnog Admina) i `HUB_INTERNAL_TOKEN`; `HUB_PAYMENT_PROVIDER` ostaje prazan.
+5. **Kopija baza** pre prvog starta nove slike, za obe baze (instalacija i hub): `pg_dump` kroz `docker exec`
+   u kontejner baze, kao `infrastructure/nas/backup-db.sh` na stagingu, sa proverom da kopija nije prazna. Bez
+   kopije se ne pušta nova slika: migracije i prvo zatvaranje dana se ne mogu poništiti drugačije.
+6. **Posle starta:** `/health` oba servisa vraća 200; `docker exec <kontejner> printenv HOTEL_ENV` (odnosno
+   `HUB_ENV`) kaže `production`; posle aktivacije `GET /licence` pokazuje važeću licencu. Hub posle prve provere
+   tenanta (prvi zahtev na sajt, booking ili portal) mora i dalje da vraća 200. Hub `/health` 503 sa
+   `reason: "credential_refused"` znači da Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN` (401/403); 503 sa
+   `reason: "licence_never_verified"` znači da tenanti postoje, a nijedan još nije dobio potpisom proveren odgovor
+   (pogrešan `HUB_ROOT_KEYSET`, sat servera, URL ili Admin Panel bez potpisane provere; razlog je u `adminPanel.message`
+   i u logu). Provere su lenje, pa je hub odmah posle starta 200 i u tim slučajevima; kontejner postaje
+   `unhealthy` tek posle prve provere tenanta, zato se `/health` gleda i posle prvog zahteva. Ispad Centralnog
+   admina posle bar jednog proverenog odgovora ostaje 200 sa upozorenjem `adminPanel`.
+
 ## Šta nije pokriveno
 
-- hotel-hub (`HUB_CENTRAL_ADMIN_URL`, `HUB_ROOT_KEYSET`) nema ovu proveru; `.env.example` mu i dalje
-  daje staging URL. Produkcioni hub treba istu proveru kao zaseban zadatak.
 - Hosted compose iz PR #1 (`infrastructure/hosted`, nije u `master`-u) ne postavlja `HOTEL_ENV`; pri
   rebase-u tog PR-a servis hotel-api mora dobiti `HOTEL_ENV`, inače ne startuje.

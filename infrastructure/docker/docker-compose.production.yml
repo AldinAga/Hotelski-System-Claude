@@ -1,13 +1,26 @@
-# Produkciona dopuna za hotel-api (docs/produkcija-licenca.md). Koristi se samo kao drugi -f
-# preko docker-compose.yml; staging (deploy.sh na NAS-u) je ne koristi i ostaje nepromenjen:
+# Produkciona dopuna za hotel-api i hotel-hub (docs/produkcija-licenca.md, docs/produkcija-hub.md).
+# Koristi se samo kao drugi -f preko docker-compose.yml; staging (deploy.sh na NAS-u) je ne koristi i
+# ostaje nepromenjen:
 #   docker compose -f docker-compose.yml -f docker-compose.production.yml --env-file <env fajl> up -d ...
-# HOTEL_ENV=production uključuje proveru pri startu (apps/hotel-api/src/production-guard.ts): sa
-# staging ili lokalnim URL-om, sa CENTRAL_ADMIN_ALLOW_HTTP=true ili sa korenom ključeva koji nije
-# produkcioni, hotel-api ne startuje, /health vraća 503, a log kaže šta ne valja (bez vrednosti tajni).
-# HOTEL_ROOT_KEYSET i HOTEL_SECRET_KEY i dalje dolaze iz env fajla (docker-compose.yml ih prosleđuje imenom).
+# HOTEL_ENV=production i HUB_ENV=production uključuju proveru pri startu (apps/hotel-api/src/production-guard.ts,
+# apps/hotel-hub/src/production-guard.ts): sa staging ili lokalnim URL-om, sa *_ALLOW_HTTP=true ili sa korenom
+# ključeva koji nije produkcioni, servis ne startuje, /health vraća 503, a log kaže šta ne valja (bez
+# vrednosti tajni). HOTEL_ROOT_KEYSET, HOTEL_SECRET_KEY, HUB_ROOT_KEYSET, HUB_CENTRAL_ADMIN_TOKEN i
+# HUB_INTERNAL_TOKEN i dalje dolaze iz env fajla (docker-compose.yml ih prosleđuje imenom).
+# hub-web danas ne čita HUB_ENV; dobija ga ipak, da obe usluge huba nose isto okruženje kad ga počne čitati.
 services:
   api:
     environment:
       HOTEL_ENV: production
       CENTRAL_ADMIN_URL: https://admin.ald1n.com
       CENTRAL_ADMIN_ALLOW_HTTP: 'false'
+  hub-api:
+    environment:
+      HUB_ENV: production
+      HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com
+      # docker-compose.yml prosleđuje ih iz env fajla; staging vrednost (probni provajder mock) ne sme u produkciju.
+      HUB_PAYMENT_PROVIDER: ''
+      HUB_PAYMENT_MOCK_SECRET: ''
+  hub-web:
+    environment:
+      HUB_ENV: production

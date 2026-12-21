@@ -40,6 +40,8 @@ export interface ActiveAnswer {
    * neither is a readable time. Bounds how long the hub keeps the answer while the Admin Panel is down.
    */
   holdsUntil: string | null;
+  /** payload.issued_at of the signed answer (strict UTC ISO): orders answers, never the hub's own clock. */
+  issuedAt: string;
 }
 
 // Strict ISO 8601 UTC with the Z, as ISO_UTC in @hotel/hub-protocol root-keyset.ts: no Date.parse leniency.
@@ -49,7 +51,18 @@ const isUtc = (v: unknown): v is string => typeof v === 'string' && ISO_UTC.test
 const SUBSCRIPTION_STATUSES = new Set(['trial', 'active', 'past_due']);
 
 /** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. Not active: no modules, no limits. */
-export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none' };
+export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none'; issuedAt: string };
+
+/** The most of a Retry-After the hub honours; a longer one is cut to this. */
+export const MAX_RETRY_AFTER_MS = 60 * 60_000;
+
+/** Retry-After (seconds or an HTTP date) in ms from `now`, capped at MAX_RETRY_AFTER_MS; null when absent or unreadable. */
+export function retryAfterMs(header: string | null, now: number): number | null {
+  if (header === null || header.trim() === '') return null;
+  const v = header.trim();
+  const ms = /^\d+$/.test(v) ? Number(v) * 1000 : Date.parse(v) - now;
+  return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : null;
+}
 
 /** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, unsigned or unverified, not configured). */
 export class AdminPanelUnavailable extends Error {
@@ -75,6 +88,21 @@ export class SignedCheckUnsupported extends AdminPanelUnavailable {
   constructor(code: string | null) {
     super(`HTTP 422${code ? ` ${code}` : ''}: the Admin Panel does not take the signed check (update it to PR #45 or later)`);
     this.name = 'SignedCheckUnsupported';
+  }
+}
+
+/**
+ * 429 rate_limited: an interruption, never a licence answer (orchestrator ruling 2026-12-21). The last verified
+ * answer holds as in any outage; TenantLicenceService backs off that tenant alone for 5 min plus a jitter.
+ */
+export class AdminPanelThrottled extends AdminPanelUnavailable {
+  constructor(
+    /** Retry-After in ms (capped), null when the Admin Panel gave none. */
+    readonly retryAfterMs: number | null = null,
+    where = 'POST /v1/licenses/check',
+  ) {
+    super(`${where} HTTP 429 rate_limited`);
+    this.name = 'AdminPanelThrottled';
   }
 }
 
@@ -141,6 +169,7 @@ export class CentralAdminClient {
       throw new AdminPanelRefused(res.status, codeOf(await readJson(res)) ?? `http_${res.status}`);
     }
     if (res.status === 422) throw new SignedCheckUnsupported(codeOf(await readJson(res)));
+    if (res.status === 429) throw new AdminPanelThrottled(retryAfterMs(res.headers.get('retry-after'), this.now()));
     // 503 no_signing_key / signing_key_unavailable land here: an outage, the last verified answer holds.
     if (res.status !== 200) {
       const code = codeOf(await readJson(res));
@@ -151,6 +180,8 @@ export class CentralAdminClient {
     // Signed, but still the shapes of the contract; anything else is contract drift, not a licence.
     // shortcut: hand-written shape checks; when @platform/licensing 0.5.0 (PK #12) is vendored, use its verifier helper.
     const nullOr = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || v === null || ok(v);
+    // verified() has checked it is strict UTC ISO.
+    const issuedAt = p.issued_at as string;
     if (!nullOr(p.current_period_end, isUtc)) throw new SignedAnswerRefused('current_period_end');
     if (!nullOr(p.grace_until, isUtc)) throw new SignedAnswerRefused('grace_until');
     if (!nullOr(p.subscription_status, (s) => typeof s === 'string' && SUBSCRIPTION_STATUSES.has(s))) throw new SignedAnswerRefused('subscription_status');
@@ -161,12 +192,12 @@ export class CentralAdminClient {
         if (!isStrings(modules)) throw new SignedAnswerRefused('modules');
         if (!isLimits(limits)) throw new SignedAnswerRefused('limits');
         const holdsUntil = isUtc(grace) ? grace : isUtc(periodEnd) ? periodEnd : null;
-        return { status: 'active', modules, limits, holdsUntil };
+        return { status: 'active', modules, limits, holdsUntil, issuedAt };
       }
       case 'expired':
       case 'suspended':
       case 'none':
-        return { status: p.result };
+        return { status: p.result, issuedAt };
       default:
         throw new AdminPanelUnavailable(`result ${String(p.result).slice(0, 40)}`);
     }
@@ -235,6 +266,8 @@ export class CentralAdminClient {
     const state = this.trusted!;
     for (let page = 0; page < MAX_KEY_PAGES; page++) {
       const res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' });
+      // A 429 here backs the tenant off exactly as one on the check itself.
+      if (res.status === 429) throw new AdminPanelThrottled(retryAfterMs(res.headers.get('retry-after'), this.now()), 'GET /v1/keys');
       const body = res.status === 200 ? await readJson(res) : null;
       const sets = isObject(body) && Array.isArray(body.keySets) ? body.keySets : null;
       if (!sets) throw new AdminPanelUnavailable(`GET /v1/keys HTTP ${res.status}`);

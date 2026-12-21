@@ -52,6 +52,8 @@ export interface CheckTamper {
 export interface KeysOverride {
   status?: number;
   raw?: string;
+  /** Extra response headers (e.g. retry-after with status 429). */
+  headers?: Record<string, string>;
   extra?: SignedKeySet[];
   onePerPage?: boolean;
 }
@@ -68,7 +70,7 @@ export interface FakeCentralAdmin {
   setAnswer(clientId: string, answer: CheckAnswer): void;
   setDown(down: boolean): void;
   /** While set, every check with the right token is refused with this status and code (e.g. 403 forbidden_role, 503 no_signing_key); null clears it. */
-  setRefusal(refusal: { status: number; code: string } | null): void;
+  setRefusal(refusal: { status: number; code: string; headers?: Record<string, string> } | null): void;
   /** While set, every signed answer is tampered with as described; null clears it. */
   setTamper(tamper: CheckTamper | null): void;
   /** While set, GET /v1/keys?since= answers as described; null clears it. */
@@ -126,7 +128,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   const answers = new Map<string, CheckAnswer>();
   const checks: Array<Record<string, unknown>> = [];
   let down = false;
-  let refusal: { status: number; code: string } | null = null;
+  let refusal: { status: number; code: string; headers?: Record<string, string> } | null = null;
   let tamper: CheckTamper | null = null;
   let keysOverride: KeysOverride | null = null;
   let delay = 0;
@@ -162,8 +164,8 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     return { format: 1, key_id: signer.keyId, payload, signature: toBase64Url(signature) };
   };
 
-  const send = (res: ServerResponse, status: number, body: unknown) => {
-    res.writeHead(status, { 'content-type': 'application/json' });
+  const send = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
+    res.writeHead(status, { 'content-type': 'application/json', ...headers });
     res.end(JSON.stringify(body));
   };
 
@@ -181,7 +183,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
         if (Number.isNaN(at)) return send(res, 400, { code: 'invalid_since' });
         const o = keysOverride;
         if (o?.raw !== undefined) {
-          res.writeHead(o.status ?? 200, { 'content-type': 'application/json' });
+          res.writeHead(o.status ?? 200, { 'content-type': 'application/json', ...o.headers });
           return res.end(o.raw);
         }
         const newer = [...published, ...(o?.extra ?? [])].filter((s) => Date.parse(s.payload.issued_at) > at);
@@ -191,7 +193,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       // Codes as service-token.guard.ts on Admin Panel master: 401 token_invalid, 403 forbidden_role. No
       // forbidden_product here: the route has no :productKey (@ProductFromToken), another product's token gets 200.
       if (req.headers.authorization !== `Bearer ${HUB_TOKEN}`) return send(res, 401, { code: 'token_invalid', message: 'Servisni token nije važeći.' });
-      if (refusal) return send(res, refusal.status, { code: refusal.code, message: 'refused' });
+      if (refusal) return send(res, refusal.status, { code: refusal.code, message: 'refused' }, refusal.headers);
       let body: Record<string, unknown> | null = null;
       try {
         body = JSON.parse(Buffer.concat(chunks).toString('utf8'));

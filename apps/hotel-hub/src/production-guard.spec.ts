@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
-import { assertHubProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL } from './production-guard';
+import { PRODUCTION_ROOT_PUBLIC_KEYS as SHARED_ROOT_KEYS } from '@hotel/hub-protocol';
+import { assertHubProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS } from './production-guard';
 
 // Two independent roots: "prod" stands for the Admin Panel's production root,
 // "staging" for the NAS staging root (or any test root). The guard must tell
@@ -162,6 +163,28 @@ describe('assertHubProductionConfig', () => {
   it('refuses every root while the pinned production list is empty (as shipped)', () => {
     // An explicit [] keeps this test green after the owner fills the real list.
     expect(check(productionEnv(), [])).toThrow(/PRODUCTION_ROOT_PUBLIC_KEYS.*CA go-live liste, tačka 9/);
+  });
+
+  // Review finding 4: the hub compared the pinned list untrimmed and counted blank entries as keys.
+  it('trims the pinned list and drops blank entries: a pasted key with spaces passes, a list of blanks is empty', () => {
+    expect(check(productionEnv(), [`  ${prod.publicKey}\n`, '', '   '])).not.toThrow();
+    expect(check(productionEnv(), ['', '  '])).toThrow(/PRODUCTION_ROOT_PUBLIC_KEYS u packages\/hub-protocol\/src\/production-root\.ts/);
+    expect(check(productionEnv(), ['', '  '])).not.toThrow(/nisu produkcioni koren/);
+  });
+
+  // hotel-api's spec asserts the same, so a local list in either service fails one of them.
+  it('pins the one list in @hotel/hub-protocol that hotel-api pins too', () => {
+    expect(PRODUCTION_ROOT_PUBLIC_KEYS).toBe(SHARED_ROOT_KEYS);
+  });
+
+  // Review of #18, finding 5: the export alone proves nothing about the default parameter main.ts relies on.
+  it('without a list argument the guard reads @hotel/hub-protocol: a key put there is accepted', () => {
+    jest.isolateModules(() => {
+      jest.doMock('@hotel/hub-protocol', () => ({ ...jest.requireActual('@hotel/hub-protocol'), PRODUCTION_ROOT_PUBLIC_KEYS: [` ${prod.publicKey} `] }));
+      const guard = require('./production-guard') as typeof import('./production-guard');
+      expect(() => guard.assertHubProductionConfig(productionEnv())).not.toThrow();
+    });
+    jest.dontMock('@hotel/hub-protocol');
   });
 
   it('refuses missing URL, root or tokens, and a malformed root, each on its own', () => {

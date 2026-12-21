@@ -1,13 +1,14 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { PG_POOL } from './db/tokens';
-import { type CredentialRefusal, type OutageKind, TenantLicenceService } from './licensing/tenant-licence.service';
+import { type OutageKind, TenantLicenceService } from './licensing/tenant-licence.service';
 
 /** The /health warning per kind of outage; tenants keep their last verified answer in every case. */
 export const OUTAGE_MESSAGE: Record<OutageKind, (hours: number) => string> = {
   unreachable: (h) => `Centralni admin nije dostupan ${h} h.`,
   untrusted: (h) => `Potpis odgovora Centralnog admina nije prihvaćen ${h} h (proverite sat servera i HUB_ROOT_KEYSET).`,
   unsupported: (h) => `Centralni admin ne podržava potpisanu proveru ${h} h; ažurirajte Admin Panel.`,
+  throttled: (h) => `Centralni admin ograničava broj provera (429) ${h} h; tenanti zadržavaju poslednje provereno stanje.`,
 };
 
 /** How long /health waits for the database; the compose healthcheck gives the request 3 s. */
@@ -15,17 +16,17 @@ export const HEALTH_DB_TIMEOUT_MS = 2_000;
 
 export interface HealthAnswer {
   status: 'ok';
-  /**
-   * While the Admin Panel refuses HUB_CENTRAL_ADMIN_TOKEN (last licence check was a 401/403), or while it does not
-   * answer at all. Either is a warning only: tenants keep their last answer by its own terms.
-   */
-  adminPanel?: ({ credential: 'refused' } & CredentialRefusal) | { reachable: false; since: string; hours: number; message: string };
+  /** While the Admin Panel does not answer for some tenant: a warning only, tenants keep their last answer by its own terms. */
+  adminPanel?: { reachable: false; since: string; hours: number; message: string };
 }
 
-// Answers without a tenant or a credential, but not without the database. A
-// refused Admin Panel credential, or an Admin Panel that does not answer,
-// stays 200 (sites keep serving on held licences) and is named in the body;
-// /health never calls the Admin Panel.
+// Answers without a tenant or a credential, but not without the database. An
+// Admin Panel that does not answer stays 200 (sites keep serving on held
+// licences) and is named in the body. 503 while the Admin Panel refuses
+// HUB_CENTRAL_ADMIN_TOKEN (401/403), and while tenants exist but none ever got a
+// verified answer after a check failed (TenantLicenceService.neverVerified):
+// both are configuration faults the compose healthcheck must see. /health never
+// calls the Admin Panel.
 @Controller('health')
 export class HealthController {
   constructor(
@@ -51,13 +52,19 @@ export class HealthController {
     } finally {
       clearTimeout(timer);
     }
+    // A refused token, or a hub that has tenants but never got one verified answer, is a configuration fault the
+    // compose healthcheck must see: 503. Tenants still keep their last verified answer.
     const refused = this.licence.credentialRefusal();
-    if (refused) return { status: 'ok', adminPanel: { credential: 'refused', ...refused } };
-    const outage = this.licence.adminPanelOutage();
-    if (outage) {
-      const { since, hours, kind } = outage;
-      return { status: 'ok', adminPanel: { reachable: false, since, hours, message: OUTAGE_MESSAGE[kind](hours) } };
+    if (refused) {
+      throw new ServiceUnavailableException({ status: 'unavailable', reason: 'credential_refused', adminPanel: { credential: 'refused', ...refused } });
     }
-    return { status: 'ok' };
+    const outage = await this.licence.adminPanelOutage();
+    const reported = outage
+      ? { reachable: false as const, since: outage.since, hours: outage.hours, message: OUTAGE_MESSAGE[outage.kind](outage.hours) }
+      : undefined;
+    if (await this.licence.neverVerified()) {
+      throw new ServiceUnavailableException({ status: 'unavailable', reason: 'licence_never_verified', ...(reported ? { adminPanel: reported } : {}) });
+    }
+    return reported ? { status: 'ok', adminPanel: reported } : { status: 'ok' };
   }
 }

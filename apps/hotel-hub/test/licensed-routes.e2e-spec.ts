@@ -88,12 +88,17 @@ describe('hub routes and their licence gates', () => {
 });
 
 // The table above only names a gate. Here every module route is asked for real,
-// for two tenants that differ only in their Admin Panel answer: L has the four
-// hub add-ons, U only hotel.core. Removing @TenantModule or a service's module
-// check makes U's answer look like L's, and the "refused" line fails.
+// for tenants that differ only in their Admin Panel answer: per add-on one tenant
+// with hotel.core and that add-on alone, and U with hotel.core only. Each route is
+// served to the tenant of the module its GATES entry names, so a route that asks
+// for another module (or for two) refuses it and the "served" line fails; removing
+// @TenantModule or a service's module check makes U's answer look served, and the
+// "refused" line fails.
 
 const INTERNAL = 'internal-token-for-the-gates-spec-0123456789';
-const HUB_ADDONS = ['hotel.core', 'hotel.booking_engine', 'hotel.website', 'hotel.guest_portal', 'hotel.card_payments'];
+const HUB_ADDONS = ['hotel.booking_engine', 'hotel.website', 'hotel.guest_portal', 'hotel.card_payments'];
+/** The one module a route's GATES entry names. */
+const moduleOf = (route: string) => /module (hotel\.[a-z_]+)/.exec(GATES[route])![1];
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('gates')]);
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
@@ -177,7 +182,8 @@ describe('hub module routes refuse a tenant without the module', () => {
   let fake: FakeCentralAdmin;
   let mediaDir: string;
   const ENV = ['HUB_ROOT_KEYSET', 'HUB_CENTRAL_ADMIN_URL', 'HUB_CENTRAL_ADMIN_TOKEN', 'HUB_MEDIA_DIR', 'HUB_INTERNAL_TOKEN'];
-  let licensed: Keys;
+  /** Per add-on, the tenant that has hotel.core and that add-on only. */
+  const licensed = new Map<string, Keys>();
   let unlicensed: Keys;
 
   async function tenant(slug: string, modules: string[]): Promise<Keys> {
@@ -252,7 +258,7 @@ describe('hub module routes refuse a tenant without the module', () => {
     const t = await createTestApp();
     app = t.app;
     await t.testDb!.truncate();
-    licensed = await tenant('gates-l', HUB_ADDONS);
+    for (const m of HUB_ADDONS) licensed.set(m, await tenant(`gates-${m.slice('hotel.'.length).replace(/_/g, '-')}`, ['hotel.core', m]));
     unlicensed = await tenant('gates-u', ['hotel.core']);
   });
 
@@ -267,12 +273,14 @@ describe('hub module routes refuse a tenant without the module', () => {
     const moduleRoutes = Object.entries(GATES).filter(([, gate]) => /module hotel\./.test(gate)).map(([route]) => route);
     expect(moduleRoutes.sort()).toEqual(Object.keys(PROBES).sort());
     expect(moduleRoutes.length).toBeGreaterThanOrEqual(9);
+    // Every module a gate names has its single-add-on tenant, and every add-on is some route's gate.
+    expect([...new Set(moduleRoutes.map(moduleOf))].sort()).toEqual([...HUB_ADDONS].sort());
   });
 
-  it.each(Object.keys(PROBES))('%s: the tenant with the module is served, the one without is refused', async (route) => {
+  it.each(Object.keys(PROBES))('%s: the tenant with only its module is served, the one without is refused', async (route) => {
     const probe = PROBES[route];
     const http = () => request(app.getHttpServer());
-    probe.served(await probe.call(http, licensed));
+    probe.served(await probe.call(http, licensed.get(moduleOf(route))!));
     probe.refused(await probe.call(http, unlicensed));
   });
 });

@@ -167,7 +167,7 @@ describe('/podesavanja/cene', () => {
     await user.click(await screen.findByRole('button', { name: /^2026-11-03/ }));
     await user.type(screen.getByLabelText('Cena po noći (RSD)'), '100');
     await user.click(screen.getByRole('button', { name: 'Postavi cenu' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sistem radi u sigurnom režimu');
+    expect(await screen.findByRole('alert')).toHaveTextContent('U sigurnom režimu ova radnja nije dozvoljena');
   });
 
   describe('roles (the API changes prices for owner and manager only)', () => {

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { PRODUCTION_ROOT_PUBLIC_KEYS as SHARED_ROOT_KEYS } from '@hotel/hub-protocol';
 import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { assertProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS } from './production-guard';
 
@@ -195,6 +196,28 @@ describe('assertProductionConfig', () => {
 
   it('compares pinned public keys after trimming them', () => {
     expect(check(productionEnv(), [`  ${prod.publicKey}\n`])).not.toThrow();
+  });
+
+  // Review finding 4: a list of blank entries was not "empty", so the message pointed at the root instead of the list.
+  it('drops blank pinned entries: blanks beside a key change nothing, a list of blanks is an empty list', () => {
+    expect(check(productionEnv(), ['', `  ${prod.publicKey}\n`, '   '])).not.toThrow();
+    expect(check(productionEnv(), ['', '  '])).toThrow(/PRODUCTION_ROOT_PUBLIC_KEYS u packages\/hub-protocol\/src\/production-root\.ts/);
+    expect(check(productionEnv(), ['', '  '])).not.toThrow(/nisu produkcioni koren/);
+  });
+
+  // hotel-hub's spec asserts the same, so a local list in either service fails one of them.
+  it('pins the one list in @hotel/hub-protocol that hotel-hub pins too', () => {
+    expect(PRODUCTION_ROOT_PUBLIC_KEYS).toBe(SHARED_ROOT_KEYS);
+  });
+
+  // Review of #18, finding 5: the export alone proves nothing about the default parameter main.ts relies on.
+  it('without a list argument the guard reads @hotel/hub-protocol: a key put there is accepted', () => {
+    jest.isolateModules(() => {
+      jest.doMock('@hotel/hub-protocol', () => ({ ...jest.requireActual('@hotel/hub-protocol'), PRODUCTION_ROOT_PUBLIC_KEYS: [` ${prod.publicKey} `] }));
+      const guard = require('./production-guard') as typeof import('./production-guard');
+      expect(() => guard.assertProductionConfig(productionEnv())).not.toThrow();
+    });
+    jest.dontMock('@hotel/hub-protocol');
   });
 
   it('refuses every root while the pinned production list is empty', () => {

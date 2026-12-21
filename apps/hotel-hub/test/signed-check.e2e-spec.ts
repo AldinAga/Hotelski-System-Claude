@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { AdminPanelUnavailable, CentralAdminClient, SignedAnswerRefused, SignedCheckUnsupported } from '../src/licensing/central-admin.client';
+import {
+  AdminPanelUnavailable,
+  CentralAdminClient,
+  MAX_RETRY_AFTER_MS,
+  retryAfterMs,
+  SignedAnswerRefused,
+  SignedCheckUnsupported,
+} from '../src/licensing/central-admin.client';
 import { CHECK_MAX_AGE_MS, type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
 
 // The hub side of the signed POST /v1/licenses/check (Admin Panel
@@ -8,6 +15,7 @@ import { CHECK_MAX_AGE_MS, type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdm
 // case breaks exactly one thing and must never come back `active`.
 
 const MIN = 60_000;
+const ISSUED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 describe('signed licence check (CentralAdminClient)', () => {
   let fake: FakeCentralAdmin;
@@ -47,16 +55,51 @@ describe('signed licence check (CentralAdminClient)', () => {
       modules: ['hotel.core', 'hotel.website'],
       limits: { rooms: 20, users: null },
       holdsUntil: '2027-02-07T00:00:00.000Z',
+      issuedAt: expect.stringMatching(ISSUED),
     });
     const sent = fake.checks[fake.checks.length - 1];
     expect(sent).toEqual({ clientId, installationId, nonce: expect.stringMatching(/^[A-Za-z0-9_-]{16,64}$/) });
   });
 
+  // Review of #18, finding 2: answers are ordered by the Admin Panel's signed issued_at, not by the hub's clock.
+  it('carries the signed payload.issued_at as issuedAt, for every result', async () => {
+    const issued = new Date(Date.now() - 2 * MIN).toISOString();
+    fake.setTamper({ payload: (p) => ({ ...p, issued_at: issued, expires_at: new Date(Date.parse(issued) + CHECK_MAX_AGE_MS).toISOString() }) });
+    await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active', issuedAt: issued });
+    fake.setAnswer(clientId, { status: 'suspended' });
+    await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'suspended', issuedAt: issued });
+  });
+
+  // Review of #18, finding 4: Retry-After is honoured (capped), and a 429 on GET /v1/keys backs off like one on the check.
+  it('429 on the check is AdminPanelThrottled with its Retry-After, capped at MAX_RETRY_AFTER_MS', async () => {
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '120' } });
+    await expect(client.check(clientId, installationId)).rejects.toMatchObject({ name: 'AdminPanelThrottled', retryAfterMs: 120_000 });
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': String(24 * 3600) } });
+    await expect(client.check(clientId, installationId)).rejects.toMatchObject({ retryAfterMs: MAX_RETRY_AFTER_MS });
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    await expect(client.check(clientId, installationId)).rejects.toMatchObject({ name: 'AdminPanelThrottled', retryAfterMs: null });
+  });
+
+  it('retryAfterMs reads seconds and an HTTP date, and ignores what it cannot read', () => {
+    const now = Date.parse('2026-12-21T10:00:00Z');
+    expect(retryAfterMs('30', now)).toBe(30_000);
+    expect(retryAfterMs('Mon, 21 Dec 2026 10:02:00 GMT', now)).toBe(120_000);
+    expect(retryAfterMs('Mon, 21 Dec 2026 09:00:00 GMT', now)).toBe(0);
+    expect(retryAfterMs('soon', now)).toBeNull();
+    expect(retryAfterMs(null, now)).toBeNull();
+  });
+
+  it('429 on GET /v1/keys (walking to an unknown key) is AdminPanelThrottled too, not a plain outage', async () => {
+    fake.setTamper({ signer: 'stranger' });
+    fake.setKeysOverride({ status: 429, raw: JSON.stringify({ code: 'rate_limited' }), headers: { 'retry-after': '60' } });
+    await expect(client.check(clientId, installationId)).rejects.toMatchObject({ name: 'AdminPanelThrottled', retryAfterMs: 60_000 });
+  });
+
   it('maps result: expired and suspended pass through, error and unknown values are no answer', async () => {
     fake.setAnswer(clientId, { status: 'expired', currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' });
-    await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'expired' });
+    await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'expired', issuedAt: expect.stringMatching(ISSUED) });
     fake.setAnswer(clientId, { status: 'suspended' });
-    await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'suspended' });
+    await expect(client.check(clientId, installationId)).resolves.toEqual({ status: 'suspended', issuedAt: expect.stringMatching(ISSUED) });
     fake.setAnswer(clientId, { status: 'error', code: 'catalogue_drift' });
     await refused(/result error/);
     fake.setAnswer(clientId, { status: 'ACTIVE', modules: ['hotel.core'], limits: {} });
