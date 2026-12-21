@@ -38,9 +38,9 @@ Sve greške se skupljaju i ispisuju zajedno:
    ili goli `{issued_at, keys}`, kao JSON ili base64 tog JSON-a. Poruka navodi samo razlog
    (`root_keyset_invalid: …`).
 4. Svaki ključ u `HUB_ROOT_KEYSET` (polje `public_key`) mora biti u listi
-   `PRODUCTION_ROOT_PUBLIC_KEYS` u `apps/hotel-hub/src/production-guard.ts`. Staging koren sa NAS-a
-   (`http://192.168.1.199:4100/v1/keys`) ili test koren zato ne prolazi, ni pomešan sa produkcionim
-   ključem. Poruka navodi `key_id` stranih ključeva.
+   `PRODUCTION_ROOT_PUBLIC_KEYS` u `packages/hub-protocol/src/production-root.ts` (ista lista kao za
+   hotel-api; razmaci oko unosa se odsecaju, prazni unosi se ne broje). Staging koren ili test koren zato
+   ne prolazi, ni pomešan sa produkcionim ključem. Poruka navodi `key_id` stranih ključeva.
 5. `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN` su postavljeni. Bez prvog je svaki tenant bez
    modula (javne rute 403 `module_not_licensed`), bez drugog hotel-hub-web ne dobija nijedan sajt.
 6. `HUB_PAYMENT_PROVIDER` je prazan. Jedini postojeći provajder je probni `mock`
@@ -64,7 +64,8 @@ dist/tenants/tenant-cli.js …` radi kao i pre. Odbijen poziv izlazi sa kodom 2 
 porukom koja imenuje tu listu. Vlasnik dostavlja javne ključeve produkcionog korena iz CA go-live
 liste, tačka 9. Ključevi se ne preuzimaju automatski i ne izmišljaju se.
 
-Kad ključevi stignu, upisuju se u obe liste u istom commitu: hub i hotel-api imaju isti koren.
+Kad ključevi stignu, upisuju se jednom, u `packages/hub-protocol/src/production-root.ts`: hub i hotel-api
+čitaju tu jednu listu (oba `production-guard.spec.ts` to proveravaju), pa se ne mogu razići.
 
 ## Produkciona dopuna compose-a
 

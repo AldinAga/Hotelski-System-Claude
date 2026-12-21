@@ -1,4 +1,4 @@
-import { parseRootKeySet } from '@hotel/hub-protocol';
+import { parseRootKeySet, pinnedRootKeys, PRODUCTION_ROOT_PUBLIC_KEYS } from '@hotel/hub-protocol';
 import { acceptKeySet, findKey } from '@platform/licensing';
 
 // Produkcioni start hotel-hub-a (docs/produkcija-hub.md), isti princip kao
@@ -13,15 +13,9 @@ import { acceptKeySet, findKey } from '@platform/licensing';
 export const PRODUCTION_CENTRAL_ADMIN_URL = 'https://admin.ald1n.com';
 const PRODUCTION_HOST = 'admin.ald1n.com';
 
-/**
- * Javni ključevi (polje public_key) produkcionog korena Centralnog Admina, tačno
- * kako ih vraća GET https://admin.ald1n.com/v1/keys. Vlasnik ih dostavlja iz CA
- * go-live liste, tačka 9; ne preuzimaju se automatski i ne izmišljaju se. Dok je
- * lista prazna, produkcioni start se odbija. Svaki ključ u HUB_ROOT_KEYSET mora
- * biti ovde, pa staging ili test koren (drugi ključevi) ne prolazi. Ista lista kao
- * u apps/hotel-api/src/production-guard.ts (isti koren za hotel-api i hub).
- */
-export const PRODUCTION_ROOT_PUBLIC_KEYS: readonly string[] = [];
+// Produkcioni koren: jedna lista za hub i hotel-api (packages/hub-protocol/src/production-root.ts).
+// Svaki ključ u HUB_ROOT_KEYSET mora biti na njoj, pa staging ili test koren ne prolazi.
+export { PRODUCTION_ROOT_PUBLIC_KEYS };
 
 const MODES = ['production', 'staging', 'development'] as const;
 
@@ -101,13 +95,14 @@ export function assertHubProductionConfig(
   } else if (!root.ok) {
     // Razlog parsera, nikad vrednost.
     problems.push(`HUB_ROOT_KEYSET nije ispravan skup ključeva (root_keyset_invalid: ${root.why})`);
-  } else if (productionRootKeys.length === 0) {
+  } else if (pinnedRootKeys(productionRootKeys).length === 0) {
     problems.push(
-      'produkcioni koren ključeva nije upisan u kod (PRODUCTION_ROOT_PUBLIC_KEYS u apps/hotel-hub/src/production-guard.ts); ' +
+      'produkcioni koren ključeva nije upisan u kod (PRODUCTION_ROOT_PUBLIC_KEYS u packages/hub-protocol/src/production-root.ts); ' +
         'vlasnik ga dostavlja iz CA go-live liste, tačka 9',
     );
   } else {
-    const foreign = root.keySet.keys.filter((k) => !productionRootKeys.includes(k.public_key.trim()));
+    const pinned = pinnedRootKeys(productionRootKeys);
+    const foreign = root.keySet.keys.filter((k) => !pinned.includes(k.public_key.trim()));
     if (foreign.length > 0) {
       problems.push(
         `HUB_ROOT_KEYSET sadrži ključeve koji nisu produkcioni koren (key_id: ${foreign.map((k) => k.key_id).join(', ')}): ` +
