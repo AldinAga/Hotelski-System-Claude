@@ -485,9 +485,11 @@ odgovor koji zna ovaj proces ili `tenant_licence` (drugi proces huba je možda u
 `tenant-cli create`) ostaje 200. Ispad Centralnog admina posle bar jednog proverenog odgovora ostaje 200 sa
 upozorenjem. Prva 3 min posle starta (`STARTUP_GRACE_MS`) obe greške se prikazuju u telu, ali uz 200: `deploy.sh`
 čeka zdrav kontejner (`--wait`) i ne sme da padne, a `hub-web` (`depends_on: service_healthy`) kreće. Posle toga je
-503 i bez ijednog zahteva: hub pri startu i na svakih 5 min, dok nijedan tenant nije proveren, sam proverava jednog
-tenanta, pa se 503 i sam povlači kad Centralni admin počne da odgovara (bez restarta). Popravka tokena ili
-`HUB_ROOT_KEYSET` traži restart `hub-api`, a time i novih 3 min.
+503 i bez ijednog zahteva: hub pri startu i na svakih 5 min sam proverava jednog tenanta (onog koga je najdavnije
+proverio), i kad proverenih redova već ima. Zato se odbijen token (503 `credential_refused`) ili nepodešen hub
+(upozorenje „Provera licence na hubu nije podešena", 200 dok postoji proveren red) vidi i bez saobraćaja, a 503 se
+sam povlači kad Centralni admin počne da odgovara (bez restarta). Popravka tokena ili `HUB_ROOT_KEYSET` traži restart
+`hub-api`, a time i novih 3 min.
 
 Oblik potpisanog payload-a (proveren 2026-12-21 prema Admin Panel `origin/master` `aa78f20`,
 `apps/admin-api/src/hosted-api/signed-check.ts`; sva polja su uvek prisutna, `null` znači „ne važi"). Hub čita

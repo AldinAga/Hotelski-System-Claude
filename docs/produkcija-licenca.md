@@ -119,14 +119,14 @@ Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni
    u kontejner baze, kao `infrastructure/nas/backup-db.sh` na stagingu, sa proverom da kopija nije prazna. Bez
    kopije se ne pušta nova slika: migracije i prvo zatvaranje dana se ne mogu poništiti drugačije.
 6. **Posle starta:** `/health` oba servisa vraća 200; `docker exec <kontejner> printenv HOTEL_ENV` (odnosno
-   `HUB_ENV`) kaže `production`; posle aktivacije `GET /licence` pokazuje važeću licencu. Hub posle prve provere
-   tenanta (prvi zahtev na sajt, booking ili portal) mora i dalje da vraća 200. Hub `/health` 503 sa
-   `reason: "credential_refused"` znači da Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN` (401/403); 503 sa
-   `reason: "licence_never_verified"` znači da tenanti postoje, a nijedan još nije dobio potpisom proveren odgovor
-   (pogrešan `HUB_ROOT_KEYSET`, sat servera, URL ili Admin Panel bez potpisane provere; razlog je u `adminPanel.message`
-   i u logu). Prva 3 min posle starta hub vraća 200 i u tim slučajevima (deploy ne pada), uz razlog u telu; hub
-   sam proverava jednog tenanta pri startu, pa se `/health` gleda ponovo posle 3 min. Ispad Centralnog
-   admina posle bar jednog proverenog odgovora ostaje 200 sa upozorenjem `adminPanel`.
+   `HUB_ENV`) kaže `production`; posle aktivacije `GET /licence` pokazuje važeću licencu. Hub sam proverava
+   jednog tenanta pri startu i na svakih 5 min (i kad proverenih redova već ima), pa saobraćaj nije potreban:
+   posle 3 min `/health` huba mora biti tačno `{"status":"ok"}`. 503 sa `reason: "credential_refused"` znači da
+   Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN` (401/403); 503 sa `reason: "licence_never_verified"` znači da
+   tenanti postoje, a nijedan još nije dobio potpisom proveren odgovor (pogrešan `HUB_ROOT_KEYSET`, sat servera, URL
+   ili Admin Panel bez potpisane provere; razlog je u `adminPanel.message` i u logu). Ako proveren red već postoji,
+   iste greške (osim odbijenog tokena) su 200 sa upozorenjem `adminPanel`, a ne 503: i to je kvar koji se popravlja
+   pre puštanja. Prva 3 min posle starta hub vraća 200 i umesto oba 503 (deploy ne pada), uz razlog u telu.
 
 ## Heartbeat posle vraćanja baze Centralnog admina (`seq_out_of_range`)
 

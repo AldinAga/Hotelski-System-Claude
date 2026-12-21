@@ -209,15 +209,15 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
   }
 
   /**
-   * While tenants exist and none is verified, check one, so /health recovers without traffic: the one this process
-   * checked longest ago (never checked first), so a broken first tenant does not hide the others. It skips the cache
-   * window (a tick every LICENCE_CACHE_MS would otherwise land just inside it and wait a second period), never a 429
-   * backoff.
+   * At start and every LICENCE_CACHE_MS, check one tenant, also when verified rows exist: a broken token or key set
+   * shows on /health without traffic (and a hub with no verified answer recovers by itself). The tenant is the one
+   * this process checked longest ago (never checked first), so a broken first tenant does not hide the others. It
+   * skips the cache window (a tick every LICENCE_CACHE_MS would otherwise land just inside it and wait a second
+   * period), never a 429 backoff. One check per tick for the whole hub.
    */
   async probe(): Promise<void> {
     try {
-      if (!(await this.unverifiedTenants())) return;
-      // shortcut: reads every tenant id; fine while the probe only runs on a hub with no verified answer at all.
+      // shortcut: reads every tenant id each tick; pick in SQL (by tenant_licence.received_at) once tenants number in thousands.
       const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id`);
       const now = this.now();
       const last = (id: string) => this.cache.get(id)?.checkedAt ?? -Infinity;

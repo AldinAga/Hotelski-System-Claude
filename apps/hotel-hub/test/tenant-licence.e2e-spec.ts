@@ -965,6 +965,38 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     await expect(health.check()).resolves.toEqual({ status: 'ok' });
   });
 
+  // After #19, finding 1: with verified rows the probe still asks, so a broken token or key set shows without traffic.
+  it('the probe still checks a tenant when verified rows exist: a refused token and a missing key set reach /health', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    await licence.modules(id);
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    restarted.uptime = () => clock;
+    restarted.startedAt = clock - STARTUP_GRACE_MS;
+    const health = new HealthController(db.pool, restarted);
+    await expect(health.check()).resolves.toEqual({ status: 'ok' });
+
+    fake.setRefusal({ status: 401, code: 'invalid_token' });
+    try {
+      await restarted.probe();
+      expect(restarted.credentialRefusal()).toEqual({ httpStatus: 401, code: 'invalid_token' });
+      await expect(health.check()).rejects.toMatchObject({ response: { reason: 'credential_refused' } });
+    } finally {
+      fake.setRefusal(null);
+    }
+
+    const keyset = process.env.HUB_ROOT_KEYSET;
+    delete process.env.HUB_ROOT_KEYSET;
+    try {
+      clock += 1_000;
+      await restarted.probe();
+      expect(await restarted.adminPanelOutage()).toMatchObject({ kind: 'not_configured' });
+    } finally {
+      process.env.HUB_ROOT_KEYSET = keyset;
+    }
+  });
+
   // PR #19 review, finding 3: the wiring (bootstrap and interval) and which tenant the probe picks.
   it('the probe runs at bootstrap and then every LICENCE_CACHE_MS until the module is destroyed', () => {
     const s = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
