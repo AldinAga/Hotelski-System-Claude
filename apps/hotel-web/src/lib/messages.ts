@@ -359,3 +359,19 @@ export const LIMIT_NAMES: Record<string, string> = {
   owners: 'Vlasnici jedinica',
   installations: 'Instalacije',
 };
+
+/** Why the Centralni admin refuses the full heartbeat (422 codes of POST /v1/heartbeat), in Serbian. */
+export const TELEMETRY_REFUSALS: Record<string, string> = {
+  unknown_field: 'Centralni admin je stariji i ne zna nova polja',
+  validation_error: 'Centralni admin ne prihvata oblik podataka',
+  invalid_timestamp: 'Centralni admin ne prihvata vreme u podacima',
+  seq_out_of_range: 'redni broj izveštaja je van dozvoljenog opsega',
+};
+
+/**
+ * The entry of `dict` for `key`, or undefined. Own keys only: a key from the server such as
+ * "constructor" or "__proto__" must not hit Object.prototype.
+ */
+export function ownEntry(dict: Record<string, string>, key: string | null | undefined): string | undefined {
+  return typeof key === 'string' && Object.hasOwn(dict, key) ? dict[key] : undefined;
+}

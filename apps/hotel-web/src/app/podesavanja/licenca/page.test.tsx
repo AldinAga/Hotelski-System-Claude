@@ -114,12 +114,31 @@ describe('Licenca: the details', () => {
     expect(screen.queryByRole('status', { name: 'Upozorenje o vezi' })).toBeNull();
   });
 
-  it('says on this page that the centre refuses the usage report, with the code, and that the licence is unaffected', async () => {
+  it('says on this page, in Serbian, why the centre refuses the usage report, and that the licence is unaffected', async () => {
     setup({ body: { ...DETAILS, telemetryRefusal: { code: 'unknown_field', since: '2026-12-08T09:00:00Z' } } });
     await open();
     const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
-    expect(warning).toHaveTextContent('unknown_field');
+    expect(warning).toHaveTextContent('Centralni admin je stariji i ne zna nova polja');
+    expect(warning).not.toHaveTextContent('unknown_field');
     expect(warning).toHaveTextContent('Licenca se i dalje obnavlja');
+  });
+
+  // Review finding: dict[key] ?? key took "constructor" from Object.prototype.
+  it.each(['constructor', '__proto__', 'toString'])('a server key %s is never looked up on the prototype', async (key) => {
+    setup({
+      body: {
+        ...DETAILS,
+        modules: [key],
+        limits: [{ key, limit: 1, used: null }],
+        telemetryRefusal: { code: key, since: '2026-12-08T09:00:00Z' },
+      },
+    });
+    await open();
+    expect(within(screen.getByRole('list', { name: 'Moduli' })).getByRole('listitem').textContent).toBe(key);
+    expect(within(screen.getByRole('table')).getAllByRole('cell')[0].textContent).toBe(key);
+    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    expect(warning).toHaveTextContent('nepoznat razlog');
+    expect(warning).not.toHaveTextContent(/function|native code|object Object/);
   });
 
   it('no such warning while the centre takes the report', async () => {

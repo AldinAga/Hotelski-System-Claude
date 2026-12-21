@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { dayInZone, formatDate, formatDateTime } from '@/lib/format';
-import { INVALID_LICENCE_REASONS, MESSAGES } from '@/lib/messages';
+import { INVALID_LICENCE_REASONS, MESSAGES, ownEntry } from '@/lib/messages';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 
 export type RenewalError = 'unavailable' | 'refused' | 'not_renewed' | 'invalid_licence';
@@ -233,7 +233,7 @@ export function licenceSentence(licence: {
     case 'EXPIRED':
       return safeMode ? SAFE_MODE_TEXT : HARD_LOCK_TEXT;
     case 'INVALID':
-      return (licence.reason && INVALID_LICENCE_REASONS[licence.reason]) || MESSAGES.invalid_license;
+      return ownEntry(INVALID_LICENCE_REASONS, licence.reason) ?? MESSAGES.invalid_license;
     case 'NOT_ACTIVATED':
       return MESSAGES.not_activated;
     default:

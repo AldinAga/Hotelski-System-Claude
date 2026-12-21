@@ -236,7 +236,13 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
 - Samo za uloge `owner` i `manager` (ostali dobijaju 403); radi u svakom stanju licence, i `NOT_ACTIVATED`,
   `EXPIRED` i `INVALID`. `GET /licence` ostaje kakav je (traka na vrhu, sve uloge).
 - Odgovor: `{ installationId, state, reason, validUntil, graceUntil, expiryMode, modules, limits: [{ key, limit,
-  used }], lastContactAt, update }`. `expiryMode` (`safe_mode` ili `hard_lock`, `null` pre aktivacije) služi da
+  used }], lastContactAt, update, telemetryRefusal }`. `telemetryRefusal` je `{ code, since }` dok Admin Panel
+  odbija pun oblik heartbeata sa 422 (`code` je kod odbijanja, npr. `unknown_field`, `since` ISO vreme prvog
+  odbijanja), inače `null`; ekran ga prikazuje srpskim tekstom (`TELEMETRY_REFUSALS`), nepoznat kod kao
+  „nepoznat razlog". Svi rečnici ekrana (moduli, limiti, razlozi) čitaju samo sopstvene ključeve
+  (`Object.hasOwn`), pa ključ sa servera kao `constructor` ili `__proto__` ostaje kakav jeste.
+- Manifest ostaje `0.1.0` sa praznim `metric_types`, pa centar do objave `0.2.0` odbacuje sve metrike iz
+  heartbeata (broji ih u `metricsDropped`); licenca, `services`, `errorCount` i `updateResult` stižu normalno. `expiryMode` (`safe_mode` ili `hard_lock`, `null` pre aktivacije) služi da
   rečenica o stanju na ekranu bude ista kao u traci na vrhu. `used` je popunjeno samo za `rooms` (aktivne jedinice) i `users` (aktivni korisnici),
   za ostale limite je `null`; `limit: null` znači bez ograničenja. `update` je `{ version, channel, notes }` iz
   sačuvanog cilja ili `null`; artefakti se ne vraćaju.

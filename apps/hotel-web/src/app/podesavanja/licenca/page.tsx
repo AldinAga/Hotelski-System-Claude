@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { licenceSentence } from '@/components/licence-banner';
 import { ApiError, api } from '@/lib/api';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { LIMIT_NAMES, MODULE_NAMES, messageFor } from '@/lib/messages';
+import { LIMIT_NAMES, MODULE_NAMES, TELEMETRY_REFUSALS, messageFor, ownEntry } from '@/lib/messages';
 import type { LicenceDetails } from '@/lib/types';
 
 const STATE_LABEL: Record<LicenceDetails['state'], string> = {
@@ -137,7 +137,7 @@ export default function LicencePage() {
             )}
             {details.telemetryRefusal && (
               <p role="status" aria-label="Upozorenje o izveštajima" className="warn">
-                {`Centralni admin odbija izveštaje o radu ove instalacije (kod ${details.telemetryRefusal.code}, od ${formatDateTime(details.telemetryRefusal.since)}). Licenca se i dalje obnavlja, ali podaci o radu ne stižu. Javite se administratoru servera.`}
+                {`Centralni admin odbija izveštaje o radu ove instalacije (${ownEntry(TELEMETRY_REFUSALS, details.telemetryRefusal.code) ?? 'nepoznat razlog'}, od ${formatDateTime(details.telemetryRefusal.since)}). Licenca se i dalje obnavlja, ali podaci o radu ne stižu. Javite se administratoru servera.`}
               </p>
             )}
           </section>
@@ -156,7 +156,7 @@ export default function LicencePage() {
             <h2>Moduli</h2>
             <ul aria-label="Moduli">
               {details.modules.map((key) => (
-                <li key={key}>{MODULE_NAMES[key] ?? key}</li>
+                <li key={key}>{ownEntry(MODULE_NAMES, key) ?? key}</li>
               ))}
             </ul>
             <h2>Ograničenja</h2>
@@ -171,7 +171,7 @@ export default function LicencePage() {
               <tbody>
                 {details.limits.map((l) => (
                   <tr key={l.key}>
-                    <td>{LIMIT_NAMES[l.key] ?? l.key}</td>
+                    <td>{ownEntry(LIMIT_NAMES, l.key) ?? l.key}</td>
                     <td>{l.limit === null ? 'bez ograničenja' : l.limit}</td>
                     <td>{l.used === null ? '–' : l.used}</td>
                   </tr>

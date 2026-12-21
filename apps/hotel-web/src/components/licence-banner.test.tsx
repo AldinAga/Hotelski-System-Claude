@@ -93,6 +93,9 @@ describe('LicenceBanner', () => {
     ['licensing_not_configured', 'Licenciranje na serveru nije podešeno. Obratite se podršci.'],
     ['signature_invalid', 'Licenca nije ispravna. Obratite se podršci.'],
     [undefined, 'Licenca nije ispravna. Obratite se podršci.'],
+    // Prototype keys are not reasons (Object.hasOwn), so they fall back like any unknown reason.
+    ['constructor', 'Licenca nije ispravna. Obratite se podršci.'],
+    ['__proto__', 'Licenca nije ispravna. Obratite se podršci.'],
   ])('INVALID with reason %s says what is wrong', async (reason, text) => {
     mockFetch({ 'GET /api/licence': { body: { ...BASE, state: 'INVALID', reason } } });
     render(<LicenceBanner />);
