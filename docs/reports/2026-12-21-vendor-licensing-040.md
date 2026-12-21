@@ -31,7 +31,7 @@ Git blob novog fajla ima 32107 B (binarni, bez EOL konverzije).
 
 ## `pnpm-lock.yaml`
 
-Tačno sedam redova, ništa drugo:
+Tačno osam redova, ništa drugo:
 
 - `importers` → `apps/hotel-api` i `apps/hotel-hub`: `specifier` i `version` na `…/platform-licensing-0.4.0.tgz`.
 - `packages`: ključ `'@platform/licensing@file:vendor/platform/platform-licensing-0.4.0.tgz'`, `resolution`
