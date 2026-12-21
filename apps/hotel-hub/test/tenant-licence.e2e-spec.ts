@@ -8,7 +8,7 @@ import { AppModule } from '../src/app.module';
 import { DB, PG_POOL } from '../src/db/tokens';
 import { DomainErrorFilter } from '../src/domain-error';
 import { configureHttp, HTTP_OPTIONS } from '../src/http';
-import { CentralAdminClient } from '../src/licensing/central-admin.client';
+import { CentralAdminClient, type CheckAnswer } from '../src/licensing/central-admin.client';
 import { LICENCE_CACHE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { TenantModule, tenantOf } from '../src/licensing/tenant-module.guard';
 import { TenantsModule } from '../src/tenants/tenants.module';
@@ -70,6 +70,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     jest.restoreAllMocks();
     clock = Date.parse('2026-12-09T10:00:00Z');
     licence.now = () => clock;
+    licence.random = Math.random;
   });
 
   async function tenant(slug: string, publicKey: string | null = null): Promise<{ id: string; clientId: string }> {
@@ -383,6 +384,121 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(errors).toHaveBeenCalledTimes(2);
     expect(String(errors.mock.calls[1][0])).toMatch(/\(pos\.fiscal\)/);
     await request(app.getHttpServer()).get('/v1/public/pk_a/probe').expect(403);
+  });
+
+  // Orchestrator ruling 2026-12-21: only a signed none, suspended or expired closes a tenant. A 404 (wrong route:
+  // the Admin Panel has no 404 for an unknown client, that is a signed none) and a 502 are outages like any other.
+  it.each([
+    ['404', 404, 'not_found'],
+    ['502', 502, 'bad_gateway'],
+  ])('%s holds the last verified answer until graceUntil, also after a restart, then none', async (_name, status, code) => {
+    const start = clock;
+    const { id, clientId } = await tenant('a');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    const graceUntil = start + 2 * DAY_MS;
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active', graceUntil: new Date(graceUntil).toISOString() });
+    expect(await licence.modules(id)).toEqual(active);
+
+    fake.setRefusal({ status, code });
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(active);
+    expect(licence.adminPanelOutage()?.kind).toBe('unreachable');
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    expect(await restarted.modules(id)).toEqual(active);
+    clock = graceUntil;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('429 holds the state and backs off only that tenant, 5 minutes plus its own jitter; /health names the throttling', async () => {
+    const start = clock;
+    const a = await tenant('a');
+    const b = await tenant('b');
+    const c = await tenant('c');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    const answer = { ...active, subscriptionStatus: 'active', graceUntil: new Date(start + 30 * DAY_MS).toISOString() };
+    for (const t of [a, b, c]) fake.setAnswer(t.clientId, answer);
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+
+    // a draws 0 (no jitter), b draws 0.5 (30 s).
+    licence.random = jest.fn().mockReturnValueOnce(0).mockReturnValueOnce(0.5);
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    const throttled = start + LICENCE_CACHE_MS;
+    clock = throttled;
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+    const health = await request(app.getHttpServer()).get('/health').expect(200);
+    expect(health.body.adminPanel.message).toBe('Centralni admin ograničava broj provera (429) 0 h; tenanti zadržavaju poslednje provereno stanje.');
+    fake.setRefusal(null);
+
+    // Inside the backoff: the held answer, no request for a or b.
+    const hits = fake.hits();
+    clock = throttled + LICENCE_CACHE_MS - 1;
+    expect([await licence.modules(a.id), await licence.modules(b.id)]).toEqual([active, active]);
+    expect(fake.hits()).toBe(hits);
+    // Per tenant, not per token: c, never throttled, is asked at once.
+    expect(await licence.modules(c.id)).toEqual(active);
+    const afterC = fake.hits();
+    expect(afterC).toBeGreaterThan(hits);
+
+    // a after 5 minutes; b only 30 s later, by its own jitter.
+    clock = throttled + LICENCE_CACHE_MS;
+    await licence.modules(a.id);
+    const afterA = fake.hits();
+    expect(afterA).toBeGreaterThan(afterC);
+    await licence.modules(b.id);
+    expect(fake.hits()).toBe(afterA);
+    clock = throttled + LICENCE_CACHE_MS + 30_000;
+    expect(await licence.modules(b.id)).toEqual(active);
+    expect(fake.hits()).toBeGreaterThan(afterA);
+  });
+
+  // A check that started earlier and finishes later must not overwrite the newer answer, neither in tenant_licence
+  // (another hub process, a restart) nor in this process's cache.
+  it('an older answer that arrives after a newer one does not replace it, in tenant_licence and in memory', async () => {
+    const t1 = clock;
+    const t2 = t1 + 1_000;
+    const { id, clientId } = await tenant('a');
+    const graceUntil = new Date(t1 + 30 * DAY_MS).toISOString();
+    const newer = { status: 'active', modules: ['hotel.booking_engine'], limits: {} };
+    const older = { status: 'active', modules: ['hotel.website'], limits: {} };
+    fake.setAnswer(clientId, { ...newer, subscriptionStatus: 'active', graceUntil });
+
+    // The first check (started at t1) hangs until released; the second (t2) goes to the fake Admin Panel.
+    let release: (a: CheckAnswer) => void = () => undefined;
+    const check = jest.spyOn(app.get(CentralAdminClient), 'check');
+    check.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    const slow = licence.modules(id);
+    while (check.mock.calls.length === 0) await new Promise((r) => setImmediate(r));
+    clock = t2;
+    expect(await licence.modules(id)).toEqual(newer);
+    release({ status: 'active', modules: ['hotel.website'], limits: {}, holdsUntil: graceUntil });
+    expect(await slow).toEqual(older);
+
+    // In memory: inside the cache window the newer answer still counts.
+    clock = t2 + 1;
+    expect(await licence.modules(id)).toEqual(newer);
+    // In tenant_licence: a hub restarted during an outage reads the newer answer.
+    fake.setDown(true);
+    clock = t2 + LICENCE_CACHE_MS;
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    expect(await restarted.modules(id)).toEqual(newer);
+    const { rows } = await db.pool.query('SELECT modules, verified FROM tenant_licence WHERE tenant_id = $1', [id]);
+    expect(rows).toEqual([{ modules: ['hotel.booking_engine'], verified: true }]);
+  });
+
+  it('the conditional upsert still replaces an unverified row from before 0009, even one dated in the future', async () => {
+    const { id, clientId } = await tenant('a');
+    await db.pool.query(
+      `INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at)
+       VALUES ($1, 'active', '["hotel.website"]', '{}', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z')`,
+      [id],
+    );
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active', graceUntil: new Date(clock + 3 * DAY_MS).toISOString() });
+    expect(await licence.modules(id)).toEqual(active);
+    const { rows } = await db.pool.query('SELECT modules, verified FROM tenant_licence WHERE tenant_id = $1', [id]);
+    expect(rows).toEqual([{ modules: ['hotel.core'], verified: true }]);
   });
 
   it('401/403 is a refused credential, not an outage: one error log with the code, shown on /health until an answer comes back', async () => {

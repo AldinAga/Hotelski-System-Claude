@@ -79,6 +79,17 @@ export class SignedCheckUnsupported extends AdminPanelUnavailable {
 }
 
 /**
+ * 429 rate_limited: an interruption, never a licence answer (orchestrator ruling 2026-12-21). The last verified
+ * answer holds as in any outage; TenantLicenceService backs off that tenant alone for 5 min plus a jitter.
+ */
+export class AdminPanelThrottled extends AdminPanelUnavailable {
+  constructor() {
+    super('HTTP 429 rate_limited');
+    this.name = 'AdminPanelThrottled';
+  }
+}
+
+/**
  * 401 or 403: the Admin Panel refused our credential (401 token_invalid: unknown
  * or revoked; 403 forbidden_role: not a hosted_service token). Not an outage: it
  * does not fix itself. A token of another product is NOT refused by the route
@@ -141,6 +152,7 @@ export class CentralAdminClient {
       throw new AdminPanelRefused(res.status, codeOf(await readJson(res)) ?? `http_${res.status}`);
     }
     if (res.status === 422) throw new SignedCheckUnsupported(codeOf(await readJson(res)));
+    if (res.status === 429) throw new AdminPanelThrottled();
     // 503 no_signing_key / signing_key_unavailable land here: an outage, the last verified answer holds.
     if (res.status !== 200) {
       const code = codeOf(await readJson(res));

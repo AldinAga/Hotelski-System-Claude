@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/tokens';
 import {
   AdminPanelRefused,
+  AdminPanelThrottled,
   AdminPanelUnavailable,
   CentralAdminClient,
   type Limits,
@@ -10,8 +11,11 @@ import {
   SignedCheckUnsupported,
 } from './central-admin.client';
 
-/** Why the Admin Panel gives no usable answer: down, a signed answer the hub refused, or a 422 (no signed check yet). */
-export type OutageKind = 'unreachable' | 'untrusted' | 'unsupported';
+/**
+ * Why the Admin Panel gives no usable answer: down, a signed answer the hub refused, a 422 (no signed check yet),
+ * or a 429 (rate limited).
+ */
+export type OutageKind = 'unreachable' | 'untrusted' | 'unsupported' | 'throttled';
 
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
@@ -36,8 +40,17 @@ export type OutageKind = 'unreachable' | 'untrusted' | 'unsupported';
 // A 401/403 (our token refused) is logged once at error level with the Admin
 // Panel's code, and /health shows it until an answer comes back. Any other
 // failure is an outage: /health shows since when (status stays 200).
+//
+// Orchestrator ruling 2026-12-21: a tenant is closed only by a signed `none`,
+// `suspended` or `expired`. Every other result (401/403, 404, 422, 429, 5xx,
+// network, timeout, unsigned or unverified) holds the last verified answer by
+// its own terms. A 429 also backs off that tenant alone for LICENCE_CACHE_MS
+// plus a random 0 to THROTTLE_JITTER_MS, so throttled tenants do not retry in step.
+// The table: docs/contracts/admin-panel.md, "Faza 3".
 
 export const LICENCE_CACHE_MS = 5 * 60_000;
+/** The most a 429 backoff adds to LICENCE_CACHE_MS, drawn per tenant. */
+export const THROTTLE_JITTER_MS = 60_000;
 
 export interface TenantModules {
   status: 'active' | 'suspended' | 'none';
@@ -62,6 +75,8 @@ interface Entry {
   holdsUntil: number | null;
   /** Last attempt, answered or not. */
   checkedAt: number;
+  /** After a 429: the next attempt for this tenant; otherwise checkedAt + LICENCE_CACHE_MS. */
+  retryAt?: number;
 }
 
 // A type alias, not an interface: drizzle's execute<T> needs T assignable to Record<string, unknown>.
@@ -86,6 +101,8 @@ export class TenantLicenceService {
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
   now: () => number = Date.now;
+  /** [0, 1) for the 429 jitter; the e2e spec fixes it. */
+  random: () => number = Math.random;
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -106,7 +123,7 @@ export class TenantLicenceService {
   async modules(tenantId: string): Promise<TenantModules> {
     const now = this.now();
     const entry = this.cache.get(tenantId);
-    if (!entry || now - entry.checkedAt >= LICENCE_CACHE_MS) return this.refresh(tenantId, entry, now);
+    if (!entry || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS)) return this.refresh(tenantId, entry, now);
     return held(entry, now);
   }
 
@@ -144,7 +161,7 @@ export class TenantLicenceService {
           : { status: a.status === 'none' ? 'none' : 'suspended', modules: [], limits: {} };
       const holdsUntil = a.status === 'active' && a.holdsUntil !== null ? Date.parse(a.holdsUntil) : null;
       const fresh: Entry = { answer, answeredAt: now, holdsUntil, checkedAt: now };
-      this.cache.set(tenantId, fresh);
+      this.remember(tenantId, fresh);
       await this.store(tenantId, fresh);
       return answer;
     } catch (err) {
@@ -160,7 +177,14 @@ export class TenantLicenceService {
         this.unreachable = null;
       } else {
         if (this.unreachable === null) this.unreachable = now;
-        this.failure = err instanceof SignedAnswerRefused ? 'untrusted' : err instanceof SignedCheckUnsupported ? 'unsupported' : 'unreachable';
+        this.failure =
+          err instanceof SignedAnswerRefused
+            ? 'untrusted'
+            : err instanceof SignedCheckUnsupported
+              ? 'unsupported'
+              : err instanceof AdminPanelThrottled
+                ? 'throttled'
+                : 'unreachable';
         this.log.warn(`tenant ${tenantId}: ${err.message}`);
       }
       const last = entry ?? (await this.stored(tenantId));
@@ -169,10 +193,17 @@ export class TenantLicenceService {
         answeredAt: last?.answeredAt ?? 0,
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
+        ...(err instanceof AdminPanelThrottled ? { retryAt: now + LICENCE_CACHE_MS + Math.floor(this.random() * THROTTLE_JITTER_MS) } : {}),
       };
-      this.cache.set(tenantId, kept);
+      this.remember(tenantId, kept);
       return held(kept, now);
     }
+  }
+
+  /** A slower check that started earlier does not replace what a later one already found (tenant_licence: store()). */
+  private remember(tenantId: string, e: Entry): void {
+    const current = this.cache.get(tenantId);
+    if (!current || current.checkedAt <= e.checkedAt) this.cache.set(tenantId, e);
   }
 
   private async store(tenantId: string, e: Entry): Promise<void> {
@@ -182,7 +213,9 @@ export class TenantLicenceService {
       VALUES (${tenantId}, ${a.status}, ${JSON.stringify(a.modules)}::jsonb, ${JSON.stringify(a.limits)}::jsonb,
               ${e.holdsUntil === null ? null : new Date(e.holdsUntil).toISOString()}::timestamptz, ${new Date(e.answeredAt).toISOString()}::timestamptz, true)
       ON CONFLICT (tenant_id) DO UPDATE SET status = EXCLUDED.status, modules = EXCLUDED.modules, limits = EXCLUDED.limits,
-        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at, verified = true`);
+        holds_until = EXCLUDED.holds_until, answered_at = EXCLUDED.answered_at, verified = true
+      -- An answer to a check that started earlier never replaces a newer verified one; an unverified row always goes.
+      WHERE NOT tenant_licence.verified OR tenant_licence.answered_at <= EXCLUDED.answered_at`);
   }
 
   /** The last verified answer kept in the database (a restart during an outage), or null. Unsigned rows from before 0009 are never read. */

@@ -1,6 +1,8 @@
 # Nalazi nezavisnog pregleda PR-ova #8–#11 (licenca)
 
-Datum: 2026-12-21. Grana `phase-review-findings` (iz `origin/master` ba54495).
+Datum: 2026-12-21. Grana `phase-review-findings`, rebase na `origin/master` 0979048 (spojen PR #14, potpisana
+provera licence). U svemu što je potpis, `verified`, migracija `0009`, poruke i lažni Centralni Admin važi #14;
+ova grana dodaje samo ono što #14 nema.
 
 Pregled je dao sedam nalaza. Svaki je popravljen u ovoj grani i ima test. Testovi su napisani, ali nisu pokrenuti:
 na računaru nema `pnpm install`, pa prolaz i pad potvrđuje tek CI (GitHub Actions). Kolona „pada bez popravke"
@@ -9,33 +11,38 @@ kaže zašto test po svojoj konstrukciji pada na kodu pre popravke; mutacije nis
 ## 1. Stariji odgovor Admin Panela je mogao da pregazi noviji
 
 Promena: `apps/hotel-hub/src/licensing/tenant-licence.service.ts`. Upis u `tenant_licence` je uslovan
-(`ON CONFLICT … DO UPDATE … WHERE tenant_licence.answered_at <= EXCLUDED.answered_at`). Isto pravilo važi i za
-keš u memoriji: provera koja je počela ranije, a završila se kasnije, ne menja noviji odgovor.
+(`ON CONFLICT … DO UPDATE … WHERE NOT tenant_licence.verified OR tenant_licence.answered_at <= EXCLUDED.answered_at`):
+nepotvrđen red od pre `0009` se uvek prepisuje, potvrđen samo novijim odgovorom. Isto pravilo važi i za
+keš u memoriji, za svaki ishod provere (odgovor, odbijanje, ispad): provera koja je počela ranije, a završila se
+kasnije, ne menja ono što je kasnija provera već našla.
 
 Test: `test/tenant-licence.e2e-spec.ts`, „an older answer that arrives after a newer one does not replace it".
 Prva provera (počela u t1) se zadržava, druga (t2) dobija noviji odgovor, pa se prva pušta sa starijim. Pada bez
 popravke na dva nezavisna mesta: bez uslova u SQL-u hub restartovan tokom ispada čita stariji red (i red u bazi ima
-stare module); bez provere u memoriji isti proces u okviru 5 min vraća stariji odgovor.
+stare module); bez provere u memoriji isti proces u okviru 5 min vraća stariji odgovor. Drugi test, „the conditional
+upsert still replaces an unverified row from before 0009", pada ako uslov zaboravi `NOT verified`: red sa
+`answered_at` u 2099 bi ostao nepotvrđen.
 
-## 2. Svaki ne-200 je držao tenanta otvorenim do `graceUntil`
+## 2. Kada se tenant zatvara
 
-Promena: `central-admin.client.ts` razlikuje vrstu greške. Novi `AdminPanelRejected` dobijaju 404, 422, 429 i svaki
-drugi 4xx osim 401/403, kao i 200 koji hub ne može da pročita. `tenant-licence.service.ts` tada zatvara tenanta
-(`none`), upisuje to i u `tenant_licence` i ne prijavljuje ispad na `/health`. Ispad (poslednji `active` važi do
-`graceUntil`) su još samo mreža, istek, 5xx i 200 `status: "error"`. 401/403 ostaju kao do sada: odbijen token
-huba, tenant zadržava poslednji odgovor po svom roku. Tabela „HTTP ishod → ponašanje huba" je u
+Prvobitna popravka (`AdminPanelRejected`: 404, 422 i nečitljiv 200 zatvaraju tenanta) je **uklonjena** po
+usklađenom pravilu orkestratora (2026-12-21): tenanta zatvara samo potpisan `none`, `suspended` ili `expired`. Sve
+ostalo je ispad i drži poslednje provereno stanje do `grace_until`: 401/403 (uz glasan alarm na `/health` i u logu,
+iz #14), 404 (Centralni Admin nema 404 za klijenta; nepoznat ispravan UUID je potpisan `none`), 422
+(`SignedCheckUnsupported` iz #14), 429, 5xx, mreža, istek, nepotpisan ili nevažeći odgovor. Novo u odnosu na #14 je
+samo 429: `AdminPanelThrottled` u `central-admin.client.ts`, razmak 5 min plus nasumičnih 0–60 s samo za tog
+tenanta (`random` je ubrizgan u `TenantLicenceService`, pa je test deterministički) i posebna poruka na `/health`
+(„Centralni admin ograničava broj provera (429) N h …"). Tabela „ishod → ponašanje huba" je u
 `docs/contracts/admin-panel.md`, odeljak „Faza 3: hotel-hub pita za module tenanta".
 
 Testovi (`test/tenant-licence.e2e-spec.ts`):
 
-| Test | Pada bez popravke jer |
+| Test | Pada na starom kodu jer |
 |---|---|
-| „404 (deleted client) / 422 / 429 / an unreadable 200 closes a tenant whose licence runs 30 more days" | stari kod drži `active` do `graceUntil` (30 dana): prvi `toEqual(none)` pada |
-| isti test, drugi poziv u okviru 5 min, javna ruta 403 i restart tokom kasnijeg ispada | proverava da keš i `tenant_licence` ne vraćaju stari `active` |
-| „502 / 503 / a timeout is an outage: the active answer holds until graceUntil, then none" | čuva ponašanje koje mora da ostane: drži do `graceUntil - 1`, zatvara tačno u `graceUntil` |
+| „404 / 502 holds the last verified answer until graceUntil, also after a restart, then none" | prvobitna popravka ove grane zatvarala je tenanta na 404; na #14 prolazi (čuva pravilo) |
+| „429 holds the state and backs off only that tenant, 5 minutes plus its own jitter" | na #14: tenant b (jitter 30 s) pita već posle 5 min, a `/health` kaže „nije dostupan"; razmak za ceo token bi zadržao i tenanta c |
 
-Otvorena stavka (pretpostavka huba): da Centralni Admin za obrisanog ili opozvanog klijenta na
-`/v1/licenses/check` vraća 404 (a ne 5xx) nije potvrđeno; to je pitanje za Centralni Admin.
+422 i 401/403 pokrivaju postojeći testovi iz #14.
 
 ## 3. Proba licenciranih ruta nije hvatala zamenu modula
 
@@ -65,9 +72,10 @@ Testovi: `apps/hotel-hub/src/production-guard.spec.ts` i `apps/hotel-api/src/pro
 ## 5. Baner bez sata
 
 Promena: `apps/hotel-web/src/components/licence-banner.tsx`. GRACE („radi bez ograničenja do …") i upozorenje
-od 14 i 7 dana sada imaju i sat po vremenu objekta (`formatDateTime`), ne samo datum. U `lib/messages.ts`
-`safe_mode_blocked` više ne kaže „izmene nisu": po `SAFE_MODE_ALLOWED` (`safe-mode.ts`) odjava, naplata, računi i
-zatvaranje dana i dalje rade, pa poruka kaže da nije dozvoljena ova radnja.
+od 14 i 7 dana sada imaju i sat po vremenu objekta (`formatDateTime`), ne samo datum. Van samog nalaza: u
+`lib/messages.ts` `safe_mode_blocked` više ne kaže „izmene nisu". Po `SAFE_MODE_ALLOWED` (`safe-mode.ts`, pročitan
+ceo) odjava (`stay.check_out`), naplata (`folio.pay`), računi (`folio.document`) i zatvaranje dana
+(`business_day.close`) i dalje rade, pa poruka kaže da nije dozvoljena ova radnja.
 
 Testovi (`licence-banner.test.tsx`, `lib/api.test.ts`):
 
@@ -76,12 +84,12 @@ Testovi (`licence-banner.test.tsx`, `lib/api.test.ts`):
 | GRACE i upozorenja od 14/7 dana očekuju `… 11:00` | stari tekst je imao samo datum |
 | „GRACE shows the hour in the property zone" i upozorenje sa `23:30 UTC` | očekuju `4.11.2026 00:30` i `1.1.2027 00:30`: i stari kod i prikaz u UTC-u padaju |
 | `safe_mode_blocked` | stari tekst „izmene nisu" |
-| `not_renewed`, `invalid_licence`, `refused` (grana `ParentRefusal` heartbeat-a, bez `nextAttemptAt`) | samo pokrivenost: ova stanja su i ranije radila; testovi čuvaju tekst razloga i to da `refused` ne obećava sledeću proveru |
+| `not_renewed`, `invalid_licence`, `refused` iz `fetchLicence` (sa `nextAttemptAt`) i `refused` iz grane `ParentRefusal` heartbeat-a (bez `nextAttemptAt`) | samo pokrivenost: ova stanja su i ranije radila; testovi čuvaju tekst razloga i to da `refused` ne obećava sledeću proveru |
 
 ## 6. Produkcioni hub je radio kao staging
 
 Promena: `infrastructure/docker/docker-compose.production.yml` dobija blok `hub-api` sa `HUB_ENV: production` i
-`HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com`. `hub-web` ne čita `HUB_ENV`, pa nema blok. U
+`HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com`, i blok `hub-web` sa `HUB_ENV: production` (danas ga ne čita). U
 `docs/produkcija-licenca.md` je nova „Go-live lista" (koren u jednoj listi, koren u oba env ključa, oba compose
 fajla, `HOTEL_SECRET_KEY` i tokeni huba, kopija obe baze, provera posle starta); `docs/produkcija-hub.md` pokazuje na
 nju.
@@ -98,13 +106,15 @@ i `2026-12-21-vendor-licensing-040.md`. Test nije kod: provera je pretraga izve�
 
 ## Gitleaks
 
-`gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`, 2026-12-21: 6 commitova pre ovog
-izveštaja, „no leaks found". Ponovljeno i posle commita izveštaja.
+`gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`, 2026-12-21: „no leaks found"
+za sve commitove grane, i posle poslednjeg. Diff grane je pretražen i po IP adresi NAS-a, `ssh -i`, nalogu i
+lokalnim putanjama: nijedan dodat red ih nema.
 
 ## Šta je ostalo
 
-- 429 zatvara tenanta do sledeće provere (5 min). Ako Centralni Admin ograničava ceo token, preopterećenje zatvara
-  sve tenante na 5 min. To traži zadatak; ako nije željeno, 429 treba vratiti među ispade.
-- 200 `status: "error"` je i dalje ispad (greška kataloga u Centralnom Adminu, ne tenanta); zadatak to nije imenovao.
+- Potpisan `none` se upisuje preko poslednjeg dobrog reda i ostaje kroz kasniji ispad (iz #14, odluka orkestratora).
+- 401/403 drži tenante do `grace_until`: pogrešan token koji niko ne popravi ostavlja hotele otvorene do kraja
+  grace-a, uz alarm na `/health` i u logu.
+- U `central-admin.client.ts` ova grana dodaje samo klasu `AdminPanelThrottled` i jednu liniju za 429.
 - IP adresa NAS-a ostaje u `docs/produkcija-*.md`, ugovorima i test fajlovima (staging vrednosti u testovima); ova
   grana nije dodala nijednu.

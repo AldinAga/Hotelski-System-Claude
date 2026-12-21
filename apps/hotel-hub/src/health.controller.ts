@@ -8,6 +8,7 @@ export const OUTAGE_MESSAGE: Record<OutageKind, (hours: number) => string> = {
   unreachable: (h) => `Centralni admin nije dostupan ${h} h.`,
   untrusted: (h) => `Potpis odgovora Centralnog admina nije prihvaćen ${h} h (proverite sat servera i HUB_ROOT_KEYSET).`,
   unsupported: (h) => `Centralni admin ne podržava potpisanu proveru ${h} h; ažurirajte Admin Panel.`,
+  throttled: (h) => `Centralni admin ograničava broj provera (429) ${h} h; tenanti zadržavaju poslednje provereno stanje.`,
 };
 
 /** How long /health waits for the database; the compose healthcheck gives the request 3 s. */

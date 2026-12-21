@@ -221,6 +221,27 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
   tog odgovora (posle toga `none`); tenant bez ranijeg odgovora odmah dobija `none`. Za trenutno gašenje jednog tenanta služi
   suspenzija pretplate u Admin Panelu (stiže u roku od 5 min keša), ne opoziv tokena.
 
+**Ishod provere → ponašanje huba (odluka orkestratora 2026-12-21).** Tenanta zatvara samo potpisan odgovor `none`,
+`suspended` ili `expired` (legitimni ishodi po ugovoru). Sve ostalo je ispad: tenant drži poslednje potpisom provereno
+stanje do njegovog `grace_until` (inače `current_period_end`), nikad duže; tenant bez proverenog stanja je `none`.
+
+| Ishod | Šta je za hub | Tenant | `/health` i log |
+|---|---|---|---|
+| 200, potpisan `active` | odgovor | moduli i limiti iz payload-a | — |
+| 200, potpisan `none` (i nepoznat ispravan UUID), `suspended`, `expired` | odgovor | zatvoren odmah, i kroz kasniji ispad i restart | — |
+| 200, potpisan `error` (npr. promena kataloga) | ispad | drži poslednje provereno stanje | „nije dostupan N h" |
+| 200 bez `signed`, nevažeći potpis, tuđ ili zastareo payload, loš oblik | ispad | drži | „Potpis … nije prihvaćen N h" |
+| 401 `token_invalid`, 403 `forbidden_role` | odbijen servisni token | drži (pogrešan token ne sme tiho da gasi hotele) | glasno: `credential: "refused"` na `/health`, `error` u logu jednom po kodu |
+| 404 (za klijenta ne postoji; samo pogrešna ruta ili URL) | ispad | drži | „nije dostupan N h" |
+| 422 (`unknown_field`, `validation_error`: loš UUID, polje ili `nonce`, bez `signed`) | ispad (`SignedCheckUnsupported`) | drži | „ne podržava potpisanu proveru N h" |
+| 429 `rate_limited` | ispad (`AdminPanelThrottled`) | drži; taj tenant se ponovo pita tek posle 5 min plus nasumičnih 0–60 s (po tenantu, ne za ceo token) | „ograničava broj provera (429) N h" |
+| 5xx (i `503 no_signing_key`), mreža, istek (5 s), preusmerenje | ispad | drži | „nije dostupan N h" |
+| `HUB_CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_TOKEN` ili `HUB_ROOT_KEYSET` nisu postavljeni | ispad | drži | „nije dostupan N h" |
+
+Upis u `tenant_licence` je uslovan: odgovor na proveru koja je počela ranije, a stigla kasnije, ne prepisuje noviji
+proveren red (`answered_at`); nepotvrđen red od pre `0009` (`verified = false`) se uvek prepisuje. Isto važi za keš u
+memoriji.
+
 Oblik potpisanog payload-a (proveren 2026-12-21 prema Admin Panel `origin/master` `aa78f20`,
 `apps/admin-api/src/hosted-api/signed-check.ts`; sva polja su uvek prisutna, `null` znači „ne važi"). Hub čita
 snake_case polja iz `signed.payload`, ne camelCase polja sa vrha:
@@ -248,7 +269,7 @@ Potpis: Ed25519 nad RFC 8785 kanonskim JSON-om payload-a, base64url bez dopune.
   (`tenant_licence.verified`, migracija `0009`).
 - Drugo polje u telu je 422 `unknown_field`, neispravna vrednost (ne-UUID, loš `nonce`) 422 `validation_error`; za
   hub su oba ispad sa porukom o ažuriranju Admin Panela, ne zatvaranje tenanta. Ruta ima `HostedThrottlerGuard`:
-  prekoračenje je 429 `rate_limited`, za hub „ne odgovara".
+  prekoračenje je 429 `rate_limited`: za hub ispad sa razmakom po tenantu (tabela gore), nikad zatvaranje.
 - `hotel-api` ovu rutu ne zove (koristi `/v1/installations/activate`, `/v1/license`, `/v1/heartbeat`, `/v1/keys`).
 
 **Pin korenog skupa (`HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET`):** isti parser (`@hotel/hub-protocol` `parseRootKeySet`,
