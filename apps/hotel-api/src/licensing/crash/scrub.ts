@@ -48,8 +48,10 @@ const PG_TEXT = new RegExp(
 );
 const FRAME = /^\s+at\s/;
 const FRAME_PARTS = /^\s+at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/;
-const FUNCTION_NAME = /^[\w$.<>[\] ]{1,120}$/;
-const FILE_NAME = /^[\w.@+-]{1,100}$/;
+// One identifier path (Object.<anonymous>, Class.method), optionally after `new ` or `async `; no free spaces.
+const FUNCTION_NAME = /^(?:(?:new|async) )?[\w$.<>]{1,120}$/;
+// A plain file name: no @ or + (an e-mail address is not a file name).
+const FILE_NAME = /^[\w.-]{1,100}$/;
 const NODE_INTERNAL = /^node:[\w/.-]{1,100}$/;
 
 export interface ScrubbedError {
@@ -89,13 +91,32 @@ function plainFrame(line: string): string {
   return fn && FUNCTION_NAME.test(fn) ? `    at ${fn} (${where})` : `    at ${where}`;
 }
 
+/**
+ * The frame lines of error.stack after its header. The header repeats the raw message, and a message line
+ * that starts with spaces and "at " (a guest's note in a Drizzle "params:" dump, say) looks like a frame,
+ * so the whole message is cut off first: it must start on the first line of the stack and is removed by
+ * exact match, line breaks included. A stack whose header does not hold the message gives no frames.
+ */
+function framesOf(error: unknown): string[] {
+  if (typeof error !== 'object' || error === null) return [];
+  const { stack, message } = error as { stack?: unknown; message?: unknown };
+  if (typeof stack !== 'string') return [];
+  let rest: string;
+  if (typeof message === 'string' && message !== '') {
+    const at = stack.indexOf(message);
+    if (at < 0 || stack.slice(0, at).includes('\n')) return [];
+    rest = stack.slice(at + message.length);
+  } else {
+    const nl = stack.indexOf('\n');
+    rest = nl < 0 ? '' : stack.slice(nl);
+  }
+  return rest.split('\n').filter((line) => FRAME.test(line)).map(plainFrame);
+}
+
 export function scrubError(error: unknown): ScrubbedError {
   const { name, message: raw } = describeError(error);
   const message = raw.slice(0, MAX_MESSAGE);
-  const frames =
-    typeof error === 'object' && error !== null && typeof (error as { stack?: unknown }).stack === 'string'
-      ? (error as { stack: string }).stack.split('\n').filter((line) => FRAME.test(line)).map(plainFrame)
-      : [];
+  const frames = framesOf(error);
   // The header is rebuilt from the scrubbed message: Error.stack starts with the raw one.
   const header = message.startsWith(name) ? message : `${name}: ${message}`;
   const stack = [header, ...frames].join('\n').slice(0, MAX_STACK);

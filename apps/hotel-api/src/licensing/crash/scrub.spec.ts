@@ -179,6 +179,61 @@ describe('scrubError', () => {
       expect(out.stack).not.toMatch(/ugo|Ugo|home|Users/);
     });
 
+    // Review finding (VISOK): the stack header repeats the raw message, and a message line that starts
+    // with spaces and "at " used to pass as a frame (and became frames[0], so also the fingerprint).
+    describe('a message line that looks like a frame is never a frame', () => {
+      const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI3NzcifQ.c2lnbmF0dXJl';
+      // One throw site for every case: the real frames are the same, so only the message differs.
+      const make = (message: string): Error => new Error(message);
+      const cases: Array<[string, string, string[]]> = [
+        ['e-mail as a file', 'x\n    at ana+vip@primer.test:1:1', ['ana', 'primer.test', '@']],
+        ['name as a function', 'x\n    at Petar Petrovic (a.js:1:1)', ['Petar', 'Petrovic']],
+        ['IP and port', 'x\n    at 203.0.113.77:5432:1', ['203.0.113']],
+        ['JWT as a function', `x\n    at ${JWT} (a.js:1:1)`, ['eyJ']],
+        ['several lines', 'Gost:\n  napomena\n    at Ana Markovic (soba.js:12:3)\n    at ana@primer.test:2:2', ['Ana', 'Markovic', 'primer']],
+      ];
+      it.each(cases)('%s: nothing of it in message or stack, and the fingerprint is that of the plain error', (_, message, leaks) => {
+        const plain = scrubError(make('x'));
+        const out = scrubError(make(message));
+        for (const leak of leaks) {
+          expect(out.message).not.toContain(leak);
+          expect(out.stack).not.toContain(leak);
+        }
+        // The first frame is the throw site in make(), the same for both; later frames are the callers.
+        expect(out.stack.split('\n')[1]).toBe(plain.stack.split('\n')[1]);
+        expect(out.stack.split('\n')[1]).toMatch(/^\s+at make \(scrub\.spec\.ts:\d+:\d+\)$/);
+        expect(out.fingerprint).toBe(plain.fingerprint);
+      });
+
+      it('a Drizzle "Failed query ... params:" dump with a guest note on several lines (22P02 cause)', () => {
+        const note = 'Gost kasni\n    at Petar Petrovic (napomena.js:1:1)\n    at petar@primer.test:9:9';
+        const err = Object.assign(make(`Failed query: update stay set note = $1\nparams: ${note}`), {
+          cause: pgError('invalid input syntax for type uuid: "abc"', '22P02'),
+        });
+        const out = scrubError(err);
+        expect(out.message).toBe('invalid input syntax for type uuid [22P02]');
+        for (const leak of ['Petar', 'Petrovic', 'petar', 'primer', 'napomena', 'Gost']) expect(out.stack).not.toContain(leak);
+        expect(out.stack.split('\n')[1]).toBe(scrubError(make('x')).stack.split('\n')[1]);
+      });
+
+      it('a stack whose header does not hold the message gives no frames at all (fail closed)', () => {
+        const err = make('x');
+        err.stack = 'Error: something else\n    at Petar Petrovic (a.js:1:1)\n    at f (b.js:1:1)';
+        expect(scrubError(err).stack).toBe('Error');
+      });
+
+      it('a real frame line keeps only an identifier as function and a plain file name', () => {
+        const err = make('x');
+        err.stack = 'Error: x\n    at Petar Petrovic (a.js:1:1)\n    at ana+vip@primer.test:1:1\n    at new Foo (b.js:2:2)\n    at async Bar.run (c.js:3:3)';
+        expect(scrubError(err).stack.split('\n').slice(1)).toEqual([
+          '    at a.js:1:1',
+          '    at <file>:1:1',
+          '    at new Foo (b.js:2:2)',
+          '    at async Bar.run (c.js:3:3)',
+        ]);
+      });
+    });
+
     it('a frame with a file name that is not a plain name loses it', () => {
       const err = new Error('x');
       err.stack = 'Error: x\n    at f (/srv/Petar Petrovic (Beograd).js:1:1)';
