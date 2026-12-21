@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
@@ -9,7 +9,9 @@ describe('CrashReporter (unit)', () => {
   let dir: string;
   let reporter: CrashReporter;
   const make = (execute: jest.Mock) => {
-    reporter = new CrashReporter({ execute } as never, () => new Date(), {} as never);
+    // enqueue runs in a transaction: the fake one hands the same execute to the callback.
+    const transaction = (fn: (tx: { execute: jest.Mock }) => Promise<unknown>) => fn({ execute });
+    reporter = new CrashReporter({ execute, transaction } as never, () => new Date(), {} as never);
     reporter.start();
   };
 
@@ -67,11 +69,68 @@ describe('CrashReporter (unit)', () => {
   it('forgets the fingerprint when the report could not be queued, so the next identical error is tried again', async () => {
     const execute = jest.fn().mockRejectedValueOnce(new Error('baza je pala')).mockResolvedValue({ rows: [{ n: '0' }] });
     make(execute);
-    ServerErrors.emit({ kind: 'http_5xx', error: new Error('isti pad'), route: '/x' });
+    // One throw site, so both errors have one fingerprint: without forgetting it the second would be folded away.
+    const fail = () => new Error('isti pad');
+    ServerErrors.emit({ kind: 'http_5xx', error: fail(), route: '/x' });
     await reporter.idle();
     expect(execute).toHaveBeenCalledTimes(1);
-    ServerErrors.emit({ kind: 'http_5xx', error: new Error('isti pad'), route: '/x' });
+    ServerErrors.emit({ kind: 'http_5xx', error: fail(), route: '/x' });
     await reporter.idle();
     expect(execute.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('control for the test above: an identical error that WAS queued is folded away inside the window', async () => {
+    const execute = jest.fn().mockResolvedValue({ rows: [{ n: '0' }] });
+    make(execute);
+    const fail = () => new Error('isti pad');
+    ServerErrors.emit({ kind: 'http_5xx', error: fail(), route: '/x' });
+    await reporter.idle();
+    const calls = execute.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    ServerErrors.emit({ kind: 'http_5xx', error: fail(), route: '/x' });
+    await reporter.idle();
+    expect(execute.mock.calls.length).toBe(calls);
+  });
+
+  it('a spool that cannot be written is logged without the report, not swallowed', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      process.env.HOTEL_CRASH_SPOOL_DIR = join(dir, 'nema-ga');
+      make(jest.fn());
+      ServerErrors.emit({ kind: 'uncaught_exception', error: new Error('ana@primer.test'), route: null });
+      const lines = warn.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => /spool/.test(l))).toBe(true);
+      expect(lines.join('\n')).not.toContain('primer');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  unix('the default spool directory is a private 0700 directory of this user, not the shared temp directory', () => {
+    delete process.env.HOTEL_CRASH_SPOOL_DIR;
+    make(jest.fn());
+    ServerErrors.emit({ kind: 'uncaught_exception', error: new Error('x'), route: null });
+    const own = join(tmpdir(), `hotel-crash-spool-${process.getuid!()}`);
+    try {
+      expect(statSync(own).mode & 0o777).toBe(0o700);
+      expect(statSync(join(own, 'hotel-crash-spool.jsonl')).isFile()).toBe(true);
+      expect(existsSync(join(tmpdir(), 'hotel-crash-spool.jsonl'))).toBe(false);
+    } finally {
+      rmSync(join(own, 'hotel-crash-spool.jsonl'), { force: true });
+    }
+  });
+
+  unix('refuses a configured spool directory that others may write to', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      chmodSync(dir, 0o777);
+      make(jest.fn());
+      ServerErrors.emit({ kind: 'uncaught_exception', error: new Error('x'), route: null });
+      expect(existsSync(join(dir, 'hotel-crash-spool.jsonl'))).toBe(false);
+      expect(warn.mock.calls.some((c) => /not a private directory/.test(String(c[0])))).toBe(true);
+    } finally {
+      chmodSync(dir, 0o700);
+      warn.mockRestore();
+    }
   });
 });

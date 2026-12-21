@@ -278,16 +278,12 @@ describe('crash reports (e2e)', () => {
         const keep = good('ostaje');
         writeFileSync(file, `${JSON.stringify({ ...good('x'), reportId: 'nije-uuid' })}\n${JSON.stringify(keep)}\n`);
         const db = ta.app.get<Db>(DB);
-        const original = db.execute.bind(db);
-        // Only the insert fails, as when the database drops out between two statements.
-        const execute = jest.spyOn(db, 'execute').mockImplementation(((query: { queryChunks?: unknown }) =>
-          /INSERT INTO crash_report_outbox/.test(JSON.stringify(query.queryChunks ?? ''))
-            ? Promise.reject(new Error('baza je pala'))
-            : original(query as never)) as never);
+        // Only the queueing fails (it runs in its own transaction), as when the database drops out between two statements.
+        const transaction = jest.spyOn(db, 'transaction').mockRejectedValue(new Error('baza je pala'));
         try {
           await reporter.runOnce().catch(() => undefined);
         } finally {
-          execute.mockRestore();
+          transaction.mockRestore();
         }
         expect(readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).reportId)).toEqual([keep.reportId]);
 
@@ -466,6 +462,35 @@ describe('crash reports (e2e)', () => {
     crash('ovaj ne stane');
     await reporter.idle();
     expect(await rows()).toHaveLength(MAX_QUEUED);
+  });
+
+  // Review finding: count, then insert, in two statements let concurrent errors pass the cap together.
+  it('concurrent errors never push the queue past the cap', async () => {
+    await ta.testDb.pool.query(
+      `INSERT INTO crash_report_outbox (report_id, occurred_at, fingerprint, version, message)
+       SELECT gen_random_uuid(), now(), 'fp' || g, '0.2.0', 'm' FROM generate_series(1, $1::int) g`,
+      [MAX_QUEUED - 5],
+    );
+    for (let i = 0; i < 40; i += 1) crash(`istovremeni_${i}`);
+    await reporter.idle();
+    expect(await rows()).toHaveLength(MAX_QUEUED);
+  });
+
+  // Review finding: with HOTEL_CRASH_REPORTS=false the sender returned before the cleanup, so rows stayed for ever.
+  it('HOTEL_CRASH_REPORTS=false still deletes reports older than 7 days', async () => {
+    await ta.testDb.pool.query(
+      `INSERT INTO crash_report_outbox (report_id, occurred_at, fingerprint, version, message, created_at) VALUES
+         (gen_random_uuid(), now(), 'a', '0.2.0', 'stari', now() - interval '8 days'),
+         (gen_random_uuid(), now(), 'c', '0.2.0', 'nov', now() - interval '6 days')`,
+    );
+    process.env.HOTEL_CRASH_REPORTS = 'false';
+    try {
+      expect(await reporter.runOnce()).toEqual({ sent: 0, refused: 0, retried: 0 });
+    } finally {
+      delete process.env.HOTEL_CRASH_REPORTS;
+    }
+    expect((await rows()).map((r) => r.message)).toEqual(['nov']);
+    expect(crashRequests()).toHaveLength(0);
   });
 
   it('deletes reports older than 7 days, sent or not, and keeps the newer ones', async () => {

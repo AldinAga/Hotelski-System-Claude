@@ -1,5 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync, type Stats } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeSync,
+  type Stats,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
@@ -180,39 +194,57 @@ export class CrashReporter implements OnModuleDestroy {
     this.pending.add(task);
   }
 
+  /** Count and insert under one transaction-scoped advisory lock: concurrent errors cannot push the queue past the cap. */
   private async enqueue(
     scrubbed: { message: string; stack: string; fingerprint: string },
     context: Record<string, unknown>,
     at: Date,
     reportId: string = randomUUID(),
   ): Promise<boolean> {
-    const queued = await this.db.execute<{ n: string }>(
-      sql`SELECT count(*)::text AS n FROM crash_report_outbox WHERE sent_at IS NULL AND refused_at IS NULL`,
-    );
-    if (Number(queued.rows[0]?.n ?? 0) >= MAX_QUEUED) return false;
-    await this.db.execute(sql`
-      INSERT INTO crash_report_outbox (report_id, occurred_at, next_attempt_at, fingerprint, version, message, stack, context)
-      VALUES (${reportId}::uuid, ${at.toISOString()}::timestamptz, ${at.toISOString()}::timestamptz, ${scrubbed.fingerprint}, ${APP_VERSION},
-              ${scrubbed.message}, ${scrubbed.stack}, ${JSON.stringify(context)}::jsonb)
-      ON CONFLICT (report_id) DO NOTHING`);
-    return true;
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('hotel:crash_report_outbox'))`);
+      const queued = await tx.execute<{ n: string }>(
+        sql`SELECT count(*)::text AS n FROM crash_report_outbox WHERE sent_at IS NULL AND refused_at IS NULL`,
+      );
+      if (Number(queued.rows[0]?.n ?? 0) >= MAX_QUEUED) return false;
+      await tx.execute(sql`
+        INSERT INTO crash_report_outbox (report_id, occurred_at, next_attempt_at, fingerprint, version, message, stack, context)
+        VALUES (${reportId}::uuid, ${at.toISOString()}::timestamptz, ${at.toISOString()}::timestamptz, ${scrubbed.fingerprint}, ${APP_VERSION},
+                ${scrubbed.message}, ${scrubbed.stack}, ${JSON.stringify(context)}::jsonb)
+        ON CONFLICT (report_id) DO NOTHING`);
+      return true;
+    });
   }
 
   /**
-   * HOTEL_CRASH_SPOOL_DIR should name a private directory that survives a container being recreated
-   * (the hosted compose mounts a volume there). The default, the system temp directory, is for development only.
+   * The spool path, or null when its directory is not safe. HOTEL_CRASH_SPOOL_DIR names a directory that survives
+   * a container being recreated (the hosted compose mounts a volume there); it must be a real directory owned by
+   * this process user and not writable by others. Without it the default is a private (0700) directory of this
+   * user under the temp directory, never the shared temp directory itself.
    */
-  private spoolFile(): string {
-    return join(process.env.HOTEL_CRASH_SPOOL_DIR ?? tmpdir(), 'hotel-crash-spool.jsonl');
+  private spoolFile(): string | null {
+    const configured = process.env.HOTEL_CRASH_SPOOL_DIR;
+    const dir = configured ?? join(tmpdir(), `hotel-crash-spool-${process.getuid?.() ?? 'user'}`);
+    if (!configured) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = lstatOrNull(dir);
+    const uid = process.getuid?.();
+    // Windows has no uid and no POSIX mode: only the directory check applies there.
+    const badMode = uid !== undefined && (st ? (st.mode & (configured ? 0o022 : 0o077)) !== 0 || st.uid !== uid : true);
+    if (!st || !st.isDirectory() || badMode) {
+      this.log.warn('crash spool directory is not a private directory of this user: nothing is spooled or read');
+      return null;
+    }
+    return join(dir, 'hotel-crash-spool.jsonl');
   }
 
   /**
    * Synchronous on purpose, best effort: it runs while the process is dying. Capped so a crash loop cannot fill the disk.
-   * Created private (0600) and never through a symbolic link.
+   * Created private (0600) and never through a symbolic link. A failure is logged (without the report), never silent.
    */
   private spool(scrubbed: { message: string; stack: string; fingerprint: string }, kind: string, at: Date): void {
     try {
       const file = this.spoolFile();
+      if (!file) return;
       if (existsSync(file) && statSync(file).size > SPOOL_MAX_BYTES) return;
       // openSync, not appendFileSync: only here can the flags be numbers (O_NOFOLLOW refuses a link, and is 0 on Windows).
       const fd = openSync(file, constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), SPOOL_FILE_MODE);
@@ -221,9 +253,40 @@ export class CrashReporter implements OnModuleDestroy {
       } finally {
         closeSync(fd);
       }
-    } catch {
-      // Nothing else can be done while the process is ending.
+    } catch (err) {
+      this.log.warn(`crash report not spooled (the spool is not writable): ${(err as { code?: unknown })?.code ?? 'error'}`);
     }
+  }
+
+  /** Reads the whole spool through one descriptor opened without following a link, and checked to be a plain file. */
+  private readSpool(file: string): { fd: number; data: Buffer } | null {
+    let fd: number;
+    try {
+      fd = openSync(file, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === 'ENOENT') return null;
+      if (code === 'ELOOP' || lstatOrNull(file)?.isSymbolicLink()) {
+        rmSync(file, { force: true }); // removes the link, not what it points to
+        this.log.warn('crash spool was a symbolic link: removed, not read');
+        return null;
+      }
+      throw err;
+    }
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      closeSync(fd);
+      this.log.warn('crash spool is not a plain file: not read');
+      return null;
+    }
+    const data = Buffer.alloc(st.size);
+    let read = 0;
+    while (read < st.size) {
+      const n = readSync(fd, data, read, st.size - read, read);
+      if (n === 0) break;
+      read += n;
+    }
+    return { fd, data: data.subarray(0, read) };
   }
 
   /**
@@ -233,14 +296,28 @@ export class CrashReporter implements OnModuleDestroy {
    */
   private async importSpool(): Promise<void> {
     const file = this.spoolFile();
-    const stat = lstatOrNull(file);
-    if (!stat) return; // no spool file
-    if (stat.isSymbolicLink()) {
-      rmSync(file, { force: true }); // removes the link, not what it points to
-      this.log.warn('crash spool was a symbolic link: removed, not read');
-      return;
+    if (!file) return;
+    const opened = this.readSpool(file);
+    if (!opened) return; // no spool file, or one that is not read
+    const { fd, data: taken } = opened;
+    try {
+      await this.importLines(fd, file, taken);
+    } finally {
+      closeSync(fd);
     }
-    const taken = readFileSync(file);
+  }
+
+  /** Drops spool files older than the 7 day retention, whether reports are on or off. */
+  private expireSpool(now: Date): void {
+    const file = this.spoolFile();
+    const st = file ? lstatOrNull(file) : null;
+    if (file && st && now.getTime() - st.mtimeMs > RETENTION_MS) {
+      rmSync(file, { force: true });
+      this.log.warn('crash spool older than 7 days: removed');
+    }
+  }
+
+  private async importLines(fd: number, file: string, taken: Buffer): Promise<void> {
     const keep: string[] = [];
     let dropped = 0;
     let full = 0;
@@ -259,11 +336,17 @@ export class CrashReporter implements OnModuleDestroy {
         failure = err;
       }
     }
-    // Keep what was appended while this ran.
-    const rest = readFileSync(file).subarray(taken.length);
+    // Keep what was appended while this ran; read and rewrite through the same descriptor, never by path.
+    const size = fstatSync(fd).size;
+    const rest = Buffer.alloc(Math.max(0, size - taken.length));
+    if (rest.length > 0) readSync(fd, rest, 0, rest.length, taken.length);
     const remaining = Buffer.concat([Buffer.from(keep.map((l) => `${l}\n`).join(''), 'utf8'), rest]);
-    if (remaining.length > 0) writeFileSync(file, remaining, { mode: SPOOL_FILE_MODE });
-    else rmSync(file, { force: true });
+    if (remaining.length > 0) {
+      ftruncateSync(fd, 0);
+      writeSync(fd, remaining, 0, remaining.length, 0);
+    } else {
+      rmSync(file, { force: true });
+    }
     if (dropped > 0) this.log.warn(`crash spool: ${dropped} line(s) that are not reports were dropped`);
     if (full > 0) this.log.warn(`crash spool: ${full} report(s) dropped, the queue is full (${MAX_QUEUED})`);
     if (failure) throw failure;
@@ -288,13 +371,19 @@ export class CrashReporter implements OnModuleDestroy {
 
   private async send(): Promise<SendResult> {
     const result: SendResult = { sent: 0, refused: 0, retried: 0 };
-    if (!this.enabled()) return result;
     await this.idle();
     const now = this.clock();
+    // The 7 day retention holds whether reports are on or off: HOTEL_CRASH_REPORTS=false must not keep rows for ever.
     if (now.getTime() - this.lastCleanup >= CLEANUP_EVERY_MS) {
       this.lastCleanup = now.getTime();
       await this.cleanup(now);
+      try {
+        this.expireSpool(now);
+      } catch (err) {
+        this.log.warn(`crash spool not checked: ${(err as { code?: unknown })?.code ?? 'error'}`);
+      }
     }
+    if (!this.enabled()) return result;
     await this.importSpool().catch((err: unknown) => this.log.warn(`crash spool not imported: ${err instanceof Error ? err.name : 'error'}`));
     const signed = this.moduleRef.get(LicenceService, { strict: false }).auth();
     if (!signed) return result;
