@@ -750,6 +750,72 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
   });
 
+  // PR #19 review, finding 1: the 429 hold is only for an active answer without dates. One with graceUntil holds
+  // by its own terms, never past them, and one whose graceUntil has already run out is not revived.
+  it('a 429 does not hold an answer with graceUntil past its graceUntil (long Retry-After inside the grace)', async () => {
+    const { id, clientId } = await tenant('a');
+    const start = clock;
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active', graceUntil: new Date(start + 30 * 60_000).toISOString() });
+    expect(await licence.modules(id)).toEqual(active);
+    licence.random = () => 0;
+    clock = start + 25 * 60_000;
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    expect(await licence.modules(id)).toEqual(active);
+    clock = start + 30 * 60_000 - 1;
+    expect(await licence.modules(id)).toEqual(active);
+    clock = start + 30 * 60_000;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('a 429 does not revive an answer whose graceUntil ran out just before it', async () => {
+    const { id, clientId } = await tenant('a');
+    const start = clock;
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.core'],
+      limits: {},
+      graceUntil: new Date(start + 3 * 60_000).toISOString(),
+    });
+    await licence.modules(id);
+    licence.random = () => 0;
+    clock = start + LICENCE_CACHE_MS;
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+    clock = start + 30 * 60_000;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('a 429 after a signed suspended keeps it suspended', async () => {
+    const { id, clientId } = await tenant('a');
+    const suspended = { status: 'suspended', modules: [], limits: {} };
+    fake.setAnswer(clientId, { status: 'suspended', modules: [], limits: {} });
+    expect(await licence.modules(id)).toEqual(suspended);
+    clock += LICENCE_CACHE_MS;
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    expect(await licence.modules(id)).toEqual(suspended);
+    clock += 30 * 60_000;
+    expect(await licence.modules(id)).toEqual(suspended);
+  });
+
+  // The boundary: held, or ran out less than LICENCE_CACHE_MS before the 429 (received under 10 minutes ago).
+  it('a 429 holds an active answer without dates received under 10 minutes ago, and does not revive an older one', async () => {
+    const a = await tenant('a');
+    const b = await tenant('b');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    for (const t of [a, b]) fake.setAnswer(t.clientId, { ...active, subscriptionStatus: 'active' });
+    const received = clock;
+    await licence.modules(a.id);
+    await licence.modules(b.id);
+    licence.random = () => 0;
+    fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+    clock = received + 2 * LICENCE_CACHE_MS - 1;
+    expect(await licence.modules(a.id)).toEqual(active);
+    clock = received + 2 * LICENCE_CACHE_MS;
+    expect(await licence.modules(b.id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
   // Follow-up of #18, A4: a hub clock set back before the receipt does not make an old answer fresh again.
   it('a clock set back before the receipt does not stretch the 5 minute window of an answer without dates', async () => {
     const { id, clientId } = await tenant('a');

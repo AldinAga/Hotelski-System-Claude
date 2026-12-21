@@ -50,9 +50,11 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrus
 // its own terms. A 429 (on the check or on GET /v1/keys) also backs off that
 // tenant alone for the larger of LICENCE_CACHE_MS and Retry-After (capped), plus
 // a random 0 to THROTTLE_JITTER_MS, so throttled tenants do not retry in step.
-// An active answer that was still held when the 429 came holds until that next
-// attempt (follow-up of #18), also when the next attempt is throttled again; a
-// restart during the backoff forgets this (it is not stored).
+// An active answer WITHOUT dates that was still held when the 429 came (or ran
+// out less than LICENCE_CACHE_MS before) holds until that next attempt, also
+// through another 429 (follow-up of #18). An answer with holdsUntil keeps its own
+// terms and is never held past them. A restart during the backoff forgets this
+// (not stored).
 //
 // Which answer is newer: the one with the later signed issued_at (the Admin
 // Panel's clock, not the hub's: an answer to a check that started earlier but was
@@ -307,9 +309,11 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       // heldUntil lives only in this process's cache: keep it when the newest answer is that same answer from the database.
       const cached = this.cache.get(tenantId);
       const lastHeldUntil = last && cached && cached.answeredAt === last.answeredAt ? (cached.heldUntil ?? last.heldUntil) : last?.heldUntil;
-      const heldEnd = last?.answer?.status === 'active' ? Math.max(last.receivedAt + LICENCE_CACHE_MS, lastHeldUntil ?? 0) : null;
+      // Only an active answer without dates: one with holdsUntil already holds by its own terms and never past them.
+      const datesless = last?.answer?.status === 'active' && last.holdsUntil === null;
+      const heldEnd = datesless ? Math.max(last!.receivedAt + LICENCE_CACHE_MS, lastHeldUntil ?? 0) : null;
       const stillHeld =
-        !!last && (held(last, now).status === 'active' || (heldEnd !== null && now >= heldEnd && now - heldEnd < LICENCE_CACHE_MS));
+        datesless && (held(last!, now).status === 'active' || (heldEnd !== null && now >= heldEnd && now - heldEnd < LICENCE_CACHE_MS));
       const kept: Entry = {
         answer: last?.answer ?? null,
         answeredAt: last?.answeredAt ?? 0,
@@ -390,6 +394,7 @@ function held(entry: Entry, now: number): TenantModules {
   // A hub clock set back before the receipt must not stretch the window (a negative age is not "fresh").
   const age = now - entry.receivedAt;
   if (age >= 0 && age < LICENCE_CACHE_MS) return a;
-  if (entry.heldUntil !== undefined && now >= entry.checkedAt && now < entry.heldUntil) return a;
+  // The 429 hold is only for an answer without dates; an answer with holdsUntil never holds past it.
+  if (entry.holdsUntil === null && entry.heldUntil !== undefined && now >= entry.checkedAt && now < entry.heldUntil) return a;
   return entry.holdsUntil !== null && Math.max(now, entry.receivedAt) < entry.holdsUntil ? a : NONE;
 }
