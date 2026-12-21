@@ -7,6 +7,7 @@ import {
   AdminPanelThrottled,
   AdminPanelUnavailable,
   CentralAdminClient,
+  CheckRejected,
   HubNotConfigured,
   type Limits,
   SignedAnswerRefused,
@@ -17,10 +18,10 @@ import {
  * Why the Admin Panel gives no usable answer: down, a signed answer the hub refused, a 422 (no signed check yet),
  * or a 429 (rate limited).
  */
-export type OutageKind = 'not_configured' | 'unreachable' | 'untrusted' | 'unsupported' | 'throttled';
+export type OutageKind = 'not_configured' | 'unreachable' | 'untrusted' | 'unsupported' | 'rejected' | 'throttled';
 
 /** /health names the most severe kind among the tenants in an outage, not the last one seen. */
-export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrusted', 'unsupported', 'unreachable', 'throttled'];
+export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrusted', 'unsupported', 'rejected', 'unreachable', 'throttled'];
 
 // What a tenant may use, from the Admin Panel (plan R5). Answers are kept
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
@@ -285,12 +286,14 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
           err instanceof HubNotConfigured
             ? 'not_configured'
             : err instanceof SignedAnswerRefused
-            ? 'untrusted'
-            : err instanceof SignedCheckUnsupported
-              ? 'unsupported'
-              : err instanceof AdminPanelThrottled
-                ? 'throttled'
-                : 'unreachable';
+              ? 'untrusted'
+              : err instanceof SignedCheckUnsupported
+                ? 'unsupported'
+                : err instanceof CheckRejected
+                  ? 'rejected'
+                  : err instanceof AdminPanelThrottled
+                    ? 'throttled'
+                    : 'unreachable';
         this.outages.set(tenantId, { since: this.outages.get(tenantId)?.since ?? now, kind });
         this.log.warn(`tenant ${tenantId}: ${err.message}`);
       }

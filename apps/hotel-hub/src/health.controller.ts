@@ -8,6 +8,7 @@ export const OUTAGE_MESSAGE: Record<OutageKind, (hours: number) => string> = {
   not_configured: (h) =>
     `Provera licence na hubu nije podešena ${h} h: HUB_ROOT_KEYSET, HUB_CENTRAL_ADMIN_URL ili HUB_CENTRAL_ADMIN_TOKEN nedostaje ili nije ispravan (razlog je u logu).`,
   unreachable: (h) => `Centralni admin nije dostupan ${h} h.`,
+  rejected: (h) => `Centralni admin odbija zahtev provere kao neispravan (422) ${h} h; proverite client_id tenanta (razlog je u logu).`,
   untrusted: (h) => `Potpis odgovora Centralnog admina nije prihvaćen ${h} h (proverite sat servera i HUB_ROOT_KEYSET).`,
   unsupported: (h) => `Centralni admin ne podržava potpisanu proveru ${h} h; ažurirajte Admin Panel.`,
   throttled: (h) => `Centralni admin ograničava broj provera (429) ${h} h; tenanti zadržavaju poslednje provereno stanje.`,

@@ -101,6 +101,14 @@ export class SignedCheckUnsupported extends AdminPanelUnavailable {
   }
 }
 
+/** A 422 that is not unknown_field: the Admin Panel refuses this request as invalid (e.g. validation_error). An outage. */
+export class CheckRejected extends AdminPanelUnavailable {
+  constructor(readonly code: string) {
+    super(`HTTP 422 ${code}: the Admin Panel refuses the check request as invalid`);
+    this.name = 'CheckRejected';
+  }
+}
+
 /**
  * 429 rate_limited: an interruption, never a licence answer (orchestrator ruling 2026-12-21). The last verified
  * answer holds as in any outage; TenantLicenceService backs off that tenant alone for 5 min plus a jitter.
@@ -185,7 +193,12 @@ export class CentralAdminClient {
     if (res.status === 401 || res.status === 403) {
       throw new AdminPanelRefused(res.status, codeOf(await readJson(res)) ?? `http_${res.status}`);
     }
-    if (res.status === 422) throw new SignedCheckUnsupported(codeOf(await readJson(res)));
+    if (res.status === 422) {
+      // unknown_field: an Admin Panel before PR #45 does not know nonce or installationId. Any other 422 says our request
+      // itself is wrong (validation_error: a client id that is not a UUID); updating the Admin Panel would not help.
+      const code = codeOf(await readJson(res));
+      throw code === 'unknown_field' || code === null ? new SignedCheckUnsupported(code) : new CheckRejected(code);
+    }
     if (res.status === 429) throw new AdminPanelThrottled(retryAfterMs(res.headers.get('retry-after'), this.now()));
     // 503 no_signing_key / signing_key_unavailable land here: an outage, the last verified answer holds.
     if (res.status !== 200) {
@@ -240,11 +253,12 @@ export class CentralAdminClient {
     const issued = Date.parse(issuedAt);
     const expires = Date.parse(expiresAt);
     // issued_at picks the key window (findKey), so a long lifetime would let a retired key sign "now" with an old date.
-    if (expires <= issued || expires - issued > CHECK_MAX_AGE_MS) throw bad('lifetime');
+    if (!(expires > issued && expires - issued <= CHECK_MAX_AGE_MS)) throw bad('lifetime');
     const now = this.now();
-    const clock = `hub clock ${new Date(now).toISOString()}; check the server clock (proverite sat servera)`;
-    if (issued > now + MAX_CLOCK_SKEW_MS) throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
-    if (now >= expires + MAX_CLOCK_SKEW_MS) throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
+    const clock = `hub clock ${Number.isFinite(now) ? new Date(now).toISOString() : 'not a time'}; check the server clock (proverite sat servera)`;
+    // Written to pass only on a positive comparison: a NaN clock (or date) fails every one of them.
+    if (!(issued <= now + MAX_CLOCK_SKEW_MS)) throw bad(`issued_at in the future (${issuedAt}, ${clock})`);
+    if (!(now < expires + MAX_CLOCK_SKEW_MS)) throw bad(`expired (expires_at ${expiresAt}, ${clock})`);
     const key = await this.key(base, keyId, new Date(issued));
     if (!key) throw bad('unknown key_id');
     let ok = false;

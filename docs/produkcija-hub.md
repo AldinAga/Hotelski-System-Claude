@@ -95,6 +95,28 @@ kopija obe baze pre prvog starta.
 
 ## Licenca tenanata: prvo puštanje, povratak slike i povučen ključ
 
+### Prvo puštanje posle `0009`
+
+Posle `0009` nijedan red u `tenant_licence` nije `verified`, pa hub nema šta da drži: ako prva potpisana provera ne
+uspe (Centralni admin bez potpisane provere, bez aktivnog ključa za potpis, pogrešan `HUB_ROOT_KEYSET`, sat), **svaki
+tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanja su zatvoreni. Zato pre deploy-a:
+
+1. Centralni admin sa potpisanom proverom (Admin Panel PR #45 ili noviji) radi, i ima aktivan ključ za potpis
+   (`GET /v1/keys` vraća skup sa aktivnim ključem; `POST /v1/licenses/check` ne vraća `503 no_signing_key`).
+2. `HUB_ROOT_KEYSET` je postavljen u env fajlu (potpisan koren iz `GET /v1/keys`, kao za hotel-api).
+3. Probna potpisana provera pre puštanja: na stagingu isti Centralni admin i isti koren, jedan tenant sa pravom
+   licencom, `/health` huba posle prvog zahteva na sajt tenanta.
+4. Posle deploy-a: posle 3 min (`STARTUP_GRACE_MS`) `/health` huba je 200 bez `licence_never_verified`; hub sam
+   proverava jednog tenanta pri startu, pa ne treba čekati saobraćaj.
+
+### Povučen ili rotiran ključ
+
+Hub veruje samo ključevima do kojih stigne od `HUB_ROOT_KEYSET` kroz `GET /v1/keys?since=`. Kad Centralni admin
+povuče ključ ili zameni koren, odgovori potpisani novim ključem do kog lanac ne vodi se odbijaju („Potpis … nije
+prihvaćen" na `/health`), a tenanti drže poslednje provereno stanje do svog `grace_until`. Lek: novi potpisan koren
+iz `GET /v1/keys` upisati u `HUB_ROOT_KEYSET` (i u `PRODUCTION_ROOT_PUBLIC_KEYS` ako se promenio koren), pa restart
+`hub-api`.
+
 ### Povratak slike posle migracija `0009` i `0010`
 
 Migracije se ne vraćaju: kolone `verified` (`0009`) i `received_at` (`0010`) ostaju, a starija slika ih ne čita.

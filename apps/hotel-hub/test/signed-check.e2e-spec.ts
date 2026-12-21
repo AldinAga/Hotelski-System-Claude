@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import {
   AdminPanelUnavailable,
   CentralAdminClient,
+  CheckRejected,
   MAX_RETRY_AFTER_MS,
   retryAfterMs,
   SignedAnswerRefused,
@@ -271,6 +272,29 @@ describe('signed licence check (CentralAdminClient)', () => {
       const err = await client.check(clientId, installationId).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(SignedCheckUnsupported);
       expect((err as Error).message).toMatch(/HTTP 422 unknown_field.*PR #45/);
+    });
+
+    // Follow-up of #14 review: a 422 for our own bad request is not "update the Admin Panel".
+    it('422 validation_error (e.g. a client id that is not a UUID) is CheckRejected, without the update advice', async () => {
+      fake.setRefusal({ status: 422, code: 'validation_error' });
+      const err = await client.check(clientId, installationId).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(CheckRejected);
+      expect(err).not.toBeInstanceOf(SignedCheckUnsupported);
+      expect((err as Error).message).not.toMatch(/PR #45|update/i);
+    });
+
+    // Follow-up of #14 review: a 404 is a wrong route or URL, never "no such client" (that is a signed none).
+    it('404 is an outage (AdminPanelUnavailable naming HTTP 404), never an answer', async () => {
+      fake.setRefusal({ status: 404, code: 'not_found' });
+      const err = await client.check(clientId, installationId).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AdminPanelUnavailable);
+      expect((err as Error).message).toMatch(/HTTP 404 not_found/);
+    });
+
+    // Follow-up of #14 review: freshness checks written so that NaN fails them.
+    it('a hub clock that is not a number refuses every answer instead of letting it through', async () => {
+      client.now = () => Number.NaN;
+      await refused(/signed answer refused: (issued_at in the future|expired).*not a time/);
     });
   });
 
