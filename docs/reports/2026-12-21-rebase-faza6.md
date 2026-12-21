@@ -3,6 +3,14 @@
 Grana `phase-6-licensing-rebased` je `origin/phase-6-licensing` (`bddc55d`) prebačena na `origin/master`
 (`ba54495`, sa #6 do #13). Stara grana nije dirana, ništa nije pushovano.
 
+**Drugi rebase (isti dan):** grana je ponovo prebačena na `origin/master` `0979048` (#14, potpisana provera huba).
+Jedini konflikt je bio `docs/contracts/admin-panel.md`, korak 3 podešavanja vlasnika: zadržan je masterov
+`http://<NAS>:4100` i PR-ova rečenica o budućem manifestu `0.2.0`. Jedna PR-ova pomena `192.168.1.199:4100` je
+usklađena na `<NAS>:4100` kao ostatak dokumenta. Svi redovi mastera o hubu i potpisanoj proveri su na mestu (od
+redova mastera fale samo oni koje je PR namerno zamenio: stari opis heartbeata `{ version }`, napomena o `0.0.0` i
+uvod odeljka zahteva). Hub migracija `0009` iz mastera ne sudara se ni sa čim iz PR-a; `0020` ostaje. Otisak
+lažnog JWT-a u `.gitleaksignore` je osvežen na novi SHA. SHA-ovi u tabeli ispod su iz prvog prolaza.
+
 ## Kako
 
 Običan `git rebase origin/master`, commit po commit, sa `rerere`. PR je imao 40 commitova, od toga 8 spajanja
@@ -111,7 +119,8 @@ daje samo `A 0020_platform_telemetry.sql`. Nijedna postojeća migracija nije men
 - `pnpm-lock.yaml`, `vendor/` i `product/manifest.json` su isti kao u `master`-u. PR ne uvodi nove zavisnosti
   (u `package.json` menja samo `version`).
 - `gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`: no leaks found. Izmišljeni JWT iz testa
-  scrubbera (commit `54df6fe`, iz PR-a) dodat je u `.gitleaksignore` po otisku, kao ostali lažni pozitivi.
+  scrubbera (commit `56f5642` posle drugog rebase-a, iz PR-a) je u `.gitleaksignore` po otisku, kao ostali lažni
+  pozitivi.
 
 ## Šta nije urađeno
 
@@ -119,7 +128,7 @@ daje samo `A 0020_platform_telemetry.sql`. Nijedna postojeća migracija nije men
   su proverena čitanjem i grep-om, ne kompajlerom.
 - Međucommitovi rebase-a nisu pojedinačno proveravani da se grade; i u originalnom PR-u neki ne bi (npr. `b02aac1`
   importuje `CrashReporter` pre commita koji ga dodaje).
-- Unos u `.gitleaksignore` je vezan za SHA `54df6fe`; novi rebase ili squash ga menja i unos treba osvežiti.
+- Unos u `.gitleaksignore` je vezan za SHA `56f5642`; novi rebase ili squash ga menja i unos treba osvežiti.
 - Nova grana prati `origin/phase-6-licensing` (tako je napravljena); push mora sa eksplicitnim refspec-om
   (`git push origin phase-6-licensing-rebased`), inače bi `git push` ciljao staru granu.
 - Ručno je izmenjena jedna rečenica u `CLAUDE.md` grane (manifest ostaje `0.1.0`) i dodat jedan red u

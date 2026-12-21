@@ -6,4 +6,4 @@ eb1126b8146674daa7c3c2904b391e29e74c8315:apps/hotel-hub/test/sites.e2e-spec.ts:g
 # base64 of the text "not-a-keyset" as a malformed HOTEL_ROOT_KEYSET in a test, no secret (built at run time since 5e2ac24; the commit is already in PR #8).
 99885b20bc0ca1424a7fb36e21908831aefa86f4:apps/hotel-api/src/production-guard.spec.ts:generic-api-key:139
 # A made-up JWT ({"alg":"HS256"} / {"sub":"123456"} / "signature") that the crash scrubber must drop; phase 6, rebased commit.
-54df6fe1ada2faf73715938a7b69971701abe9ee:apps/hotel-api/src/licensing/crash/scrub.spec.ts:jwt:56
+56f5642886f2c06adc843a48e390f2e58dae9f9b:apps/hotel-api/src/licensing/crash/scrub.spec.ts:jwt:56
