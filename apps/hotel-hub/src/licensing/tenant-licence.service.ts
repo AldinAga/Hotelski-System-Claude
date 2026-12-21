@@ -16,9 +16,12 @@ import { AdminPanelRefused, AdminPanelUnavailable, CentralAdminClient, type Limi
 // still runs. A tenant with no known answer is `none`. The last answer is kept
 // in tenant_licence too, so a hub restarted during an outage still knows it.
 //
-// The answer is trusted as the Admin Panel's (HTTP with the hub's
-// hosted_service token); it is not a signed licence. The signed licence the
-// installation sends at pairing only proves who the tenant is.
+// Only a signed answer counts (CentralAdminClient verifies it against the key
+// set from HUB_ROOT_KEYSET and binds it to this request's nonce, client and the
+// tenant's live installation); an unsigned or unverified answer is an outage,
+// never `active`. 503 no_signing_key is an outage too: the last verified answer
+// holds by its own terms, never longer. The signed licence the installation
+// sends at pairing only proves who the tenant is.
 //
 // A 401/403 (our token refused) is logged once at error level with the Admin
 // Panel's code, and /health shows it until an answer comes back. Any other
@@ -96,10 +99,10 @@ export class TenantLicenceService {
   }
 
   /**
-   * A token of another product is not refused by /v1/licenses/check: the product
-   * comes from the token, so the answer is about that product. Modules outside
-   * `hotel.*` give it away; they grant nothing here (routes ask for hotel.*
-   * modules), but say so once per change of what was seen.
+   * A token of another product gets a signed answer about that product, which
+   * the client refuses (payload.product). Modules outside `hotel.*` in a hotel
+   * answer still grant nothing here (routes ask for hotel.* modules), but say
+   * so once per change of what was seen.
    */
   private noteForeign(modules: string[]): void {
     const foreign = modules.filter((m) => !m.startsWith('hotel.')).sort().join(',');
@@ -110,10 +113,14 @@ export class TenantLicenceService {
   }
 
   private async refresh(tenantId: string, entry: Entry | undefined, now: number): Promise<TenantModules> {
-    const { rows } = await this.db.execute<{ client_id: string }>(sql`SELECT client_id FROM tenant WHERE id = ${tenantId}`);
+    // The live installation (at most one, installation_one_live) is sent so the signed answer names it.
+    const { rows } = await this.db.execute<{ client_id: string; installation_id: string | null }>(sql`
+      SELECT t.client_id, i.installation_id FROM tenant t
+        LEFT JOIN installation i ON i.tenant_id = t.id AND i.revoked_at IS NULL
+       WHERE t.id = ${tenantId}`);
     if (rows.length === 0) return NONE;
     try {
-      const a = await this.client.check(rows[0].client_id);
+      const a = await this.client.check(rows[0].client_id, rows[0].installation_id ?? undefined);
       if (this.refused) this.log.log('Admin Panel accepts the credential again');
       if (this.unreachable !== null) this.log.log('Admin Panel answers again');
       this.refused = null;

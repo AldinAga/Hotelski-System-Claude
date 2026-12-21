@@ -39,6 +39,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     fake = await startFakeCentralAdmin();
     process.env.HUB_CENTRAL_ADMIN_URL = fake.url;
     process.env.HUB_CENTRAL_ADMIN_TOKEN = HUB_TOKEN;
+    // The signed licence check verifies against this key set.
+    process.env.HUB_ROOT_KEYSET = JSON.stringify(fake.rootKeySet);
     db = await createTestDb();
     // The probe controller sits in the root module, which imports TenantsModule as a feature module would.
     const moduleRef = await Test.createTestingModule({ imports: [AppModule, TenantsModule], controllers: [ProbeController] })
@@ -57,12 +59,14 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     await fake.close();
     delete process.env.HUB_CENTRAL_ADMIN_URL;
     delete process.env.HUB_CENTRAL_ADMIN_TOKEN;
+    delete process.env.HUB_ROOT_KEYSET;
   });
 
   beforeEach(async () => {
     await db.truncate();
     fake.setDown(false);
     fake.setRefusal(null);
+    fake.setTamper(null);
     jest.restoreAllMocks();
     clock = Date.parse('2026-12-09T10:00:00Z');
     licence.now = () => clock;
@@ -99,7 +103,53 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
       { status: 'none', modules: [], limits: {} },
       { status: 'none', modules: [], limits: {} },
     ]);
-    expect(fake.checks.slice(before)).toEqual(t.map((x) => ({ clientId: x.clientId })));
+    // No installation is paired here, so the body is { clientId, nonce }, with a fresh nonce each time.
+    const sent = fake.checks.slice(before);
+    expect(sent.map((c) => [c.clientId, Object.keys(c).sort()])).toEqual(t.map((x) => [x.clientId, ['clientId', 'nonce']]));
+    for (const c of sent) expect(c.nonce).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(new Set(sent.map((c) => c.nonce)).size).toBe(sent.length);
+  });
+
+  it("sends the tenant's live installation, and the signed answer must name it", async () => {
+    const { id, clientId } = await tenant('a');
+    const installationId = randomUUID();
+    await db.pool.query("INSERT INTO installation (tenant_id, installation_id, credential_hash) VALUES ($1, $2, 'h1')", [id, installationId]);
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    const before = fake.checks.length;
+    expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
+    expect(fake.checks.slice(before)).toEqual([{ clientId, installationId, nonce: expect.any(String) }]);
+
+    // An answer about no installation (or another one) does not count.
+    fake.setTamper({ payload: (p) => ({ ...p, installation_id: null }) });
+    const other = await tenant('b');
+    fake.setAnswer(other.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    await db.pool.query("INSERT INTO installation (tenant_id, installation_id, credential_hash) VALUES ($1, $2, 'h2')", [other.id, randomUUID()]);
+    expect(await licence.modules(other.id)).toEqual({ status: 'none', modules: [], limits: {} });
+  });
+
+  it('503 no_signing_key is an outage: the last verified answer holds until its graceUntil, never longer', async () => {
+    const start = clock;
+    const { id, clientId } = await tenant('a');
+    const graceUntil = new Date(start + 3 * DAY_MS).toISOString();
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil });
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    expect(await licence.modules(id)).toEqual(active);
+
+    fake.setRefusal({ status: 503, code: 'no_signing_key' });
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(active);
+    expect(licence.credentialRefusal()).toBeNull();
+    expect(licence.adminPanelOutage()).toEqual({ since: new Date(clock).toISOString(), hours: 0 });
+    // Each new attempt during the 503 does not move the hold.
+    clock = Date.parse(graceUntil) - 1;
+    expect(await licence.modules(id)).toEqual(active);
+    clock = Date.parse(graceUntil);
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+
+    fake.setRefusal(null);
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(active);
+    expect(licence.adminPanelOutage()).toBeNull();
   });
 
   it('Admin Panel down 48 h: a licence that runs 10 more days keeps the tenant open; past its graceUntil it is none; one attempt per 5 minutes', async () => {

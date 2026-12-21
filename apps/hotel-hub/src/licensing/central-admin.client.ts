@@ -1,11 +1,23 @@
+import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { acceptKeySet, findKey, type KeySet, MAX_CLOCK_SKEW_MS, type PublicKeyEntry, verifyPayloadSignature } from '@platform/licensing';
+import { parseRootKeySet } from '../tenants/tenants.service';
 
 // POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check with a hosted_service token of
 // product `hotel` (plan R5; Admin Panel hosted-api.controller.ts and
-// hosted-api.service.ts). The product comes from the token, the body is exactly
-// { clientId }. Shapes: docs/contracts/admin-panel.md, "Faza 3".
+// hosted-api.service.ts). Body: { clientId, installationId?, nonce }. Only the
+// signed answer counts (Admin Panel docs/contracts/signed-license-check.md):
+// `signed` must verify against the key set trusted from HUB_ROOT_KEYSET through
+// GET /v1/keys?since=, name what was asked (product, client, installation,
+// nonce) and still be fresh. Anything else is AdminPanelUnavailable, never
+// `active`; the unsigned top-level fields are not read. Shapes:
+// docs/contracts/admin-panel.md, "Faza 3".
 
 export const CHECK_TIMEOUT_MS = 5_000;
+const PRODUCT = 'hotel';
+/** Upper bound on GET /v1/keys?since= pages walked in one go (as hotel-api key-chain.ts). */
+const MAX_KEY_PAGES = 10;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Limits as the Admin Panel gives them: a number is the cap, null is unlimited,
@@ -15,14 +27,14 @@ export type Limits = Record<string, number | null>;
 
 /**
  * An active answer: subscription trial, active or past_due, including the grace
- * after currentPeriodEnd. subscriptionStatus is also sent and not used.
+ * after current_period_end.
  */
 export interface ActiveAnswer {
   status: 'active';
   modules: string[];
   limits: Limits;
   /**
-   * Until when this licence holds by its own terms: graceUntil, else currentPeriodEnd (ISO), or null when
+   * Until when this licence holds by its own terms: grace_until, else current_period_end (ISO), or null when
    * neither is a readable time. Bounds how long the hub keeps the answer while the Admin Panel is down.
    */
   holdsUntil: string | null;
@@ -39,7 +51,7 @@ function isoTime(...values: unknown[]): string | null {
 /** An answer the hub acts on; `error` and anything unreadable throw AdminPanelUnavailable instead. Not active: no modules, no limits. */
 export type CheckAnswer = ActiveAnswer | { status: 'expired' | 'suspended' | 'none' };
 
-/** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, not configured). */
+/** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, unsigned or unverified, not configured). */
 export class AdminPanelUnavailable extends Error {
   constructor(reason: string) {
     super(`Admin Panel licence check unavailable: ${reason}`);
@@ -50,9 +62,9 @@ export class AdminPanelUnavailable extends Error {
 /**
  * 401 or 403: the Admin Panel refused our credential (401 token_invalid: unknown
  * or revoked; 403 forbidden_role: not a hosted_service token). Not an outage: it
- * does not fix itself. A token of another product is NOT refused here (the route
- * takes the product from the token) and answers 200 for that product; see
- * TenantLicenceService for how the hub notices it.
+ * does not fix itself. A token of another product is NOT refused by the route
+ * (it takes the product from the token); its signed payload names that product
+ * and fails the product check here.
  */
 export class AdminPanelRefused extends AdminPanelUnavailable {
   constructor(
@@ -65,48 +77,145 @@ export class AdminPanelRefused extends AdminPanelUnavailable {
   }
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((m) => typeof m === 'string');
 const isLimits = (v: unknown): v is Limits =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((x) => x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0));
+  isObject(v) && Object.values(v).every((x) => x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0));
+const codeOf = (body: unknown): string | null => {
+  const code = isObject(body) ? body.code : undefined;
+  return typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : null;
+};
 
 @Injectable()
 export class CentralAdminClient {
-  async check(clientId: string): Promise<CheckAnswer> {
+  /** Wall clock for the freshness of signed answers; a spec may move it. */
+  now: () => number = Date.now;
+  /** The key set trusted so far, and the HUB_ROOT_KEYSET it was walked from. */
+  private trusted: { root: string; keySet: KeySet } | null = null;
+
+  async check(clientId: string, installationId?: string): Promise<CheckAnswer> {
     // Read per call: the e2e specs point it at their fake Admin Panel.
     const base = process.env.HUB_CENTRAL_ADMIN_URL?.trim();
     const token = process.env.HUB_CENTRAL_ADMIN_TOKEN?.trim();
     if (!base || !token) throw new AdminPanelUnavailable('HUB_CENTRAL_ADMIN_URL or HUB_CENTRAL_ADMIN_TOKEN is not set');
-    let res: Response;
-    try {
-      res = await fetch(new URL('/v1/licenses/check', base), {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ clientId }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-      });
-    } catch (err) {
-      throw new AdminPanelUnavailable((err as Error).message);
-    }
+    const sentInstallation = installationId !== undefined && UUID.test(installationId) ? installationId.toLowerCase() : null;
+    // 32 characters of [A-Za-z0-9_-]: inside NONCE_PATTERN (16-64).
+    const nonce = randomBytes(24).toString('base64url');
+    const res = await this.fetch(base, '/v1/licenses/check', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(sentInstallation ? { clientId, installationId: sentInstallation, nonce } : { clientId, nonce }),
+    });
     if (res.status === 401 || res.status === 403) {
-      const code = ((await res.json().catch(() => null)) as { code?: unknown } | null)?.code;
-      throw new AdminPanelRefused(res.status, typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : `http_${res.status}`);
+      throw new AdminPanelRefused(res.status, codeOf(await res.json().catch(() => null)) ?? `http_${res.status}`);
     }
-    if (res.status !== 200) throw new AdminPanelUnavailable(`HTTP ${res.status}`);
-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    switch (body?.status) {
+    // 503 no_signing_key / signing_key_unavailable land here: an outage, the last verified answer holds.
+    if (res.status !== 200) {
+      const code = codeOf(await res.json().catch(() => null));
+      throw new AdminPanelUnavailable(`HTTP ${res.status}${code ? ` ${code}` : ''}`);
+    }
+    const body = (await res.json().catch(() => null)) as unknown;
+    const p = await this.verified(isObject(body) ? body.signed : undefined, base, { clientId, installationId: sentInstallation, nonce });
+    switch (p.result) {
       case 'active': {
-        const { modules, limits } = body;
+        const { modules, limits } = p;
         if (!isStrings(modules)) throw new AdminPanelUnavailable('modules');
         if (!isLimits(limits)) throw new AdminPanelUnavailable('limits');
-        return { status: 'active', modules, limits, holdsUntil: isoTime(body.graceUntil, body.currentPeriodEnd) };
+        return { status: 'active', modules, limits, holdsUntil: isoTime(p.grace_until, p.current_period_end) };
       }
       case 'expired':
       case 'suspended':
       case 'none':
-        return { status: body.status };
+        return { status: p.result };
       default:
-        throw new AdminPanelUnavailable(`status ${String(body?.status).slice(0, 40)}`);
+        throw new AdminPanelUnavailable(`result ${String(p.result).slice(0, 40)}`);
+    }
+  }
+
+  /** The payload of `signed` when it is a fresh, authentic answer to exactly this request; throws otherwise. */
+  private async verified(
+    signed: unknown,
+    base: string,
+    asked: { clientId: string; installationId: string | null; nonce: string },
+  ): Promise<Record<string, unknown>> {
+    const bad = (what: string) => new AdminPanelUnavailable(`signed answer refused: ${what}`);
+    if (!isObject(signed)) throw bad('missing');
+    const { payload: p, key_id: keyId, signature } = signed;
+    if (signed.format !== 1 || typeof keyId !== 'string' || typeof signature !== 'string' || !isObject(p)) throw bad('format');
+    if (p.type !== 'license_check') throw bad('type');
+    if (p.product !== PRODUCT) throw bad('product');
+    if (p.client_id !== asked.clientId) throw bad('client_id');
+    if (p.installation_id !== asked.installationId) throw bad('installation_id');
+    if (p.nonce !== asked.nonce) throw bad('nonce');
+    const issued = typeof p.issued_at === 'string' ? Date.parse(p.issued_at) : NaN;
+    const expires = typeof p.expires_at === 'string' ? Date.parse(p.expires_at) : NaN;
+    if (!Number.isFinite(issued) || !Number.isFinite(expires)) throw bad('dates');
+    const now = this.now();
+    if (issued > now + MAX_CLOCK_SKEW_MS) throw bad('issued_at in the future');
+    if (now >= expires + MAX_CLOCK_SKEW_MS) throw bad('expired');
+    const key = await this.key(base, keyId, new Date(issued));
+    if (!key) throw bad('unknown key_id');
+    let ok = false;
+    try {
+      ok = verifyPayloadSignature(p, signature, key.public_key);
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw bad('signature');
+    return p;
+  }
+
+  /** The key `keyId` valid at `at` in the trusted set; an unknown key walks GET /v1/keys?since= once, then asks again. */
+  private async key(base: string, keyId: string, at: Date): Promise<PublicKeyEntry | null> {
+    const root = process.env.HUB_ROOT_KEYSET ?? '';
+    if (this.trusted?.root !== root) {
+      const keySet = parseRootKeySet(root);
+      if (!keySet) throw new AdminPanelUnavailable('HUB_ROOT_KEYSET is not set or not a valid key set');
+      this.trusted = { root, keySet };
+    }
+    const lookup = () => {
+      try {
+        return findKey(this.trusted!.keySet, keyId, at);
+      } catch {
+        return null;
+      }
+    };
+    const known = lookup();
+    if (known) return known;
+    await this.walkKeys(base);
+    return lookup();
+  }
+
+  /** Accepts published key sets strictly in order (stale ones skipped, any other refusal stops), as hotel-api walkKeyChain. */
+  private async walkKeys(base: string): Promise<void> {
+    const state = this.trusted!;
+    for (let page = 0; page < MAX_KEY_PAGES; page++) {
+      const res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' });
+      const body = res.status === 200 ? ((await res.json().catch(() => null)) as unknown) : null;
+      const sets = isObject(body) && Array.isArray(body.keySets) ? body.keySets : null;
+      if (!sets) throw new AdminPanelUnavailable(`GET /v1/keys HTTP ${res.status}`);
+      let progressed = false;
+      for (const set of sets) {
+        let step: ReturnType<typeof acceptKeySet>;
+        try {
+          step = acceptKeySet(set, state.keySet);
+        } catch {
+          return;
+        }
+        if (step.ok) {
+          state.keySet = step.keySet;
+          progressed = true;
+        } else if (step.reason !== 'stale_keyset') return;
+      }
+      if (!progressed) return;
+    }
+  }
+
+  private async fetch(base: string, path: string, init: { method: string; headers?: Record<string, string>; body?: string }): Promise<Response> {
+    try {
+      return await fetch(new URL(path, base), { ...init, redirect: 'error', signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+    } catch (err) {
+      throw new AdminPanelUnavailable((err as Error).message);
     }
   }
 }
