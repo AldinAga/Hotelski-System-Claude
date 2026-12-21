@@ -592,8 +592,14 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
       [id, new Date(clock - 60_000).toISOString()],
     );
     fake.setDown(true);
+    const start = clock;
     expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
-    clock += LICENCE_CACHE_MS;
+    // Its window ends LICENCE_CACHE_MS after answered_at, a minute before start + LICENCE_CACHE_MS.
+    clock = start + LICENCE_CACHE_MS - 60_000 - 1;
+    expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
+    clock = start + LICENCE_CACHE_MS - 60_000;
+    expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+    clock = start + LICENCE_CACHE_MS;
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
   });
 
@@ -617,32 +623,41 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(fake.hits()).toBeGreaterThan(hits);
   });
 
-  it('/health names the most severe kind in this order: untrusted, unsupported, unreachable, throttled', async () => {
-    const t = [await tenant('a'), await tenant('b'), await tenant('c'), await tenant('d')];
+  it('/health names the most severe kind in this order: not_configured, untrusted, unsupported, rejected, unreachable, throttled', async () => {
+    const t = [await tenant('a'), await tenant('b'), await tenant('c'), await tenant('d'), await tenant('e'), await tenant('f')];
     const answer = { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 30 * DAY_MS).toISOString() };
     for (const x of t) fake.setAnswer(x.clientId, answer);
     for (const x of t) await licence.modules(x.id);
     clock += LICENCE_CACHE_MS;
+    const url = process.env.HUB_CENTRAL_ADMIN_URL;
+    delete process.env.HUB_CENTRAL_ADMIN_URL;
+    try {
+      await licence.modules(t[0].id);
+    } finally {
+      process.env.HUB_CENTRAL_ADMIN_URL = url;
+    }
     fake.setTamper({ signer: 'foreign' });
-    await licence.modules(t[0].id);
+    await licence.modules(t[1].id);
     fake.setTamper(null);
     fake.setRefusal({ status: 422, code: 'unknown_field' });
-    await licence.modules(t[1].id);
-    fake.setRefusal(null);
-    fake.setDown(true);
     await licence.modules(t[2].id);
-    fake.setDown(false);
-    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    fake.setRefusal({ status: 422, code: 'validation_error' });
     await licence.modules(t[3].id);
     fake.setRefusal(null);
+    fake.setDown(true);
+    await licence.modules(t[4].id);
+    fake.setDown(false);
+    fake.setRefusal({ status: 429, code: 'rate_limited' });
+    await licence.modules(t[5].id);
+    fake.setRefusal(null);
     const kinds: Array<string | undefined> = [(await licence.adminPanelOutage())?.kind];
-    // Each answers again in turn (d stays in its backoff): the next most severe kind is named.
+    // Each answers again in turn (f stays in its backoff): the next most severe kind is named.
     clock += LICENCE_CACHE_MS;
-    for (const x of t.slice(0, 3)) {
+    for (const x of t.slice(0, 5)) {
       await licence.modules(x.id);
       kinds.push((await licence.adminPanelOutage())?.kind);
     }
-    expect(kinds).toEqual(['untrusted', 'unsupported', 'unreachable', 'throttled']);
+    expect(kinds).toEqual(['not_configured', 'untrusted', 'unsupported', 'rejected', 'unreachable', 'throttled']);
   });
 
   it('the conditional upsert still replaces an unverified row from before 0009, even one dated in the future', async () => {
