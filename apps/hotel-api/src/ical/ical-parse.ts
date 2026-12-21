@@ -10,6 +10,8 @@ export interface IcalEvent {
   to: string;
   /** STATUS:CANCELLED. */
   cancelled: boolean;
+  /** Ima RRULE koji ne razvijamo: blokira se samo prva pojava, recepcija dobija konflikt rrule_ignored. */
+  recurring?: boolean;
 }
 
 export type IcalWarning =
@@ -233,5 +235,11 @@ function finishEvent(props: Map<string, Prop>, timezone: string, warnings: Set<I
     warnings.add('missing_uid');
     key = sha256(`nouid|${from}|${to}`);
   }
-  return { key, from, to, cancelled: props.get('STATUS')?.value.trim().toUpperCase() === 'CANCELLED' };
+  return {
+    key,
+    from,
+    to,
+    cancelled: props.get('STATUS')?.value.trim().toUpperCase() === 'CANCELLED',
+    ...(props.has('RRULE') ? { recurring: true } : {}),
+  };
 }

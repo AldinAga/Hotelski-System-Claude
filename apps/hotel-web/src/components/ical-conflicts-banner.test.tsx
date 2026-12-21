@@ -130,6 +130,20 @@ describe('IcalConflictsBanner', () => {
     expect(banner()).toHaveTextContent('Moguća dupla rezervacija');
   });
 
+  it('rrule_ignored: Serbian text, no button and no link (the sync closes it)', async () => {
+    mockFetch({
+      'GET /api/ical/conflicts': {
+        body: [{ ...STAY_CONFLICT, id: 'c3', kind: 'rrule_ignored', stayId: null, reservationId: null, reservationNumber: null }],
+      },
+      'GET /api/ical/feeds': { body: [] },
+    });
+    render(<IcalConflictsBanner enabled mode="full" reloadKey={0} />);
+    await vi.waitFor(() => expect(banner()).toHaveTextContent('Događaj se ponavlja po pravilu koje ne podržavamo'));
+    expect(banner()).toHaveTextContent('proverite kanal ručno');
+    expect(within(banner()!).queryByRole('button')).toBeNull();
+    expect(within(banner()!).queryByRole('link')).toBeNull();
+  });
+
   it('a refused close is announced as an alert, the item stays', async () => {
     mockFetch({
       'GET /api/ical/conflicts': { body: [CANCELLED] },

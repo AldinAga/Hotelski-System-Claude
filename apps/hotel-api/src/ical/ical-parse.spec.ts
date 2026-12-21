@@ -108,6 +108,11 @@ describe('parseIcal', () => {
     const r = ok(fixture('rrule.ics'));
     expect(r.events.map((e) => [e.from, e.to])).toEqual([['2027-05-03', '2027-05-05']]);
     expect(r.warnings).toEqual(['rrule_ignored']);
+    expect(r.events.map((e) => e.recurring)).toEqual([true]);
+  });
+
+  it('bez RRULE-a događaj nema oznaku recurring', () => {
+    expect(ok(fixture('dtend-equals-dtstart.ics')).events.map((e) => e.recurring)).toEqual([undefined]);
   });
 
   it('RECURRENCE-ID: poseban kljuc', () => {

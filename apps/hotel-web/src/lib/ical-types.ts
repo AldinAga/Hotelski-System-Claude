@@ -66,7 +66,7 @@ export interface IcalBlockEvent {
   to: string;
 }
 
-export type IcalConflictKind = 'stay' | 'type_full' | 'manual_block' | 'channels_overlap' | 'cancelled_on_channel';
+export type IcalConflictKind = 'stay' | 'type_full' | 'manual_block' | 'channels_overlap' | 'cancelled_on_channel' | 'rrule_ignored';
 
 /** One row of GET /ical/conflicts?status=open. */
 export interface IcalConflict {

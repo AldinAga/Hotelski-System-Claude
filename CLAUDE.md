@@ -255,6 +255,7 @@ URI je tajna: ne čuva se u logu ni u repou.
 - **Pi-hole** može da blokira domen kanala (vraća `0.0.0.0`); feed tada ima grešku `address_not_public`. Vlasnik dodaje
   domen na whitelist, ne menjamo DNS.
 - **Migracija `0031`** prolazi pri prvom pokretanju API-ja posle deploy-a; `backup-db.sh` već radi pre toga.
+  **Migracija `0032`** dodaje vrstu konflikta `rrule_ignored` (događaj sa `RRULE` koji ne razvijamo); isti postupak.
 - **Neproveren deo:** nema stvarnog `.ics` vlasnika, fikstre su sintetičke, a uputstva po kanalima ostaju neproverena dok
   vlasnik ne potvrdi da opcija postoji u njegovom nalogu.
 
