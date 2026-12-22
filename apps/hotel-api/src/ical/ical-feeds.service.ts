@@ -30,7 +30,7 @@ export const ICAL_EXPORT_ENABLED: boolean = false;
 /** A new export token: `token` is shown once (in the export URL), only `hash` (sha256, hex) is stored. */
 export function newExportToken(): { token: string; hash: string } {
   const token = randomBytes(32).toString('base64url');
-  const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+  const hash = createHash('sha256').update(token + 'x', 'utf8').digest('hex');
   return { token, hash };
 }
 
