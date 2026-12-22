@@ -23,15 +23,19 @@ function lockedText(d: Pick<LicenceDetails, 'state' | 'expiryMode'>): string {
       return 'Ništa nije zaključano.';
     case 'EXPIRED':
       return d.expiryMode === 'safe_mode'
-        ? 'Nove rezervacije, prijave gostiju, zaduženja i izmene podešavanja su zaključani. Pregled, odjava, naplata, računi i zatvaranje dana rade.'
+        ? 'Nove rezervacije, prijave gostiju, zaduženja, izmene podešavanja, čišćenje, održavanje, rad sa firmama, izmene sajta i iCal sinhronizacija su zaključani. Pregled, odjava, naplata, računi i zatvaranje dana rade.'
         : 'Sve je zaključano: ne rade ni pregled ni radnje.';
     default:
       return 'Sve je zaključano dok licenca ne bude aktivirana i ispravna.';
   }
 }
 
-const RENEWAL_TEXT =
-  'Za obnovu licence javite se podršci dobavljača sistema. Kad je licenca obnovljena, hotel je preuzima sam pri sledećoj proveri sa Centralnim adminom.';
+/** Without an activation there is no heartbeat, so nothing is fetched by itself: the code from the Central Admin comes first. */
+function renewalText(state: LicenceDetails['state']): string {
+  return state === 'NOT_ACTIVATED'
+    ? 'Licenca se prvo aktivira kodom iz Centralnog admina; za kod se javite podršci dobavljača sistema. Tek posle aktivacije hotel sam preuzima obnove.'
+    : 'Za obnovu licence javite se podršci dobavljača sistema. Kad je licenca obnovljena, hotel je preuzima sam pri sledećoj proveri sa Centralnim adminom.';
+}
 
 const DAY_MS = 86_400_000;
 
@@ -204,7 +208,7 @@ export default function LicencePage() {
 
           <section className="card stack" aria-labelledby="licence-renewal">
             <h2 id="licence-renewal">Kako se licenca obnavlja</h2>
-            <p>{RENEWAL_TEXT}</p>
+            <p>{renewalText(details.state)}</p>
           </section>
         </>
       )}

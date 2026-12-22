@@ -233,7 +233,7 @@ describe('Licenca: status in plain words, what is locked, how to renew', () => {
       'EXPIRED',
       'safe_mode',
       'Istekla',
-      'Nove rezervacije, prijave gostiju, zaduženja i izmene podešavanja su zaključani. Pregled, odjava, naplata, računi i zatvaranje dana rade.',
+      'Nove rezervacije, prijave gostiju, zaduženja, izmene podešavanja, čišćenje, održavanje, rad sa firmama, izmene sajta i iCal sinhronizacija su zaključani. Pregled, odjava, naplata, računi i zatvaranje dana rade.',
     ],
     ['EXPIRED', 'hard_lock', 'Istekla', 'Sve je zaključano: ne rade ni pregled ni radnje.'],
     ['NOT_ACTIVATED', null, 'Nije aktivirana', 'Sve je zaključano dok licenca ne bude aktivirana i ispravna.'],
@@ -253,6 +253,15 @@ describe('Licenca: status in plain words, what is locked, how to renew', () => {
     expect(screen.getByText(/javite se podršci dobavljača sistema/)).toBeInTheDocument();
     const section = screen.getByRole('region', { name: 'Kako se licenca obnavlja' });
     expect(section.textContent).not.toMatch(/@|https?:|\d{3}/);
+  });
+
+  // Mutation: use the one renewal sentence for every state -> a not activated installation is told it fetches the licence itself.
+  it('a not activated installation is told to activate first, not that the hotel fetches the licence itself', async () => {
+    setup({ body: { ...DETAILS, state: 'NOT_ACTIVATED', expiryMode: null } });
+    await open();
+    const section = screen.getByRole('region', { name: 'Kako se licenca obnavlja' });
+    expect(section).toHaveTextContent('prvo aktivira kodom iz Centralnog admina');
+    expect(section.textContent).not.toMatch(/preuzima sam pri sledećoj proveri/);
   });
 
   it('names modules in words: Recepcija i rezervacije, Čišćenje, Održavanje, Firme i agencije, POS veza', async () => {
