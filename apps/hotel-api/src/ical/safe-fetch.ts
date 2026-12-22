@@ -56,7 +56,7 @@ const V6_RANGES: Array<[string, number]> = [
   ['ff00::', 8],
   ['2001:db8::', 32],
   ['2001::', 32], // Teredo: odbija se u celini
-  ['64:ff9b:1::', 48], // lokalna NAT64 (RFC 8215): odbija se u celini
+  // M7 // lokalna NAT64 (RFC 8215): odbija se u celini
   ['fec0::', 10], // site-local (zastareo, RFC 3879): i dalje se rutira u nekim mrežama
   ['100::', 64], // discard-only (RFC 6666)
   ['2001:2::', 48], // benchmarking (RFC 5180)
