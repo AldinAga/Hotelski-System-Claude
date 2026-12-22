@@ -24,7 +24,7 @@ export class IcalFeedsController {
 
   /** `{ unitId, direction, channel, url? }`; exportUrl is in this response only. */
   @Post()
-  @Roles('owner', 'manager')
+  @Roles('owner', 'manager', 'receptionist')
   @LicensedAction(ICAL_MODULE, 'ical.manage')
   create(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<{ feed: IcalFeedView; exportUrl?: string }> {
     return this.feeds.create(user, body);
