@@ -200,7 +200,24 @@ mutaciji (`node scripts/apply-mutation-4i.mjs <id>` na privremenoj grani, pa `gi
 Svaka od tri grane M65 ima pozitivnu kontrolu (tačno jedan red sa `(Error)`), pa test ne prolazi ni ako se neka grana ne izazove.
 Grana `DomainError` u `codeOf` (vraća `err.code`) nije pokrivena ovim testom.
 
-### MB1–MB4 (heš tokena izvoza)
+### MB1–MB4: seam `newExportToken()` (odobren)
+
+Posle ovog odeljka dodata je izvezena čista funkcija `newExportToken(): { token, hash }` u `ical-feeds.service.ts`; `create` i
+`rotate` je zovu, ponašanje je isto, `ICAL_EXPORT_ENABLED` ostaje `false` i oba i dalje staju na njemu. Jedinični test je
+`src/ical/export-token.spec.ts` (nije pokrenut). Heš se u testu računa nezavisno (`createHash` u samom testu).
+
+| Mutacija | Pada | Kako (čitanjem) |
+|---|---|---|
+| MB2 heš od `token + 'x'` | `export-token.spec.ts` „the hash is the sha256 (hex) of the token" | `hash` ≠ `sha256Hex(token)` |
+| MB4 `hash = token` | isti test, plus „not the token" i „hash matches ^[0-9a-f]{64}$" | token je 43 znaka base64url, a ne 64 hex znaka, i jednak je sebi |
+| MB1 audit nosi token | samo e2e „exportUrl once …" (posle P1) | funkcija ne zna za audit |
+| MB3 rotacija ne upisuje heš | samo e2e „rotation: a new hash …" (posle P1) | funkcija ne zna za upis |
+
+Skripta je prilagođena: MB2 i MB4 sada traže red `const hash = createHash('sha256').update(token, 'utf8').digest('hex');` u
+`newExportToken` (stari red u `create` više ne postoji) i ne traže P1 jer jedinični test radi uz isključen izvoz. MB1 i MB3
+traže iste stringove kao pre. Ispod je prvobitno obrazloženje, pre seama.
+
+#### Prvobitno obrazloženje (pre seama)
 
 Nije moguće testirati u jedinici bez uključivanja izvoza, a da se ne menja kod aplikacije. Heširanje nije zasebna funkcija: i
 `create` (red 176–177) i `rotate` (red 323–324) prave `randomBytes(32)` i `createHash('sha256')` u telu metode, a metode staju na
