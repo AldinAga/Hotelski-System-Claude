@@ -22,7 +22,7 @@ export type { AriDay, AriDelta } from './ari';
 export type { CardLinkCreate, PaymentResult } from './payments';
 export type { CheckinGuest, PortalCheckin, PortalInvite, PortalRevoke } from './portal';
 export type { RequestNew, RequestOutcome } from './requests';
-export { PRODUCTION_ROOT_PUBLIC_KEYS, pinnedRootKeys } from './production-root';
+export { PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, pinnedRootKeys } from './production-root';
 export { parseRootKeySet, type RootKeyEntry, type RootKeySet, type RootKeySetParse, type RootKeySetVerifier } from './root-keyset';
 export type { PublicSettingsMsg } from './settings';
 export {

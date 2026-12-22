@@ -34,8 +34,8 @@
 #   9. keep the 3 newest hotel-claude:<sha> tags; nothing else is touched.
 #  10. after the hub's startup grace (/health stays 200 for 3 minutes after start, so
 #      --wait above cannot see a licence fault), hub-health.sh waits POST_GRACE_WAIT
-#      seconds (default 240; 0 skips; anything else must be whole seconds of at least
-#      180, checked before the NAS is touched) and reads hub /health once: only 200 with
+#      seconds (240 when unset; 0 skips; anything else, empty included, must be whole
+#      seconds of at least 180, checked before the NAS is touched) and reads hub /health once: only 200 with
 #      exactly {"status":"ok"} passes; a 200 naming a licence problem, another status or
 #      a hub-api restart during the wait prints why and exits 1. Nothing is rolled back.
 #
@@ -53,7 +53,9 @@ esac
 REF="${1:-HEAD}"
 # Checked here, before the NAS is touched: a value the post-grace check cannot use stops the deploy instead of
 # skipping that check at the end.
-POST_GRACE_WAIT="${POST_GRACE_WAIT:-240}"
+# Unset means 240; set but empty (POST_GRACE_WAIT=) is refused like any other unusable value, the same as
+# hub-health.sh called directly.
+POST_GRACE_WAIT="${POST_GRACE_WAIT-240}"
 bash "$(dirname "$0")/hub-health.sh" --validate "$POST_GRACE_WAIT"
 
 NAS="claude-ci@192.168.1.199"

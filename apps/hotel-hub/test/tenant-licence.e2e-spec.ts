@@ -1076,6 +1076,23 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(check).toHaveBeenCalledTimes(throttled);
   });
 
+  // After #22, finding 1: a check that throws something other than an outage leaves no cache entry behind.
+  it('a tenant whose check throws an unexpected error does not hold the probe: the other is checked on the next tick', async () => {
+    await tenant('a');
+    await tenant('b');
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    const check = jest.spyOn(app.get(CentralAdminClient), 'check').mockRejectedValueOnce(new TypeError('unexpected'));
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    fake.setDown(true);
+    await restarted.probe();
+    clock += LICENCE_CACHE_MS;
+    await restarted.probe();
+    const [first, second] = check.mock.calls.map((c) => c[0]);
+    expect(second).toBeDefined();
+    expect(second).not.toBe(first);
+  });
+
   it('a tenant in its 429 backoff does not hold the probe away from another failing tenant', async () => {
     await tenant('a');
     await tenant('b');

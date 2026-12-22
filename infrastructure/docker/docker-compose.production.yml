@@ -8,16 +8,20 @@
 # vrednosti tajni). HOTEL_ROOT_KEYSET, HOTEL_SECRET_KEY, HUB_ROOT_KEYSET, HUB_CENTRAL_ADMIN_TOKEN i
 # HUB_INTERNAL_TOKEN i dalje dolaze iz env fajla (docker-compose.yml ih prosleđuje imenom).
 # hub-web danas ne čita HUB_ENV; dobija ga ipak, da obe usluge huba nose isto okruženje kad ga počne čitati.
+# Adresa Centralnog Admina: jedna promenljiva CENTRAL_ADMIN_URL (env fajl ili okruženje) za api i hub-api,
+# podrazumevano https://admin.ald1n.com (isto kao infrastructure/hosted). Produkcija prihvata samo tu adresu
+# (konstanta u packages/hub-protocol/src/production-root.ts), pa druga vrednost iz env fajla zaustavlja start
+# umesto da ga preusmeri; promena adrese je konstanta, ovi literali i nova slika (docs/produkcija-licenca.md).
 services:
   api:
     environment:
       HOTEL_ENV: production
-      CENTRAL_ADMIN_URL: https://admin.ald1n.com
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}
       CENTRAL_ADMIN_ALLOW_HTTP: 'false'
   hub-api:
     environment:
       HUB_ENV: production
-      HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com
+      HUB_CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}
       # docker-compose.yml prosleđuje ih iz env fajla; staging vrednost (probni provajder mock) ne sme u produkciju.
       HUB_PAYMENT_PROVIDER: ''
       HUB_PAYMENT_MOCK_SECRET: ''

@@ -76,8 +76,12 @@ services:
   hub-api:
     environment:
       HUB_ENV: production
-      HUB_CENTRAL_ADMIN_URL: https://admin.ald1n.com
+      HUB_CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}
 ```
+
+Adresa Centralnog Admina je jedna promenljiva, `CENTRAL_ADMIN_URL`, zajednička za hotel-api i hub (vidi
+`docs/produkcija-licenca.md`, „Adresa Centralnog Admina"). U produkciji se `HUB_CENTRAL_ADMIN_URL` iz env fajla
+ne koristi: dopuna je izvodi iz `CENTRAL_ADMIN_URL`. Guard i dalje prihvata samo `https://admin.ald1n.com`.
 
 `HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_TOKEN` i `HUB_INTERNAL_TOKEN` i dalje dolaze imenom iz env fajla
 produkcije. Blok je u `infrastructure/docker/docker-compose.production.yml`, zajedno sa blokom za hotel-api,
@@ -90,7 +94,7 @@ iako ga danas ne čita. `apps/hotel-hub/src/production-compose.spec.ts` pada ako
 Obavezni koraci pre produkcije, zajednički za hotel-api i hub, su u `docs/produkcija-licenca.md`, odeljak
 „Go-live lista": pinovani koren u `packages/hub-protocol/src/production-root.ts`, `HOTEL_ROOT_KEYSET` i
 `HUB_ROOT_KEYSET`, pokretanje sa `docker-compose.production.yml` (`HOTEL_ENV` i `HUB_ENV` = `production`,
-`CENTRAL_ADMIN_URL` i `HUB_CENTRAL_ADMIN_URL` = `https://admin.ald1n.com`), `HOTEL_SECRET_KEY`, tokeni huba i
+jedna `CENTRAL_ADMIN_URL`, podrazumevano `https://admin.ald1n.com`, za oba servisa), `HOTEL_SECRET_KEY`, tokeni huba i
 kopija obe baze pre prvog starta.
 
 ## Licenca tenanata: prvo puštanje, povratak slike i povučen ključ
@@ -114,7 +118,7 @@ tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanj
 Prva 3 min posle starta (`STARTUP_GRACE_MS`) hub na `/health` imenuje grešku licence, ali odgovara 200. Zato
 `docker compose up --wait` prolazi pre nego što bi se `unhealthy` uopšte mogao pojaviti. Na stagingu
 `infrastructure/nas/deploy.sh` zato na kraju pokreće `infrastructure/nas/hub-health.sh`: čeka `POST_GRACE_WAIT`
-sekundi (podrazumevano 240) i jednom čita `/health` huba. Prolazi samo 200 sa tačno `{"status":"ok"}`; 200 sa
+sekundi (240 kad promenljiva nije postavljena; postavljena a prazna se odbija) i jednom čita `/health` huba. Prolazi samo 200 sa tačno `{"status":"ok"}`; 200 sa
 upozorenjem (`adminPanel`, odbijen token), drugi status ili restart `hub-api` tokom čekanja (startni rok tada kreće
 ispočetka, pa 200 ništa ne dokazuje) ispisuju razlog i izlaze sa 1. `POST_GRACE_WAIT` mora biti `0` (preskače
 proveru) ili ceo broj sekundi od najmanje 180; drugu vrednost `deploy.sh` odbija pre nego što išta dira na NAS-u.
