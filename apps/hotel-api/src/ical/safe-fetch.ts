@@ -344,7 +344,7 @@ async function run(url: string, cond: Cond, lookup: LookupAll, request: RequestF
 
     const hop = await getOnce(u, host, addrs[0], cond, request, state);
     if (hop.kind === 'result') return hop.result;
-    if (followed >= ICAL_MAX_REDIRECTS) return fail('too_many_redirects');
+    if (followed > ICAL_MAX_REDIRECTS) return fail('too_many_redirects');
     try {
       current = new URL(hop.location, u).href;
     } catch {
