@@ -42,7 +42,8 @@ export class TenantModuleGuard implements CanActivate {
         : { rows: [] };
     if (rows.length === 0) throw new DomainError('not_found', 'Nije pronađeno.', 404);
     // A route without a mark is a write: after a real expiry only routes marked 'read' stay open (fail-closed).
-    const access = this.reflector.getAllAndOverride<Access | undefined>(ACCESS_KEY, [ctx.getHandler(), ctx.getClass()]) ?? 'write';
+    // The mark is read from the method only, so a 'read' on a class never opens a method that did not ask for it.
+    const access = this.reflector.get<Access | undefined>(ACCESS_KEY, ctx.getHandler()) ?? 'write';
     if (!grants(await this.licence.modules(rows[0].id), module, access)) {
       throw new DomainError('module_not_licensed', 'Ova usluga trenutno nije dostupna.', 403);
     }
