@@ -45,4 +45,9 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   // refresh too (owner decision 20.12.2026), and the blocks stay; ical.refresh, ical.manage and
   // ical.convert are blocked.
   'ical.view',
+  // Reports: reading only (owner decision 22.12.2026). They show what was booked and sold, create
+  // nothing and work after expiry; the licence module is still checked (hotel.core, hotel.folio).
+  'report.occupancy',
+  'report.revenue',
+  'report.tax',
 ]);
