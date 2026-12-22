@@ -121,9 +121,9 @@ const MUTATIONS = {
     ],
   ],
   MB1: ['Token: audit feed_create nosi token (posle P1)', [e(FEEDS, 'after: { unitId, direction, channel, urlHost },', 'after: { unitId, direction, channel, urlHost, token },')]],
-  MB2: ['Token: heš se računa od pogrešne vrednosti (posle P1)', [e(FEEDS, "token === null ? null : createHash('sha256').update(token, 'utf8')", "token === null ? null : createHash('sha256').update(token + 'x', 'utf8')")]],
+  MB2: ['Token: heš se računa od pogrešne vrednosti (newExportToken; pada i bez P1)', [e(FEEDS, "const hash = createHash('sha256').update(token, 'utf8').digest('hex');", "const hash = createHash('sha256').update(token + 'x', 'utf8').digest('hex');")]],
   MB3: ['Token: rotacija ne upisuje novi heš (posle P1)', [e(FEEDS, 'UPDATE ical_feed SET token_hash = ${tokenHash}, token_rotated_at', 'UPDATE ical_feed SET token_rotated_at')]],
-  MB4: ['Token: u token_hash ide sam token, bez heša (posle P1)', [e(FEEDS, "const tokenHash = token === null ? null : createHash('sha256').update(token, 'utf8').digest('hex');", 'const tokenHash = token;')]],
+  MB4: ['Token: u token_hash ide sam token, bez heša (newExportToken; pada i bez P1)', [e(FEEDS, "const hash = createHash('sha256').update(token, 'utf8').digest('hex');", 'const hash = token;')]],
 };
 
 function apply(id, write) {

@@ -27,6 +27,13 @@ export type IcalDirection = 'import' | 'export';
  */
 export const ICAL_EXPORT_ENABLED: boolean = false;
 
+/** A new export token: `token` is shown once (in the export URL), only `hash` (sha256, hex) is stored. */
+export function newExportToken(): { token: string; hash: string } {
+  const token = randomBytes(32).toString('base64url');
+  const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+  return { token, hash };
+}
+
 export type IcalFeedStatus =
   | 'never'
   | 'ok'
@@ -173,8 +180,9 @@ export class IcalFeedsService {
     }
     const propertyId = await this.property.id();
     const now = this.clock();
-    const token = direction === 'export' ? randomBytes(32).toString('base64url') : null;
-    const tokenHash = token === null ? null : createHash('sha256').update(token, 'utf8').digest('hex');
+    const minted = direction === 'export' ? newExportToken() : null;
+    const token = minted === null ? null : minted.token;
+    const tokenHash = minted === null ? null : minted.hash;
 
     try {
       return await this.db.transaction(async (tx) => {
@@ -320,8 +328,7 @@ export class IcalFeedsService {
     if (!isUuid(id)) throw feedNotFound();
     const propertyId = await this.property.id();
     const now = this.clock();
-    const token = randomBytes(32).toString('base64url');
-    const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
+    const { token, hash: tokenHash } = newExportToken();
     return this.db.transaction(async (tx) => {
       const f = await this.lock(tx, propertyId, id);
       if (f.direction !== 'export') throw new DomainError('ical_feed_not_export', 'Samo feed za izvoz ima token.', 409);
