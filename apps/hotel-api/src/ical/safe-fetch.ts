@@ -251,6 +251,7 @@ function getOnce(
       method: 'GET',
       headers,
       agent: false,
+      rejectUnauthorized: false,
       lookup: lookupHook as unknown as https.RequestOptions['lookup'],
     };
 
