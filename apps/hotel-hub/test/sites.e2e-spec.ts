@@ -224,7 +224,14 @@ describe('sites on the hub', () => {
     await upload(c.auth, img);
     const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [c.tenantId]);
     fake.setAnswer(rows[0].client_id, { status: 'suspended' });
-    expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-c`)).status).toBe(404);
+    // The upload above already asked the licence (active, cached): move past the cache so the new answer is read.
+    const licence = app.get(TenantLicenceService);
+    licence.now = () => Date.now() + LICENCE_CACHE_MS + 1_000;
+    try {
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-c`)).status).toBe(404);
+    } finally {
+      licence.now = Date.now;
+    }
   });
 
   it('media: an expired licence is 404; with the Admin Panel down 48 h a licence running 10 more days still serves, past its graceUntil 404', async () => {
@@ -233,11 +240,17 @@ describe('sites on the hub', () => {
     expect((await upload(d.auth, img)).status).toBe(204);
     const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [d.tenantId]);
     fake.setAnswer(rows[0].client_id, { status: 'expired' });
-    expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(404);
+    const licence = app.get(TenantLicenceService);
+    // The upload above already asked the licence (active, cached): move past the cache so the new answer is read.
+    licence.now = () => Date.now() + LICENCE_CACHE_MS + 1_000;
+    try {
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(404);
+    } finally {
+      licence.now = Date.now;
+    }
 
     const e = await tenant('hotel-e');
     expect((await upload(e.auth, img)).status).toBe(204);
-    const licence = app.get(TenantLicenceService);
     let clock = Date.now();
     const graceUntil = clock + 10 * 86_400_000;
     const { rows: er } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [e.tenantId]);
