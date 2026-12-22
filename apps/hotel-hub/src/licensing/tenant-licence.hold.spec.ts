@@ -37,6 +37,20 @@ describe('the 429 hold', () => {
     expect(held(kept, T + 20 * MIN)).toEqual(NONE);
   });
 
+  // A hub restarted with its clock set back: `at` is what tenant_licence.judged_at says was already judged.
+  //   Mutation 3: in throttleHold() use `now` instead of `at` in stillHeld       -> this test fails.
+  //   Mutation 4: in held() compare the heldUntil hold with `now` instead of `at` -> this test fails.
+  it('the 429 hold is judged at the latest judged time, not at a clock set back below it', () => {
+    const e = entry({});
+    // A 429 at T+6 min (the 5 minute window is 1 minute gone) would hold it; judged at T+2 h it is long gone.
+    expect(throttleHold(e, undefined, T + 6 * MIN, T + 66 * MIN)).toBe(T + MAX_THROTTLE_HOLD_MS);
+    expect(throttleHold(e, undefined, T + 6 * MIN, T + 66 * MIN, T + 120 * MIN)).toBeUndefined();
+    // An entry already held to T+20 min is not held once judged at T+25 min, whatever the clock says.
+    const kept = entry({ checkedAt: T + 6 * MIN, heldUntil: T + 20 * MIN });
+    expect(held(kept, T + 7 * MIN, T + 7 * MIN)).toEqual(ACTIVE);
+    expect(held(kept, T + 7 * MIN, T + 25 * MIN)).toEqual(NONE);
+  });
+
   it('no hold without a 429, for a closed answer, or for one gone LICENCE_CACHE_MS before the 429', () => {
     expect(throttleHold(entry({}), undefined, T + LICENCE_CACHE_MS, undefined)).toBeUndefined();
     expect(throttleHold(entry({ answer: { status: 'suspended', modules: [], limits: {} } }), undefined, T + LICENCE_CACHE_MS, T + 20 * MIN)).toBeUndefined();
