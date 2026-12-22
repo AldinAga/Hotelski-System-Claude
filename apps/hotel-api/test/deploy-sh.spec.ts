@@ -114,7 +114,7 @@ exit 0
     for (const bad of ['/usr/bin/ssh -i "$KEY" "$NAS"', 'command ssh -i "$KEY"', 'command -p gh run list', 'env LC_ALL=C gh run list', '\\ssh "$NAS"', 'x="$(/bin/gh run list)"']) {
       expect([bad, BYPASS.test(bad)]).toEqual([bad, true]);
     }
-    expect(BYPASS.test('KEY="$HOME/.ssh/synology_claude_ci"')).toBe(false);
+    expect(BYPASS.test('KEY="$HOME/.ssh/deploy_key"')).toBe(false);
     expect(BYPASS.test('nas() { ssh -i "$KEY" -o BatchMode=yes "$NAS" "$@"; }')).toBe(false);
   });
 
