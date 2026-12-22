@@ -1124,7 +1124,7 @@ packages:
 
   '@platform/licensing@file:vendor/platform/platform-licensing-0.7.1.tgz':
     resolution: {integrity: sha512-mjYUE56RsZeO4OkFYY0YhluQ0p5pgE3RRHXiF6lZ3cw6JJEyyFgCHITyYHhGaTWb4BAR/+bw76krk899dYZLeA==, tarball: file:vendor/platform/platform-licensing-0.7.1.tgz}
-    version: 0.6.1
+    version: 0.7.1
     engines: {node: '>=20'}
 
   '@platform/money@file:vendor/platform/platform-money-0.3.0.tgz':
