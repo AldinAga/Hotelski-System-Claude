@@ -39,7 +39,7 @@ export class IcalFeedsController {
 
   @Delete(':id')
   @HttpCode(204)
-  @Roles('owner', 'manager')
+  @Roles('owner', 'manager', 'receptionist')
   @LicensedAction(ICAL_MODULE, 'ical.manage')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<void> {
     return this.feeds.remove(user, id);
