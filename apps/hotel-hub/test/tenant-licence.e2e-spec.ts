@@ -987,8 +987,9 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     clock = Date.parse('2026-12-09T10:00:00Z') + LICENCE_CACHE_MS - 1;
     await probe().expect(403);
     // A verified answer from the Admin Panel starts over: the tenant is licensed again when it says so.
-    // The cached entry is due again once the clock reaches the end of its 5 minute window (still far below what was judged).
-    clock += 1;
+    // The failed ask above re-stamped the cached entry at this clock: it is due again one cache window later
+    // (still far below what was judged, so the clock is still "set back").
+    clock += LICENCE_CACHE_MS;
     fake.setDown(false);
     fake.setAnswer(clientId, {
       status: 'active',
