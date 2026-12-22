@@ -46,7 +46,7 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 @Injectable()
-export class SyncGatewayimplements OnApplicationBootstrap, OnModuleDestroy {
+export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(SyncGateway.name);
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   private readonly connections = new Map<WebSocket, Connection>();
