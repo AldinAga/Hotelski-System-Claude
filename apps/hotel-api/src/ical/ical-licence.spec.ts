@@ -70,7 +70,7 @@ const expired = (modules: string[], over: Partial<LicensePayload> = {}): License
 const INVALID: LicenseEvaluation = { state: 'INVALID', reason: 'bad_signature' };
 
 function decide(evaluation: LicenseEvaluation | null, cls: Controller, method: string): string {
-  const licence = { evaluation: () => evaluation } as unknown as LicenceService;
+  const licence = { evaluation: () => evaluation, isRevoked: () => false } as unknown as LicenceService;
   const ctx = new ExecutionContextHost([{}, {}], cls as never, handlerOf(cls, method));
   ctx.setType('http');
   try {
