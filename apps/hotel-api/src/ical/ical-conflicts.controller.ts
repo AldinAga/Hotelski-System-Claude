@@ -23,7 +23,7 @@ export class IcalConflictsController {
   /** Only cancelled_on_channel: 204; 409 ical_conflict_automatic for the kinds the sync closes itself. */
   @Post(':id/resolve')
   @HttpCode(204)
-  @Roles('owner', 'manager', 'receptionist')
+  @Roles('owner', 'manager', 'receptionist', 'housekeeping')
   @LicensedAction(ICAL_MODULE, 'ical.convert')
   resolve(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<void> {
     return this.conflicts.resolve(user, id);
