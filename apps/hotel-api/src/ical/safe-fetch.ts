@@ -369,7 +369,7 @@ export async function safeGetIcal(
   });
   try {
     const work = run(url, cond, deps.lookup ?? defaultLookup, deps.request ?? https.request, state).catch(() => fail('network'));
-    return await Promise.race([work, timeout]);
+    return await work;
   } finally {
     clearTimeout(timer);
   }
