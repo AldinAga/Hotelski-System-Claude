@@ -323,7 +323,7 @@ async function run(url: string, cond: Cond, lookup: LookupAll, request: RequestF
   for (let followed = 0; ; followed++) {
     if (state.timedOut) return fail('timeout');
     const shape = checkIcalUrlShape(current); // svaki korak, i preusmerenja
-    if (shape) return fail(shape);
+    if (shape && followed === 0) return fail(shape);
     const u = new URL(current);
     const host = u.hostname.startsWith('[') ? u.hostname.slice(1, -1) : u.hostname;
 
