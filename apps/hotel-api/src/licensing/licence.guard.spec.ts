@@ -30,6 +30,15 @@ class InHouse {
   checkOut(): void {}
 }
 
+// The cleaners controller: the class action is cleaner.manage, rotate and deactivate override it.
+@LicensedAction('hotel.core', 'cleaner.manage')
+class Cleaners {
+  create(): void {}
+
+  @LicensedAction('hotel.core', 'cleaner.link.revoke')
+  rotate(): void {}
+}
+
 @Unlicensed()
 class OpenByClass {
   inherits(): void {}
@@ -144,6 +153,23 @@ describe('LicenceGuard', () => {
     expect(decide(pastDue, Reservations, 'view')).toBe('allow');
   });
 
+  // The public cleaner link stays readable after a real expiry, so cutting it off must too; issuing a link must not.
+  it.each([
+    ['VALID', 'allow', 'allow'],
+    ['EXPIRED safe_mode', 'safe_mode_blocked', 'allow'],
+    ['EXPIRED hard_lock', 'expired_hard_lock', 'expired_hard_lock'],
+  ])('%s: cleaner.manage %s, cleaner.link.revoke %s', (state, manage, revoke) => {
+    expect(decide(STATES[state], Cleaners, 'create')).toBe(manage);
+    expect(decide(STATES[state], Cleaners, 'rotate')).toBe(revoke);
+  });
+
+  it('a suspended subscription keeps the cleaner link revocation locked too (hard)', () => {
+    for (const expiry_mode of ['safe_mode', 'hard_lock'] as const) {
+      const evaluation: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: 'suspended', expiry_mode }), memory };
+      expect(decide(evaluation, Cleaners, 'rotate')).toBe('licence_suspended');
+    }
+  });
+
   it('SUSPENDED_STILL_ALLOWED is only the in-house actions and a subset of SAFE_MODE_ALLOWED', () => {
     expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual(['business_day.close', 'folio.document', 'folio.pay', 'stay.check_out']);
     for (const action of SUSPENDED_STILL_ALLOWED) expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
@@ -189,13 +215,14 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links)', () => {
+  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links) and cleaner.link.revoke', () => {
     expect([...SAFE_MODE_ALLOWED].sort()).toEqual(
       [
         'business_day.close',
         'business_day.view',
         'calendar.view',
         'card_link.view',
+        'cleaner.link.revoke',
         'cleaner.task.view',
         'cleaner.view',
         'company.view',

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
-import { HARD_LOCK_TEXT, SAFE_MODE_TEXT } from '@/components/licence-banner';
+import { HARD_LOCK_TEXT, REVOKED_HARD_LOCK_TEXT, REVOKED_TEXT, SAFE_MODE_TEXT, SUSPENDED_HARD_LOCK_TEXT, SUSPENDED_TEXT } from '@/components/licence-banner';
 import type { LicenceDetails } from '@/lib/types';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import SettingsLayout from '../layout';
@@ -244,6 +244,40 @@ describe('Licenca: status in plain words, what is locked, how to renew', () => {
     expect(within(status).getByText(label, { selector: 'strong' })).toBeInTheDocument();
     expect(within(status).getByRole('heading', { level: 2, name: 'Šta je trenutno zaključano' })).toBeInTheDocument();
     expect(within(status).getByText(locked)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['safe_mode', SUSPENDED_TEXT, 'Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.'],
+    ['hard_lock', SUSPENDED_HARD_LOCK_TEXT, 'Sve je zaključano: ne rade ni pregled ni radnje, ni odjava ni naplata.'],
+  ] as const)('suspended + %s says Suspendovana and what is really locked', async (expiryMode, sentence, locked) => {
+    setup({ body: { ...DETAILS, state: 'EXPIRED', expiryMode, subscriptionStatus: 'suspended' } });
+    await open();
+    const status = screen.getByRole('region', { name: 'Stanje licence' });
+    expect(within(status).getByText('Suspendovana', { selector: 'strong' })).toBeInTheDocument();
+    expect(within(status).getByText(sentence)).toBeInTheDocument();
+    expect(within(status).getByText(locked, { exact: false })).toBeInTheDocument();
+    if (expiryMode === 'hard_lock') expect(status.textContent).not.toMatch(/mogu da se odjave/);
+  });
+
+  it.each([
+    ['safe_mode', REVOKED_TEXT, 'Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.'],
+    ['hard_lock', REVOKED_HARD_LOCK_TEXT, 'Sve je zaključano: ne rade ni pregled ni radnje, ni odjava ni naplata.'],
+  ] as const)('revoked + %s says Opozvana and what is really locked', async (expiryMode, sentence, locked) => {
+    setup({ body: { ...DETAILS, state: 'EXPIRED', expiryMode, subscriptionStatus: 'revoked' } });
+    await open();
+    const status = screen.getByRole('region', { name: 'Stanje licence' });
+    expect(within(status).getByText('Opozvana', { selector: 'strong' })).toBeInTheDocument();
+    expect(within(status).getByText(sentence)).toBeInTheDocument();
+    expect(within(status).getByText(locked, { exact: false })).toBeInTheDocument();
+    if (expiryMode === 'hard_lock') expect(status.textContent).not.toMatch(/mogu da se odjave/);
+  });
+
+  it('an expiry with an active subscription is Istekla, not Suspendovana', async () => {
+    setup({ body: { ...DETAILS, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'active' } });
+    await open();
+    const status = screen.getByRole('region', { name: 'Stanje licence' });
+    expect(within(status).getByText('Istekla', { selector: 'strong' })).toBeInTheDocument();
+    expect(within(status).getByText(SAFE_MODE_TEXT)).toBeInTheDocument();
   });
 
   it('says how the licence is renewed, without inventing a contact', async () => {

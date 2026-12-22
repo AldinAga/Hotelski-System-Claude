@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { isRevoked, isSuspended, licenceSentence } from '@/components/licence-banner';
+import { isRevoked, isRevokedHardLock, isSuspended, licenceSentence } from '@/components/licence-banner';
 import { ApiError, api } from '@/lib/api';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { LIMIT_NAMES, MODULE_NAMES, messageFor, ownEntry, telemetryRefusalText } from '@/lib/messages';
@@ -18,7 +18,9 @@ const STATE_LABEL: Record<LicenceDetails['state'], string> = {
 /** What is locked right now, in plain words; follows SAFE_MODE_TEXT and the guard (no evaluation or hard_lock: everything). */
 function lockedText(d: Pick<LicenceDetails, 'state' | 'expiryMode' | 'subscriptionStatus'>): string {
   if (isRevoked(d) || isSuspended(d)) {
-    return 'Sve je zaključano, i pregled. Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.';
+    return isRevokedHardLock(d) || (isSuspended(d) && d.expiryMode !== 'safe_mode')
+      ? 'Sve je zaključano: ne rade ni pregled ni radnje, ni odjava ni naplata.'
+      : 'Sve je zaključano, i pregled. Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.';
   }
   switch (d.state) {
     case 'VALID':

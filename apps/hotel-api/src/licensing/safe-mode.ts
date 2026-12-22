@@ -58,6 +58,9 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'pos.device.view',
   'widget.view',
   'card_link.view',
+  // Real expiry only: the public cleaner link stays readable (cleaner.task.view), so the owner must be able to cut it
+  // off. Only the routes that rotate or deactivate a token; issuing a link and every other change stay blocked.
+  'cleaner.link.revoke',
 ]);
 
 // A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"

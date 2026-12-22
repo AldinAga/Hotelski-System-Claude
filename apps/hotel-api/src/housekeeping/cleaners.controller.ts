@@ -29,7 +29,9 @@ export class CleanersController {
     return this.cleaners.list();
   }
 
+  // Rotating and deactivating only cut access (the old link stops working), so they stay after a real expiry.
   @Post('cleaners/:id/rotate')
+  @LicensedAction('hotel.housekeeping', 'cleaner.link.revoke')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   async rotate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
@@ -38,6 +40,7 @@ export class CleanersController {
   }
 
   @Post('cleaners/:id/deactivate')
+  @LicensedAction('hotel.housekeeping', 'cleaner.link.revoke')
   @HttpCode(200)
   deactivate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.cleaners.deactivate(id, user);

@@ -240,6 +240,17 @@ describe('external cleaners (e2e)', () => {
       expect((await fd.get('/cleaners', fd.owner)).status).toBe(200);
       expect((await fd.post('/cleaners', { name: 'Bojana' }, fd.owner)).body.code).toBe('safe_mode_blocked');
     });
+
+    it('safe mode: the link can still be rotated and deactivated, so a readable link is never uncancellable', async () => {
+      const ana = await newCleaner('Ana');
+      const bojana = await newCleaner('Bojana');
+      fd.shiftLicence(400 * DAY_MS);
+      const rotate = await fd.post(`/cleaners/${ana.id}/rotate`, {}, fd.owner);
+      expect(rotate.status).toBe(200);
+      expect((await anon().get(link(ana.token))).status).toBe(404);
+      expect((await fd.post(`/cleaners/${bojana.id}/deactivate`, {}, fd.owner)).status).toBe(200);
+      expect((await anon().get(link(bojana.token))).status).toBe(404);
+    });
   });
 
   describe('without hotel.housekeeping', () => {
