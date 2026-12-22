@@ -9,7 +9,7 @@ import { DB, PG_POOL } from '../src/db/tokens';
 import { DomainErrorFilter } from '../src/domain-error';
 import { configureHttp, HTTP_OPTIONS } from '../src/http';
 import { CentralAdminClient, type CheckAnswer, MAX_RETRY_AFTER_MS } from '../src/licensing/central-admin.client';
-import { LICENCE_CACHE_MS, MAX_THROTTLE_HOLD_MS, STARTUP_GRACE_MS, THROTTLE_JITTER_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
+import { grants, LICENCE_CACHE_MS, MAX_THROTTLE_HOLD_MS, STARTUP_GRACE_MS, THROTTLE_JITTER_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { HealthController } from '../src/health.controller';
 import { TenantModule, tenantOf } from '../src/licensing/tenant-module.guard';
 import { TenantsModule } from '../src/tenants/tenants.module';
@@ -1141,6 +1141,63 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
       graceUntil: new Date(clock + 3 * DAY_MS).toISOString(),
     });
     await probe().expect(200, { tenantId: id });
+  });
+
+  // The judged time lives in tenant_licence.judged_at (migration 0012), so a restart does not forget it.
+  describe('judged_at (the latest time a kept answer was judged)', () => {
+    const none = { status: 'none', modules: [], limits: {} };
+    const judgedMs = async (id: string): Promise<number | null> => {
+      const { rows } = await db.pool.query('SELECT (extract(epoch FROM judged_at) * 1000)::float8 AS ms FROM tenant_licence WHERE tenant_id = $1', [id]);
+      return rows[0].ms === null ? null : Number(rows[0].ms);
+    };
+    const closedAtGrace = async (slug: string) => {
+      const { id, clientId } = await tenant(slug);
+      const graceUntil = clock + 3 * DAY_MS;
+      fake.setAnswer(clientId, {
+        status: 'active',
+        subscriptionStatus: 'active',
+        modules: ['hotel.booking_engine'],
+        limits: {},
+        graceUntil: new Date(graceUntil).toISOString(),
+      });
+      expect((await licence.modules(id)).status).toBe('active');
+      fake.setDown(true);
+      clock = graceUntil;
+      expect(await licence.modules(id)).toEqual(none);
+      return { id, graceUntil };
+    };
+
+    it('a restarted hub with its clock set back before holdsUntil stays closed while the Admin Panel is down', async () => {
+      const { id, graceUntil } = await closedAtGrace('a');
+      expect(await judgedMs(id)).toBe(graceUntil);
+
+      clock = graceUntil - HOUR_MS;
+      const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+      restarted.now = () => clock;
+      restarted.uptime = () => clock;
+      expect(grants(await restarted.modules(id), 'hotel.booking_engine', 'write')).toBe(false);
+      expect(grants(await restarted.modules(id), 'hotel.booking_engine', 'read')).toBe(false);
+    });
+
+    it('judged_at is never lowered by a clock set back, and a row with a NULL judged_at is judged from the clock alone', async () => {
+      const { id, graceUntil } = await closedAtGrace('a');
+      clock = graceUntil - HOUR_MS;
+      const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+      restarted.now = () => clock;
+      restarted.uptime = () => clock;
+      await restarted.modules(id);
+      clock = graceUntil - 2 * HOUR_MS;
+      await licence.modules(id);
+      expect(await judgedMs(id)).toBe(graceUntil);
+
+      // A row from before 0012: nothing to read back, so by the clock alone the answer still runs for another hour.
+      await db.pool.query('UPDATE tenant_licence SET judged_at = NULL WHERE tenant_id = $1', [id]);
+      clock = graceUntil - HOUR_MS;
+      const old = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+      old.now = () => clock;
+      old.uptime = () => clock;
+      expect(grants(await old.modules(id), 'hotel.booking_engine', 'write')).toBe(true);
+    });
   });
 
   // Follow-up of #18, A2: inside the startup grace (deploy.sh waits for healthy) licence faults are named with 200.
