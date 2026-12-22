@@ -110,14 +110,14 @@ describe('reports: revenue queries (e2e)', () => {
       expect([byDay.reduce((a, b) => a + b, 0), byUnit.reduce((a, b) => a + b, 0)]).toEqual([1_766_666, 1_766_666]);
     });
 
-    it('ADR 833_333 i RevPAR 333_333 za [11-02, 11-04), a otvoreni dan 11-04 ne ulazi u imenilac', async () => {
+    it('ADR 833_333 i RevPAR 416_667 za [11-02, 11-04), a otvoreni dan 11-04 ne ulazi u imenilac', async () => {
       const through = '2026-11-04'; // the open business day: its nights are not posted yet
       const accommodation = (await rows(FROM, through)).filter((x) => x.kind === 'accommodation' && !x.noShow);
       const net = accommodation.reduce((a, x) => a + splitRow(x, true).netMinor, 0);
       const occupancy = sumOccupancy(await occupancyDays(db(), fx.propertyId, FROM, through));
-      expect([net, occupancy.sold, occupancy.available]).toEqual([1_666_666, 2, 5]); // available: 3 + 2
+      expect([net, occupancy.sold, occupancy.available]).toEqual([1_666_666, 2, 4]); // available: 3 - 1 owner_use, 3 - 1 maintenance
       expect(perUnitMinor(net, occupancy.sold)).toBe(833_333);
-      expect(perUnitMinor(net, occupancy.available)).toBe(333_333);
+      expect(perUnitMinor(net, occupancy.available)).toBe(416_667); // 416_666,5 half away from zero
     });
 
     it('zbir roomRevenue iz business_day.report za zatvorene dane jednak je smeštaju (bruto) iz revenueRows', async () => {

@@ -6,7 +6,8 @@ import type { FrontDesk } from './front-desk';
 
 // The shared fixture of the reports specs (docs/superpowers/plans/2026-12-23-izvestaji.md).
 // Built through the API like a hotel would: the clock walks 2026-11-02 -> 11-03 -> 11-04, the days
-// 11-02 and 11-03 are closed, 11-04 is the open business day. Unit names come from fd.pricedType
+// 11-02 and 11-03 are closed, 11-04 is the open business day. Blocks: A-2 owner_use 11-02, A-2 maintenance
+// 11-03, B1 channel 11-02..11-03, B1 other 11-04. Unit names come from fd.pricedType
 // ('A-1', 'A-2'), so the plan's A1 and A2 are 'A-1' and 'A-2' here.
 
 export interface ReportsFixture {
@@ -73,7 +74,9 @@ export async function buildReportsFixture(fd: FrontDesk): Promise<ReportsFixture
   const s2 = await fd.bookStay({ typeId: a.typeId, planId: a.planId }, '2026-11-04', '2026-11-06');
 
   ok(await fd.post(`/units/${a2}/blocks`, { from: '2026-11-03', to: '2026-11-04', reason: 'maintenance' }, fd.manager), 201, 'maintenance block');
+  ok(await fd.post(`/units/${a2}/blocks`, { from: '2026-11-02', to: '2026-11-03', reason: 'owner_use' }, fd.manager), 201, 'owner_use block');
   await blockChannelNights(fd, b1, '2026-11-02', '2026-11-04');
+  ok(await fd.post(`/units/${b1}/blocks`, { from: '2026-11-04', to: '2026-11-05', reason: 'other' }, fd.manager), 201, 'other block');
 
   await fd.travel(new Date('2026-11-03T08:00:00Z'));
   ok(await fd.post('/business-day/close', { day: '2026-11-02' }), 200, 'close 11-02');

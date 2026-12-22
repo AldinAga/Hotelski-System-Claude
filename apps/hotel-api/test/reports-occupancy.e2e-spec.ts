@@ -29,32 +29,34 @@ describe('reports: occupancy queries (e2e)', () => {
 
     it('dnevni redovi se slažu sa tabelom iz plana', async () => {
       expect(await days()).toEqual([
-        { day: '2026-11-02', total: 3, outOfService: 0, channel: 1, sold: 1, available: 3, occupancyBp: 6667, soldOnlyBp: 3333 },
-        { day: '2026-11-03', total: 3, outOfService: 1, channel: 1, sold: 1, available: 2, occupancyBp: 10000, soldOnlyBp: 5000 },
-        { day: '2026-11-04', total: 3, outOfService: 0, channel: 0, sold: 2, available: 3, occupancyBp: 6667, soldOnlyBp: 6667 },
-        { day: '2026-11-05', total: 3, outOfService: 0, channel: 0, sold: 1, available: 3, occupancyBp: 3333, soldOnlyBp: 3333 },
+        { day: '2026-11-02', total: 3, outOfService: 0, ownerUse: 1, channel: 1, sold: 1, available: 2, occupancyBp: 10000, soldOnlyBp: 5000 },
+        { day: '2026-11-03', total: 3, outOfService: 1, ownerUse: 0, channel: 1, sold: 1, available: 2, occupancyBp: 10000, soldOnlyBp: 5000 },
+        { day: '2026-11-04', total: 3, outOfService: 1, ownerUse: 0, channel: 0, sold: 2, available: 2, occupancyBp: 10000, soldOnlyBp: 10000 },
+        { day: '2026-11-05', total: 3, outOfService: 0, ownerUse: 0, channel: 0, sold: 1, available: 3, occupancyBp: 3333, soldOnlyBp: 3333 },
       ]);
     });
 
-    it('zbir za opseg je 5 prodatih, 11 raspoloživih, 6364 bp (zbir brojilaca, ne prosek procenata)', async () => {
+    it('zbir za opseg je 5 prodatih, 9 raspoloživih, 7778 bp (zbir brojilaca, ne prosek procenata)', async () => {
       const d = await days();
-      expect(sumOccupancy(d)).toEqual({ total: 12, outOfService: 1, channel: 2, sold: 5, available: 11, occupancyBp: 6364, soldOnlyBp: 4545 });
+      expect(sumOccupancy(d)).toEqual({ total: 12, outOfService: 2, ownerUse: 1, channel: 2, sold: 5, available: 9, occupancyBp: 7778, soldOnlyBp: 5556 });
       const average = Math.round(d.reduce((acc, r) => acc + (r.occupancyBp ?? 0), 0) / d.length);
-      expect(average).toBe(6667); // the wrong formula gives this, not 6364
+      expect(average).toBe(8333); // the wrong formula gives this, not 7778
     });
 
-    it('blok maintenance smanjuje available, blok channel ne smanjuje', async () => {
-      const [, third] = await days();
-      expect([third.outOfService, third.channel, third.available]).toEqual([1, 1, 2]); // 3 - 1, not 3 - 2
+    it('maintenance i other smanjuju available kao outOfService, owner_use kao ownerUse, channel ga ne smanjuje', async () => {
+      const [first, second, third] = await days();
+      expect([first.outOfService, first.ownerUse, first.channel, first.available]).toEqual([0, 1, 1, 2]); // owner_use: 3 - 1
+      expect([second.outOfService, second.ownerUse, second.channel, second.available]).toEqual([1, 0, 1, 2]); // maintenance: 3 - 1, not 3 - 2
+      expect([third.outOfService, third.ownerUse, third.channel, third.available]).toEqual([1, 0, 0, 2]); // reason other
     });
 
-    it('channel + outOfService je jednako inventory_day.blocked na svakom redu', async () => {
+    it('channel + outOfService + ownerUse je jednako inventory_day.blocked na svakom redu', async () => {
       const ledger = await fd.sql<{ day: string; blocked: number }>(
         `SELECT day::text AS day, sum(blocked)::int AS blocked FROM inventory_day WHERE property_id = $1 GROUP BY day ORDER BY day`,
         [fx.propertyId],
       );
       expect(ledger).toHaveLength(4);
-      expect((await days()).map((d) => ({ day: d.day, blocked: d.channel + d.outOfService }))).toEqual(ledger);
+      expect((await days()).map((d) => ({ day: d.day, blocked: d.channel + d.outOfService + d.ownerUse }))).toEqual(ledger);
     });
 
     it('sold je jednako broju noći živih boravaka u opsegu', async () => {
@@ -85,12 +87,12 @@ describe('reports: occupancy queries (e2e)', () => {
       ]);
     });
 
-    it('po jedinici: A-1 prodato 3, A-2 van prodaje 1, B1 kanal 2, "Bez jedinice" 2', async () => {
+    it('po jedinici: A-1 prodato 3, A-2 maintenance 1 i owner_use 1, B1 other 1 i kanal 2, "Bez jedinice" 2', async () => {
       expect(await units()).toEqual([
-        { unitId: fx.a1, unitTypeId: fx.typeId, name: 'A-1', typeName: 'Tip A', soldNights: 3, outOfServiceNights: 0, channelNights: 0, availableNights: 4, occupancyBp: 7500 },
-        { unitId: fx.a2, unitTypeId: fx.typeId, name: 'A-2', typeName: 'Tip A', soldNights: 0, outOfServiceNights: 1, channelNights: 0, availableNights: 3, occupancyBp: 0 },
-        { unitId: fx.b1, unitTypeId: null, name: 'B1', typeName: null, soldNights: 0, outOfServiceNights: 0, channelNights: 2, availableNights: 4, occupancyBp: 5000 },
-        { unitId: null, unitTypeId: fx.typeId, name: 'Bez jedinice', typeName: 'Tip A', soldNights: 2, outOfServiceNights: 0, channelNights: 0, availableNights: 0, occupancyBp: null },
+        { unitId: fx.a1, unitTypeId: fx.typeId, name: 'A-1', typeName: 'Tip A', soldNights: 3, outOfServiceNights: 0, ownerUseNights: 0, channelNights: 0, availableNights: 4, occupancyBp: 7500 },
+        { unitId: fx.a2, unitTypeId: fx.typeId, name: 'A-2', typeName: 'Tip A', soldNights: 0, outOfServiceNights: 1, ownerUseNights: 1, channelNights: 0, availableNights: 2, occupancyBp: 0 },
+        { unitId: fx.b1, unitTypeId: null, name: 'B1', typeName: null, soldNights: 0, outOfServiceNights: 1, ownerUseNights: 0, channelNights: 2, availableNights: 3, occupancyBp: 6667 },
+        { unitId: null, unitTypeId: fx.typeId, name: 'Bez jedinice', typeName: 'Tip A', soldNights: 2, outOfServiceNights: 0, ownerUseNights: 0, channelNights: 0, availableNights: 0, occupancyBp: null },
       ]);
     });
 
