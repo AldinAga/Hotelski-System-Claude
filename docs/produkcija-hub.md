@@ -113,6 +113,24 @@ tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanj
 4. Posle deploy-a: posle 3 min (`STARTUP_GRACE_MS`) `/health` huba je 200 bez `licence_never_verified`; hub sam
    proverava jednog tenanta pri startu, pa ne treba čekati saobraćaj. Vidi „Provera posle starta" ispod.
 
+### Prvo puštanje: `/health` 503 `licence_never_verified` je očekivan
+
+Hub vraća 503 `licence_never_verified` kad postoji bar jedan tenant, a nijedan red u `tenant_licence` nije `verified`
+(`TenantLicenceService.neverVerified`). Posle migracije `0009` svi redovi počinju sa `verified = false`, pa to važi za
+svaki hub koji već ima tenante, dok prva potpisana provera ne uspe. Hub bez ijednog tenanta (nov hub pre
+`tenant-cli create`) vraća 200.
+
+- Prva 3 min posle starta (`STARTUP_GRACE_MS`) odgovor je 200, a razlog stoji u telu. 503 se vidi najranije posle toga.
+- Hub sam proverava jednog tenanta odmah pri startu i na svakih 5 min, pa 503 nestaje bez saobraćaja čim Centralni
+  admin odgovori potpisom koji hub prihvata. Kad je sve podešeno, prva provera uspeva za nekoliko sekundi i 503 se
+  uopšte ne vidi; vidi se samo dok prva provera ne uspeva (npr. Centralni admin još nije ažuriran). Tačno vreme nije
+  merenjem proveravano.
+- Ako 503 traje duže od 10 min posle starta (grace plus dve probe), uzrok je podešavanje, ne očekivano stanje: čitati
+  `adminPanel.message` u telu i `docker logs hotel-hub-api-claude`. Uzroci su pogrešan `HUB_ROOT_KEYSET`, sat servera,
+  pogrešan URL ili Centralni admin bez potpisane provere ili bez aktivnog ključa za potpis.
+- 503 `credential_refused` je druga stvar i nije prolazan: Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN`.
+- Ne pušta se saobraćaj niti se menja `verified` ručno da bi se 503 ugasio.
+
 ### Provera posle starta
 
 Prva 3 min posle starta (`STARTUP_GRACE_MS`) hub na `/health` imenuje grešku licence, ali odgovara 200. Zato
