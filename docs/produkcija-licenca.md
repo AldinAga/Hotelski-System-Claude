@@ -28,12 +28,40 @@ Dopuna postavlja `HOTEL_ENV=production`, `CENTRAL_ADMIN_URL=${CENTRAL_ADMIN_URL:
 `CENTRAL_ADMIN_ALLOW_HTTP=false` za servis `api`. `HOTEL_ROOT_KEYSET` i `HOTEL_SECRET_KEY` dolaze iz
 env fajla. Bez dopune servis `api` je staging, bez obzira na env fajl.
 
-**Adresa Centralnog Admina (jedno mesto).** U produkciji postoji jedna promenljiva, `CENTRAL_ADMIN_URL`, i
-hotel-api (`CENTRAL_ADMIN_URL`) i hub (`HUB_CENTRAL_ADMIN_URL`) je izvode iz nje u istoj dopuni, a isto radi
-`infrastructure/hosted`. Podrazumevano je `https://admin.ald1n.com`; menja se u env fajlu, bez builda. Produkcija
-prihvata samo tačno tu adresu (`PRODUCTION_CENTRAL_ADMIN_URL` u `packages/hub-protocol/src/production-root.ts`,
-jedna konstanta za oba guard-a). Staging adresa u produkcionom env fajlu (npr. prepisan `.env.example`)
-ne preusmerava produkciju nego zaustavlja start; produkcioni env fajl je zato ostavlja praznom ili nepostavljenom.
+**Adresa Centralnog Admina.** U produkciji postoji jedna promenljiva, `CENTRAL_ADMIN_URL`, i hotel-api
+(`CENTRAL_ADMIN_URL`) i hub (`HUB_CENTRAL_ADMIN_URL`) je izvode iz nje u istoj dopuni, a isto radi
+`infrastructure/hosted`. Ta promenljiva **ne menja produkcionu adresu bez builda**: oba guard-a prihvataju samo
+konstantu `PRODUCTION_CENTRAL_ADMIN_URL` (`https://admin.ald1n.com`), pa svaka druga vrednost u env fajlu zaustavlja
+start (`/health` 503), ne preusmerava ga. Staging adresa u produkcionom env fajlu (npr. prepisan `.env.example`) zato
+ostaje prazna ili nepostavljena.
+
+Promena produkcione adrese je izmena koda i nova slika, na ovim mestima:
+
+1. `packages/hub-protocol/src/production-root.ts`: konstanta `PRODUCTION_CENTRAL_ADMIN_URL` (jedina u kodu; oba
+   `production-guard.ts` je uvoze, a host izvode iz nje).
+2. Tri compose literala, podrazumevana vrednost `${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}`:
+   `infrastructure/docker/docker-compose.production.yml` (dva reda: `api` i `hub-api`) i
+   `infrastructure/hosted/docker-compose.hosted.yml` (jedan red). Testovi (`production-compose.spec.ts`,
+   `scripts/hosted-compose.test.mjs`) padaju dok se ne slažu sa konstantom.
+3. Primer `infrastructure/hosted/hotel-hosted.env.example` (`CENTRAL_ADMIN_URL=` i komentar uz `/v1/keys`).
+4. Novi build i nova slika za hotel-api i hub; tek ona prihvata novu adresu.
+
+### Predlog (nije implementirano)
+
+Vlasnik želi da se adresa podešava u jednom koraku, pri instalaciji, a ne u kodu: hub i hotel bi je čitali iz jednog
+polja (env fajl instalacije), a guard bi umesto konstante prihvatao listu dozvoljenih hostova iz jednog konfig fajla
+(npr. `infrastructure/production-hosts.json`, isporučen uz sliku ili montiran read-only).
+
+- Fajlovi koje bi to menjalo: `packages/hub-protocol/src/production-root.ts` (čitanje liste umesto konstante),
+  `apps/hotel-api/src/production-guard.ts` i `apps/hotel-hub/src/production-guard.ts` (poređenje sa listom, uz ista
+  pravila za https, port, korisnika, putanju i upit), oba `production-guard.spec.ts`, `production-compose.spec.ts`,
+  `scripts/hosted-compose.test.mjs`, oba compose fajla (bez podrazumevane adrese ili sa njom iz liste),
+  `.env.example`, `hotel-hosted.env.example` i ovaj dokument.
+- Rizik: guard je zaštita od staging adrese u produkciji. Lista koju menja ista osoba koja piše env fajl tu zaštitu
+  slabi: greška u oba fajla pušta produkciju na staging ili tuđ centar, a hub i hotel tada veruju njegovim
+  odgovorima, uz koren koji se ionako proverava (`PRODUCTION_ROOT_PUBLIC_KEYS`). Lista zato mora biti deo slike ili
+  potpisana, ne u env fajlu.
+- Pre implementacije traži odobrenje vlasnika (i odluku gde lista živi); ovaj odeljak je samo predlog.
 
 ## Šta proverava produkcioni start (`apps/hotel-api/src/production-guard.ts`)
 

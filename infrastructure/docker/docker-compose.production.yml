@@ -9,8 +9,9 @@
 # HUB_INTERNAL_TOKEN i dalje dolaze iz env fajla (docker-compose.yml ih prosleđuje imenom).
 # hub-web danas ne čita HUB_ENV; dobija ga ipak, da obe usluge huba nose isto okruženje kad ga počne čitati.
 # Adresa Centralnog Admina: jedna promenljiva CENTRAL_ADMIN_URL (env fajl ili okruženje) za api i hub-api,
-# podrazumevano https://admin.ald1n.com (isto kao infrastructure/hosted). Menja se bez builda; produkcija
-# prihvata samo tu adresu, pa staging vrednost iz env fajla zaustavlja start umesto da ga preusmeri.
+# podrazumevano https://admin.ald1n.com (isto kao infrastructure/hosted). Produkcija prihvata samo tu adresu
+# (konstanta u packages/hub-protocol/src/production-root.ts), pa druga vrednost iz env fajla zaustavlja start
+# umesto da ga preusmeri; promena adrese je konstanta, ovi literali i nova slika (docs/produkcija-licenca.md).
 services:
   api:
     environment:
