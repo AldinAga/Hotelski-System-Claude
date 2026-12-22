@@ -222,6 +222,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
     try {
       // shortcut: reads every tenant id each tick; pick in SQL (by tenant_licence.received_at) once tenants number in thousands.
       const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id`);
+      // A deleted tenant is never listed again: drop its probe time, so the map holds only live tenants.
+      const live = new Set(rows.map((r) => r.id));
+      for (const id of this.probedAt.keys()) if (!live.has(id)) this.probedAt.delete(id);
       const now = this.now();
       // probedAt too: a check that throws something other than an outage leaves no cache entry, and that tenant
       // would otherwise stay "never checked" and be picked on every tick.

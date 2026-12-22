@@ -1093,6 +1093,23 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(second).not.toBe(first);
   });
 
+  // After #23, finding 4: probedAt keeps only tenants that still exist.
+  it('the probe forgets a deleted tenant', async () => {
+    const a = await tenant('a');
+    const b = await tenant('b');
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    fake.setDown(true);
+    await restarted.probe();
+    await restarted.probe();
+    const probedAt = (restarted as unknown as { probedAt: Map<string, number> }).probedAt;
+    expect([...probedAt.keys()].sort()).toEqual([a.id, b.id].sort());
+    await db.pool.query('DELETE FROM tenant WHERE id = $1', [a.id]);
+    clock += LICENCE_CACHE_MS;
+    await restarted.probe();
+    expect([...probedAt.keys()]).toEqual([b.id]);
+  });
+
   it('a tenant in its 429 backoff does not hold the probe away from another failing tenant', async () => {
     await tenant('a');
     await tenant('b');
