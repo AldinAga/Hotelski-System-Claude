@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 
 // infrastructure/nas/deploy.sh run for real, with fake `gh` (a green CI run) and `ssh` (records each NAS command,
 // drains its input, answers nothing) first on PATH. git is the real one: the script resolves HEAD and archives it.
@@ -13,13 +13,16 @@ const SCRIPT = join(ROOT, 'infrastructure/nas/deploy.sh');
 describe('infrastructure/nas/deploy.sh (fake gh and ssh)', () => {
   let dir: string;
   let log: string;
+  let ghLog: string;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'deploy-sh-'));
     log = join(dir, 'ssh.log');
+    ghLog = join(dir, 'gh.log');
     writeFileSync(
       join(dir, 'gh'),
       `#!/bin/sh
+echo "$*" >> '${ghLog}'
 case "$*" in *--jq*) echo https://github.test/run/1 ;; *) echo '[{"status":"completed","conclusion":"success"}]' ;; esac
 `,
     );
@@ -44,7 +47,7 @@ exit 0
       // Only what the script needs: an outside POST_GRACE_WAIT must not leak in.
       const child = spawn('bash', [SCRIPT], {
         cwd: ROOT,
-        env: { PATH: `${dir}:${process.env.PATH ?? ''}`, HOME: dir, ...env },
+        env: { PATH: `${dir}${delimiter}${process.env.PATH ?? ''}`, HOME: dir, ...env },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let stdout = '';
@@ -93,7 +96,26 @@ exit 0
     const r = await deploy({ POST_GRACE_WAIT: value });
     expect(r.code).toBe(2);
     expect(r.stderr).toMatch(/POST_GRACE_WAIT/);
+    // Neither fake was called: gh logs every call, ssh every NAS command.
+    expect(existsSync(ghLog)).toBe(false);
     expect(existsSync(log)).toBe(false);
+  });
+
+  // The CI runner is self-hosted on the NAS: a deploy.sh that reached the real ssh or gh (an absolute path,
+  // `command ssh`, `env gh`, `\ssh`) would bypass the fakes on PATH and act for real. docker and curl run only on the
+  // NAS, inside the commands handed to ssh, so the fake ssh covers them; their absolute paths there are expected.
+  const BYPASS = /(^|[\s;|&(`"'$])(\/[\w.-]+)+\/(ssh|scp|gh)\b|\bcommand\s+(-\w+\s+)*(ssh|scp|gh)\b|\benv\s+(\w+=\S*\s+)*(ssh|scp|gh)\b|\\(ssh|scp|gh)\b/;
+  const liveLines = (text: string) => text.split('\n').filter((l) => !/^\s*#/.test(l));
+
+  it('deploy.sh calls ssh and gh only by name, so the fakes on PATH catch every call', () => {
+    const text = readFileSync(SCRIPT, 'utf8');
+    expect(liveLines(text).filter((l) => BYPASS.test(l))).toEqual([]);
+    // The rule itself catches each way around the fakes (and not the key path ~/.ssh/...).
+    for (const bad of ['/usr/bin/ssh -i "$KEY" "$NAS"', 'command ssh -i "$KEY"', 'command -p gh run list', 'env LC_ALL=C gh run list', '\\ssh "$NAS"', 'x="$(/bin/gh run list)"']) {
+      expect([bad, BYPASS.test(bad)]).toEqual([bad, true]);
+    }
+    expect(BYPASS.test('KEY="$HOME/.ssh/synology_claude_ci"')).toBe(false);
+    expect(BYPASS.test('nas() { ssh -i "$KEY" -o BatchMode=yes "$NAS" "$@"; }')).toBe(false);
   });
 
   it('POST_GRACE_WAIT=0 is passed on, so the check reports itself skipped', async () => {
