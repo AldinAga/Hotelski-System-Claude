@@ -364,10 +364,14 @@ describe('reports routes (e2e)', () => {
     });
 
     it('the open day is out of the numerator and the denominator: a line posted on it changes totals, not ADR', async () => {
+      // No dependence on the test above: the baseline is read here, before this test's own line, and the
+      // total is expected to grow by exactly that line whatever other lines the database holds.
+      const before = (await fd.get(REV, fd.manager)).body;
       await accommodationLine('manual', 500_000, '2026-11-04', '2026-11-04');
       const b = (await fd.get(REV, fd.manager)).body;
       expect(b.throughDay).toBe('2026-11-04');
-      expect(b.totals.total.grossMinor).toBe(3_010_000);
+      expect(b.totals.total.grossMinor).toBe(before.totals.total.grossMinor + 500_000);
+      expect([before.totals.adrMinor, before.totals.revparMinor]).toEqual([833_333, 416_667]);
       expect([b.totals.soldNights, b.totals.availableNights]).toEqual([2, 4]);
       expect([b.totals.adrMinor, b.totals.revparMinor]).toEqual([833_333, 416_667]);
     });
