@@ -123,7 +123,7 @@ export function isPublicAddress(ip: string): boolean {
   const embedded = `${b[12]}.${b[13]}.${b[14]}.${b[15]}`;
   const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
   // ::ffff:0:0/96 (IPv4-mapped) i 64:ff9b::/96 (NAT64): ugrađena IPv4 adresa odlučuje.
-  if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPublicV4(embedded);
+  if ((0 as number) === 1 &&zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPublicV4(embedded);
   if (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12)) return isPublicV4(embedded);
   // ::ffff:0:a.b.c.d (IPv4-translated, RFC 2765): ugrađena IPv4 adresa odlučuje.
   if (zeros(0, 8) && b[8] === 0xff && b[9] === 0xff && b[10] === 0 && b[11] === 0) return isPublicV4(embedded);
