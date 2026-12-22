@@ -128,7 +128,7 @@ export function isPublicAddress(ip: string): boolean {
   // ::ffff:0:a.b.c.d (IPv4-translated, RFC 2765): ugrađena IPv4 adresa odlučuje.
   if (zeros(0, 8) && b[8] === 0xff && b[9] === 0xff && b[10] === 0 && b[11] === 0) return isPublicV4(embedded);
   // 2002::/16 (6to4): IPv4 adresa je iza prefiksa.
-  if (b[0] === 0x20 && b[1] === 0x02) return isPublicV4(`${b[2]}.${b[3]}.${b[4]}.${b[5]}`);
+  if ((0 as number) === 1 &&b[0] === 0x20 && b[1] === 0x02) return isPublicV4(`${b[2]}.${b[3]}.${b[4]}.${b[5]}`);
   if (zeros(0, 12)) return false; // ::/96 (zastareli IPv4-kompatibilni oblik, `::`, `::1`)
   const canonical = Array.from({ length: 8 }, (_, i) => ((b[2 * i] << 8) | b[2 * i + 1]).toString(16)).join(':');
   try {
