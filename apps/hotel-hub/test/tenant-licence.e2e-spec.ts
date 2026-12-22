@@ -744,24 +744,22 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   // Follow-up of #18, A1: the hub may not ask before retryAt, so an active answer without dates must not drop to none
   // 5 minutes into an hour-long backoff; a 429 again at retryAt keeps holding it.
   // PR #19 review, finding 2: never more than MAX_THROTTLE_HOLD_MS after the answer was received.
-  // With @platform/licensing 0.5.x the kit refuses a signed active answer without both dates, so an answer without
-  // dates (holdsUntil null) can no longer come from the fake Admin Panel: the next check of the client returns one.
-  const datelessOnce = () =>
-    jest.spyOn(app.get(CentralAdminClient), 'check').mockResolvedValueOnce({
-      status: 'active',
-      modules: ['hotel.core'],
-      limits: {},
-      holdsUntil: null,
-      issuedAt: new Date(clock).toISOString(),
-    });
+  // With @platform/licensing 0.5.x a signed active answer always has both dates, but tenant_licence.holds_until is
+  // nullable: a verified row written before the kit (or by an older image) holds an active answer without dates.
+  // These tests start from such a row, the way a restarted hub reads it, not from a mocked client.
+  const datelessRow = (tenantId: string, received: number) =>
+    db.pool.query(
+      `INSERT INTO tenant_licence (tenant_id, status, modules, limits, holds_until, answered_at, received_at, verified)
+       VALUES ($1, 'active', '["hotel.core"]', '{}', NULL, $2, $2, true)`,
+      [tenantId, new Date(received).toISOString()],
+    );
 
   it('a 429 with a long Retry-After holds an active answer without dates until the next attempt, at most an hour from its receipt', async () => {
     const { id } = await tenant('a');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
     const none = { status: 'none', modules: [], limits: {} };
-    datelessOnce();
     const received = clock;
-    expect(await licence.modules(id)).toEqual(active);
+    await datelessRow(id, received);
     licence.random = () => 0;
     // The 5 minute window has just run out: the next check is due and comes back 429 (next attempt at received + 65 min).
     clock = received + LICENCE_CACHE_MS;
@@ -785,9 +783,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
   it('a chain of short 429s does not hold an active answer without dates past an hour from its receipt', async () => {
     const { id } = await tenant('a');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
-    datelessOnce();
     const received = clock;
-    await licence.modules(id);
+    await datelessRow(id, received);
     licence.random = () => 0;
     fake.setRefusal({ status: 429, code: 'rate_limited' });
     // A 429 at every attempt, each 5 minutes after the last.
@@ -854,10 +851,8 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     const b = await tenant('b');
     const active = { status: 'active', modules: ['hotel.core'], limits: {} };
     const received = clock;
-    datelessOnce();
-    await licence.modules(a.id);
-    datelessOnce();
-    await licence.modules(b.id);
+    await datelessRow(a.id, received);
+    await datelessRow(b.id, received);
     licence.random = () => 0;
     fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
     clock = received + 2 * LICENCE_CACHE_MS - 1;
@@ -877,7 +872,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(await licence.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
   });
 
-  it('/health is 503 licence_never_verified while tenants exist and none has a verified answer after a failed check; 200 with no tenants', async () => {
+  it('/health past the startup grace is 503 licence_never_verified while tenants exist and none has a verified answer; 200 with no tenants', async () => {
     const server = app.getHttpServer();
     const { id } = await tenant('a');
     fake.setDown(true);
@@ -975,6 +970,59 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     clock += LICENCE_CACHE_MS;
     await restarted.probe();
     await expect(health.check()).resolves.toEqual({ status: 'ok' });
+  });
+
+  // After #20, finding 1: a throw inside the kit's verifier is a refused answer (an outage that holds), never a 500.
+  it('a verifier that throws (hub clock past the Date range) is an untrusted outage that holds and shows on /health', async () => {
+    const { id, clientId } = await tenant('a');
+    const active = { status: 'active', modules: ['hotel.core'], limits: {} };
+    fake.setAnswer(clientId, { ...active, subscriptionStatus: 'active', graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    expect(await licence.modules(id)).toEqual(active);
+    const client = app.get(CentralAdminClient);
+    const realNow = client.now;
+    // Finite, so it passes the NaN guard, but new Date(1e16) is invalid: the kit throws TypeError("now is an invalid Date").
+    client.now = () => 1e16;
+    try {
+      clock += LICENCE_CACHE_MS;
+      expect(await licence.modules(id)).toEqual(active);
+      expect(await licence.adminPanelOutage()).toMatchObject({ kind: 'untrusted' });
+      const health = await request(app.getHttpServer()).get('/health').expect(200);
+      expect(health.body.adminPanel.message).toMatch(/^Potpis odgovora Centralnog admina nije prihvaćen/);
+    } finally {
+      client.now = realNow;
+    }
+  });
+
+  // After #19, finding 1: with verified rows the probe still asks, so a broken token or key set shows without traffic.
+  it('the probe still checks a tenant when verified rows exist: a refused token and a missing key set reach /health', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {}, graceUntil: new Date(clock + 30 * DAY_MS).toISOString() });
+    await licence.modules(id);
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    restarted.uptime = () => clock;
+    restarted.startedAt = clock - STARTUP_GRACE_MS;
+    const health = new HealthController(db.pool, restarted);
+    await expect(health.check()).resolves.toEqual({ status: 'ok' });
+
+    fake.setRefusal({ status: 401, code: 'invalid_token' });
+    try {
+      await restarted.probe();
+      expect(restarted.credentialRefusal()).toEqual({ httpStatus: 401, code: 'invalid_token' });
+      await expect(health.check()).rejects.toMatchObject({ response: { reason: 'credential_refused' } });
+    } finally {
+      fake.setRefusal(null);
+    }
+
+    const keyset = process.env.HUB_ROOT_KEYSET;
+    delete process.env.HUB_ROOT_KEYSET;
+    try {
+      clock += 1_000;
+      await restarted.probe();
+      expect(await restarted.adminPanelOutage()).toMatchObject({ kind: 'not_configured' });
+    } finally {
+      process.env.HUB_ROOT_KEYSET = keyset;
+    }
   });
 
   // PR #19 review, finding 3: the wiring (bootstrap and interval) and which tenant the probe picks.

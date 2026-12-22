@@ -5,8 +5,8 @@ Grana `phase-6-licensing-rebased` je `origin/phase-6-licensing` (`bddc55d`) preb
 
 **Drugi rebase (isti dan):** grana je ponovo prebačena na `origin/master` `0979048` (#14, potpisana provera huba).
 Jedini konflikt je bio `docs/contracts/admin-panel.md`, korak 3 podešavanja vlasnika: zadržan je masterov
-`http://<NAS>:4100` i PR-ova rečenica o budućem manifestu `0.2.0`. Jedna PR-ova pomena `<NAS>:4100` je
-usklađena na `<NAS>:4100` kao ostatak dokumenta. Svi redovi mastera o hubu i potpisanoj proveri su na mestu (od
+`http://<NAS>:4100` i PR-ova rečenica o budućem manifestu `0.2.0`. Jedan PR-ov pomen adrese Admin Panela
+pisan je drugačije od ostatka dokumenta; usklađen je na isti oblik (`<NAS>:4100`). Svi redovi mastera o hubu i potpisanoj proveri su na mestu (od
 redova mastera fale samo oni koje je PR namerno zamenio: stari opis heartbeata `{ version }`, napomena o `0.0.0` i
 uvod odeljka zahteva). Hub migracija `0009` iz mastera ne sudara se ni sa čim iz PR-a; `0020` ostaje. Otisak
 lažnog JWT-a u `.gitleaksignore` je osvežen na novi SHA. SHA-ovi u tabeli ispod su iz prvog prolaza.

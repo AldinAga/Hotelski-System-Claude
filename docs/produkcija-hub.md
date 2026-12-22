@@ -113,11 +113,14 @@ tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanj
 
 Prva 3 min posle starta (`STARTUP_GRACE_MS`) hub na `/health` imenuje grešku licence, ali odgovara 200. Zato
 `docker compose up --wait` prolazi pre nego što bi se `unhealthy` uopšte mogao pojaviti. Na stagingu
-`infrastructure/nas/deploy.sh` zato na kraju čeka 240 s (`POST_GRACE_WAIT`, `0` preskače) i jednom čita `/health`
-huba: 200 javlja, a sve drugo ispisuje telo odgovora i izlazi sa 1. Ništa ne vraća; kontejneri ostaju kako su
-pušteni. U produkciji, ili kad je `POST_GRACE_WAIT=0`, to je ručni korak: 4 min posle starta pročitati `/health`
-huba (`curl -s http://127.0.0.1:4210/health` na hostu). Ako nije 200, razlog je u telu (`reason`, `adminPanel`), a
-lek u odeljcima ispod.
+`infrastructure/nas/deploy.sh` zato na kraju pokreće `infrastructure/nas/hub-health.sh`: čeka `POST_GRACE_WAIT`
+sekundi (podrazumevano 240) i jednom čita `/health` huba. Prolazi samo 200 sa tačno `{"status":"ok"}`; 200 sa
+upozorenjem (`adminPanel`, odbijen token), drugi status ili restart `hub-api` tokom čekanja (startni rok tada kreće
+ispočetka, pa 200 ništa ne dokazuje) ispisuju razlog i izlaze sa 1. `POST_GRACE_WAIT` mora biti `0` (preskače
+proveru) ili ceo broj sekundi od najmanje 180; drugu vrednost `deploy.sh` odbija pre nego što išta dira na NAS-u.
+Ništa se ne vraća; kontejneri ostaju kako su pušteni. U produkciji, ili kad je `POST_GRACE_WAIT=0`, to je ručni
+korak: 4 min posle poslednjeg starta `hub-api` pročitati `/health` huba (`curl -s http://127.0.0.1:4210/health` na
+hostu) i očekivati tačno `{"status":"ok"}`. Inače je razlog u telu (`reason`, `adminPanel`), a lek u odeljcima ispod.
 
 ### Povučen ili rotiran ključ
 

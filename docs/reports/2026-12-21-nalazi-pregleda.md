@@ -186,6 +186,25 @@ ne popravlja sam; ručni postupak je u `docs/produkcija-licenca.md`.
 9. `deploy.sh` posle starta čeka 240 s i jednom čita `/health` huba (opis u `produkcija-hub.md`, „Provera posle
    starta"). Skripta nije pokretana.
 
+## Posle spajanja #19 (grana `phase-probe-fix`)
+
+1. Proba pri startu i na 5 min radi i kad proverenih redova ima (jedan tenant po otkucaju, najdavnije proveren), pa
+   se odbijen token ili nepodešen hub vidi bez saobraćaja. Pada na starom kodu: „the probe still checks a tenant when
+   verified rows exist".
+2. `deploy.sh` odbija nenumerički ili prekratak `POST_GRACE_WAIT` (ispod 180 s, osim `0`) pre nego što dira NAS.
+   Provera je u `infrastructure/nas/hub-health.sh`: prolazi samo 200 sa tačno `{"status":"ok"}`, a pada i kad se
+   `hub-api` restartovao tokom čekanja. Test `apps/hotel-api/test/hub-health.spec.ts` (lažni docker i curl) pada na
+   starom kodu jer skripte nije bilo. Nije pokretano na NAS-u.
+3. Kozmetika: naslov testa, svih šest poruka na `/health` u ugovoru, startni rok onako kako ga kod radi, rečenica u
+   izveštaju rebase-a.
+4. Dve zaštite za „429 drži samo odgovor bez datuma" pokrivaju jedna drugu, pa ih e2e ne razlikuje. Uslov je
+   izdvojen u `throttleHold()`, a `held()` je izvezen; `tenant-licence.hold.spec.ts` ih proverava posebno.
+   Mutacije (nisu pokretane):
+   - (M1) u `throttleHold()` obrisati `|| last.holdsUntil !== null`: pada „throttleHold never holds an answer with
+     dates" (vraća prijem + 1 h umesto `undefined`);
+   - (M2) u `held()` obrisati `entry.holdsUntil === null &&`: pada „held() ignores heldUntil on an answer with dates"
+     (`active` u trenutku `holdsUntil`).
+
 ## Gitleaks
 
 `gitleaks detect --no-banner --redact --log-opts "origin/master..HEAD"`, 2026-12-21: „no leaks found"
@@ -200,7 +219,8 @@ lokalnim putanjama: nijedan dodat red ih nema.
 - U `central-admin.client.ts` ova grana dodaje klasu `AdminPanelThrottled` sa `Retry-After`, 429 na proveri i na
   `GET /v1/keys`, i `issuedAt` u odgovoru.
 - `/health` posle follow-up-a: prva 3 min posle starta licencne greške su 200 sa razlogom u telu, posle toga 503.
-  Hub sam proverava jednog tenanta pri startu i na 5 min dok nijedan nije proveren, pa se 503 povlači bez saobraćaja.
+  Hub sam proverava jednog tenanta pri startu i na 5 min (posle #19 i kad proverenih redova ima), pa se 503 povlači bez
+  saobraćaja.
 - Povratak na stariju sliku posle migracija `0009` i `0010`: `docs/produkcija-hub.md`, odeljak „Licenca tenanata:
   prvo puštanje, povratak slike i povučen ključ".
 - Redovi upisani pre `0010` imaju `answered_at` po satu huba. Ako sat Centralnog admina kasni, prvi odgovor posle

@@ -8,7 +8,6 @@ import {
   retryAfterMs,
   SignedAnswerRefused,
   SignedCheckUnsupported,
-  staleness,
 } from '../src/licensing/central-admin.client';
 import { CHECK_MAX_AGE_MS, type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
 
@@ -153,6 +152,8 @@ describe('signed licence check (CentralAdminClient)', () => {
     let t = Date.now();
     dated(t - 16 * MIN, t - 16 * MIN + CHECK_MAX_AGE_MS);
     await refused(/signed answer refused: expired/);
+    // After #20, finding 2: the message names the answer's expires_at next to the hub clock.
+    await expect(client.check(clientId, installationId)).rejects.toThrow(`expired (expires_at ${at(t - 16 * MIN + CHECK_MAX_AGE_MS)}, hub clock `);
     t = Date.now();
     dated(t - 14 * MIN, t - 14 * MIN + CHECK_MAX_AGE_MS);
     await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
@@ -331,16 +332,14 @@ describe('signed licence check (CentralAdminClient)', () => {
       await refused(/signed answer refused: (issued_at in the future|expired).*not a time/);
     });
 
-    // PR #19 review, finding 5: through the client a NaN clock stops at the issued_at check, so each check is tested
-    // on its own here, with NaN in each operand.
-    it('each freshness check refuses a NaN on its own: issued_at, expires_at and the clock', () => {
-      const t = Date.parse('2026-12-09T10:00:00Z');
-      expect(staleness(t, t + 60_000, t)).toBeNull();
-      expect(staleness(Number.NaN, t + 60_000, t)).toBe('issued_at in the future');
-      expect(staleness(t, Number.NaN, t)).toBe('expired');
-      expect(staleness(t, t + 60_000, Number.NaN)).toBe('issued_at in the future');
-      // A day past expires_at (far beyond the allowed skew): the expired check with ordinary numbers.
-      expect(staleness(t, t + 60_000, t + 24 * 3_600_000)).toBe('expired');
+    // After #20: freshness is the kit's alone (the hub's second check was the same comparison, so no test could tell
+    // it apart). What the kit cannot judge never reaches it as a pass: an infinite clock is refused before it, a
+    // finite one past the Date range is refused when the kit throws.
+    it('an infinite or out-of-range hub clock refuses every answer', async () => {
+      client.now = () => Number.POSITIVE_INFINITY;
+      await refused(/signed answer refused: expired.*not a time/);
+      client.now = () => 1e16;
+      await refused(/signed answer refused: verifier threw TypeError.*not a time/);
     });
   });
 
@@ -389,6 +388,8 @@ describe('signed licence check (CentralAdminClient)', () => {
       const t = Date.now();
       patch({ issued_at: at(t + 6 * MIN), expires_at: at(t + 16 * MIN) });
       await refused(/issued_at in the future.*proverite sat servera/);
+      // After #20, finding 2: the answer's issued_at, to see how far the clocks drift.
+      await refused(new RegExp(`issued_at in the future \\(${at(t + 6 * MIN).replace(/\./g, '\\.')}, hub clock `));
     });
   });
 

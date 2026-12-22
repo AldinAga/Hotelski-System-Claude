@@ -32,6 +32,11 @@ Ostalo u hubu, jer kit to ne pokriva:
   `AdminPanelUnavailable`. `ok: true` se ne tretira kao licenca.
 - Nevažeći sat huba (NaN): kit baca `TypeError`, pa hub to hvata unapred i odbija odgovor kao ranije.
 - Poruke grešaka ostaju iste (`signed answer refused: nonce | signature | client_id | ...`, ista napomena o satu).
+  Posle spajanja u `phase-probe-fix` vraćena su i vremena odgovora u porukama o satu (`issued_at in the future
+  (<issued_at>, hub clock …)`, `expired (expires_at <expires_at>, hub clock …)`), samo kad su UTC vremena; ostatak
+  payload-a ne ulazi u poruku. Do te ispravke kitova verzija ih nije imala.
+- Bacanje iz kitovog verifikatora (npr. sat huba van opsega `Date`) hub pretvara u `signed answer refused: verifier
+  threw <klasa>` (ispad koji drži stanje), bez teksta izuzetka.
   Izuzetak: tip, datumi, rok od 10 min i oblik payload-a sada su svi `format` (kit ih ne razlikuje).
 
 Razlike u ponašanju (sve ostaju ispadi, nijedna ne otvara tenanta):
@@ -62,14 +67,18 @@ Razlike u ponašanju (sve ostaju ispadi, nijedna ne otvara tenanta):
 ## Spajanje sa `phase-followup`
 
 Konflikt je bio samo u `verified()` u `central-admin.client.ts`: `phase-followup` je izdvojio i izvezao
-`staleness()` (provera svežine koja pada na NaN). Zadržana je kitova verifikacija, a `staleness()` ostaje izvezen i
-poziva se nad proverenim payload-om kao druga, NaN-otporna provera (poruke iste). Sve ostalo iz `phase-followup`
+`staleness()` (provera svežine koja pada na NaN). Zadržana je kitova verifikacija; `staleness()` je posle spajanja u
+`phase-probe-fix` **uklonjen**: bila je ista provera sa istim skew-om posle kitove, pa mutacija u njoj (npr.
+`MAX_CLOCK_SKEW_MS` pomnožen) nije mogla da obori nijedan test. NaN i beskonačan sat hub odbija pre kita, a konačan
+sat van opsega `Date` kit odbija bacanjem, koje hub pretvara u odbijen odgovor. Sve ostalo iz `phase-followup`
 (budžet šetnje 15 s, `HubNotConfigured`, upozorenje za installationId koji nije UUID, 422 podela, 429/Retry-After
-u `walkKeys`) bilo je van konflikta i nepromenjeno. U `tenant-licence.e2e-spec.ts` tri testa 429-zadržavanja za
-aktivan odgovor bez datuma (`holdsUntil` null) koriste `jest.spyOn(...check).mockResolvedValueOnce(...)` umesto
-potpisanog odgovora, jer kit takav odgovor odbija (ponašanje servisa je nepromenjeno).
-Napomena: potpisan aktivan odgovor bez datuma sada ne može da stigne do huba, pa je grana "bez datuma" u
-`TenantLicenceService` u produkciji nedostižna (ostaje kao odbrana).
+u `walkKeys`) bilo je van konflikta i nepromenjeno.
+
+Ispravka (posle spajanja u `phase-probe-fix`): grana „aktivan odgovor bez datuma" u `TenantLicenceService` **nije**
+nedostižna. Potpisan aktivan odgovor bez datuma više ne stiže od Centralnog admina, ali `tenant_licence.holds_until`
+dozvoljava `NULL`: proveren red koji je upisala slika pre kita (ili starija slika) hub čita posle restarta, i 429 ga
+drži po pravilu za odgovor bez datuma. Tri testa 429-zadržavanja u `tenant-licence.e2e-spec.ts` zato više ne koriste
+`jest.spyOn(...check).mockResolvedValueOnce(...)`, već polaze od takvog reda upisanog u bazu.
 
 ## Brige
 

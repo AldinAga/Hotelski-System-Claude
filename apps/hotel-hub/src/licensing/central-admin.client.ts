@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { acceptKeySet, type KeySet, type LicenseCheckPayload, type LicenseCheckRejection, MAX_CLOCK_SKEW_MS, verifySignedLicenseCheck } from '@platform/licensing';
+import { acceptKeySet, type KeySet, type LicenseCheckPayload, type LicenseCheckRejection, verifySignedLicenseCheck } from '@platform/licensing';
 import { parseRootKeySet } from '../tenants/tenants.service';
 
 // POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check with a hosted_service token of
@@ -57,16 +57,6 @@ export function retryAfterMs(header: string | null, now: number): number | null 
   const v = header.trim();
   const ms = /^\d+$/.test(v) ? Number(v) * 1000 : Date.parse(v) - now;
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : null;
-}
-
-/**
- * Why a signed check is not fresh at `now` (ms epoch), or null. Written to pass only on a positive comparison, so a
- * NaN in any operand (clock or date) fails each check on its own.
- */
-export function staleness(issued: number, expires: number, now: number): 'issued_at in the future' | 'expired' | null {
-  if (!(issued <= now + MAX_CLOCK_SKEW_MS)) return 'issued_at in the future';
-  if (!(now < expires + MAX_CLOCK_SKEW_MS)) return 'expired';
-  return null;
 }
 
 /** The Admin Panel did not give a usable answer (down, timeout, non-200, `error`, unsigned or unverified, not configured). */
@@ -233,24 +223,33 @@ export class CentralAdminClient {
     asked: { clientId: string; installationId: string | null; nonce: string },
   ): Promise<LicenseCheckPayload> {
     const now = this.now();
-    const clock = `hub clock ${Number.isFinite(now) ? new Date(now).toISOString() : 'not a time'}; check the server clock (proverite sat servera)`;
+    const at = new Date(now);
+    // A finite number past the Date range (e.g. 1e16) is an invalid Date: toISOString() would throw here.
+    const clock = `hub clock ${Number.isNaN(at.getTime()) ? 'not a time' : at.toISOString()}; check the server clock (proverite sat servera)`;
     // The kit throws on an invalid clock; a NaN clock refuses every answer instead.
     if (!Number.isFinite(now)) throw new SignedAnswerRefused(`expired (${clock})`);
     const expected = { product: PRODUCT, clientId: asked.clientId, installationId: asked.installationId, nonce: asked.nonce };
-    let verdict = verifySignedLicenseCheck({ signed, keySet: this.trustedKeySet(), expected, now: new Date(now) });
+    // trustedKeySet() stays outside: a missing HUB_ROOT_KEYSET is HubNotConfigured, not a refused answer.
+    const verify = (keySet: KeySet) => {
+      try {
+        return verifySignedLicenseCheck({ signed, keySet, expected, now: at });
+      } catch (err) {
+        // Any throw of the kit (TypeError on input it cannot judge) is a refused answer, an outage; the message
+        // names only the error class, never its text, which could carry the answer's content.
+        throw new SignedAnswerRefused(`verifier threw ${err instanceof Error ? err.name : 'a non-error'} (${clock})`);
+      }
+    };
+    let verdict = verify(this.trustedKeySet());
     if (!verdict.ok && verdict.reason === 'unknown_key') {
       await this.walkKeys(base);
-      verdict = verifySignedLicenseCheck({ signed, keySet: this.trustedKeySet(), expected, now: new Date(now) });
+      verdict = verify(this.trustedKeySet());
     }
-    if (verdict.ok) {
-      // The kit has just checked freshness; the hub's own positive-comparison check stays as a second, NaN-proof guard.
-      const { issued_at: issuedAt, expires_at: expiresAt } = verdict.payload;
-      const stale = staleness(Date.parse(issuedAt), Date.parse(expiresAt), now);
-      if (stale === 'issued_at in the future') throw new SignedAnswerRefused(`issued_at in the future (${issuedAt}, ${clock})`);
-      if (stale === 'expired') throw new SignedAnswerRefused(`expired (expires_at ${expiresAt}, ${clock})`);
-      return verdict.payload;
-    }
-    // Same wording as before the kit, so logs and /health read the same.
+    // The kit has checked freshness with the same skew; a NaN or out-of-range clock never gets here (refused above).
+    if (verdict.ok) return verdict.payload;
+    // Same wording as before the kit, so logs and /health read the same. The answer's own times go into the clock
+    // messages (to see how far the clocks drift), and only when they are UTC timestamps: nothing else of the payload.
+    const payload = isObject(signed) && isObject(signed.payload) ? signed.payload : {};
+    const timeOf = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) ? v : 'unreadable');
     const what: Record<LicenseCheckRejection, string> = {
       missing_signed: 'missing',
       bad_format: 'format',
@@ -260,8 +259,8 @@ export class CentralAdminClient {
       wrong_client: 'client_id',
       wrong_installation: 'installation_id',
       wrong_nonce: 'nonce',
-      not_yet_valid: `issued_at in the future (${clock})`,
-      expired: `expired (${clock})`,
+      not_yet_valid: `issued_at in the future (${timeOf(payload.issued_at)}, ${clock})`,
+      expired: `expired (expires_at ${timeOf(payload.expires_at)}, ${clock})`,
     };
     throw new SignedAnswerRefused(what[verdict.reason]);
   }

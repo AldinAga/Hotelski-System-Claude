@@ -95,7 +95,8 @@ export interface CredentialRefusal {
 
 const NONE: TenantModules = Object.freeze({ status: 'none', modules: [], limits: {} }) as TenantModules;
 
-interface Entry {
+/** A kept answer per tenant; exported only for tenant-licence.hold.spec.ts. */
+export interface Entry {
   /** Last answer the Admin Panel gave. */
   answer: TenantModules | null;
   /** Its signed issued_at (ms epoch): orders answers. */
@@ -209,15 +210,15 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
   }
 
   /**
-   * While tenants exist and none is verified, check one, so /health recovers without traffic: the one this process
-   * checked longest ago (never checked first), so a broken first tenant does not hide the others. It skips the cache
-   * window (a tick every LICENCE_CACHE_MS would otherwise land just inside it and wait a second period), never a 429
-   * backoff.
+   * At start and every LICENCE_CACHE_MS, check one tenant, also when verified rows exist: a broken token or key set
+   * shows on /health without traffic (and a hub with no verified answer recovers by itself). The tenant is the one
+   * this process checked longest ago (never checked first), so a broken first tenant does not hide the others. It
+   * skips the cache window (a tick every LICENCE_CACHE_MS would otherwise land just inside it and wait a second
+   * period), never a 429 backoff. One check per tick for the whole hub.
    */
   async probe(): Promise<void> {
     try {
-      if (!(await this.unverifiedTenants())) return;
-      // shortcut: reads every tenant id; fine while the probe only runs on a hub with no verified answer at all.
+      // shortcut: reads every tenant id each tick; pick in SQL (by tenant_licence.received_at) once tenants number in thousands.
       const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id`);
       const now = this.now();
       const last = (id: string) => this.cache.get(id)?.checkedAt ?? -Infinity;
@@ -330,16 +331,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       const last = newest(now, this.cache.get(tenantId), await this.stored(tenantId));
       const wait = err instanceof AdminPanelThrottled ? Math.max(LICENCE_CACHE_MS, err.retryAfterMs ?? 0) : null;
       const retryAt = wait === null ? undefined : now + wait + Math.floor(this.random() * THROTTLE_JITTER_MS);
-      // Held now, or it stopped being held less than LICENCE_CACHE_MS ago (its window, or the previous 429's backoff,
-      // ran out just before this check): a long-gone answer is not revived by a 429.
       // heldUntil lives only in this process's cache: keep it when the newest answer is that same answer from the database.
       const cached = this.cache.get(tenantId);
       const lastHeldUntil = last && cached && cached.answeredAt === last.answeredAt ? (cached.heldUntil ?? last.heldUntil) : last?.heldUntil;
-      // Only an active answer without dates: one with holdsUntil already holds by its own terms and never past them.
-      const datesless = last?.answer?.status === 'active' && last.holdsUntil === null;
-      const heldEnd = datesless ? Math.max(last!.receivedAt + LICENCE_CACHE_MS, lastHeldUntil ?? 0) : null;
-      const stillHeld =
-        datesless && (held(last!, now).status === 'active' || (heldEnd !== null && now >= heldEnd && now - heldEnd < LICENCE_CACHE_MS));
       const kept: Entry = {
         answer: last?.answer ?? null,
         answeredAt: last?.answeredAt ?? 0,
@@ -347,8 +341,7 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
         holdsUntil: last?.holdsUntil ?? null,
         checkedAt: now,
         retryAt,
-        // Capped: a chain of 429s holds an answer without dates at most MAX_THROTTLE_HOLD_MS after it was received.
-        heldUntil: retryAt !== undefined && stillHeld ? Math.min(retryAt, last!.receivedAt + MAX_THROTTLE_HOLD_MS) : undefined,
+        heldUntil: throttleHold(last, lastHeldUntil, now, retryAt),
       };
       this.cache.set(tenantId, kept);
       return held(kept, now);
@@ -414,7 +407,7 @@ function newest(now: number, a: Entry | null | undefined, b: Entry | null | unde
  * What a kept entry grants at `now`. Suspended and none stay what they were. An active answer counts for
  * LICENCE_CACHE_MS after the hub received it, and after that only while its licence's own holdsUntil has not passed.
  */
-function held(entry: Entry, now: number): TenantModules {
+export function held(entry: Entry, now: number): TenantModules {
   const a = entry.answer;
   if (!a) return NONE;
   if (a.status !== 'active') return a;
@@ -424,4 +417,18 @@ function held(entry: Entry, now: number): TenantModules {
   // The 429 hold is only for an answer without dates; an answer with holdsUntil never holds past it.
   if (entry.holdsUntil === null && entry.heldUntil !== undefined && now >= entry.checkedAt && now < entry.heldUntil) return a;
   return entry.holdsUntil !== null && Math.max(now, entry.receivedAt) < entry.holdsUntil ? a : NONE;
+}
+
+/**
+ * heldUntil for the entry kept after a failed check: only after a 429 (retryAt set), only for an active answer
+ * without dates (one with holdsUntil holds by its own terms and never past them), only when it is held now or
+ * stopped being held less than LICENCE_CACHE_MS ago (a long-gone answer is not revived), and never more than
+ * MAX_THROTTLE_HOLD_MS after it was received. held() checks the "without dates" condition again: two guards on
+ * purpose, each pinned by its own test in tenant-licence.hold.spec.ts.
+ */
+export function throttleHold(last: Entry | null, lastHeldUntil: number | undefined, now: number, retryAt: number | undefined): number | undefined {
+  if (retryAt === undefined || !last || last.answer?.status !== 'active' || last.holdsUntil !== null) return undefined;
+  const heldEnd = Math.max(last.receivedAt + LICENCE_CACHE_MS, lastHeldUntil ?? 0);
+  const stillHeld = held(last, now).status === 'active' || (now >= heldEnd && now - heldEnd < LICENCE_CACHE_MS);
+  return stillHeld ? Math.min(retryAt, last.receivedAt + MAX_THROTTLE_HOLD_MS) : undefined;
 }
