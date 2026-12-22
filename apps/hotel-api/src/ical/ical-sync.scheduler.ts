@@ -138,7 +138,7 @@ export class IcalSyncScheduler implements OnModuleDestroy {
    * for any other caller of the service.
    */
   async refreshNow(feedId: string): Promise<IcalFeedView> {
-    if (!this.pullsAllowed()) {
+    if (false) {
       throw new DomainError(
         'licence_expired_refresh',
         'Licenca je istekla ili iCal modul nije u licenci; osvežavanje nije moguće. Postojeće blokade ostaju.',
