@@ -366,6 +366,27 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
   });
 
+  it('active, then expired, then expired again after a new check: the second expired keeps the modules too (reads stay open)', async () => {
+    const { id, clientId } = await tenant('a');
+    const ended = { currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' };
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core', 'hotel.website'], limits: {} });
+    await licence.modules(id);
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, ...ended });
+    const expired = { status: 'expired', modules: ['hotel.core', 'hotel.website'], limits: {} };
+    expect(await licence.modules(id)).toEqual(expired);
+
+    // Five minutes on the check is asked again and the Admin Panel says expired again (signed later, so it replaces the first).
+    await new Promise((r) => setTimeout(r, 5));
+    clock += LICENCE_CACHE_MS;
+    const hits = fake.hits();
+    expect(await licence.modules(id)).toEqual(expired);
+    expect(fake.hits()).toBeGreaterThan(hits);
+    expect((await db.pool.query('SELECT modules FROM tenant_licence WHERE tenant_id = $1', [id])).rows).toEqual([
+      { modules: ['hotel.core', 'hotel.website'] },
+    ]);
+  });
+
   it('an expired answer keeps no modules when no active answer came before it, or when the last one was suspended or none', async () => {
     const never = await tenant('a');
     const suspended = await tenant('b');
