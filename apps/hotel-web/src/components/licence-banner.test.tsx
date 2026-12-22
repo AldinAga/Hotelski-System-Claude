@@ -97,7 +97,7 @@ describe('LicenceBanner', () => {
   });
 
   describe('suspended or cancelled subscription follows the expiry mode', () => {
-    it.each(['suspended', 'cancelled'])('%s + safe_mode: check-out and payment of guests in the house still work', async (subscriptionStatus) => {
+    it.each(['suspended', 'cancelled'])('%s + safe_mode: allowed on the server, but no promise that the screens open', async (subscriptionStatus) => {
       mockFetch({
         'GET /api/licence': { body: { ...BASE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus } },
         'GET /api/auth/me': { body: { role: 'owner' } },
@@ -105,7 +105,8 @@ describe('LicenceBanner', () => {
       render(<LicenceBanner />);
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent(SUSPENDED_TEXT);
-      expect(alert).toHaveTextContent('mogu da se odjave i plate');
+      expect(alert).toHaveTextContent('na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti');
+      expect(alert).not.toHaveTextContent('mogu da se odjave');
       expect(alert).not.toHaveTextContent('zaključan');
     });
 
@@ -148,7 +149,8 @@ describe('LicenceBanner', () => {
       render(<LicenceBanner />);
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent(REVOKED_TEXT);
-      expect(alert).toHaveTextContent('mogu da se odjave i plate');
+      expect(alert).toHaveTextContent('na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti');
+      expect(alert).not.toHaveTextContent('mogu da se odjave');
       expect(alert).not.toHaveTextContent('zaključan');
     });
 
