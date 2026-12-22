@@ -167,9 +167,15 @@ describe('reports: occupancy queries (e2e)', () => {
         ]);
         expect(JSON.stringify(await days())).toBe(JSON.stringify(beforeDays));
         expect(JSON.stringify(await units())).toBe(JSON.stringify(beforeUnits));
+        // The foreign stay without a unit (announced, foreign type) is its own "Bez jedinice" row and never ours:
+        // without s.property_id in the `nights` CTE it would show up here as a second row for another type.
+        expect((await units(FROM, TO, foreign)).find((r) => r.unitId === null)).toMatchObject({ unitTypeId: expect.any(String), expectedNights: 2 });
+        const bez = (await units()).filter((r) => r.unitId === null);
+        expect(bez).toHaveLength(1);
+        expect(bez[0]).toMatchObject({ unitTypeId: fx.typeId, expectedNights: 2, soldNights: 0 });
         // A foreign stay that is only announced is counted for the foreign id and never for ours.
         await fd.sql(`UPDATE stay SET status = 'expected' WHERE property_id = $1`, [foreign]);
-        expect((await days(FROM, '2026-11-04', foreign)).map((d) => d.expected)).toEqual([1, 1]);
+        expect((await days(FROM, '2026-11-04', foreign)).map((d) => d.expected)).toEqual([2, 2]);
         expect(JSON.stringify(await days())).toBe(JSON.stringify(beforeDays));
         expect(JSON.stringify(await units())).toBe(JSON.stringify(beforeUnits));
       });
