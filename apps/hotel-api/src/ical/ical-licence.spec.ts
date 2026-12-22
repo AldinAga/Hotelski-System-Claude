@@ -115,7 +115,7 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
   const NOW = new Date('2026-12-20T10:00:00Z');
   const ZERO = { pulled: 0, reconciled: 0, exported: 0 };
 
-  function build(evaluation: LicenseEvaluation | null) {
+  function build(evaluation: LicenseEvaluation | null, revoked = false) {
     const dbCall = jest.fn();
     const propertyId = jest.fn().mockRejectedValue(new DomainError('property_missing', 'x', 409));
     const scheduler = new IcalSyncScheduler(
@@ -123,7 +123,7 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
       () => NOW,
       {} as never,
       { id: propertyId } as never,
-      { evaluation: () => evaluation } as never,
+      { evaluation: () => evaluation, isRevoked: () => revoked } as never,
       {} as never,
       {} as never,
       {} as never,
@@ -132,7 +132,9 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
     return { scheduler, dbCall, propertyId };
   }
 
-  const refused: Array<[string, LicenseEvaluation | null]> = [
+  // The third value is "revoked": a revoked installation still evaluates VALID, only isRevoked() says no.
+  const refused: Array<[string, LicenseEvaluation | null, boolean?]> = [
+    ['revoked installation (signed licence still VALID with hotel.channels)', state('VALID', WITH), true],
     ['not activated', null],
     ['invalid', INVALID],
     ['no hotel.channels (valid)', state('VALID', WITHOUT)],
@@ -142,15 +144,15 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
     ['suspended subscription', expired(WITH, { subscription_status: 'suspended' })],
   ];
 
-  it.each(refused)('%s: the job does not even look for the property, nothing is pulled or written', async (_name, evaluation) => {
-    const { scheduler, dbCall, propertyId } = build(evaluation);
+  it.each(refused)('%s: the job does not even look for the property, nothing is pulled or written', async (_name, evaluation, revoked) => {
+    const { scheduler, dbCall, propertyId } = build(evaluation, revoked);
     expect(await scheduler.runOnce(NOW)).toEqual(ZERO);
     expect(propertyId).not.toHaveBeenCalled();
     expect(dbCall).not.toHaveBeenCalled();
   });
 
-  it.each(refused)('%s: the manual refresh is refused with 403 licence_expired_refresh before any lookup', async (_name, evaluation) => {
-    const { scheduler, dbCall, propertyId } = build(evaluation);
+  it.each(refused)('%s: the manual refresh is refused with 403 licence_expired_refresh before any lookup', async (_name, evaluation, revoked) => {
+    const { scheduler, dbCall, propertyId } = build(evaluation, revoked);
     await expect(scheduler.refreshNow('3f0c7f4e-1b1d-4c43-9a49-7d2f4d3b6a10')).rejects.toMatchObject({
       code: 'licence_expired_refresh',
       status: 403,

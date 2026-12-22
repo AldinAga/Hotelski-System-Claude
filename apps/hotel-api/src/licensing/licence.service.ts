@@ -564,7 +564,8 @@ export class LicenceService implements OnApplicationShutdown {
     if (!newer && !revoked && !renewalDue(payload, now)) return;
     // Backoff after failed fetches, except for a revision announced after the last failure.
     const retry = this.retry;
-    if (retry && now.getTime() < retry.at && !(newer && latest !== retry.revision)) return;
+    // Not while revoked: the centre just answered the heartbeat, and only this fetch can lift the revocation.
+    if (!revoked && retry && now.getTime() < retry.at && !(newer && latest !== retry.revision)) return;
 
     // No If-None-Match while revoked: a 304 would never lift the revocation.
     const error = await this.fetchLicence(client, auth, revoked ? null : payload.revision);
