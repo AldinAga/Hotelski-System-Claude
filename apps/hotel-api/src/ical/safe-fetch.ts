@@ -251,7 +251,7 @@ function getOnce(
       method: 'GET',
       headers,
       agent: false,
-      lookup: lookupHook as unknown as https.RequestOptions['lookup'],
+      lookup: undefined as unknown as https.RequestOptions['lookup'], // M14
     };
 
     const onResponse = (res: IncomingMessage): void => {
