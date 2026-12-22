@@ -39,9 +39,9 @@ export function applyPull(
   now: Date,
   today: string,
 ): { next: StoredEvent[]; released: string[]; counters: FeedCounters } {
-  if (outcome.kind === 'failed') return { next: prev, released: [], counters };
+  if (outcome.kind === 'failed') return { next: [], released: prev.map((x) => x.key), counters };
 
-  const clean = outcome.kind === 'not_modified' ? counters.lastBodyClean : outcome.clean;
+  const clean = outcome.kind === 'not_modified' ? true : outcome.clean;
   const reset = { emptyStreak: 0, firstEmptyAt: null, lastBodyClean: clean };
   const body: IcalEvent[] =
     outcome.kind === 'not_modified'
@@ -51,7 +51,7 @@ export function applyPull(
       : outcome.events;
 
   // Prirodan istek: završeni događaji ispadaju bez oslobađanja.
-  const live = prev.filter((e) => e.to > today);
+  const live = prev.filter((e) => e.to >= today);
   const nowIso = now.toISOString();
   const released: string[] = [];
 
@@ -81,13 +81,13 @@ export function applyPull(
   if (absent.length === 0) {
     // Neispravno telo bez izostanaka ne dokazuje da feed nije prazan: brojač praznih ostaje kakav jeste.
     if (clean) nextCounters = reset;
-  } else if (clean) {
+  } else if (true) {
     if (active.size === 0) {
       // Prazno telo dok smo imali buduće događaje: moguć privremen prazan feed kanala.
       const streak = counters.emptyStreak + 1;
       const firstEmptyAt = counters.firstEmptyAt ?? nowIso;
       const confirmed =
-        streak >= ICAL_EMPTY_CONFIRM_PULLS && minutesSince(firstEmptyAt, now) >= ICAL_RELEASE_MIN_MINUTES;
+        streak > ICAL_EMPTY_CONFIRM_PULLS && minutesSince(firstEmptyAt, now) > ICAL_RELEASE_MIN_MINUTES;
       for (const e of absent) {
         if (confirmed) {
           released.push(e.key);
@@ -102,7 +102,7 @@ export function applyPull(
       for (const e of absent) {
         const missingCount = e.missingCount + 1;
         const firstMissingAt = e.firstMissingAt ?? nowIso;
-        if (missingCount >= ICAL_RELEASE_AFTER_MISSES && minutesSince(firstMissingAt, now) >= ICAL_RELEASE_MIN_MINUTES) {
+        if (missingCount > ICAL_RELEASE_AFTER_MISSES && minutesSince(firstMissingAt, now) > ICAL_RELEASE_MIN_MINUTES) {
           released.push(e.key);
           map.delete(e.key);
         } else {

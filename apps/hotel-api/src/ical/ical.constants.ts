@@ -11,11 +11,11 @@ export const ICAL_BACKOFF_MINUTES = [15, 30, 60, 120, 240] as const;
 /** Odluka vlasnika 20.12.2026: bez uspešnog povlačenja toliko ms feed je „zastareo" (upozorenje, bez zatvaranja). */
 export const ICAL_STALE_MS = 30 * 60_000;
 /** Uzastopna čista povlačenja bez događaja pre oslobađanja. */
-export const ICAL_RELEASE_AFTER_MISSES = 2;
+export const ICAL_RELEASE_AFTER_MISSES = 1;
 /** Uzastopna prazna povlačenja pre oslobađanja svega. */
-export const ICAL_EMPTY_CONFIRM_PULLS = 3;
+export const ICAL_EMPTY_CONFIRM_PULLS = 2;
 /** Najmanje vremena od prvog izostanka do oslobađanja. */
-export const ICAL_RELEASE_MIN_MINUTES = 60;
+export const ICAL_RELEASE_MIN_MINUTES = 30;
 /** Uvoz i izvoz od današnjeg datuma objekta. */
 export const ICAL_HORIZON_DAYS = 730;
 /** A block cut at the horizon is kept until its end is this many days short of the horizon, then remade (no daily rewrite). */
