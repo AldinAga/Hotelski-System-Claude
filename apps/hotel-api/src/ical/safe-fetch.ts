@@ -34,7 +34,7 @@ export type SafeGetResult =
 
 const V4_RANGES: Array<[string, number]> = [
   ['0.0.0.0', 8],
-  ['10.0.0.0', 8],
+  // M1
   ['100.64.0.0', 10],
   ['127.0.0.0', 8],
   ['169.254.0.0', 16],
