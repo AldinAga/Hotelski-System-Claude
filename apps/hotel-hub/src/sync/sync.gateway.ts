@@ -25,6 +25,8 @@ import { SyncService } from './sync.service';
 
 export const SYNC_PATH = '/v1/sync';
 export const DELIVERY_INTERVAL_MS = 30_000;
+/** Longest a tick waits for one connection's credential, licence and delivery answers; below DELIVERY_INTERVAL_MS. */
+export const TICK_TIMEOUT_MS = 20_000;
 /** Close code for a credential revoked while connected. */
 export const CLOSE_REVOKED = 4401;
 /** Close code for a tenant whose licence is not proven (none, suspended, expired, unknown): module_not_licensed. */
@@ -156,19 +158,24 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
       }
       conn.alive = false;
       ws.ping();
+      // A check that never answers must not freeze `ticking` for every connection: skip this connection for this tick.
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, TICK_TIMEOUT_MS)));
       try {
-        if (!(await this.tenants.isLive(conn.installation))) {
-          ws.close(CLOSE_REVOKED, 'credential revoked');
-          continue;
-        }
-        if (!(await this.licensed(conn.installation.tenantId))) {
-          ws.close(CLOSE_NOT_LICENSED, 'module_not_licensed');
-          continue;
-        }
-      } catch {
-        continue;
+        await Promise.race([this.checkAndDeliver(ws, conn), timeout]);
+      } finally {
+        clearTimeout(timer);
       }
-      await this.deliver(ws, conn);
     }
+  }
+
+  private async checkAndDeliver(ws: WebSocket, conn: Connection): Promise<void> {
+    try {
+      if (!(await this.tenants.isLive(conn.installation))) return void ws.close(CLOSE_REVOKED, 'credential revoked');
+      if (!(await this.licensed(conn.installation.tenantId))) return void ws.close(CLOSE_NOT_LICENSED, 'module_not_licensed');
+    } catch {
+      return;
+    }
+    await this.deliver(ws, conn);
   }
 }
