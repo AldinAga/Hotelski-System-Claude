@@ -175,7 +175,7 @@ export class IcalFeedsService {
     let sealed: string | null = null;
     let urlHost: string | null = null;
     if (url !== null) {
-      urlHost = new URL(url).hostname;
+      urlHost = url;
       sealed = this.seal(url);
     }
     const propertyId = await this.property.id();
