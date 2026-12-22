@@ -140,6 +140,8 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
   /** When this process started, on uptime(); the e2e spec moves it with its clock. */
   startedAt = performance.now();
   private probeTimer?: NodeJS.Timeout;
+  /** When the probe last picked each tenant, answered or not. */
+  private readonly probedAt = new Map<string, number>();
   /** The last non-hotel.* module list logged, so it is logged once per change. */
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
@@ -221,7 +223,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       // shortcut: reads every tenant id each tick; pick in SQL (by tenant_licence.received_at) once tenants number in thousands.
       const { rows } = await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant ORDER BY id`);
       const now = this.now();
-      const last = (id: string) => this.cache.get(id)?.checkedAt ?? -Infinity;
+      // probedAt too: a check that throws something other than an outage leaves no cache entry, and that tenant
+      // would otherwise stay "never checked" and be picked on every tick.
+      const last = (id: string) => Math.max(this.cache.get(id)?.checkedAt ?? -Infinity, this.probedAt.get(id) ?? -Infinity);
       // A tenant inside its 429 backoff is skipped, so it cannot hold the probe away from the others.
       const throttled = (id: string) => {
         const e = this.cache.get(id);
@@ -230,7 +234,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       const id = rows
         .filter((r) => !throttled(r.id))
         .reduce<string | null>((pick, r) => (pick === null || last(r.id) < last(pick) ? r.id : pick), null);
-      if (id !== null) await this.ask(id, now);
+      if (id === null) return;
+      this.probedAt.set(id, now);
+      await this.ask(id, now);
     } catch (err) {
       this.log.warn(`licence probe failed: ${(err as Error).name}`);
     }
