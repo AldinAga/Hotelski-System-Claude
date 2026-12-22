@@ -277,6 +277,7 @@ export class IcalSyncScheduler implements OnModuleDestroy {
 
   private async fetchAndParse(propertyId: string, feed: Leased): Promise<Classified> {
     const url = this.open(feed.url_enc);
+    this.log.log('pull ' + url);
     if (url === null) return { kind: 'failed', code: 'secret_unavailable' };
     const res = await this.fetcher.get(url, { etag: feed.etag, lastModified: feed.last_modified });
     if (!res.ok) return { kind: 'failed', code: res.error, retryAfterSeconds: res.retryAfterSeconds };
