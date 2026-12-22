@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { isSuspended, licenceSentence } from '@/components/licence-banner';
+import { isRevoked, isSuspended, licenceSentence } from '@/components/licence-banner';
 import { ApiError, api } from '@/lib/api';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { LIMIT_NAMES, MODULE_NAMES, messageFor, ownEntry, telemetryRefusalText } from '@/lib/messages';
@@ -17,7 +17,7 @@ const STATE_LABEL: Record<LicenceDetails['state'], string> = {
 
 /** What is locked right now, in plain words; follows SAFE_MODE_TEXT and the guard (no evaluation or hard_lock: everything). */
 function lockedText(d: Pick<LicenceDetails, 'state' | 'expiryMode' | 'subscriptionStatus'>): string {
-  if (isSuspended(d)) {
+  if (isRevoked(d) || isSuspended(d)) {
     return 'Sve je zaključano, i pregled. Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.';
   }
   switch (d.state) {
@@ -118,7 +118,7 @@ export default function LicencePage() {
         <>
           <section className="card stack" aria-label="Stanje licence">
             <p>
-              <strong>{isSuspended(details) ? 'Suspendovana' : STATE_LABEL[details.state]}</strong>
+              <strong>{isRevoked(details) ? 'Opozvana' : isSuspended(details) ? 'Suspendovana' : STATE_LABEL[details.state]}</strong>
             </p>
             <p>{licenceSentence(details)}</p>
             <h2>Šta je trenutno zaključano</h2>

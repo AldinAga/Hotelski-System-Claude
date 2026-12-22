@@ -45,6 +45,15 @@ export const HARD_LOCK_TEXT =
 export const SUSPENDED_TEXT =
   'Pretplata je suspendovana ili otkazana. Pregled i nove radnje ne rade; samo gosti koji su već u kući mogu da se odjave i plate, a dan može da se zatvori. Obratite se podršci.';
 
+// Revoked installation (hotel-api reports subscriptionStatus "revoked"): locked like a suspended subscription, whatever
+// the signed licence says, until the Admin Panel issues a new licence.
+export const REVOKED_TEXT =
+  'Instalacija je opozvana. Pregled i nove radnje ne rade; samo gosti koji su već u kući mogu da se odjave i plate, a dan može da se zatvori. Obratite se podršci.';
+
+export function isRevoked(licence: { subscriptionStatus?: string | null }): boolean {
+  return licence.subscriptionStatus === 'revoked';
+}
+
 /** True for a subscription the Admin Panel suspended or cancelled (the licence then evaluates as EXPIRED). */
 export function isSuspended(licence: { state: string; subscriptionStatus?: string | null }): boolean {
   return licence.state === 'EXPIRED' && (licence.subscriptionStatus === 'suspended' || licence.subscriptionStatus === 'cancelled');
@@ -151,6 +160,14 @@ export function LicenceBanner() {
   }, [justHidden]);
 
   if (!licence) return null;
+  // Revoked installation: the signed licence may still be valid, so this comes before its state.
+  if (isRevoked(licence)) {
+    return (
+      <div role="alert" className="banner expired">
+        {REVOKED_TEXT}
+      </div>
+    );
+  }
   switch (licence.state) {
     case 'VALID': {
       const warning = licence.expiryWarning;
@@ -234,6 +251,7 @@ export function licenceSentence(licence: {
   subscriptionStatus?: string | null;
   reason?: string | null;
 }): string {
+  if (isRevoked(licence)) return REVOKED_TEXT;
   if (isSuspended(licence)) return SUSPENDED_TEXT;
   const safeMode = licence.expiryMode === 'safe_mode';
   switch (licence.state) {
