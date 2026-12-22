@@ -189,7 +189,7 @@ export function raiseMemory(a: VerifierMemory, b: VerifierMemory): VerifierMemor
   };
 }
 
-const ISO_UTC =/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 
 /**
  * The licence in operation: holds the stored licence, evaluates it against the
