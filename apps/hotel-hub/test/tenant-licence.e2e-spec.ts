@@ -3,6 +3,8 @@ import { Controller, Get, type INestApplication, Logger, Req } from '@nestjs/com
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import type { Request } from 'express';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DB, PG_POOL } from '../src/db/tokens';
@@ -1197,6 +1199,167 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
       old.now = () => clock;
       old.uptime = () => clock;
       expect(grants(await old.modules(id), 'hotel.booking_engine', 'write')).toBe(true);
+    });
+
+    const MIN = 60_000;
+    const service = () => {
+      const s = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+      s.now = () => clock;
+      s.uptime = () => clock;
+      return s;
+    };
+    const sqlText = (q: unknown) => new PgDialect().sqlToQuery(q as SQL).sql;
+    const isJudgedUpdate = (q: unknown) => /^\s*UPDATE tenant_licence SET judged_at/.test(sqlText(q));
+    /** db.execute passes through, except that a judged_at UPDATE can be made to throw; returns the statements seen. */
+    const watchJudgedUpdates = (failWhen: () => boolean = () => false) => {
+      const dbx = app.get(DB);
+      const real = dbx.execute.bind(dbx);
+      const updates: string[] = [];
+      jest.spyOn(dbx, 'execute').mockImplementation(((q: SQL) => {
+        if (!isJudgedUpdate(q)) return real(q);
+        updates.push(sqlText(q));
+        return failWhen() ? Promise.reject(new Error('boom')) : real(q);
+      }) as unknown as typeof dbx.execute);
+      return updates;
+    };
+    const setJudged = (id: string, ms: number) => db.pool.query('UPDATE tenant_licence SET judged_at = $1 WHERE tenant_id = $2', [new Date(ms).toISOString(), id]);
+
+    // Mutation: in persistJudged() drop `closes` from the throttle test -> the column stays at T+9:50 and this fails.
+    it('the first time the judged time passes the end of a held answer it is written at once, not throttled (a restart cannot reopen it)', async () => {
+      const { id, clientId } = await tenant('a');
+      const start = clock;
+      const graceUntil = start + 10 * MIN;
+      fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.booking_engine'], limits: {}, graceUntil: new Date(graceUntil).toISOString() });
+      expect((await licence.modules(id)).status).toBe('active');
+      fake.setDown(true);
+      // The failed check re-stamps the entry at T+6 min (judged_at written), then the cache window of that check runs to T+11.
+      clock = start + 6 * MIN;
+      expect((await licence.modules(id)).status).toBe('active');
+      clock = start + 9 * MIN + 50_000;
+      expect((await licence.modules(id)).status).toBe('active');
+      expect(await judgedMs(id)).toBe(clock);
+      // 20 s later the answer has run out: inside the 1 minute throttle, but it is the closing moment.
+      clock = graceUntil + 10_000;
+      expect(await licence.modules(id)).toEqual(none);
+      expect(await judgedMs(id)).toBe(clock);
+
+      // A restart with the clock set back to before graceUntil stays closed.
+      clock = start + 9 * MIN;
+      expect(await service().modules(id)).toEqual(none);
+    });
+
+    // Mutation: drop the persistJudged call from modules() -> the column stays at the refresh time.
+    // Mutation: drop the `mono - last.at < JUDGED_WRITE_EVERY_MS` throttle -> the T+120 s call writes.
+    it('the cache path writes judged_at, at most once a minute', async () => {
+      const { id, clientId } = await tenant('a');
+      const start = clock;
+      fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.booking_engine'], limits: {}, graceUntil: new Date(start + 3 * DAY_MS).toISOString() });
+      await licence.modules(id);
+      expect(await judgedMs(id)).toBe(start);
+      clock = start + 90_000;
+      await licence.modules(id);
+      expect(await judgedMs(id)).toBe(clock);
+      const written = clock;
+      clock = start + 120_000;
+      await licence.modules(id);
+      expect(await judgedMs(id)).toBe(written);
+      clock = start + 150_000;
+      await licence.modules(id);
+      expect(await judgedMs(id)).toBe(clock);
+    });
+
+    // Mutation: GREATEST(judged_at, x) -> x in the routine UPDATE -> the column is lowered to T+2 min.
+    it('a write of a lower time (a second hub process judged later) never lowers judged_at', async () => {
+      const { id, clientId } = await tenant('a');
+      const start = clock;
+      fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.booking_engine'], limits: {}, graceUntil: new Date(start + 3 * DAY_MS).toISOString() });
+      const b = service();
+      await b.modules(id);
+      await setJudged(id, start + HOUR_MS);
+      clock = start + 2 * MIN;
+      await b.modules(id);
+      expect(await judgedMs(id)).toBe(start + HOUR_MS);
+    });
+
+    // Mutation: drop the judged_at assignment from store()'s upsert -> the column stays at graceUntil.
+    // Mutation: set it in a separate UPDATE after the upsert -> `updates` has one statement.
+    it('a verified answer sets judged_at back to the hub clock in the same statement as the answer', async () => {
+      const { id, graceUntil } = await closedAtGrace('a');
+      expect(await judgedMs(id)).toBe(graceUntil);
+      const updates = watchJudgedUpdates();
+      fake.setDown(false);
+      const { clientId } = (await db.pool.query('SELECT client_id AS "clientId" FROM tenant WHERE id = $1', [id])).rows[0];
+      clock = graceUntil - HOUR_MS;
+      fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.booking_engine'], limits: {}, graceUntil: new Date(clock + 3 * DAY_MS).toISOString() });
+      expect((await licence.modules(id)).status).toBe('active');
+      expect(await judgedMs(id)).toBe(clock);
+      expect(updates).toEqual([]);
+    });
+
+    // Mutation: remove the try/catch in persistJudged() -> the licence check throws.
+    it('a judged_at write that fails is logged and does not fail the licence check', async () => {
+      const { id, clientId } = await tenant('a');
+      const start = clock;
+      fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.booking_engine'], limits: {}, graceUntil: new Date(start + 3 * DAY_MS).toISOString() });
+      await licence.modules(id);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const updates = watchJudgedUpdates(() => true);
+      clock = start + 2 * MIN;
+      expect((await licence.modules(id)).status).toBe('active');
+      expect(updates).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('judged_at not written'));
+      expect(await judgedMs(id)).toBe(start);
+    });
+
+    // The reset that is a separate UPDATE (a newer answer is already in tenant_licence) fails: the check still passes,
+    // the column keeps its future value, and the next verified answer puts it right.
+    // Mutation: drop the `judged_at = EXCLUDED.judged_at` from the upsert -> the last assertion fails.
+    it('a failed reset of judged_at is logged, leaves the check working, and the next verified answer repairs it', async () => {
+      const { id } = await tenant('a');
+      const start = clock;
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const answer = (issued: number): CheckAnswer => ({ status: 'active', modules: ['hotel.core'], limits: {}, holdsUntil: iso(start + 30 * DAY_MS), issuedAt: iso(issued) });
+      jest
+        .spyOn(app.get(CentralAdminClient), 'check')
+        .mockResolvedValueOnce(answer(start))
+        // Older than what tenant_licence has: not stored, so the reset is a separate UPDATE.
+        .mockResolvedValueOnce(answer(start - HOUR_MS))
+        .mockResolvedValueOnce(answer(start + 10 * MIN));
+      expect((await licence.modules(id)).status).toBe('active');
+      await setJudged(id, start + HOUR_MS);
+
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      let failing = true;
+      const updates = watchJudgedUpdates(() => failing);
+      clock = start + 5 * MIN;
+      expect((await licence.modules(id)).status).toBe('active');
+      expect(updates).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('judged_at not written'));
+      expect(await judgedMs(id)).toBe(start + HOUR_MS);
+
+      failing = false;
+      clock = start + 10 * MIN;
+      expect((await licence.modules(id)).status).toBe('active');
+      expect(await judgedMs(id)).toBe(clock);
+    });
+
+    // A restarted hub, its clock set back, a 429: the answer is judged at judged_at, so the 429 hold cannot revive it.
+    // Mutation: pass `now` instead of `at` to throttleHold() in refresh() -> the first tenant is active.
+    it('after a restart with the clock set back a 429 does not revive an answer without dates that was judged long gone', async () => {
+      const a = await tenant('a');
+      const b = await tenant('b');
+      const received = clock;
+      await datelessRow(a.id, received);
+      await datelessRow(b.id, received);
+      await setJudged(a.id, received + 2 * HOUR_MS);
+      licence.random = () => 0;
+      fake.setRefusal({ status: 429, code: 'rate_limited', headers: { 'retry-after': '3600' } });
+      // 6 minutes after receipt by the clock: by the clock alone the 5 minute window ran out 1 minute ago and a 429 holds it.
+      clock = received + LICENCE_CACHE_MS + MIN;
+      const restarted = service();
+      expect(await restarted.modules(a.id)).toEqual(none);
+      // Control: the same row with no judged_at (from before 0012) is held, so the test sees the difference.
+      expect((await service().modules(b.id)).status).toBe('active');
     });
   });
 

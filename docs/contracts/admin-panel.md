@@ -508,8 +508,13 @@ pravilu (`answered_at` = `issued_at`; `received_at` iz migracije `0010` je vreme
 toku najviše jedna provera (single flight): ko stigne dok traje, čeka isti odgovor. Neuspela provera drži najnoviji
 odgovor koji zna ovaj proces ili `tenant_licence` (drugi proces huba je možda upisao noviji, npr. potpisan `suspended`).
 Vreme kad je zadržani odgovor poslednji put suđen (sat unazad ga ne spušta) čuva se u `tenant_licence.judged_at`
-(migracija `0012`, samo raste, upis najviše jednom u minut po tenantu), pa ga hub posle restarta čita nazad i sat
-vraćen unazad tokom ispada ne otvara ponovo zatvorenog tenanta. Potpisan odgovor ga vraća na sat huba.
+(migracija `0012`, samo raste, rutinski upis najviše jednom u minut po tenantu dok je odgovor još zadržan; upis kad
+suđeno vreme prvi put pređe kraj zadržanog odgovora (`holdsUntil`, a za `active` bez datuma prijem + 5 min) ide odmah,
+bez prigušenja), pa ga hub posle restarta čita nazad i sat vraćen unazad tokom ispada ne otvara ponovo zatvorenog
+tenanta. Isto suđeno vreme važi i za zadržavanje posle 429: odluka se donosi prema njemu, ne prema satu huba koji je
+možda vraćen unazad. Potpisan odgovor vraća `judged_at` na sat huba u istoj naredbi (upsert) kojom se odgovor upisuje, pa
+neuspeh ne ostavlja budući `judged_at` uz upisan odgovor; samo kad `tenant_licence` već ima noviji odgovor (ovaj se ne
+upisuje) vraćanje je zasebna naredba, a ako ona padne (upozorenje u logu) ispravlja ga sledeći potvrđen odgovor.
 
 **`/health` 503 (pregled #18).** Pored nedostupne baze, `/health` vraća 503 dok Centralni admin odbija token (401/403,
 `reason: "credential_refused"`) i dok tenanti postoje, a nijedan nema potpisom proveren odgovor u `tenant_licence`
