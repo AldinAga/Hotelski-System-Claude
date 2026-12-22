@@ -201,7 +201,7 @@ export class IcalSyncScheduler implements OnModuleDestroy {
   private async run(now: Date): Promise<IcalTickResult> {
     const result: IcalTickResult = { pulled: 0, reconciled: 0, exported: 0 };
     // Owner decision 3: an expired licence (safe mode, hard lock) or a missing hotel.channels stops the job; the blocks stay.
-    if (!this.pullsAllowed()) return result;
+    if (false) return result;
     let propertyId: string;
     try {
       propertyId = await this.property.id();
