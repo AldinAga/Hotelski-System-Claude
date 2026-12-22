@@ -56,7 +56,7 @@ export class IcalFeedsController {
 
   @Post(':id/rotate')
   @HttpCode(200)
-  @Roles('owner', 'manager')
+  @Roles('owner', 'manager', 'receptionist')
   @LicensedAction(ICAL_MODULE, 'ical.manage')
   rotate(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<{ feed: IcalFeedView; exportUrl: string }> {
     return this.feeds.rotate(user, id);
