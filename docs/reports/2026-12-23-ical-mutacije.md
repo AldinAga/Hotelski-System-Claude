@@ -167,3 +167,19 @@ Predlozi testova su samo opisani; nisu dodati.
 - `calendar.service.ts` (događaji po jedinici u kalendaru) nije u ovom skupu; postoji CAL „each channel block carries only the
   events of its own unit", ali bez mutacije.
 - Parser (`ical-parse.ts`) i usklađivanje (`ical-reconciler.ts`) nisu mutirani; nisu bili među navedenim zaštitama.
+
+## Rezultati pojedinačnih CI runova (23.12.2026)
+
+Svaka od sedam mutacija je puštena zasebno (workflow_dispatch na privremenoj grani) i pala je na testu koji je izveštaj imenovao. Grupni run (25 mutacija odjednom) pada i na SSRF i na osvežavanju, ali ne dokazuje mutaciju po mutaciju, pa se ne računa.
+
+| Mutacija | Run | Pali testovi (izvod) |
+|---|---|---|
+| M1 opseg 10.0.0.0/8 | 51016897220 | isPublicAddress: 10.0.0.1, 10.255.255.255, ::ffff:10.0.0.1, 64:ff9b::a00:1 |
+| M8 IPv4-mapped grana | 51016911478 | isPublicAddress: ::ffff:127.0.0.1, ::ffff:7f00:1; checkIcalUrlShape |
+| M16 ukupni rok 15 s | 51016925333 | ukupni rok od 15 s: kaplje bajt, lanac od 3 preusmerenja; telo i vreme |
+| M24 prag izostanka | 51016939202 | applyPull, ical-sync e2e (oslobađanje), konverzija događaja |
+| M35 licenca u poslu | 51016958669 | runOnce bez hotel.channels, istekla licenca, hard lock |
+| M45 uloga recepcije | 51016983257 | roles, licence and safe mode (receptionist) |
+| M58 tajna u auditu | 51017003290 | secret part in no text column; log samo feed id, kod i broj |
+
+Ostalih 62 mutacije nisu puštene. Nalazi bez testa koji zavisi od zaštite (MB1-4, M17, M21, M62, M65) ostaju kao otvoreni.
