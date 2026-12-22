@@ -112,6 +112,27 @@ describe('reports CSV export (e2e)', () => {
       }
     });
 
+    it('the exported occupancy adds up: Raspoloživo = Jedinica u prodaji - Van prodaje - Vlasnik koristi, by day and by unit', async () => {
+      const rows = parseCsv((await fd.get(csv(OCC))).text);
+      const dayHeader = rows[0];
+      const col = (header: string[], name: string) => header.indexOf(name);
+      expect(dayHeader).toEqual(expect.arrayContaining(['Vlasnik koristi', 'Najavljeno']));
+      const days = rows.slice(1, 5);
+      for (const r of days) {
+        const n = (name: string) => Number(r[col(dayHeader, name)]);
+        expect(n('Jedinica u prodaji') - n('Van prodaje') - n('Vlasnik koristi')).toBe(n('Raspoloživo'));
+      }
+      // A non-zero owner column is in the file (the fixture has one owner night), so the check above is not 0 = 0 - 0.
+      expect(days.some((r) => Number(r[col(dayHeader, 'Vlasnik koristi')]) > 0)).toBe(true);
+      const unitHeader = rows.find((r) => r[0] === 'Jedinica')!;
+      expect(unitHeader).toEqual(expect.arrayContaining(['Vlasnik koristi', 'Najavljeno']));
+      const units = rows.slice(rows.indexOf(unitHeader) + 1);
+      for (const r of units.filter((u) => u[0] !== 'Bez jedinice')) {
+        const n = (name: string) => Number(r[col(unitHeader, name)]);
+        expect(4 - n('Van prodaje') - n('Vlasnik koristi')).toBe(n('Raspoloživo')); // the range has 4 nights
+      }
+    });
+
     it('the CSV has the same numbers as the JSON for the same range', async () => {
       const json = (await fd.get(OCC)).body;
       const rows = parseCsv((await fd.get(csv(OCC))).text);
