@@ -271,6 +271,21 @@ URI je tajna: ne čuva se u logu ni u repou.
 - **Neproveren deo:** nema stvarnog `.ics` vlasnika, fikstre su sintetičke, a uputstva po kanalima ostaju neproverena dok
   vlasnik ne potvrdi da opcija postoji u njegovom nalogu.
 
+## Izveštaji
+
+- **Šta radi:** `GET /reports/occupancy`, `/reports/revenue`, `/reports/tourist-tax` i `/reports/daily` (opseg `from`–`to`,
+  najviše 366 dana, `granularity=day|month`); isti metodi daju CSV sa `format=csv`, posebne rute za CSV nema. Stranica
+  `izvestaji` u recepciji. Samo čita: nema tabele, migracije ni modula u manifestu. Plan: `docs/superpowers/plans/2026-12-23-izvestaji.md`.
+- **Uloge:** popunjenost, noćenja i dnevni izveštaj vide `owner`, `manager` i `receptionist`; prihod samo `owner` i `manager`.
+  Iznose (polja `*Minor`, kolona „Zaduženo“) dobijaju samo `owner` i `manager`: za recepciju ih servis ne gradi, ključ ne
+  postoji u JSON-u, a kolone nema u CSV-u. `housekeeping` ne vidi nijedan izveštaj.
+- **Licenca:** popunjenost je na `hotel.core`, ostalo na `hotel.folio`; akcije `report.occupancy`, `report.revenue` i
+  `report.tax` su u `SAFE_MODE_ALLOWED` (samo čitanje, odluka vlasnika), pa pregled i CSV rade i posle isteka licence.
+  Modul se i dalje proverava. Poseban modul `hotel.reports` ne postoji; pitanje je otvoreno do go-live.
+- **Tačnost:** novac se čita po poslovnom datumu; ADR i RevPAR ne računaju otvoren dan (`throughDay`) ni no-show naknadu.
+  Najavljeni boravak (`expected`) nije prodaja, a noći koje koristi vlasnik (`ownerUse`) nisu raspoložive. Boravišna taksa
+  je „zaduženo“ (`chargedMinor`), ne naplaćeno, i do e-Turiste (1c) je nula osim onoga što je ručno uneto.
+
 ## Portovi
 
 Novi servis dobija sledeći slobodan port iz opsega `4200–4299` i upisuje se u tabelu, `.env.example` i

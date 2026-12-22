@@ -551,6 +551,40 @@ describe('Poslovni dan: closed days', () => {
     expect(heading).toHaveFocus();
   });
 
+  it('the receptionist gets the list and the report without amounts: no "Smeštaj" figure, no sections of amounts, no no-show charge', async () => {
+    // The API leaves the keys out for her (not 0): the screen shows what is there and invents nothing.
+    const noAmounts = CLOSED.map(({ roomRevenueMinor: _r, ...rest }) => rest);
+    const {
+      roomRevenueMinor: _a,
+      chargesByKindMinor: _b,
+      paymentsByMethodMinor: _c,
+      ...counts
+    } = REPORT;
+    const report: AuditReport = { ...counts, day: '2026-11-01', noShows: [{ stayId: 's9', number: 'R-2026-000009', guest: 'Marko Marković', arrival: '2026-11-02' }] };
+    setup(
+      [VIEW],
+      {
+        'GET /api/business-days': { body: noAmounts },
+        'GET /api/business-days/2026-11-01': { body: { day: '2026-11-01', closedAt: REPORT.closedAt, closedBy: 'u1', mode: 'manual', report } },
+      },
+      'VALID',
+      'receptionist',
+    );
+    const user = userEvent.setup();
+    render(<BusinessDayPage />);
+    const list = await screen.findByRole('region', { name: 'Zatvoreni dani' });
+    const rows = await within(list).findAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('nisu došli: 2');
+    expect(rows[0]).not.toHaveTextContent(/Smeštaj|RSD/);
+    await user.click(screen.getByRole('button', { name: 'Izveštaj za 1.11.2026' }));
+    const shown = await screen.findByRole('region', { name: 'Izveštaj za dan 1.11.2026' });
+    expect(within(shown).getByText('R-2026-000009')).toBeInTheDocument();
+    expect(within(shown).queryByText('Prihod od smeštaja')).toBeNull();
+    expect(within(shown).queryByRole('region', { name: 'Stavke po vrsti' })).toBeNull();
+    expect(within(shown).queryByRole('region', { name: 'Plaćanja po načinu' })).toBeNull();
+    expect(shown).not.toHaveTextContent(/RSD|Zaduženo|Bez naplate/);
+  });
+
   it('an automatic close says so', async () => {
     setup([VIEW], {
       'GET /api/business-days/2026-10-30': { body: { day: '2026-10-30', closedAt: '2026-10-30T22:00:00.000Z', closedBy: null, mode: 'auto', report: { ...REPORT, day: '2026-10-30', mode: 'auto', closedAt: '2026-10-30T22:00:00.000Z', closedBy: null } } },

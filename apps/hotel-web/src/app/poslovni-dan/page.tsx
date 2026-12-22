@@ -282,7 +282,7 @@ export default function BusinessDayPage() {
                   </div>
                   <div className="closed-row">
                     <span className="muted">
-                      {`Smeštaj ${formatRsd(d.roomRevenueMinor)} · nisu došli: ${d.noShows}`}
+                      {`${d.roomRevenueMinor === undefined ? '' : `Smeštaj ${formatRsd(d.roomRevenueMinor)} · `}nisu došli: ${d.noShows}`}
                     </span>
                     <button
                       type="button"

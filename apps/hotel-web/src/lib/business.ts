@@ -47,7 +47,8 @@ export interface NoShowEntry {
   number: string;
   guest: string;
   arrival: string;
-  chargedMinor: number;
+  /** Absent for the receptionist (the API leaves out every amount for her). */
+  chargedMinor?: number;
 }
 
 export interface AuditReport {
@@ -60,9 +61,10 @@ export interface AuditReport {
   /** Guests in the house whose night the close posted. */
   inHouse: number;
   noShows: NoShowEntry[];
-  roomRevenueMinor: number;
-  chargesByKindMinor: Record<string, number>;
-  paymentsByMethodMinor: Record<string, number>;
+  /** The three amounts are absent for the receptionist: owner and manager only (hotel-api night-audit.controller.ts). */
+  roomRevenueMinor?: number;
+  chargesByKindMinor?: Record<string, number>;
+  paymentsByMethodMinor?: Record<string, number>;
   postedNights: number;
 }
 
@@ -86,7 +88,8 @@ export interface ClosedDaySummary {
   day: string;
   closedAt: string;
   mode: CloseMode;
-  roomRevenueMinor: number;
+  /** Absent for the receptionist. */
+  roomRevenueMinor?: number;
   noShows: number;
 }
 

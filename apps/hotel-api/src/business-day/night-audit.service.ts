@@ -86,6 +86,47 @@ export interface ClosedDaySummary {
   noShows: number;
 }
 
+/** The fields of an AuditReport that are money (or hold money): owner and manager only. */
+type AuditAmounts = 'roomRevenueMinor' | 'chargesByKindMinor' | 'paymentsByMethodMinor';
+
+/**
+ * An AuditReport as a role without amounts gets it: the keys of the amounts are absent (not 0), also
+ * the charge of each no-show. Everything else (counts, who, when) is the stored report.
+ */
+export type AuditReportView = Omit<AuditReport, AuditAmounts | 'noShows'> &
+  Partial<Pick<AuditReport, AuditAmounts>> & { noShows: Array<Omit<NoShowEntry, 'chargedMinor'> & { chargedMinor?: number }> };
+
+export interface CloseResultView {
+  alreadyClosed: boolean;
+  report: AuditReportView;
+}
+
+export interface ClosedDayView extends Omit<ClosedDay, 'report'> {
+  report: AuditReportView;
+}
+
+export type ClosedDaySummaryView = Omit<ClosedDaySummary, 'roomRevenueMinor'> & { roomRevenueMinor?: number };
+
+/** The report without its amounts; built key by key, so a field added to AuditReport later is not silently dropped or leaked. */
+export function withoutAmounts(r: AuditReport): AuditReportView {
+  return {
+    day: r.day,
+    mode: r.mode,
+    closedAt: r.closedAt,
+    closedBy: r.closedBy,
+    arrivals: r.arrivals,
+    departures: r.departures,
+    inHouse: r.inHouse,
+    noShows: r.noShows.map((n) => ({ stayId: n.stayId, number: n.number, guest: n.guest, arrival: n.arrival })),
+    postedNights: r.postedNights,
+  };
+}
+
+/** The result of a close for the caller's role (the scheduler keeps the full CloseResult). */
+export function closeResultFor(result: CloseResult, includeAmounts: boolean): CloseResultView {
+  return includeAmounts ? result : { alreadyClosed: result.alreadyClosed, report: withoutAmounts(result.report) };
+}
+
 /** The longest range GET /business-days answers, in days. */
 export const MAX_LIST_DAYS = 62;
 
@@ -224,8 +265,11 @@ export class NightAuditService {
     });
   }
 
-  /** GET /business-days: the closed days of [from, to), at most MAX_LIST_DAYS days, by day. */
-  async list(from: unknown, to: unknown): Promise<ClosedDaySummary[]> {
+  /**
+   * GET /business-days: the closed days of [from, to), at most MAX_LIST_DAYS days, by day. `includeAmounts`
+   * (owner, manager) has no default on purpose: a caller must say it. Without it the room revenue key is absent.
+   */
+  async list(from: unknown, to: unknown, includeAmounts: boolean): Promise<ClosedDaySummaryView[]> {
     const range = rangeOf(from, to, MAX_LIST_DAYS);
     const propertyId = await this.property.id();
     const { rows } = await this.db.execute<ClosedRow>(sql`
@@ -237,13 +281,13 @@ export class NightAuditService {
       day: r.day,
       closedAt: new Date(r.closed_at).toISOString(),
       mode: r.close_mode,
-      roomRevenueMinor: r.report.roomRevenueMinor,
+      ...(includeAmounts ? { roomRevenueMinor: r.report.roomRevenueMinor } : {}),
       noShows: r.report.noShows.length,
     }));
   }
 
-  /** GET /business-days/:day: a closed day with its report; anything else is 404. */
-  async get(rawDay: string): Promise<ClosedDay> {
+  /** GET /business-days/:day: a closed day with its report (without amounts unless `includeAmounts`); anything else is 404. */
+  async get(rawDay: string, includeAmounts: boolean): Promise<ClosedDayView> {
     let day: string;
     try {
       day = requireDate({ day: rawDay }, 'day');
@@ -258,7 +302,7 @@ export class NightAuditService {
       closedAt: new Date(row.closed_at).toISOString(),
       closedBy: row.closed_by,
       mode: row.close_mode,
-      report: row.report,
+      report: includeAmounts ? row.report : withoutAmounts(row.report),
     };
   }
 

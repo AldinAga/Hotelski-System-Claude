@@ -577,3 +577,7 @@ heartbeat-om (do 5 min). Hub (izvoz, kad stigne) čita isti modul preko `license
 
 Istek licence ili isključen modul zaustavlja povlačenje, a blokovi sa kanala ostaju (odluka vlasnika 3). Nema novog zahteva
 za Admin Panel. Detalji: `docs/contracts/ical.md`.
+
+### Izveštaji
+
+Izveštaji (`/reports/*`) koriste samo `hotel.core` (popunjenost) i `hotel.folio` (prihod, noćenja i taksa, dnevni izveštaj) i nemaju novi modul ni novi zahtev prema Admin Panelu; manifest ostaje `0.1.0`. Akcije `report.occupancy`, `report.revenue` i `report.tax` su samo za čitanje i rade u sigurnom režimu. Pitanje posebnog modula `hotel.reports` ostaje otvoreno do go-live (odluka vlasnika); dodavanje bi bio zaseban zadatak u Admin Panel repou.

@@ -33,7 +33,6 @@ function formLabels(): Set<string> {
 
 /** Fields the API can name that no form labels one-to-one; each has its reason. */
 const NOT_A_FORM_LABEL: Record<string, string> = {
-  to: 'the calendar has "Od" only; blocks ask for "Poslednja noć", prices for "Poslednji dan"',
   closed: 'a button on the price screen, not a field',
   registryId: 'the label follows the legal form: "Matični broj", "JMBG" or both while it is not chosen',
   source: 'set by the screen, never typed',

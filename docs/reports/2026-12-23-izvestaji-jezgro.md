@@ -19,7 +19,7 @@ Zajednička fikstura (`test/reports-fixture.ts`) pravi stanje iz plana kroz API 
 
 **Najava nije prodaja.** Boravak u statusu `expected` ne ulazi u `sold` ni u popunjenost; prikazuje se kao `expected` (po danu) i `expectedNights` (po jedinici). Dnevni upit uzima iz `inventory_day.sold` sve žive boravke i oduzima najavljene noći iz `stay`; upit po jedinici broji `in_house` i `checked_out` kao prodato, a `expected` posebno. Red „Bez jedinice“ sada nosi najavljene noći (prodatih nema dok boravak nema jedinicu i nije stigao). `personNights` je to već radio (samo `in_house` i `checked_out`), pa je ujednačen bez izmene koda.
 
-**Raspoložive noći.** Dnevni `available` polazi od `inventory_day.total` (stanje tog dana). `availableNights` po jedinici se NE čita iz `inventory_day`: to je `(to − from) − outOfService − ownerUse` za jedinice koje su aktivne SADA (0 za neaktivnu). Zato je zbir po jedinicama jednak zbiru po danima samo dok se broj aktivnih jedinica u opsegu ne menja (test za novembar: 87 = 90 − 3; naslov testa to sada kaže). Kad se jedinica doda ili deaktivira usred opsega, brojke se razlaze: test „jedinica deaktivirana usred opsega“ fiksira da je za 11-02..11-06 po danu 9, a po jedinici 4 + 0 + 3 = 7. Izvođenje formule po jedinici iz dnevnog `total` nije jednostavno (`total` je po tipu, ne po jedinici), pa je razlika dokumentovana, ne uklonjena: servis (zadatak 5) ne sme da prikaže oba zbira kao usaglašena, nego jedan izvor po prikazu (zbir po danima za ukupnu popunjenost, red po jedinici samo uz napomenu da je to sadašnje stanje jedinice).
+**Raspoložive noći.** Dnevni `available` polazi od `inventory_day.total` (stanje tog dana). `availableNights` po jedinici se NE čita iz `inventory_day`: to je `(to − from) − outOfService − ownerUse` za jedinice koje su aktivne SADA (0 za neaktivnu). Zato je zbir po jedinicama jednak zbiru po danima samo dok se broj aktivnih jedinica u opsegu ne menja (test za novembar: 87 = 90 − 3; naslov testa to sada kaže). Kad se jedinica doda ili deaktivira usred opsega, brojke se razlaze: test „jedinica deaktivirana usred opsega“ fiksira da je za 11-02..11-06 po danu 9, a po jedinici 4 + 0 + 3 = 7. Pravi razlog je što u šemi nema istorije aktivacije jedinice (kad je jedinica postala aktivna ili neaktivna), pa se prošli dan ne može izgraditi po jedinici; razlika je zato dokumentovana, ne uklonjena (test sada proverava i da se zbir po jedinicama razlikuje od zbira po danima): servis (zadatak 5) ne sme da prikaže oba zbira kao usaglašena, nego jedan izvor po prikazu (zbir po danima za ukupnu popunjenost, red po jedinici samo uz napomenu da je to sadašnje stanje jedinice).
 
 **PDV.** `splitRow` računa PDV jednom po grupi (dan, jedinica, vrsta, stopa, no-show) funkcijom `vatOf`. Izdati dokument zaokružuje jednom po stopi na zbiru svih svojih linija, pa zbir PDV-a izveštaja i zbir izdatih dokumenata mogu da se razlikuju do 1 minor po grupi (test „izveštaj sabira PDV po grupi“ to beleži: dve grupe po 3 minor pri 2000 bp daju 1 + 1, dokument sa obe linije daje 1). Dokument se ne može rekonstruisati iz `folio_line` bez veze linija–dokument, pa je razlika dokumentovana, a ne uklonjena.
 
@@ -41,7 +41,7 @@ Pitanje za računovođu: da li je u izveštaju prihvatljivo da PDV po stopi odst
 - `expectedNights` jedinice sa dodeljenom jedinicom: S1 vraćen u `expected` daje na A-1 `soldNights 0` i `expectedNights 3`.
 - Zbir po jedinicama i po danima za sva tri „sečena“ perioda, za svih šest veličina (prodato, najavljeno, kanal, van prodaje, vlasnik, raspoloživo).
 - Prihod bez no-show naknade: ADR sa naknadom je tačno `1_111_111` (3_333_332 / 3), ne samo „različit od 833_333“.
-- BOM u `csv.ts` i `csv.spec.ts` je sada `﻿` (u izvoru je bio nevidljiv znak); nijedan fajl ovog PR-a ne počinje BOM-om.
+- BOM u `csv.ts` i `csv.spec.ts` je sada `\uFEFF` (u izvoru je bio nevidljiv znak); nijedan fajl ovog PR-a ne počinje BOM-om.
 
 ## Ostaje za servis (zadatak 5)
 
@@ -53,7 +53,7 @@ Pitanje za računovođu: da li je u izveštaju prihvatljivo da PDV po stopi odst
 - PDV u izveštaju se razlikuje do 1 minor po grupi od zbira izdatih dokumenata (prihvaćeno dok hotelski fiskalni dokumenti ne postoje). Uslov: kad dokumenti postanu izvor podataka, izveštaj PDV-a se računa po dokumentu, ne po grupi. Storno neparnog iznosa (npr. −3 minor pri 20%) čeka odgovor računovođe (pitanje 11). Zaokruživanje „od nule" za negativne iznose je potvrđeno u `@platform/money` 0.3.0 (−3 minor pri 20% daje PDV −1 i poništava PDV originala); razlika do 1 minor po grupi time se ne menja, jer potiče od grupisanja, ne od zaokruživanja.
 
 - Prihod po jedinici ide po trenutnoj jedinici boravka (`stay.unit_id`): posle selidbe cela istorija boravka prelazi na novu jedinicu. Istorija selidbi se ne čuva (u šemi nema tabele), pa se ne može ispraviti u upitu.
-- Fikstura je proširena blokovima (`owner_use`, `other`): ko je pozove iz zadataka 5–8, dobija 9 raspoloživih noći za 11-02..11-05, a ne 11.
+- Fikstura je proširena blokovima (`owner_use`, `other`): ko je pozove iz zadataka 5–8, dobija 9 raspoloživih noći za opseg `[11-02, 11-06)` (četiri dana), a ne 11; za `[11-02, 11-05)` je 6.
 
 ## Odstupanja od plana
 
@@ -67,7 +67,7 @@ Pitanje za računovođu: da li je u izveštaju prihvatljivo da PDV po stopi odst
 
 ## Šta nije pokrenuto
 
-Na računaru nema `pnpm`, Dockera ni baze: ni testovi, ni `typecheck`, ni SQL nisu izvršeni lokalno. CI je izvršio kod do `69d44af` i prošao zeleno (PR #32); izmene posle toga (druga runda pregleda: fikstura sa stranim boravkom bez jedinice, tri testa popunjenosti, tačna vrednost ADR-a sa no-show naknadom, ovaj izveštaj i plan) CI još nije video. Mutacije (`reason NOT IN ('channel', 'owner_use')` u `= 'maintenance'`, `l.source_type` umesto `o.source_type`, izbacivanje `checked_out`, `<=` umesto `<` na kraju opsega) su razmatrane čitanjem, ne izvršene.
+Na računaru nema `pnpm`, Dockera ni baze: ni testovi, ni `typecheck`, ni SQL nisu izvršeni lokalno. CI je izvršio kod do `022e3df` i prošao zeleno (PR #32, uključujući drugu rundu pregleda: fikstura sa stranim boravkom bez jedinice, tri testa popunjenosti, tačna vrednost ADR-a sa no-show naknadom, ovaj izveštaj i plan). Mutacije (`reason NOT IN ('channel', 'owner_use')` u `= 'maintenance'`, `l.source_type` umesto `o.source_type`, izbacivanje `checked_out`, `<=` umesto `<` na kraju opsega) su razmatrane čitanjem, ne izvršene.
 
 ## Izolacija e2e specova (withForeignProperty)
 

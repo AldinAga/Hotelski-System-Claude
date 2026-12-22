@@ -21,6 +21,7 @@ const ALLOWED_IN_SAFE_MODE = new Set([
   'POST /business-day/close',
   'GET /business-days',
   'GET /business-days/:day',
+  'GET /reports/daily', // business_day.view, the same content as GET /business-days
   'GET /settings/business',
   'GET /legal-profile',
   'GET /reservations/:id/messages',

@@ -148,7 +148,7 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view and the five phase 3 view actions', () => {
+  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view and the three read-only report actions', () => {
     expect([...SAFE_MODE_ALLOWED].sort()).toEqual(
       [
         'business_day.close',
@@ -168,6 +168,9 @@ describe('LicenceGuard', () => {
         'message.view',
         'portal.view',
         'rate.view',
+        'report.occupancy',
+        'report.revenue',
+        'report.tax',
         'request.view',
         'reservation.view',
         'settings.view',
