@@ -45,4 +45,5 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   // refresh too (owner decision 20.12.2026), and the blocks stay; ical.refresh, ical.manage and
   // ical.convert are blocked.
   'ical.view',
+  'ical.refresh',
 ]);
