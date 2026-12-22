@@ -26,6 +26,7 @@ export class HubLinkController {
 
   @Get('status')
   @Roles('owner', 'manager')
+  @LicensedAction(HUB_MODULE, 'hub.view')
   status(): Promise<HubStatus> {
     return this.hub.status();
   }

@@ -101,6 +101,7 @@ describe('LicenceService', () => {
       validUntil: record!.envelope.payload.valid_until,
       graceUntil: record!.envelope.payload.grace_until,
       expiryMode: 'hard_lock',
+      subscriptionStatus: record!.envelope.payload.subscription_status,
       daysLeft: 30,
       expiryWarning: null,
     });

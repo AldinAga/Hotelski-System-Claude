@@ -477,6 +477,8 @@ export interface LicenceDetails {
   graceUntil: string | null;
   /** safe_mode or hard_lock (null before activation). */
   expiryMode: string | null;
+  /** trial, active, past_due, suspended or cancelled (null before activation). */
+  subscriptionStatus?: string | null;
   modules: string[];
   limits: Array<{ key: string; limit: number | null; used: number | null }>;
   lastContactAt: string | null;

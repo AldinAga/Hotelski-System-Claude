@@ -1,4 +1,4 @@
-import { SAFE_MODE_ALLOWED } from '../src/licensing/safe-mode';
+import { SAFE_MODE_ALLOWED, SUSPENDED_STILL_ALLOWED } from '../src/licensing/safe-mode';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LICENSING_CONFIG } from '../src/licensing/licensing.config';
 import { sessionCookieFor } from './auth-helpers';
@@ -35,7 +35,7 @@ S GET /booking-requests/count
 B POST /booking-requests/:id/confirm
 B POST /booking-requests/:id/offer-alternative
 B POST /booking-requests/:id/decline
-B GET /settings/online
+S GET /settings/online
 B PUT /settings/online
 B POST /settings/online/rotate-key
 S GET /business-day
@@ -81,18 +81,18 @@ B POST /stays/:id/guests
 B DELETE /stays/:id/guests/:guestId
 B POST /stays/:id/guests/:guestId/primary
 B POST /cleaners
-B GET /cleaners
-B POST /cleaners/:id/rotate
-B POST /cleaners/:id/deactivate
+S GET /cleaners
+S POST /cleaners/:id/rotate
+S POST /cleaners/:id/deactivate
 B POST /housekeeping/tasks/:id/assign
 S GET /housekeeping/board
 B PUT /units/:id/cleanliness
 B POST /housekeeping/tasks
 B POST /housekeeping/tasks/:id/done
-B GET /public/cleaning/:token
+S GET /public/cleaning/:token
 B POST /public/cleaning/:token/tasks/:id/done
 B POST /hub/pair
-B GET /hub/status
+S GET /hub/status
 B PUT /hub/online-plan
 S GET /ical/conflicts
 B POST /ical/conflicts/:id/resolve
@@ -112,13 +112,13 @@ B POST /messages/:id/resend
 S GET /maintenance/issues
 B POST /maintenance/issues
 B POST /maintenance/issues/:id/status
-B GET /reservations/:id/card-links
+S GET /reservations/:id/card-links
 B POST /reservations/:id/card-link
 B GET /pos/in-house
 B POST /pos/charges
 B POST /pos/charges/:key/void
 B POST /pos/devices
-B GET /pos/devices
+S GET /pos/devices
 B POST /pos/devices/:id/revoke
 S GET /rate-plans
 B POST /rate-plans
@@ -203,6 +203,7 @@ const LICENCE_CODES = new Set([
   'module_not_licensed',
   'safe_mode_blocked',
   'expired_hard_lock',
+  'licence_suspended',
   'route_not_classified',
 ]);
 
@@ -219,15 +220,24 @@ interface Scenario {
   /** What a class S and a class B route answer; null: the licence lets it through. Class O always passes. */
   S: string | null;
   B: string | null;
+  /** What the in-house S routes (SUSPENDED_STILL_ALLOWED actions) answer; absent: the same as S. */
+  H?: string | null;
   prepare(fd: FrontDesk): Promise<void>;
+}
+
+/** The answer a route of class `cls` must get in `scenario`: a refusal code, or null when the licence lets it through. */
+function wantFor(scenario: Scenario, r: Served, cls: RouteClass): string | null {
+  if (cls === 'O') return null;
+  if (cls === 'B') return scenario.B;
+  return SUSPENDED_STILL_ALLOWED.has(r.action ?? '') ? (scenario.H === undefined ? scenario.S : scenario.H) : scenario.S;
 }
 
 const withModules = (expiry_mode: 'safe_mode' | 'hard_lock') => ({ modules: ALL_MODULES, expiry_mode });
 
-/** A signed licence whose subscription the Admin Panel then suspends; the next heartbeat brings the new lease. */
-async function suspended(fd: FrontDesk, expiry_mode: 'safe_mode' | 'hard_lock'): Promise<void> {
+/** A signed licence whose subscription the Admin Panel then suspends or cancels; the next heartbeat brings the new lease. */
+async function suspended(fd: FrontDesk, expiry_mode: 'safe_mode' | 'hard_lock', status: 'suspended' | 'cancelled' = 'suspended'): Promise<void> {
   await fd.reset(withModules(expiry_mode));
-  fd.fake.setLicence({ subscription_status: 'suspended' });
+  fd.fake.setLicence({ subscription_status: status });
   const licence = fd.app.get(LicenceService);
   await licence.heartbeat();
   await licence.idle();
@@ -265,10 +275,13 @@ const SCENARIOS: Scenario[] = [
       fd.shiftLicence(400 * DAY_MS);
     },
   },
-  // The hotel has no SUSPENDED state: the library evaluates a suspended subscription as EXPIRED, at once, and the
-  // licence's own expiry_mode decides what stays open. These two rows follow the code, not the "everything locked" rule.
-  { name: 'suspended subscription, expiry_mode safe_mode (evaluates as EXPIRED)', state: 'EXPIRED', S: null, B: 'safe_mode_blocked', prepare: (fd) => suspended(fd, 'safe_mode') },
-  { name: 'suspended subscription, expiry_mode hard_lock (evaluates as EXPIRED)', state: 'EXPIRED', S: 'expired_hard_lock', B: 'expired_hard_lock', prepare: (fd) => suspended(fd, 'hard_lock') },
+  // The library evaluates a suspended or cancelled subscription as EXPIRED at once, but "reading stays after expiry"
+  // is for a real expiry only: the guard locks every licensed route with licence_suspended. The in-house actions
+  // (check-out, payment, documents, closing the day) keep what they had (H): the expiry_mode decides, as before.
+  // Open question for the owner: docs/contracts/admin-panel.md.
+  { name: 'suspended subscription, expiry_mode safe_mode', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: null, prepare: (fd) => suspended(fd, 'safe_mode') },
+  { name: 'suspended subscription, expiry_mode hard_lock', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: 'expired_hard_lock', prepare: (fd) => suspended(fd, 'hard_lock') },
+  { name: 'cancelled subscription, expiry_mode safe_mode', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: null, prepare: (fd) => suspended(fd, 'safe_mode', 'cancelled') },
   {
     name: 'INVALID (the pinned root key set is gone, nothing verifies)',
     state: 'INVALID',
@@ -380,7 +393,7 @@ describe('licence states across every route (e2e)', () => {
       let refused = 0;
       for (const r of served) {
         const cls = TABLE.get(r.key) as RouteClass;
-        const want = cls === 'O' ? null : cls === 'S' ? scenario.S : scenario.B;
+        const want = wantFor(scenario, r, cls);
         const res = await send(r, r.key === 'POST /auth/logout' ? logoutCookie : fd.owner);
         const code: string | undefined = res.body?.code;
         const licenceRefusal = res.status === 403 && code !== undefined && LICENCE_CODES.has(code);
@@ -396,11 +409,13 @@ describe('licence states across every route (e2e)', () => {
       }
       expect(wrong).toEqual([]);
       // Not vacuous: a scenario that refuses routes refused exactly the S and B routes it should.
-      const classes = [...TABLE.values()];
-      const expectedRefusals =
-        classes.filter((c) => c === 'S').length * (scenario.S === null ? 0 : 1) +
-        classes.filter((c) => c === 'B').length * (scenario.B === null ? 0 : 1);
+      const expectedRefusals = served.filter((r) => wantFor(scenario, r, TABLE.get(r.key) as RouteClass) !== null).length;
       expect(refused).toBe(expectedRefusals);
+      // The suspended rows must really refuse routes, and spare exactly the in-house ones.
+      if (scenario.S === 'licence_suspended') {
+        expect(refused).toBeGreaterThan(100);
+        expect(served.filter((r) => SUSPENDED_STILL_ALLOWED.has(r.action ?? '')).length).toBeGreaterThanOrEqual(4);
+      }
 
       // Open routes really answer: the licence screen and health in every state, details for the owner.
       for (const path of ['/health', '/licence', '/licence/details']) {

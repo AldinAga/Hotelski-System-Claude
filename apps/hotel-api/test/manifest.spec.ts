@@ -250,7 +250,7 @@ describe('product manifest', () => {
     });
 
     // Phase 3 (preflight N03): each prefix sits on its module; the exact list of the
-    // 13 actions is pinned below (PHASE_3_ACTIONS), so a missing or misspelt one fails.
+    // 16 actions is pinned below (PHASE_3_ACTIONS), so a missing or misspelt one fails.
     const PHASE_3: Array<[RegExp, string]> = [
       [/^hub\./, 'hotel.core'],
       [/^(request|widget)\./, 'hotel.booking_engine'],
@@ -270,9 +270,11 @@ describe('product manifest', () => {
     // The plan's list of phase 3 actions (Global Constraints), stated here rather than read from the code.
     const PHASE_3_ACTIONS = [
       'card_link.create',
+      'card_link.view',
       'gallery.manage',
       'gallery.view',
       'hub.manage',
+      'hub.view',
       'ips.view',
       'portal.manage',
       'portal.view',
@@ -282,6 +284,7 @@ describe('product manifest', () => {
       'site.publish',
       'site.view',
       'widget.manage',
+      'widget.view',
     ];
 
     it('the phase 3 actions served are exactly the plan list: none missing, none misspelt', () => {
@@ -341,9 +344,19 @@ describe('product manifest', () => {
       expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('ical.')).sort()).toEqual(['ical.view']);
     });
 
-    // Phase 3 adds exactly five read actions to safe mode (plan, Global Constraints).
-    it('phase 3 puts exactly its five view actions in safe mode, none of its other actions', () => {
-      expect(PHASE_3_ACTIONS.filter((a) => SAFE_MODE_ALLOWED.has(a))).toEqual(['gallery.view', 'ips.view', 'portal.view', 'request.view', 'site.view']);
+    // Phase 3 adds five read actions to safe mode (plan, Global Constraints), and three more list reads (hub status,
+    // online settings, card links) after the owner decision of 22.12.2026; every *.manage and card_link.create stay out.
+    it('phase 3 puts exactly its eight view actions in safe mode, none of its other actions', () => {
+      expect(PHASE_3_ACTIONS.filter((a) => SAFE_MODE_ALLOWED.has(a))).toEqual([
+        'card_link.view',
+        'gallery.view',
+        'hub.view',
+        'ips.view',
+        'portal.view',
+        'request.view',
+        'site.view',
+        'widget.view',
+      ]);
     });
   });
 });

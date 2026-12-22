@@ -538,7 +538,7 @@ describe('POS link (e2e)', () => {
   });
 
   describe('licence', () => {
-    it('safe mode: every POS route is 403 safe_mode_blocked, and nothing that was stored is lost', async () => {
+    it('safe mode: every POS route but the device list is 403 safe_mode_blocked (the list is read only and stays), and nothing that was stored is lost', async () => {
       const s = await inHouse();
       const sent = bill(s.stayId);
       expect((await pos('post', '/pos/charges', sent)).status).toBe(201);
@@ -549,10 +549,12 @@ describe('POS link (e2e)', () => {
         await pos('post', '/pos/charges', bill(s.stayId)),
         await pos('post', `/pos/charges/${sent.key}/void`),
         await fd.post('/pos/devices', { name: 'Novi' }, fd.owner),
-        await fd.get('/pos/devices', fd.owner),
         await fd.post(`/pos/devices/${dev.id}/revoke`, {}, fd.owner),
       ];
-      expect(answers.map((r) => [r.status, r.body.code])).toEqual(Array(6).fill([403, 'safe_mode_blocked']));
+      expect(answers.map((r) => [r.status, r.body.code])).toEqual(Array(5).fill([403, 'safe_mode_blocked']));
+      const list = await fd.get('/pos/devices', fd.owner);
+      expect(list.status).toBe(200);
+      expect(list.body.length).toBeGreaterThanOrEqual(1);
       expect(await fd.sql(`SELECT 1 FROM pos_device WHERE revoked_at IS NULL`)).toHaveLength(1);
       expect(await posLines(s.stayId)).toHaveLength(1);
       expect((await allLines(s.stayId)).filter((l) => l.kind === 'correction')).toHaveLength(0);

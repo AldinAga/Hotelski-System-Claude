@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
 import { dayInZone } from '@/lib/format';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
-import { DISMISS_KEY, HARD_LOCK_TEXT, LicenceBanner, REFRESH_MS, RENEW, SAFE_MODE_TEXT, TELL } from './licence-banner';
+import { DISMISS_KEY, HARD_LOCK_TEXT, LicenceBanner, REFRESH_MS, RENEW, SAFE_MODE_TEXT, SUSPENDED_HARD_LOCK_TEXT, SUSPENDED_TEXT, TELL } from './licence-banner';
 
 const BASE = { activated: true, modules: ['hotel.core'], limits: {} };
 // 10:00 UTC is 11:00 in the property's zone (Europe/Belgrade, winter).
@@ -93,6 +93,50 @@ describe('LicenceBanner', () => {
       });
       render(<LicenceBanner />);
       expect(await screen.findByRole('status')).toHaveTextContent('Sistem radi bez ograničenja do 4.11.2026 00:30, a zatim');
+    });
+  });
+
+  describe('suspended or cancelled subscription follows the expiry mode', () => {
+    it.each(['suspended', 'cancelled'])('%s + safe_mode: allowed on the server, but no promise that the screens open', async (subscriptionStatus) => {
+      mockFetch({
+        'GET /api/licence': { body: { ...BASE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus } },
+        'GET /api/auth/me': { body: { role: 'owner' } },
+      });
+      render(<LicenceBanner />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(SUSPENDED_TEXT);
+      expect(alert).toHaveTextContent('na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti');
+      expect(alert).not.toHaveTextContent('mogu da se odjave');
+      expect(alert).not.toHaveTextContent('zaključan');
+    });
+
+    it('suspended + hard_lock: nothing works, no promise of check-out or payment', async () => {
+      mockFetch({
+        'GET /api/licence': { body: { ...BASE, state: 'EXPIRED', expiryMode: 'hard_lock', subscriptionStatus: 'suspended' } },
+        'GET /api/auth/me': { body: { role: 'owner' } },
+      });
+      render(<LicenceBanner />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(SUSPENDED_HARD_LOCK_TEXT);
+      expect(alert).not.toHaveTextContent('mogu da se odjave');
+      expect(alert).not.toHaveTextContent(SAFE_MODE_TEXT);
+    });
+
+    it('a real expiry with an active subscription is not a suspension, and past_due on a valid licence shows nothing', async () => {
+      mockFetch({
+        'GET /api/licence': { body: { ...BASE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'active' } },
+        'GET /api/auth/me': { body: { role: 'owner' } },
+      });
+      const first = render(<LicenceBanner />);
+      expect(await screen.findByRole('alert')).toHaveTextContent(SAFE_MODE_TEXT);
+      first.unmount();
+
+      const calls = mockFetch({
+        'GET /api/licence': { body: { ...BASE, state: 'VALID', daysLeft: 20, expiryWarning: null, subscriptionStatus: 'past_due' } },
+      });
+      const { container } = render(<LicenceBanner />);
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      expect(container).toBeEmptyDOMElement();
     });
   });
 

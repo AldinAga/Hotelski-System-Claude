@@ -376,6 +376,9 @@ describe('booking requests (e2e)', () => {
       const res = await confirm(id);
       expect([res.status, res.body.code]).toEqual([403, 'safe_mode_blocked']);
       expect(await rowOf(id)).toMatchObject({ status: 'new' });
+      // The online settings can be read after expiry (widget.view), not changed (widget.manage).
+      expect((await fd.get('/settings/online', fd.manager)).status).toBe(200);
+      expect((await fd.put('/settings/online', { requestReplyHours: 3 })).body.code).toBe('safe_mode_blocked');
     });
 
     it('without hotel.booking_engine: the routes are 403 module_not_licensed, receiving still writes the request', async () => {
