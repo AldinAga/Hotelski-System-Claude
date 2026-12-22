@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { DB, type Db } from '../db/tokens';
 import { DomainError } from '../domain-error';
-import { TenantLicenceService } from './tenant-licence.service';
+import { type Access, grants, TenantLicenceService } from './tenant-licence.service';
 
 // Public routes /v1/public/:publicKey/...: the tenant is the one whose
 // public_key is in the path (never a body or query field). Unknown key: 404;
@@ -12,6 +12,7 @@ import { TenantLicenceService } from './tenant-licence.service';
 // module_not_licensed (the public key is not a secret, preflight N13).
 
 const MODULE_KEY = 'hub:tenant-module';
+const ACCESS_KEY = 'hub:tenant-module-access';
 
 /** The tenant the guard resolved; controllers read it with tenantOf(req). */
 export type TenantRequest = Request & { tenantId: string };
@@ -40,8 +41,9 @@ export class TenantModuleGuard implements CanActivate {
         ? await this.db.execute<{ id: string }>(sql`SELECT id FROM tenant WHERE public_key = ${key}`)
         : { rows: [] };
     if (rows.length === 0) throw new DomainError('not_found', 'Nije pronađeno.', 404);
-    const { status, modules } = await this.licence.modules(rows[0].id);
-    if (status !== 'active' || !modules.includes(module)) {
+    // A route without a mark is a write: after a real expiry only routes marked 'read' stay open (fail-closed).
+    const access = this.reflector.getAllAndOverride<Access | undefined>(ACCESS_KEY, [ctx.getHandler(), ctx.getClass()]) ?? 'write';
+    if (!grants(await this.licence.modules(rows[0].id), module, access)) {
       throw new DomainError('module_not_licensed', 'Ova usluga trenutno nije dostupna.', 403);
     }
     (req as TenantRequest).tenantId = rows[0].id;
@@ -49,5 +51,9 @@ export class TenantModuleGuard implements CanActivate {
   }
 }
 
-/** Resolves the tenant from :publicKey and requires `module` (e.g. 'hotel.booking_engine'). */
-export const TenantModule = (module: string) => applyDecorators(SetMetadata(MODULE_KEY, module), UseGuards(TenantModuleGuard));
+/**
+ * Resolves the tenant from :publicKey and requires `module` (e.g. 'hotel.booking_engine'). `access` 'read' marks a
+ * route that only reads what exists and stays open after a real licence expiry; no mark is 'write'.
+ */
+export const TenantModule = (module: string, access?: Access) =>
+  applyDecorators(SetMetadata(MODULE_KEY, module), ...(access ? [SetMetadata(ACCESS_KEY, access)] : []), UseGuards(TenantModuleGuard));

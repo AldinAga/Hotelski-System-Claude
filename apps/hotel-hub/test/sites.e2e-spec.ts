@@ -234,7 +234,7 @@ describe('sites on the hub', () => {
     }
   });
 
-  it('media: an expired licence is 404; with the Admin Panel down 48 h a licence running 10 more days still serves, past its graceUntil 404', async () => {
+  it('media: a really expired licence still serves it (read only, modules of the last active answer); with the Admin Panel down 48 h a licence running 10 more days still serves, past its graceUntil 404', async () => {
     const img = png('expiry');
     const d = await tenant('hotel-d');
     expect((await upload(d.auth, img)).status).toBe(204);
@@ -244,12 +244,12 @@ describe('sites on the hub', () => {
     // The upload above already asked the licence (active, cached): move past the cache so the new answer is read.
     licence.now = () => Date.now() + LICENCE_CACHE_MS + 1_000;
     try {
-      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(404);
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(200);
     } finally {
       licence.now = Date.now;
     }
 
-    const e = await tenant('hotel-e');
+    const e =await tenant('hotel-e');
     expect((await upload(e.auth, img)).status).toBe(204);
     // The upload above cached the default answer: start past that cache so the answer with graceUntil is asked for.
     let clock = Date.now() + LICENCE_CACHE_MS + 1_000;

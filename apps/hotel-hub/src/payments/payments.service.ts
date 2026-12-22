@@ -4,7 +4,7 @@ import type { CardLinkCreate, PaymentResult } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { DomainError } from '../domain-error';
-import { TenantLicenceService } from '../licensing/tenant-licence.service';
+import { type Access, grants, TenantLicenceService } from '../licensing/tenant-licence.service';
 import { DeliveryService } from '../sync/delivery.service';
 import { NackError } from '../sync/handlers';
 import { MockPaymentProvider } from './mock-payment.provider';
@@ -96,7 +96,7 @@ export class PaymentsService {
   }
 
   async view(token: string): Promise<PaymentLinkView> {
-    const l = await this.byToken(token);
+    const l = await this.byToken(token, 'read');
     return {
       status: l.status === 'pending' && l.expired ? 'expired' : l.status,
       amountMinor: minor(l.amount_minor),
@@ -109,7 +109,7 @@ export class PaymentsService {
 
   /** Hands the guest to the provider; the amount is the link's. */
   async start(token: string): Promise<{ redirectUrl: string }> {
-    const l = await this.byToken(token);
+    const l = await this.byToken(token, 'write');
     if (!this.provider) throw new DomainError('payments_unavailable', 'Plaćanje karticom trenutno nije dostupno.', 503);
     if (l.status !== 'pending' || l.expired) throw new DomainError('link_not_payable', 'Ovaj link se više ne može platiti.', 409);
     const base = (process.env.HUB_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
@@ -197,14 +197,13 @@ export class PaymentsService {
     return rows[0];
   }
 
-  private async byToken(token: string): Promise<LinkRow> {
+  private async byToken(token: string, access: Access): Promise<LinkRow> {
     if (!TOKEN.test(token)) throw notFound();
     const hash = sha256Hex(token);
     const { rows } = await this.db.execute<LinkRow>(sql`SELECT ${LINK_COLUMNS} FROM payment_link WHERE token_hash = ${hash}`);
     const l = rows[0];
     if (!l || !timingSafeEqual(Buffer.from(l.token_hash, 'hex'), Buffer.from(hash, 'hex'))) throw notFound();
-    const { status, modules } = await this.licence.modules(l.tenant_id);
-    if (status !== 'active' || !modules.includes(CARD_PAYMENTS)) throw notFound();
+    if (!grants(await this.licence.modules(l.tenant_id), CARD_PAYMENTS, access)) throw notFound();
     return l;
   }
 
