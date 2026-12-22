@@ -21,16 +21,29 @@ function parts(...tables: Part[]): string {
 
 export function occupancyCsv(r: OccupancyReport): string {
   const days: Part = [
-    ['Dan', 'Jedinica u prodaji', 'Van prodaje', 'Preko kanala', 'Prodato', 'Raspoloživo', 'Popunjenost %', 'Samo naše %'],
-    r.days.map((d) => [text(d.day), int(d.total), int(d.outOfService), int(d.channel), int(d.sold), int(d.available), bp(d.occupancyBp), bp(d.soldOnlyBp)]),
+    ['Dan', 'Jedinica u prodaji', 'Van prodaje', 'Vlasnik koristi', 'Preko kanala', 'Prodato', 'Najavljeno', 'Raspoloživo', 'Popunjenost %', 'Samo naše %'],
+    r.days.map((d) => [
+      text(d.day),
+      int(d.total),
+      int(d.outOfService),
+      int(d.ownerUse),
+      int(d.channel),
+      int(d.sold),
+      int(d.expected),
+      int(d.available),
+      bp(d.occupancyBp),
+      bp(d.soldOnlyBp),
+    ]),
   ];
   const units: Part = [
-    ['Jedinica', 'Tip', 'Prodato', 'Van prodaje', 'Preko kanala', 'Raspoloživo', 'Popunjenost %'],
+    ['Jedinica', 'Tip', 'Prodato', 'Najavljeno', 'Van prodaje', 'Vlasnik koristi', 'Preko kanala', 'Raspoloživo', 'Popunjenost %'],
     r.units.map((u) => [
       text(u.name),
       text(u.typeName ?? ''),
       int(u.soldNights),
+      int(u.expectedNights),
       int(u.outOfServiceNights),
+      int(u.ownerUseNights),
       int(u.channelNights),
       int(u.availableNights),
       bp(u.occupancyBp),
@@ -72,15 +85,15 @@ export function revenueCsv(r: RevenueReport): string {
 }
 
 export function touristTaxCsv(r: TouristTaxReport): string {
-  const amounts = r.totals.collectedMinor !== undefined;
-  const row = (label: string, t: { adultNights: number; childNights: number; collectedMinor?: number }): CsvCell[] => [
+  const amounts = r.totals.chargedMinor !== undefined;
+  const row = (label: string, t: { adultNights: number; childNights: number; chargedMinor?: number }): CsvCell[] => [
     text(label),
     int(t.adultNights),
     int(t.childNights),
-    ...(amounts ? [minor(t.collectedMinor ?? 0)] : []),
+    ...(amounts ? [minor(t.chargedMinor ?? 0)] : []),
   ];
   return toCsv(
-    ['Period', 'Noći odraslih', 'Noći dece', ...(amounts ? ['Naplaćeno'] : [])],
+    ['Period', 'Noći odraslih', 'Noći dece', ...(amounts ? ['Zaduženo'] : [])],
     [...r.periods.map((p) => row(p.period, p)), row('Ukupno', r.totals)],
   );
 }

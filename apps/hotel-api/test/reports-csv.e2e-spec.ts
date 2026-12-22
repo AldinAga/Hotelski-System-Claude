@@ -13,7 +13,7 @@ const ALL = [OCC, REV, TAX, DAILY];
 
 /** The cells of a CSV body: quotes removed, "" resolved, a line break inside quotes kept, BOM dropped. */
 function parseCsv(body: string): string[][] {
-  const text = body.replace(/^﻿/, '');
+  const text = body.replace(/^\uFEFF/, '');
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
@@ -71,15 +71,19 @@ describe('reports CSV export (e2e)', () => {
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toMatch(/^text\/csv; charset=utf-8/);
       const body = res.text;
-      expect(body.startsWith('﻿')).toBe(true);
+      expect(body.startsWith('\uFEFF')).toBe(true);
       expect(body.endsWith('\r\n')).toBe(true);
       expect(body.replace(/\r\n/g, '').includes('\n')).toBe(false); // no bare line feed
       const lines = body.slice(1).split('\r\n');
-      expect(lines[0]).toBe('"Dan";"Jedinica u prodaji";"Van prodaje";"Preko kanala";"Prodato";"Raspoloživo";"Popunjenost %";"Samo naše %"');
-      expect(lines[1]).toBe('"2026-11-02";3;0;1;1;3;66,67;33,33');
+      expect(lines[0]).toBe(
+        '"Dan";"Jedinica u prodaji";"Van prodaje";"Vlasnik koristi";"Preko kanala";"Prodato";"Najavljeno";"Raspoloživo";"Popunjenost %";"Samo naše %"',
+      );
+      expect(lines[1]).toBe('"2026-11-02";3;0;1;1;1;0;2;100,00;50,00'); // owner_use takes one unit out of the 3
+      expect(lines[3]).toBe('"2026-11-04";3;1;0;0;1;1;2;50,00;50,00'); // S2 is announced (expected), not sold
       expect(lines[5]).toBe(''); // the empty line between the two tables
-      expect(lines[6]).toBe('"Jedinica";"Tip";"Prodato";"Van prodaje";"Preko kanala";"Raspoloživo";"Popunjenost %"');
-      expect(lines).toContain('"A-1";"Tip A";3;0;0;4;75,00');
+      expect(lines[6]).toBe('"Jedinica";"Tip";"Prodato";"Najavljeno";"Van prodaje";"Vlasnik koristi";"Preko kanala";"Raspoloživo";"Popunjenost %"');
+      expect(lines).toContain('"A-1";"Tip A";3;0;0;0;0;4;75,00');
+      expect(lines).toContain('"A-2";"Tip A";0;0;1;1;0;2;0,00');
     });
 
     it('revenue: 1_666_666 of accommodation without VAT is 16666,66 and 2_110_000 gross in total is 21100,00', async () => {
@@ -112,12 +116,14 @@ describe('reports CSV export (e2e)', () => {
       const json = (await fd.get(OCC)).body;
       const rows = parseCsv((await fd.get(csv(OCC))).text);
       expect(rows.slice(1, 1 + json.days.length)).toEqual(
-        json.days.map((d: { day: string; total: number; outOfService: number; channel: number; sold: number; available: number }) => [
+        json.days.map((d: { day: string; total: number; outOfService: number; ownerUse: number; channel: number; sold: number; expected: number; available: number }) => [
           d.day,
           String(d.total),
           String(d.outOfService),
+          String(d.ownerUse),
           String(d.channel),
           String(d.sold),
+          String(d.expected),
           String(d.available),
           expect.stringMatching(/^\d+,\d{2}$/),
           expect.stringMatching(/^\d+,\d{2}$/),
@@ -189,10 +195,10 @@ describe('reports CSV export (e2e)', () => {
       expect(daily.slice(1).every((r) => r.length === 6)).toBe(true);
     });
 
-    it('manager: tourist-tax CSV has Naplaćeno, with 30000 minor as 300,00', async () => {
+    it('manager: tourist-tax CSV has Zaduženo (a charge, not a payment), with 30000 minor as 300,00', async () => {
       await taxLine(30_000, '2026-11-03');
       const tax = parseCsv((await fd.get(csv(TAX), fd.manager)).text);
-      expect(tax[0]).toEqual(['Period', 'Noći odraslih', 'Noći dece', 'Naplaćeno']);
+      expect(tax[0]).toEqual(['Period', 'Noći odraslih', 'Noći dece', 'Zaduženo']);
       expect(tax.find((r) => r[0] === '2026-11-03')).toEqual(['2026-11-03', '2', '1', '300,00']);
       const daily = parseCsv((await fd.get(csv(DAILY), fd.manager)).text);
       expect(daily[0].slice(0, 7)).toEqual(['Dan', 'Način', 'Dolasci', 'Odlasci', 'U objektu', 'Nisu došli', 'Smeštaj']);

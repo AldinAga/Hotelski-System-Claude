@@ -50,7 +50,7 @@ describe('reports routes (e2e)', () => {
   beforeAll(async () => {
     fd = await startFrontDesk();
     fx = await buildReportsFixture(fd);
-    // 30_000 and 20_000 on 11-03, the second one reversed: collected 30_000.
+    // 30_000 and 20_000 on 11-03, the second one reversed: charged 30_000.
     await taxLine(30_000, '2026-11-03');
     const second = await taxLine(20_000, '2026-11-03');
     await taxLine(-20_000, '2026-11-03', second);
@@ -62,20 +62,20 @@ describe('reports routes (e2e)', () => {
       const res = await fd.get(OCC);
       expect(res.status).toBe(200);
       expect(res.body.days).toEqual([
-        { day: '2026-11-02', total: 3, outOfService: 0, channel: 1, sold: 1, available: 3, occupancyBp: 6667, soldOnlyBp: 3333 },
-        { day: '2026-11-03', total: 3, outOfService: 1, channel: 1, sold: 1, available: 2, occupancyBp: 10000, soldOnlyBp: 5000 },
-        { day: '2026-11-04', total: 3, outOfService: 0, channel: 0, sold: 2, available: 3, occupancyBp: 6667, soldOnlyBp: 6667 },
-        { day: '2026-11-05', total: 3, outOfService: 0, channel: 0, sold: 1, available: 3, occupancyBp: 3333, soldOnlyBp: 3333 },
+        { day: '2026-11-02', total: 3, outOfService: 0, ownerUse: 1, channel: 1, sold: 1, expected: 0, available: 2, occupancyBp: 10000, soldOnlyBp: 5000 },
+        { day: '2026-11-03', total: 3, outOfService: 1, ownerUse: 0, channel: 1, sold: 1, expected: 0, available: 2, occupancyBp: 10000, soldOnlyBp: 5000 },
+        { day: '2026-11-04', total: 3, outOfService: 1, ownerUse: 0, channel: 0, sold: 1, expected: 1, available: 2, occupancyBp: 5000, soldOnlyBp: 5000 },
+        { day: '2026-11-05', total: 3, outOfService: 0, ownerUse: 0, channel: 0, sold: 0, expected: 1, available: 3, occupancyBp: 0, soldOnlyBp: 0 },
       ]);
-      expect(res.body.totals).toEqual({ total: 12, outOfService: 1, channel: 2, sold: 5, available: 11, occupancyBp: 6364, soldOnlyBp: 4545 });
+      expect(res.body.totals).toEqual({ total: 12, outOfService: 2, ownerUse: 1, channel: 2, sold: 3, expected: 2, available: 9, occupancyBp: 5556, soldOnlyBp: 3333 });
       const unit = (name: string) => res.body.units.find((u: { name: string }) => u.name === name);
       expect(unit('A-1')).toMatchObject({ soldNights: 3, availableNights: 4 });
-      expect(unit('A-2')).toMatchObject({ outOfServiceNights: 1, availableNights: 3, soldNights: 0 });
-      expect(unit('B1')).toMatchObject({ channelNights: 2, availableNights: 4 });
-      expect(unit('Bez jedinice')).toMatchObject({ soldNights: 2 });
+      expect(unit('A-2')).toMatchObject({ outOfServiceNights: 1, ownerUseNights: 1, availableNights: 2, soldNights: 0 });
+      expect(unit('B1')).toMatchObject({ channelNights: 2, outOfServiceNights: 1, availableNights: 3 });
+      expect(unit('Bez jedinice')).toMatchObject({ soldNights: 0, expectedNights: 2 });
     });
 
-    it('revenue: totals, ADR 833_333, RevPAR 333_333, throughDay 2026-11-04, the open day is not complete', async () => {
+    it('revenue: totals, ADR 833_333, RevPAR 416_667, throughDay 2026-11-04, the open day is not complete', async () => {
       const res = await fd.get(REV, fd.manager);
       expect(res.status).toBe(200);
       const b = res.body;
@@ -83,9 +83,9 @@ describe('reports routes (e2e)', () => {
       expect(b.totals).toMatchObject({
         total: { grossMinor: 2_110_000, vatMinor: 343_334, netMinor: 1_766_666 },
         soldNights: 2,
-        availableNights: 5,
+        availableNights: 4, // 11-02 and 11-03 only: 2 + 2, the owner's night and the maintenance night are not for sale
         adrMinor: 833_333,
-        revparMinor: 333_333,
+        revparMinor: 416_667, // 1_666_666 / 4 = 416_666.5, half up
         noShowNetMinor: 0,
       });
       expect(b.notRevenue).toEqual({ touristTaxMinor: 30_000, depositMinor: 0 });
@@ -120,15 +120,15 @@ describe('reports routes (e2e)', () => {
       for (const key of ['grossMinor', 'netMinor', 'vatMinor'] as const) expect(sum(b.units, key)).toBe(sum(b.periods, key));
     });
 
-    it('tourist-tax: person-nights and the amount collected, throughDay 2026-11-04', async () => {
+    it('tourist-tax: person-nights and the amount charged on folios, throughDay 2026-11-04', async () => {
       const b = (await fd.get(TAX, fd.manager)).body;
       expect(b.throughDay).toBe('2026-11-04');
       expect(b.periods).toEqual([
-        { period: '2026-11-02', adultNights: 2, childNights: 1, collectedMinor: 0 },
-        { period: '2026-11-03', adultNights: 2, childNights: 1, collectedMinor: 30_000 },
-        { period: '2026-11-04', adultNights: 0, childNights: 0, collectedMinor: 0 },
+        { period: '2026-11-02', adultNights: 2, childNights: 1, chargedMinor: 0 },
+        { period: '2026-11-03', adultNights: 2, childNights: 1, chargedMinor: 30_000 },
+        { period: '2026-11-04', adultNights: 0, childNights: 0, chargedMinor: 0 },
       ]);
-      expect(b.totals).toEqual({ adultNights: 4, childNights: 2, collectedMinor: 30_000 });
+      expect(b.totals).toEqual({ adultNights: 4, childNights: 2, chargedMinor: 30_000 });
     });
 
     it('daily: the two closed days with roomRevenueMinor 1_000_000 each', async () => {
@@ -148,11 +148,11 @@ describe('reports routes (e2e)', () => {
       expect([revenue.status, revenue.body.code]).toEqual([403, 'forbidden_role']);
     });
 
-    it('receptionist gets tourist-tax without amounts: no collectedMinor key anywhere, nights 4 and 2', async () => {
+    it('receptionist gets tourist-tax without amounts: no chargedMinor key anywhere, nights 4 and 2', async () => {
       const b = (await fd.get(TAX)).body;
       expect(b.totals).toEqual({ adultNights: 4, childNights: 2 });
-      expect('collectedMinor' in b.totals).toBe(false);
-      for (const p of b.periods) expect('collectedMinor' in p).toBe(false);
+      expect('chargedMinor' in b.totals).toBe(false);
+      for (const p of b.periods) expect('chargedMinor' in p).toBe(false);
       expect(keysOf(b).filter((k) => k.endsWith('Minor'))).toEqual([]);
     });
 
@@ -178,7 +178,7 @@ describe('reports routes (e2e)', () => {
         const owner = await fd.get(url, fd.owner);
         expect(owner.body).toEqual(manager.body);
       }
-      expect((await fd.get(TAX, fd.owner)).body.totals.collectedMinor).toBe(30_000);
+      expect((await fd.get(TAX, fd.owner)).body.totals.chargedMinor).toBe(30_000);
       expect((await fd.get(DAILY, fd.owner)).body.map((r: { roomRevenueMinor: number }) => r.roomRevenueMinor)).toEqual([1_000_000, 1_000_000]);
     });
 
@@ -211,11 +211,11 @@ describe('reports routes (e2e)', () => {
       const without = await service.touristTax('2026-11-02', '2026-11-05', undefined, false);
       expect(seen.length).toBeGreaterThan(0); // the wrapper does see the statements
       expect(touching()).toBe(0);
-      expect('collectedMinor' in without.totals).toBe(false);
+      expect('chargedMinor' in without.totals).toBe(false);
 
       const withAmounts = await service.touristTax('2026-11-02', '2026-11-05', undefined, true);
       expect(touching()).toBeGreaterThan(0); // positive control
-      expect(withAmounts.totals.collectedMinor).toBe(30_000);
+      expect(withAmounts.totals.chargedMinor).toBe(30_000);
     });
 
     it('housekeeping is 403 forbidden_role on all four routes', async () => {
@@ -286,6 +286,41 @@ describe('reports routes (e2e)', () => {
         const res = await fd.get(`/reports/${path}?from=2026-11-02`, fd.manager);
         expect([path, res.status, res.body.code]).toEqual([path, 422, 'validation_failed']);
       }
+    });
+  });
+
+  describe('ADR and RevPAR', () => {
+    // Own data: the fixture is rebuilt and two accommodation lines are added by SQL (the app writes a no-show charge only
+    // when the day it belongs to is closed, and no accommodation line on the open day). Each line would move the ADR if
+    // the service let it into the numerator, so a mutation of either exclusion fails here.
+    async function accommodationLine(source: 'no_show' | 'manual', amountMinor: number, businessDate: string, night: string): Promise<void> {
+      const [{ id: folioId }] = await fd.sql<{ id: string }>(`SELECT id FROM folio WHERE stay_id = $1`, [fx.s1.stayId]);
+      await fd.sql(
+        `INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date, night, source_type)
+         VALUES ($1, $2, 'accommodation', 'Smeštaj', $3, 2000, $4::date, $5::date, $6)`,
+        [fx.propertyId, folioId, amountMinor, businessDate, night, source],
+      );
+    }
+
+    beforeAll(async () => {
+      fx = await buildReportsFixture(fd);
+    });
+
+    it('a no-show charge is revenue (noShowNetMinor) but not in ADR or RevPAR', async () => {
+      await accommodationLine('no_show', 400_000, '2026-11-03', '2026-10-30');
+      const b = (await fd.get(REV, fd.manager)).body;
+      expect(b.totals.noShowNetMinor).toBe(333_333);
+      expect(b.totals.total.grossMinor).toBe(2_510_000); // 2_110_000 + 400_000: it is revenue
+      expect([b.totals.adrMinor, b.totals.revparMinor]).toEqual([833_333, 416_667]);
+    });
+
+    it('the open day is out of the numerator and the denominator: a line posted on it changes totals, not ADR', async () => {
+      await accommodationLine('manual', 500_000, '2026-11-04', '2026-11-04');
+      const b = (await fd.get(REV, fd.manager)).body;
+      expect(b.throughDay).toBe('2026-11-04');
+      expect(b.totals.total.grossMinor).toBe(3_010_000);
+      expect([b.totals.soldNights, b.totals.availableNights]).toEqual([2, 4]);
+      expect([b.totals.adrMinor, b.totals.revparMinor]).toEqual([833_333, 416_667]);
     });
   });
 

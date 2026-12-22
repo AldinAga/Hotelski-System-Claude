@@ -17,7 +17,7 @@ import {
 import { perUnitMinor } from './report-math';
 import { eachDay, periodOf, reportRange } from './report-range';
 import { otherChargesRows, revenueRows, splitRow, type Money3, type RevenueKind } from './revenue.queries';
-import { personNights, touristTaxCollected } from './tax.queries';
+import { personNights, touristTaxCharged } from './tax.queries';
 
 // The reports (docs/superpowers/plans/2026-12-23-izvestaji.md). Every report reads in one
 // repeatable-read, read-only transaction with a statement timeout, so all numbers of an answer come from
@@ -82,9 +82,9 @@ export interface TouristTaxReport {
   to: string;
   granularity: Granularity;
   throughDay: string;
-  /** collectedMinor exists only with includeAmounts: for the others the key is absent, not 0 or null. */
-  periods: Array<{ period: string; adultNights: number; childNights: number; collectedMinor?: number }>;
-  totals: { adultNights: number; childNights: number; collectedMinor?: number };
+  /** chargedMinor (booked on folios, not what guests paid) exists only with includeAmounts: for the others the key is absent, not 0 or null. */
+  periods: Array<{ period: string; adultNights: number; childNights: number; chargedMinor?: number }>;
+  totals: { adultNights: number; childNights: number; chargedMinor?: number };
 }
 
 export interface DailyRow {
@@ -230,10 +230,10 @@ export class ReportsService {
       const throughDay = to < openDay ? to : openDay;
       const nights = new Map((throughDay > from ? await personNights(tx, propertyId, from, throughDay) : []).map((n) => [n.day, n]));
       // The money is read only for those who may see it: a missing filter below cannot leak what is never asked.
-      const collected = new Map(
-        (includeAmounts ? await touristTaxCollected(tx, propertyId, from, to) : []).map((c) => [c.day, c.collectedMinor]),
+      const charged = new Map(
+        (includeAmounts ? await touristTaxCharged(tx, propertyId, from, to) : []).map((c) => [c.day, c.chargedMinor]),
       );
-      const fresh = () => ({ adultNights: 0, childNights: 0, ...(includeAmounts ? { collectedMinor: 0 } : {}) });
+      const fresh = () => ({ adultNights: 0, childNights: 0, ...(includeAmounts ? { chargedMinor: 0 } : {}) });
       const periods = new Map<string, TouristTaxReport['periods'][number]>();
       const totals: TouristTaxReport['totals'] = fresh();
       for (const day of eachDay(from, to)) {
@@ -244,7 +244,7 @@ export class ReportsService {
         for (const t of [p, totals]) {
           t.adultNights += n?.adultNights ?? 0;
           t.childNights += n?.childNights ?? 0;
-          if (includeAmounts) t.collectedMinor = (t.collectedMinor ?? 0) + (collected.get(day) ?? 0);
+          if (includeAmounts) t.chargedMinor = (t.chargedMinor ?? 0) + (charged.get(day) ?? 0);
         }
       }
       return { from, to, granularity, throughDay, periods: [...periods.values()], totals };
