@@ -27,7 +27,11 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
 - Kredencijal samo imenuje tenanta; licenca mora biti dokazana (status `active` kod `TenantLicenceService`,
   sa istim zadržavanjem poslednjeg potpisanog odgovora kao ostale licencirane rute). Inače je upgrade `403`,
   a veza koja izgubi licencu dok je otvorena zatvara se kodom `4403` (`module_not_licensed`) na sledećoj
-  poruci ili ciklusu (najkasnije 30 s), bez obrade i bez odgovora; instalacija je šalje ponovo posle ponovnog povezivanja.
+  poruci ili ciklusu, bez obrade i bez odgovora; instalacija je šalje ponovo posle ponovnog povezivanja.
+  To nije 30 s kao kod opozvanog kredencijala: hub licencu čita iz keša `TenantLicenceService`
+  (`LICENCE_CACHE_MS` = 5 min), pa gubitak licence vidi tek kad keš istekne i ponovi proveru, a veza se
+  zatvara na prvom ciklusu (30 s) posle toga. Najkasnije oko 5,5 min (5 min keš + 30 s ciklus), uz vreme
+  odgovora Admin Panela. Poruka koja stigne u tom prozoru obrađuje se normalno.
   Isto važi za `PUT /v1/sync/blobs/<sha256>` i `POST /v1/sync/blobs/missing`: `403 module_not_licensed`.
 - Hub šalje poruke koje čekaju ACK pri svakom povezivanju i svakih 30 s, redom nastanka.
 - Hub nikad ne zove instalaciju. Veza uvek ide iznutra ka hubu, pa instalacija iza NAT-a radi bez
