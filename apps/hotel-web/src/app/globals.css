@@ -2288,3 +2288,17 @@ table.report-table {
   font-weight: 700;
   border-top: 2px solid var(--line);
 }
+
+/* Licence screen: nothing wider than a 375 px phone (the id wraps, the table scrolls inside its card). */
+.licence-page code {
+  overflow-wrap: anywhere;
+}
+
+.licence-page .licence-table {
+  overflow-x: auto;
+}
+
+.licence-page dd {
+  margin-inline-start: 0;
+  overflow-wrap: anywhere;
+}

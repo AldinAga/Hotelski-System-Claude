@@ -330,13 +330,13 @@ export const INVALID_LICENCE_REASONS: Record<string, string> = {
 
 /** Manifest names of the hotel modules (product/manifest.json); a key not listed is shown as it is. */
 export const MODULE_NAMES: Record<string, string> = {
-  'hotel.core': 'Jezgro',
+  'hotel.core': 'Recepcija i rezervacije',
   'hotel.folio': 'Folio i plaćanja',
   'hotel.eturista': 'e-Turista',
   'hotel.fiscal_rs': 'Fiskalizacija',
   'hotel.card_payments': 'Plaćanje karticom',
   'hotel.rates_advanced': 'Napredne cene',
-  'hotel.housekeeping': 'Domaćinstvo',
+  'hotel.housekeeping': 'Čišćenje',
   'hotel.maintenance': 'Održavanje',
   'hotel.b2b': 'Firme i agencije',
   'hotel.booking_engine': 'Online rezervacije',
@@ -344,7 +344,7 @@ export const MODULE_NAMES: Record<string, string> = {
   'hotel.guest_portal': 'Portal za goste',
   'hotel.messaging': 'Poruke gostima',
   'hotel.channels': 'Channel manager',
-  'hotel.pos_link': 'Veza sa POS-om',
+  'hotel.pos_link': 'POS veza',
   'hotel.door_locks': 'Brave i pristup',
   'hotel.rentals': 'Stan na dan',
   'hotel.owners': 'Vlasnici jedinica',

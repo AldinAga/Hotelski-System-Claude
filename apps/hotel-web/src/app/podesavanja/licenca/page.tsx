@@ -8,12 +8,34 @@ import { LIMIT_NAMES, MODULE_NAMES, messageFor, ownEntry, telemetryRefusalText }
 import type { LicenceDetails } from '@/lib/types';
 
 const STATE_LABEL: Record<LicenceDetails['state'], string> = {
-  VALID: 'Važeća',
-  GRACE: 'Istekla, rad bez ograničenja',
-  EXPIRED: 'Istekla, sigurni režim',
+  VALID: 'Aktivna',
+  GRACE: 'U periodu odlaganja',
+  EXPIRED: 'Istekla',
   INVALID: 'Neispravna',
   NOT_ACTIVATED: 'Nije aktivirana',
 };
+
+/** What is locked right now, in plain words; follows SAFE_MODE_TEXT and the guard (no evaluation or hard_lock: everything). */
+function lockedText(d: Pick<LicenceDetails, 'state' | 'expiryMode'>): string {
+  switch (d.state) {
+    case 'VALID':
+    case 'GRACE':
+      return 'Ništa nije zaključano.';
+    case 'EXPIRED':
+      return d.expiryMode === 'safe_mode'
+        ? 'Nove rezervacije, prijave gostiju, zaduženja, izmene podešavanja, čišćenje, održavanje, rad sa firmama, izmene sajta i iCal sinhronizacija su zaključani. Pregled, odjava, naplata, računi i zatvaranje dana rade.'
+        : 'Sve je zaključano: ne rade ni pregled ni radnje.';
+    default:
+      return 'Sve je zaključano dok licenca ne bude aktivirana i ispravna.';
+  }
+}
+
+/** Without an activation there is no heartbeat, so nothing is fetched by itself: the code from the Central Admin comes first. */
+function renewalText(state: LicenceDetails['state']): string {
+  return state === 'NOT_ACTIVATED'
+    ? 'Licenca se prvo aktivira kodom iz Centralnog admina; za kod se javite podršci dobavljača sistema. Tek posle aktivacije hotel sam preuzima obnove.'
+    : 'Za obnovu licence javite se podršci dobavljača sistema. Kad je licenca obnovljena, hotel je preuzima sam pri sledećoj proveri sa Centralnim adminom.';
+}
 
 const DAY_MS = 86_400_000;
 
@@ -79,7 +101,7 @@ export default function LicencePage() {
   const stale = !Number.isNaN(lastContact) && Date.now() - lastContact > DAY_MS;
 
   return (
-    <main className="settings-page">
+    <main className="settings-page licence-page">
       <h1 tabIndex={-1}>Licenca</h1>
       {forbidden && <p className="muted">Licencu vide vlasnik i menadžer.</p>}
       {error && (
@@ -96,6 +118,8 @@ export default function LicencePage() {
               <strong>{STATE_LABEL[details.state]}</strong>
             </p>
             <p>{licenceSentence(details)}</p>
+            <h2>Šta je trenutno zaključano</h2>
+            <p>{lockedText(details)}</p>
             <dl>
               {details.validUntil && (
                 <>
@@ -160,6 +184,7 @@ export default function LicencePage() {
               ))}
             </ul>
             <h2>Ograničenja</h2>
+            <div className="licence-table">
             <table>
               <thead>
                 <tr>
@@ -178,6 +203,12 @@ export default function LicencePage() {
                 ))}
               </tbody>
             </table>
+            </div>
+          </section>
+
+          <section className="card stack" aria-labelledby="licence-renewal">
+            <h2 id="licence-renewal">Kako se licenca obnavlja</h2>
+            <p>{renewalText(details.state)}</p>
           </section>
         </>
       )}
