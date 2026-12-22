@@ -369,6 +369,8 @@ describe('licence states across every route (e2e)', () => {
       case 'GET':
         return fd.get(path, cookie);
       case 'POST':
+        // The one route whose body is a raw image: a JSON body is 415 before any guard (src/http.ts).
+        if (r.key === 'POST /gallery/photos') return fd.post(path, Buffer.from('not-an-image'), cookie).type('image/png');
         return fd.post(path, {}, cookie);
       case 'PUT':
         return fd.put(path, {}, cookie);
@@ -396,7 +398,8 @@ describe('licence states across every route (e2e)', () => {
         const code: string | undefined = res.body?.code;
         const licenceRefusal = res.status === 403 && code !== undefined && LICENCE_CODES.has(code);
         if (licenceRefusal) refused += 1;
-        const ok = want === null ? !licenceRefusal : res.status === 403 && code === want;
+        // "Let through" means the handler ran: no licence refusal, and neither an unauthenticated 401 nor a crash (5xx).
+        const ok = want === null ? !licenceRefusal && res.status !== 401 && res.status < 500 : res.status === 403 && code === want;
         if (!ok) wrong.push(`${r.key} (${cls}): wanted ${want ?? 'not refused by the licence'}, got ${res.status} ${code ?? ''}`);
       }
       expect(wrong).toEqual([]);
