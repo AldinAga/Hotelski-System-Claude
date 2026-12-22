@@ -183,3 +183,39 @@ Svaka od sedam mutacija je puštena zasebno (workflow_dispatch na privremenoj gr
 | M58 tajna u auditu | 51017003290 | secret part in no text column; log samo feed id, kod i broj |
 
 Ostalih 62 mutacije nisu puštene. Nalazi bez testa koji zavisi od zaštite (MB1-4, M17, M21, M62, M65) ostaju kao otvoreni.
+
+## Testovi za nalaze
+
+Testovi za M17, M21, M62 i M65 su dodati (jedan commit po mutaciji). Nisu pokretani: na računaru nema pnpm-a ni Dockera, a CI još
+nije prošao preko njih. Da svaka mutacija ruši test provereno je samo čitanjem koda, ne izvršavanjem. Do prvog CI runa po
+mutaciji (`node scripts/apply-mutation-4i.mjs <id>` na privremenoj grani, pa `git checkout -- <fajl>`) to važi kao procena.
+
+| Mutacija | Test | Zašto pada pod mutacijom |
+|---|---|---|
+| M21 `rejectUnauthorized: false` | `safe-fetch.spec.ts`, „zahtev nosi podrazumevanu proveru sertifikata" | `t.calls[0].rejectUnauthorized` postaje `false`, a test traži `not.toBe(false)`; bez mutacije je `undefined` |
+| M17 provera `timedOut` posle razrešavanja | `safe-fetch.spec.ts`, „DNS koji se završi posle isteka roka: zahtev se ne šalje" | Tajmer na 15 s vraća `timeout`, pa se resolver završi; bez provere `run` nastavlja u `getOnce` i `t.calls` ima 1 poziv umesto 0. Raniji test „sporo DNS razrešavanje" ima resolver koji se nikad ne završava, pa ovu mutaciju nije hvatao |
+| M62 PATCH čuva URL otvoreno | `ical-feeds.e2e-spec.ts`, „PATCH url: the new URL is stored sealed …" | `url_enc` bi sadržao tajni deo novog URL-a (`not.toContain(NEW_SECRET)`); uz to `secretBox.open` otvorenog teksta ne daje isti URL |
+| M65 `codeOf` vraća poruku | `ical-sync.e2e-spec.ts`, „pull_failed, apply_failed and reconcile_failed log the error name …" | Test izaziva sva tri izuzetka (`fetcher.get`, privatni `apply`, `reconciler.reconcileUnit`) sa porukom koja nosi pun URL; logovi bi imali `pull_failed (connect failed for https://…)`, pa padaju i pozitivne kontrole (`(Error)`) i provera da tajne nema u logu |
+
+Svaka od tri grane M65 ima pozitivnu kontrolu (tačno jedan red sa `(Error)`), pa test ne prolazi ni ako se neka grana ne izazove.
+Grana `DomainError` u `codeOf` (vraća `err.code`) nije pokrivena ovim testom.
+
+### MB1–MB4 (heš tokena izvoza)
+
+Nije moguće testirati u jedinici bez uključivanja izvoza, a da se ne menja kod aplikacije. Heširanje nije zasebna funkcija: i
+`create` (red 176–177) i `rotate` (red 323–324) prave `randomBytes(32)` i `createHash('sha256')` u telu metode, a metode staju na
+`ICAL_EXPORT_ENABLED` (`const`, red 28) pre toga. Konstanta se čita unutar istog modula, pa je jest ne može prepisati bez izmene
+koda. Zato `it.skip` testovi ostaju kakvi jesu.
+
+Šta tačno mora biti aktivirano kad se izvoz uključi:
+
+1. `ICAL_EXPORT_ENABLED = true` i skidanje `.skip` sa dva testa u `ical-feeds.e2e-spec.ts` („exportUrl once …" i „rotation: a new hash …"). To radi
+   priprema `P1` iz `scripts/apply-mutation-4i.mjs`. Test „create and rotate for export are 409 ical_export_unavailable" tada mora da
+   se obriše ili preokrene, jer tvrdi suprotno. P1 skida `.skip` samo sa dva testa; preostala dva („without a paired hub",
+   „an import has no token") se skidaju ručno u istom koraku.
+2. Po jedan CI run za svaku od MB1–MB4 posle P1. Očekivani pad (čitanjem): MB1 `everywhere()` sadrži token, MB2 `token_hash`
+   nije `sha256(token)`, MB3 `token_hash` posle rotacije je star (`sha256(newToken)` nema poklapanja), MB4 baza odbija CHECK
+   `^[0-9a-f]{64}$`, pa test pada na statusu 500 umesto na vrednosti (hvata ga šema, ne logika).
+3. Ako se pre toga ipak želi test u jedinici: izvući `newExportToken(): { token, hash }` i pozivati ga iz `create` i `rotate`
+   (mala izmena aplikacije, traži odobrenje, i `apply-mutation-4i.mjs` treba prilagoditi jer MB2 i MB4 traže tačan tekst reda).
+   Takav test pokriva MB2 i MB4, ali ne i MB1 (audit) ni MB3 (upis pri rotaciji); njih hvataju samo e2e testovi iz stava 1.
