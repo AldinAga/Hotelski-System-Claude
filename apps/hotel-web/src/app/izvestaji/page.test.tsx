@@ -15,11 +15,13 @@ const OCC: OccupancyReport = {
   from: '2026-11-01',
   to: '2026-11-05',
   days: [
-    { day: '2026-11-02', total: 3, outOfService: 0, channel: 1, sold: 1, available: 3, occupancyBp: 6364, soldOnlyBp: 3333 },
-    { day: '2026-11-03', total: 0, outOfService: 0, channel: 0, sold: 0, available: 0, occupancyBp: null, soldOnlyBp: null },
+    { day: '2026-11-02', total: 3, outOfService: 0, ownerUse: 1, channel: 1, sold: 1, expected: 0, available: 2, occupancyBp: 6364, soldOnlyBp: 3333 },
+    { day: '2026-11-03', total: 0, outOfService: 0, ownerUse: 0, channel: 0, sold: 0, expected: 0, available: 0, occupancyBp: null, soldOnlyBp: null },
   ],
-  totals: { total: 3, outOfService: 0, channel: 1, sold: 1, available: 3, occupancyBp: 6667, soldOnlyBp: 3333 },
-  units: [{ unitId: 'u1', unitTypeId: 't1', name: 'A-1', typeName: 'Tip A', soldNights: 3, outOfServiceNights: 0, channelNights: 0, availableNights: 4, occupancyBp: 7500 }],
+  totals: { total: 3, outOfService: 0, ownerUse: 1, channel: 1, sold: 1, expected: 0, available: 2, occupancyBp: 6667, soldOnlyBp: 3333 },
+  units: [
+    { unitId: 'u1', unitTypeId: 't1', name: 'A-1', typeName: 'Tip A', soldNights: 3, expectedNights: 0, outOfServiceNights: 0, ownerUseNights: 0, channelNights: 0, availableNights: 4, occupancyBp: 7500 },
+  ],
 };
 
 const m3 = (gross: number, net: number, vat: number) => ({ grossMinor: gross, netMinor: net, vatMinor: vat });
@@ -38,7 +40,7 @@ const REV: RevenueReport = {
     { period: '2026-11-04', complete: false, accommodation: m3(0, 0, 0), other: m3(0, 0, 0), total: m3(0, 0, 0) },
   ],
   units: [{ unitId: 'u1', unitTypeId: 't1', name: 'A-1', accommodation: m3(2_000_000, 1_666_666, 333_334), other: m3(110_000, 100_000, 10_000), total: m3(2_110_000, 1_766_666, 343_334) }],
-  totals: { total: m3(2_110_000, 1_766_666, 343_334), noShowNetMinor: 0, soldNights: 2, availableNights: 5, adrMinor: 833_333, revparMinor: 333_333 },
+  totals: { total: m3(2_110_000, 1_766_666, 343_334), noShowNetMinor: 0, soldNights: 2, availableNights: 4, adrMinor: 833_333, revparMinor: 416_667 },
   notRevenue: { touristTaxMinor: 30_000, depositMinor: 0 },
 };
 
@@ -47,8 +49,8 @@ const TAX_WITH_AMOUNTS: TouristTaxReport = {
   to: '2026-11-05',
   granularity: 'day',
   throughDay: '2026-11-04',
-  periods: [{ period: '2026-11-03', adultNights: 2, childNights: 1, collectedMinor: 30_000 }],
-  totals: { adultNights: 2, childNights: 1, collectedMinor: 30_000 },
+  periods: [{ period: '2026-11-03', adultNights: 2, childNights: 1, chargedMinor: 30_000 }],
+  totals: { adultNights: 2, childNights: 1, chargedMinor: 30_000 },
 };
 // The API leaves the key out for the others: not 0, not null.
 const TAX_WITHOUT_AMOUNTS: TouristTaxReport = {
@@ -105,19 +107,19 @@ describe('Izveštaji: who sees which card', () => {
     expect(calls.some((c) => c.url.startsWith('/api/reports/revenue'))).toBe(false);
   });
 
-  it('receptionist: the Noćenja card has no Naplaćeno column and no amount; the manager has both', async () => {
+  it('receptionist: the Noćenja card has no Zaduženo column and no amount; the manager has both', async () => {
     setup({ role: 'receptionist' });
     const first = page();
     await heading('Noćenja i boravišna taksa');
     await screen.findByText('Noćenja po danima');
-    expect(screen.queryByRole('columnheader', { name: 'Naplaćeno' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Zaduženo' })).toBeNull();
     expect(screen.queryByText('300,00')).toBeNull();
     first.unmount();
     vi.unstubAllGlobals();
 
     setup({ role: 'manager' });
     page();
-    await screen.findByRole('columnheader', { name: 'Naplaćeno' });
+    await screen.findByRole('columnheader', { name: 'Zaduženo' });
     expect(screen.getAllByText('300,00').length).toBeGreaterThan(0);
   });
 
@@ -150,9 +152,9 @@ describe('Izveštaji: numbers as the server sent them', () => {
     expect(screen.getAllByText('17.666,66').length).toBeGreaterThan(0);
     expect(screen.getAllByRole('columnheader', { name: 'Ukupno sa PDV-om' }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('columnheader', { name: 'Ukupno bez PDV-a' }).length).toBeGreaterThan(0);
-    // ADR 833_333 and RevPAR 333_333 as the API worked them out.
+    // ADR 833_333 and RevPAR 416_667 as the API worked them out.
     expect(screen.getByText(/^ADR/).nextElementSibling).toHaveTextContent('8.333,33');
-    expect(screen.getByText(/^RevPAR/).nextElementSibling).toHaveTextContent('3.333,33');
+    expect(screen.getByText(/^RevPAR/).nextElementSibling).toHaveTextContent('4.166,67');
   });
 
   it('6364 bp is 63,64 % and null is a dash', async () => {

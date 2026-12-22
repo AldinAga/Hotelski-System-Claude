@@ -16,8 +16,11 @@ export interface OccupancyDay {
   day: string;
   total: number;
   outOfService: number;
+  ownerUse: number;
   channel: number;
   sold: number;
+  /** Nights of stays still announced (not arrived): apart from sold and from the ratios. */
+  expected: number;
   available: number;
   occupancyBp: number | null;
   soldOnlyBp: number | null;
@@ -29,7 +32,9 @@ export interface OccupancyUnit {
   name: string;
   typeName: string | null;
   soldNights: number;
+  expectedNights: number;
   outOfServiceNights: number;
+  ownerUseNights: number;
   channelNights: number;
   availableNights: number;
   occupancyBp: number | null;
@@ -93,8 +98,9 @@ export interface TouristTaxReport {
   to: string;
   granularity: Granularity;
   throughDay: string;
-  periods: Array<{ period: string; adultNights: number; childNights: number; collectedMinor?: number }>;
-  totals: { adultNights: number; childNights: number; collectedMinor?: number };
+  /** chargedMinor: the tourist tax booked on folios (a charge, not what guests paid). */
+  periods: Array<{ period: string; adultNights: number; childNights: number; chargedMinor?: number }>;
+  totals: { adultNights: number; childNights: number; chargedMinor?: number };
 }
 
 /** The range and grouping a report was asked for; the CSV download repeats exactly this. */
