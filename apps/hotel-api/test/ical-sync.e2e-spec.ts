@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { Logger } from '@nestjs/common';
 import type { AriDelta } from '@hotel/hub-protocol';
 import { AriPublisher } from '../src/hub-link/ari-publisher';
+import { IcalReconciler } from '../src/ical/ical-reconciler';
 import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
 import { InventoryService } from '../src/inventory/inventory.service';
 import { LicenceService } from '../src/licensing/licence.service';
@@ -1056,6 +1057,63 @@ describe('iCal sync job (e2e)', () => {
       )[0].t;
       expect(stored).toContain(HOST);
       expect(stored).not.toContain(SECRET);
+    });
+
+    it('pull_failed, apply_failed and reconcile_failed log the error name, never the message of the exception', async () => {
+      const lines: string[] = [];
+      const record = (...args: unknown[]) => {
+        lines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+      };
+      const spies = [
+        jest.spyOn(Logger.prototype, 'log').mockImplementation(record),
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(record),
+        jest.spyOn(Logger.prototype, 'error').mockImplementation(record),
+        jest.spyOn(Logger.prototype, 'debug').mockImplementation(record),
+      ];
+      // A driver or transport error that carries the secret URL in its message.
+      const leaky = () => new Error(`connect failed for ${URL_AIRBNB}`);
+      const internals = job as unknown as { apply: (...a: unknown[]) => Promise<number> };
+      let feedId = '';
+      try {
+        const unitId = await untypedUnit();
+        feedId = await feed(unitId);
+        serveCal(URL_AIRBNB, [['a1', '2026-11-10', '2026-11-13']]);
+
+        const get = jest.spyOn(fetcher, 'get').mockRejectedValue(leaky());
+        await due();
+        await job.runOnce();
+        get.mockRestore();
+
+        const apply = jest.spyOn(internals, 'apply').mockRejectedValue(leaky());
+        await due();
+        await job.runOnce();
+        apply.mockRestore();
+
+        // Not due, so the feed's unit goes to the reconcile loop, where the reconciler fails.
+        await fd.sql(`UPDATE ical_feed SET next_pull_at = '2999-01-01', lease_until = NULL`);
+        const reconciler = fd.app.get(IcalReconciler);
+        const needs = jest.spyOn(reconciler, 'needsReconcile').mockResolvedValue(true);
+        const reconcile = jest.spyOn(reconciler, 'reconcileUnit').mockRejectedValue(leaky());
+        await job.runOnce();
+        needs.mockRestore();
+        reconcile.mockRestore();
+      } finally {
+        for (const s of spies) s.mockRestore();
+      }
+      // Positive controls: each of the three branches logged, with the error name as the code.
+      expect(lines.filter((l) => l.includes(`${feedId}: pull_failed (Error)`))).toHaveLength(1);
+      expect(lines.filter((l) => l.includes(`${feedId}: apply_failed (Error)`))).toHaveLength(1);
+      expect(lines.filter((l) => l.includes('reconcile_failed (Error)'))).toHaveLength(1);
+      const text = lines.join('\n');
+      for (const secret of [SECRET, `${HOST}/airbnb`, 'connect failed']) expect(text).not.toContain(secret);
+      const stored = (
+        await fd.sql<{ t: string }>(
+          `SELECT (SELECT coalesce(string_agg(row_to_json(a)::text, ' '), '') FROM audit_log a)
+                  || (SELECT coalesce(string_agg(row_to_json(f)::text, ' '), '') FROM ical_feed f) AS t`,
+        )
+      )[0].t;
+      expect(stored).not.toContain(SECRET);
+      expect(stored).not.toContain('connect failed');
     });
   });
 });
