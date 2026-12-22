@@ -35,5 +35,5 @@ function cell(c: CsvCell): string {
 /** UTF-8 with a BOM, ';' between cells, CRLF after every row, text always in quotes; an empty row is an empty line. */
 export function toCsv(header: string[], rows: CsvCell[][]): string {
   const lines = [header.map((h) => textCell(h)).join(';'), ...rows.map((r) => r.map(cell).join(';'))];
-  return `﻿${lines.map((l) => `${l}\r\n`).join('')}`;
+  return `\uFEFF${lines.map((l) => `${l}\r\n`).join('')}`;
 }

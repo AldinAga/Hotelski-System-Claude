@@ -1,7 +1,7 @@
 import { formatMinor, toCsv, type CsvCell } from './csv';
 
 const text = (v: string): CsvCell => ({ k: 'text', v });
-const BOM = '﻿';
+const BOM = '\uFEFF';
 /** The one cell of a one-column file, without BOM and CRLF. */
 const cellOf = (c: CsvCell) => toCsv(['H'], [[c]]).slice(BOM.length).split('\r\n')[1];
 

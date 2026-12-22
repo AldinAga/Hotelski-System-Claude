@@ -34,19 +34,20 @@ export async function personNights(q: Queryable, propertyId: string, from: strin
 }
 
 /**
- * The tourist tax lines booked on folios per business date, corrections subtracted on their own day.
+ * The tourist tax CHARGED: the tourist_tax lines booked on folios per business date, corrections
+ * subtracted on their own day. A charge is not a payment: what the guest paid is a payment, not a line.
  * One row for every day of the range; 0 where nothing was booked (until e-Turista is built nothing
  * writes such a line, so every day is 0).
  */
-export async function touristTaxCollected(
+export async function touristTaxCharged(
   q: Queryable,
   propertyId: string,
   from: string,
   to: string,
-): Promise<Array<{ day: string; collectedMinor: number }>> {
+): Promise<Array<{ day: string; chargedMinor: number }>> {
   const lines = (await otherChargesRows(q, propertyId, from, to)).filter((l) => l.kind === 'tourist_tax');
   return eachDay(from, to).map((day) => ({
     day,
-    collectedMinor: lines.filter((l) => l.day === day).reduce((acc, l) => acc + l.grossMinor, 0),
+    chargedMinor: lines.filter((l) => l.day === day).reduce((acc, l) => acc + l.grossMinor, 0),
   }));
 }
