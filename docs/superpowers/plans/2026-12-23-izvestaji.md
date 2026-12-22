@@ -261,6 +261,8 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato
 - [ ] **Korak 2:** implementacija.
 - [ ] **Korak 3:** commit, push, CI zelen; mutacija: ispravka se računa kao posebna vrsta; PDV se deli sa `10000`.
 
+**Uslov za kasnije:** razlika PDV-a do 1 minor po grupi prema zbiru izdatih dokumenata je prihvaćena dok hotelski fiskalni dokumenti ne postoje. Kad postanu izvor, PDV u izveštaju se računa po dokumentu, ne po grupi (nov zadatak uz fiskal). Storno neparnog iznosa zavisi od pitanja 11 za računovođu i od zaokruživanja „od nule" u `@platform/money`.
+
 **Commit:** `Add revenue report queries with VAT split, ADR and RevPAR`
 
 ---
