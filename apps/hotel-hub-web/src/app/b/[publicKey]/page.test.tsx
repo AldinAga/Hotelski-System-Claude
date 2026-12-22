@@ -106,4 +106,13 @@ describe('booking page /b/<key>', () => {
     expect(screen.getByLabelText('Nazad na vrh', { selector: 'button' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Proveri raspoloživost' })).toBeNull();
   });
+
+  it('after a real licence expiry (resolve says so) the form is hidden and the message shown, though the cached config still answers 200', async () => {
+    answers.resolve = { status: 200, body: { ...SITE, available: true, licence: 'expired' } };
+    await open();
+    expect(screen.getByRole('alert')).toHaveTextContent('Online rezervacije trenutno nisu dostupne.');
+    expect(screen.queryByRole('button', { name: 'Proveri raspoloživost' })).toBeNull();
+    expect(asked.some((u) => u.includes('/config'))).toBe(false);
+    expect(screen.getByLabelText('Nazad na vrh', { selector: 'button' })).toBeInTheDocument();
+  });
 });

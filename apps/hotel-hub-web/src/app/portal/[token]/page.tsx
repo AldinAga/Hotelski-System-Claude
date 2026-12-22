@@ -42,7 +42,11 @@ export default async function PortalPage({ params, searchParams }: Props) {
       <main className="portal-inner">
         <h1 tabIndex={-1}>{TEXT[lang].title}</h1>
         <GuideView view={view} lang={lang} />
-        <CheckinForm token={token} lang={lang} guestCount={view.guestCount} submitted={view.submitted} />
+        {view.licence === 'expired' && !view.submitted ? (
+          <p role="status">{TEXT[lang].unavailable}</p>
+        ) : (
+          <CheckinForm token={token} lang={lang} guestCount={view.guestCount} submitted={view.submitted} />
+        )}
       </main>
       <BackToTop lang={lang} />
     </div>

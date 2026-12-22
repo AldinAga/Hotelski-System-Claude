@@ -14,6 +14,8 @@ export interface ResolvedSite {
   slug: string;
   /** False without hotel.website (or with the tenant suspended): "Sajt je privremeno nedostupan." */
   available: boolean;
+  /** Set by the hub after a real licence expiry: the site reads, booking is closed. */
+  licence?: 'expired';
   live: SitePackage | null;
   siteUrl: string;
   bookingUrl: string | null;

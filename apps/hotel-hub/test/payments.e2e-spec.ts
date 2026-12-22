@@ -3,6 +3,7 @@ import { type INestApplication, Logger } from '@nestjs/common';
 import type { CardLinkCreate } from '@hotel/hub-protocol';
 import request from 'supertest';
 import { DB, type Db } from '../src/db/tokens';
+import { LICENCE_CACHE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { MockPaymentProvider } from '../src/payments/mock-payment.provider';
 import { PaymentsService } from '../src/payments/payments.service';
 import { SyncHandlers } from '../src/sync/handlers';
@@ -101,6 +102,38 @@ describe('card payments (e2e)', () => {
       expect(await statusOf(ref)).toBe('paid');
       const sent = await results();
       expect(sent.map((r) => [r.tenant_id, r.payload.payload])).toEqual([[t, { linkId, status: 'paid', amountMinor: AMOUNT, providerRef: 'mock-ok', at: expect.any(String) }]]);
+    });
+
+    it.each([
+      ['expired', 200, 403, 'module_not_licensed'],
+      ['suspended', 404, 404, 'not_found'],
+    ])('money already taken is recorded for a tenant whose licence is %s, though paying is closed', async (status, pageStatus, startStatus, startCode) => {
+      const t = await tenant('hotel-a');
+      const [{ client_id }] = await q<{ client_id: string }>('SELECT client_id FROM tenant WHERE id = $1', [t]);
+      const { token, ref } = await link(t);
+      const licence = app.get(TenantLicenceService);
+      // The tenant was active first (the page is served and the hub holds that answer): an expiry keeps what the licence had.
+      const page = await request(server()).get(`/v1/payments/links/${token}`).expect(200);
+      expect(page.body.licence).toBeUndefined();
+      fake.setAnswer(client_id, { status, modules: [], limits: {}, currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' });
+      // A later signed time than the active answer.
+      await new Promise((r) => setTimeout(r, 5));
+      licence.now = () => Date.now() + LICENCE_CACHE_MS + 1_000;
+      try {
+        // The licence really is closed: after an expiry the page still reads (and says so), after a suspension it is gone ...
+        const closed = await request(server()).get(`/v1/payments/links/${token}`).expect(pageStatus);
+        if (status === 'expired') expect(closed.body.licence).toBe('expired');
+        // ... paying is closed either way, an expiry saying why ...
+        const start = await request(server()).post(`/v1/payments/links/${token}/start`).expect(startStatus);
+        expect(start.body.code).toBe(startCode);
+        // ... and the provider's callback is applied all the same.
+        const cb = paid(ref);
+        await callback(cb.headers, cb.rawBody).expect(200);
+        expect(await statusOf(ref)).toBe('paid');
+        expect(await results()).toHaveLength(1);
+      } finally {
+        licence.now = Date.now;
+      }
     });
 
     it('pogrešan potpis: 400 and the link stays pending, no result', async () => {
