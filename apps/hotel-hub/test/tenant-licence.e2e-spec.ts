@@ -920,6 +920,87 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     }
   });
 
+  // Owner ruling: a missing token or key set is an outage, so the last signed answer holds by its own terms; after them it is closed.
+  it('without HUB_CENTRAL_ADMIN_TOKEN and HUB_ROOT_KEYSET an earlier signed answer holds until its graceUntil, then the route is 403 module_not_licensed', async () => {
+    const { id, clientId } = await tenant('a', 'pk_a');
+    const graceUntil = clock + 3 * DAY_MS;
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.booking_engine'],
+      limits: {},
+      graceUntil: new Date(graceUntil).toISOString(),
+    });
+    const server = app.getHttpServer();
+    const probe = () => request(server).get('/v1/public/pk_a/probe');
+    await probe().expect(200, { tenantId: id });
+
+    const token = process.env.HUB_CENTRAL_ADMIN_TOKEN;
+    const root = process.env.HUB_ROOT_KEYSET;
+    delete process.env.HUB_CENTRAL_ADMIN_TOKEN;
+    delete process.env.HUB_ROOT_KEYSET;
+    try {
+      const before = fake.hits();
+      clock += LICENCE_CACHE_MS;
+      await probe().expect(200, { tenantId: id });
+      expect(await licence.adminPanelOutage()).toMatchObject({ kind: 'not_configured' });
+      clock = graceUntil - 1;
+      await probe().expect(200, { tenantId: id });
+      // The hub never reached the Admin Panel without its token: nothing it could have been told.
+      expect(fake.hits()).toBe(before);
+
+      clock = graceUntil;
+      const closed = await probe().expect(403);
+      expect(closed.body.code).toBe('module_not_licensed');
+      // A restarted hub reads the same answer from tenant_licence and is closed too.
+      const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+      restarted.now = () => clock;
+      expect(await restarted.modules(id)).toEqual({ status: 'none', modules: [], limits: {} });
+    } finally {
+      process.env.HUB_CENTRAL_ADMIN_TOKEN = token;
+      process.env.HUB_ROOT_KEYSET = root;
+    }
+  });
+
+  // A hub clock set back below a time already judged must not reopen a tenant whose licence ran out (outage, no answer).
+  it('a clock set back after a tenant closed at its graceUntil does not reopen it until a verified answer says so', async () => {
+    const { id, clientId } = await tenant('a', 'pk_a');
+    const graceUntil = clock + 3 * DAY_MS;
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.booking_engine'],
+      limits: {},
+      graceUntil: new Date(graceUntil).toISOString(),
+    });
+    const probe = () => request(app.getHttpServer()).get('/v1/public/pk_a/probe');
+    await probe().expect(200, { tenantId: id });
+    fake.setDown(true);
+
+    clock = graceUntil;
+    await probe().expect(403);
+    // Set back by an hour (far more than MAX_CLOCK_SKEW_MS): by the clock alone the licence would run for another hour.
+    clock = graceUntil - HOUR_MS;
+    const res = await probe().expect(403);
+    expect(res.body.code).toBe('module_not_licensed');
+    // Also inside the 5 minute window of the answer's receipt, as the receipt is long behind this clock now.
+    clock = Date.parse('2026-12-09T10:00:00Z') + LICENCE_CACHE_MS - 1;
+    await probe().expect(403);
+    // A verified answer from the Admin Panel starts over: the tenant is licensed again when it says so.
+    // The failed ask above re-stamped the cached entry at this clock: it is due again one cache window later
+    // (still far below what was judged, so the clock is still "set back").
+    clock += LICENCE_CACHE_MS;
+    fake.setDown(false);
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.booking_engine'],
+      limits: {},
+      graceUntil: new Date(clock + 3 * DAY_MS).toISOString(),
+    });
+    await probe().expect(200, { tenantId: id });
+  });
+
   // Follow-up of #18, A2: inside the startup grace (deploy.sh waits for healthy) licence faults are named with 200.
   it('/health is 200 inside the startup grace, before and after a first failed check, and 503 once it is over', async () => {
     const server = app.getHttpServer();
