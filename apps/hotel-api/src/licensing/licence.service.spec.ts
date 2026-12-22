@@ -488,6 +488,9 @@ describe('LicenceService', () => {
       const serverTime = new Date(issued + DAY_MS);
       fake.setServerTime(serverTime);
 
+      // recoverTrust re-evaluates after the heartbeat and would put highestNow back by itself; only raiseMemory may decide here.
+      jest.spyOn(service as unknown as { recoverTrust(): Promise<void> }, 'recoverTrust').mockResolvedValue(undefined);
+
       const original = store.mergeMemory.bind(store);
       let bumped = false;
       const merge = jest.spyOn(store, 'mergeMemory').mockImplementation(async (memory, revision) => {
