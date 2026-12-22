@@ -76,7 +76,7 @@ describe('Licenca: the details', () => {
     await open();
     const list = screen.getByRole('list', { name: 'Moduli' });
     const items = within(list).getAllByRole('listitem').map((li) => li.textContent);
-    expect(items).toEqual(['Jezgro', 'Folio i plaćanja', 'hotel.future_thing']);
+    expect(items).toEqual(['Recepcija i rezervacije', 'Folio i plaćanja', 'hotel.future_thing']);
   });
 
   it('shows limits with usage, and a limit of null as no limit', async () => {
@@ -222,6 +222,50 @@ describe('Licenca: the state sentence is the banner sentence', () => {
     setup({ body: { ...DETAILS, state, reason, expiryMode } });
     await open();
     expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+});
+
+describe('Licenca: status in plain words, what is locked, how to renew', () => {
+  it.each([
+    ['VALID', null, 'Aktivna', 'Ništa nije zaključano.'],
+    ['GRACE', 'safe_mode', 'U periodu odlaganja', 'Ništa nije zaključano.'],
+    [
+      'EXPIRED',
+      'safe_mode',
+      'Istekla',
+      'Nove rezervacije, prijave gostiju, zaduženja i izmene podešavanja su zaključani. Pregled, odjava, naplata, računi i zatvaranje dana rade.',
+    ],
+    ['EXPIRED', 'hard_lock', 'Istekla', 'Sve je zaključano: ne rade ni pregled ni radnje.'],
+    ['NOT_ACTIVATED', null, 'Nije aktivirana', 'Sve je zaključano dok licenca ne bude aktivirana i ispravna.'],
+  ] as const)('%s / %s shows "%s" and the locked sentence', async (state, expiryMode, label, locked) => {
+    setup({ body: { ...DETAILS, state, expiryMode } });
+    await open();
+    const status = screen.getByRole('region', { name: 'Stanje licence' });
+    expect(within(status).getByText(label, { selector: 'strong' })).toBeInTheDocument();
+    expect(within(status).getByRole('heading', { level: 2, name: 'Šta je trenutno zaključano' })).toBeInTheDocument();
+    expect(within(status).getByText(locked)).toBeInTheDocument();
+  });
+
+  it('says how the licence is renewed, without inventing a contact', async () => {
+    setup();
+    await open();
+    expect(screen.getByRole('heading', { level: 2, name: 'Kako se licenca obnavlja' })).toBeInTheDocument();
+    expect(screen.getByText(/javite se podršci dobavljača sistema/)).toBeInTheDocument();
+    const section = screen.getByRole('region', { name: 'Kako se licenca obnavlja' });
+    expect(section.textContent).not.toMatch(/@|https?:|\d{3}/);
+  });
+
+  it('names modules in words: Recepcija i rezervacije, Čišćenje, Održavanje, Firme i agencije, POS veza', async () => {
+    setup({ body: { ...DETAILS, modules: ['hotel.core', 'hotel.housekeeping', 'hotel.maintenance', 'hotel.b2b', 'hotel.pos_link'] } });
+    await open();
+    const items = within(screen.getByRole('list', { name: 'Moduli' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['Recepcija i rezervacije', 'Čišćenje', 'Održavanje', 'Firme i agencije', 'POS veza']);
+  });
+
+  it('shows no raw state or reason codes in the page', async () => {
+    setup({ body: { ...DETAILS, state: 'EXPIRED', reason: 'wrong_product', expiryMode: 'safe_mode' } });
+    await open();
+    expect(document.body.textContent).not.toMatch(/EXPIRED|GRACE|VALID|NOT_ACTIVATED|safe_mode|hard_lock|wrong_product/);
   });
 });
 
