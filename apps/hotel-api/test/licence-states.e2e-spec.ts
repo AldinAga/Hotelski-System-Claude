@@ -385,8 +385,13 @@ describe('licence states across every route (e2e)', () => {
         const code: string | undefined = res.body?.code;
         const licenceRefusal = res.status === 403 && code !== undefined && LICENCE_CODES.has(code);
         if (licenceRefusal) refused += 1;
-        // "Let through" means the handler ran: no licence refusal, and neither an unauthenticated 401 nor a crash (5xx).
-        const ok = want === null ? !licenceRefusal && res.status !== 401 && res.status < 500 : res.status === 403 && code === want;
+        // "Let through" means the handler ran: no licence refusal and no crash (5xx). A 401 counts only when the route
+        // checks its own credentials after the guard (login, POS device): that is the handler answering, not the session.
+        const ownAuth401 = res.status === 401 && (code === 'invalid_credentials' || code === 'device_unauthorized');
+        const ok =
+          want === null
+            ? !licenceRefusal && (res.status !== 401 || ownAuth401) && res.status < 500
+            : res.status === 403 && code === want;
         if (!ok) wrong.push(`${r.key} (${cls}): wanted ${want ?? 'not refused by the licence'}, got ${res.status} ${code ?? ''}`);
       }
       expect(wrong).toEqual([]);
