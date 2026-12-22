@@ -44,7 +44,7 @@ export const HARD_LOCK_TEXT =
 // the house can still be checked out, paid, documented and the day closed (SUSPENDED_STILL_ALLOWED in hotel-api
 // safe-mode.ts); with hard_lock the guard refuses those as well (expired_hard_lock).
 export const SUSPENDED_TEXT =
-  'Pretplata je suspendovana ili otkazana. Pregled i nove radnje ne rade; samo gosti koji su već u kući mogu da se odjave i plate, a dan može da se zatvori. Neki ekrani zato ne mogu da se otvore. Obratite se podršci.';
+  'Pretplata je suspendovana ili otkazana. Pregled i nove radnje ne rade. Odjava, naplata i zatvaranje dana su na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti dok se pretplata ne obnovi. Obratite se podršci.';
 export const SUSPENDED_HARD_LOCK_TEXT =
   'Pretplata je suspendovana ili otkazana i sistem je zaključan: ne rade ni pregled ni bilo koja radnja, ni odjava ni naplata. Obratite se podršci.';
 

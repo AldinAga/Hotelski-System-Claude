@@ -371,7 +371,9 @@ celovito, treba dodati `folio.view` (i verovatno `reservation.view`) u taj skup,
 Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
 
 Do odluke vlasnika API se ne širi; ekrani i tekstovi prate stvarno stanje. Baner i ekran Licenca razlikuju suspenziju
-sa `safe_mode` (odjava, naplata, računi i zatvaranje dana rade, pregled ne) od suspenzije sa `hard_lock` (ne radi ništa,
+sa `safe_mode` (pregled i nove radnje ne rade; odjava, naplata, računi i zatvaranje dana su na serveru dozvoljeni, ali
+tekst to ne obećava kao tok: ekrani prvo čitaju zaključane prikaze, pa se neki možda neće otvoriti dok se pretplata ne
+obnovi, a izdat račun se ne može otvoriti) od suspenzije sa `hard_lock` (ne radi ništa,
 ni odjava ni naplata, jer guard zatvara i te četiri akcije). Ekrani rezervacije i poslovnog dana ne mogu da pročitaju
 zaključano (`reservation.view`, `business_day.view`, `folio.view`): umesto prazne strane ili šifre greške prikazuju
 poruku „Pretplata je suspendovana ili otkazana. Obratite se podršci.", bez dugmeta za zatvaranje dana koji ne mogu da

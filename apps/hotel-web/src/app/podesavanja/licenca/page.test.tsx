@@ -247,7 +247,7 @@ describe('Licenca: status in plain words, what is locked, how to renew', () => {
   });
 
   it.each([
-    ['safe_mode', SUSPENDED_TEXT, 'Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.'],
+    ['safe_mode', SUSPENDED_TEXT, 'su na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti dok se pretplata ne obnovi.'],
     ['hard_lock', SUSPENDED_HARD_LOCK_TEXT, 'Sve je zaključano: ne rade ni pregled ni radnje, ni odjava ni naplata.'],
   ] as const)('suspended + %s says Suspendovana and what is really locked', async (expiryMode, sentence, locked) => {
     setup({ body: { ...DETAILS, state: 'EXPIRED', expiryMode, subscriptionStatus: 'suspended' } });

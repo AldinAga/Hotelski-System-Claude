@@ -19,7 +19,7 @@ const STATE_LABEL: Record<LicenceDetails['state'], string> = {
 function lockedText(d: Pick<LicenceDetails, 'state' | 'expiryMode' | 'subscriptionStatus'>): string {
   if (isSuspended(d)) {
     return d.expiryMode === 'safe_mode'
-      ? 'Sve je zaključano, i pregled. Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.'
+      ? 'Zaključani su pregled i nove radnje. Odjava, naplata, računi i zatvaranje dana su na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti dok se pretplata ne obnovi.'
       : 'Sve je zaključano: ne rade ni pregled ni radnje, ni odjava ni naplata.';
   }
   switch (d.state) {
