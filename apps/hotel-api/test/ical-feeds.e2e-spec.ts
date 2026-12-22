@@ -142,6 +142,25 @@ describe('iCal feeds (e2e)', () => {
       }
     });
 
+    it('PATCH url: the new URL is stored sealed, and its secret part is in no other column of the feed', async () => {
+      const feedId = (await createImport()).body.feed.id as string;
+      const NEW_SECRET = 'SECRET-ical-patched-b81d20';
+      const newUrl = `https://moved.example.test/ical/${NEW_SECRET}.ics?s=${NEW_SECRET}-q`;
+      expect((await fd.patch(`/ical/feeds/${feedId}`, { url: newUrl })).status).toBe(200);
+
+      const [row] = await fd.sql<{ url_enc: string; url_host: string; rest: string }>(
+        `SELECT url_enc, url_host, (row_to_json(f)::jsonb - 'url_enc')::text AS rest FROM ical_feed f`,
+      );
+      expect(row.url_host).toBe('moved.example.test');
+      expect(row.url_enc).not.toContain(NEW_SECRET);
+      expect(row.url_enc).not.toContain('moved.example.test');
+      // Positive control: the sealed value opens to exactly the new URL, and the old one is gone.
+      expect(fd.app.get<LicensingConfig>(LICENSING_CONFIG).secretBox!.open(row.url_enc)).toBe(newUrl);
+      for (const secret of [NEW_SECRET, SECRET_PATH, SECRET_QUERY]) expect(row.rest).not.toContain(secret);
+      expect(row.rest).toContain('moved.example.test');
+      expect(await everywhere()).not.toContain(NEW_SECRET);
+    });
+
     it('webcal:// is stored as https:// ; http://, port 8443, user:pw@ and a LAN address are 422 on the field url', async () => {
       const web = await createImport({ url: `WEBCAL://cal.example.test/${SECRET_PATH}.ics` });
       expect([web.status, web.body.feed.urlHost]).toEqual([201, HOST_OK]);

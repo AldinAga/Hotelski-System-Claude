@@ -413,10 +413,31 @@ describe('telo i vreme', () => {
     expect(await p).toEqual({ ok: false, error: 'timeout' });
     expect(t.calls).toHaveLength(0);
   });
+
+  it('DNS koji se završi posle isteka roka: zahtev se ne šalje', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] });
+    let release: (a: Addr[]) => void = () => undefined;
+    const late = jest.fn(() => new Promise<Addr[]>((resolve) => (release = resolve)));
+    const t = makeTransport([ok()]);
+    const p = safeGetIcal(URL_OK, NO_COND, { lookup: late, request: t.request });
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(await p).toEqual({ ok: false, error: 'timeout' });
+    release(PUB); // ime se razreši tek posle isteka roka
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(t.calls).toHaveLength(0);
+  });
 });
 
 describe('odgovori i zaglavlja', () => {
   const lookup = () => lookupTo({ [HOST]: PUB });
+
+  it('zahtev nosi podrazumevanu proveru sertifikata (rejectUnauthorized nije false)', async () => {
+    const t = makeTransport([ok()]);
+    await safeGetIcal(URL_OK, NO_COND, { lookup: lookup(), request: t.request });
+    expect(t.calls).toHaveLength(1);
+    expect(t.calls[0].rejectUnauthorized).not.toBe(false);
+    expect(t.calls[0].hostname).toBe(HOST); // provera sertifikata ide po imenu hosta
+  });
 
   it('200 vraća telo, ETag i Last-Modified', async () => {
     const t = makeTransport([ok('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', { etag: '"v7"', 'last-modified': 'Wed, 01 Jan 2027 10:00:00 GMT' })]);
