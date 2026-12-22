@@ -4,6 +4,7 @@ import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy }
 import { HttpAdapterHost } from '@nestjs/core';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { errorSummary } from '../domain-error';
+import { TenantLicenceService } from '../licensing/tenant-licence.service';
 import { type Installation, TenantsService } from '../tenants/tenants.service';
 import { DeliveryService } from './delivery.service';
 import { SyncService } from './sync.service';
@@ -16,11 +17,18 @@ import { SyncService } from './sync.service';
 // Deliveries go out on connect and every DELIVERY_INTERVAL_MS until acked. The
 // same tick pings (a socket that missed the last pong is dropped) and closes a
 // connection whose credential was revoked meanwhile (e.g. by a new pairing).
+//
+// The credential only says who the tenant is. The licence is asked of
+// TenantLicenceService as for every licensed route: a tenant that is not
+// `active` there gets 403 at the upgrade, and a connection whose licence lapses
+// is closed with 4403 module_not_licensed on its next frame or tick.
 
 export const SYNC_PATH = '/v1/sync';
 export const DELIVERY_INTERVAL_MS = 30_000;
 /** Close code for a credential revoked while connected. */
 export const CLOSE_REVOKED = 4401;
+/** Close code for a tenant whose licence is not proven (none, suspended, expired, unknown): module_not_licensed. */
+export const CLOSE_NOT_LICENSED = 4403;
 const MAX_FRAME_BYTES = 6 * 1024 * 1024;
 
 interface Connection {
@@ -42,6 +50,7 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly tenants: TenantsService,
     private readonly sync: SyncService,
     private readonly deliveries: DeliveryService,
+    private readonly licence: TenantLicenceService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -73,6 +82,12 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
       return refuse('503 Service Unavailable');
     }
     if (!installation) return refuse('401 Unauthorized');
+    try {
+      if (!(await this.licensed(installation.tenantId))) return refuse('403 Forbidden');
+    } catch (err) {
+      this.log.error(`licence check failed: ${errorSummary(err)}`);
+      return refuse('503 Service Unavailable');
+    }
     const found = installation;
     this.wss.handleUpgrade(req, socket, head, (ws) => this.connected(ws, found));
   }
@@ -89,6 +104,8 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
       queue = queue.then(async () => {
         if (isBinary) return;
         try {
+          // A licence that lapsed while connected: no frame is processed or answered, so the installation resends it later.
+          if (!(await this.licensed(installation.tenantId))) return void ws.close(CLOSE_NOT_LICENSED, 'module_not_licensed');
           const reply = await this.sync.receive(installation.tenantId, data.toString());
           if (reply && ws.readyState === ws.OPEN) ws.send(JSON.stringify(reply));
         } catch (err) {
@@ -97,6 +114,11 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
       });
     });
     void this.deliver(ws, conn);
+  }
+
+  /** The same answer the licensed routes use (TenantLicenceService, with its holds): only an active tenant may use the channel. */
+  private async licensed(tenantId: string): Promise<boolean> {
+    return (await this.licence.modules(tenantId)).status === 'active';
   }
 
   private async deliver(ws: WebSocket, conn: Connection): Promise<void> {
@@ -125,6 +147,10 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
       try {
         if (!(await this.tenants.isLive(conn.installation))) {
           ws.close(CLOSE_REVOKED, 'credential revoked');
+          continue;
+        }
+        if (!(await this.licensed(conn.installation.tenantId))) {
+          ws.close(CLOSE_NOT_LICENSED, 'module_not_licensed');
           continue;
         }
       } catch {
