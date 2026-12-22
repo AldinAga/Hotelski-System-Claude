@@ -320,7 +320,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       const fresh: Entry = { answer, answeredAt: Date.parse(a.issuedAt), receivedAt: now, holdsUntil, checkedAt: now };
       // When tenant_licence already has a newer answer (another hub process), that one is in force here too.
       const kept = (await this.store(tenantId, fresh, now)) ? fresh : (newest(now, fresh, await this.stored(tenantId)) ?? fresh);
-      const inForce = newest(now, this.cache.get(tenantId), kept) ?? kept;
+      // After a clock set back, the kept entry carries a receipt "from the future": the verified answer replaces it.
+      const clockWasBack = (this.seen.get(tenantId) ?? now) > now;
+      const inForce = clockWasBack ? kept : (newest(now, this.cache.get(tenantId), kept) ?? kept);
       this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined, heldUntil: undefined });
       // A verified answer proves the hub's clock is right (the kit checked it against the signed time): start over.
       this.seen.set(tenantId, now);
