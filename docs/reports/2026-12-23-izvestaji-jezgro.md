@@ -46,6 +46,8 @@ Pitanje za računovođu: da li je u izveštaju prihvatljivo da PDV po stopi odst
 
 ## Poznata ograničenja
 
+- PDV u izveštaju se razlikuje do 1 minor po grupi od zbira izdatih dokumenata (prihvaćeno dok hotelski fiskalni dokumenti ne postoje). Uslov: kad dokumenti postanu izvor podataka, izveštaj PDV-a se računa po dokumentu, ne po grupi. Storno neparnog iznosa (npr. −3 minor pri 20%) čeka odgovor računovođe (pitanje 11) i potvrdu da `@platform/money` zaokružuje „od nule" za negativne iznose.
+
 - Prihod po jedinici ide po trenutnoj jedinici boravka (`stay.unit_id`): posle selidbe cela istorija boravka prelazi na novu jedinicu. Istorija selidbi se ne čuva (u šemi nema tabele), pa se ne može ispraviti u upitu.
 - Fikstura je proširena blokovima (`owner_use`, `other`): ko je pozove iz zadataka 5–8, dobija 9 raspoloživih noći za 11-02..11-05, a ne 11.
 
