@@ -29,6 +29,7 @@ param(
   [string]$OutFile = '',
   [int]$PauseSeconds = 2,
   [int]$Max = 10,
+  [string]$BranchTag = '',   # npr. '-b' daje mut/4i-b-M36, kad grana mut/4i-M36 vec postoji sa starog osnova
   [switch]$DryRun,
   [switch]$ResolveOnly
 )
@@ -89,7 +90,7 @@ if (-not $ResolveOnly) {
   $startBranch = (& git rev-parse --abbrev-ref HEAD)
 
   foreach ($id in $Ids) {
-    $branch = "mut/4i-$id"
+    $branch = "mut/4i$BranchTag-$id"
     $sha = ''
     $onBranch = $false
     try {
@@ -152,7 +153,7 @@ if ($dispatched.Count -gt 0) {
   # PowerShell 5.1 vraca JSON niz kao jedan objekat; ForEach-Object ga razvija u pojedinacne run-ove.
   $runs = @(($json -join "`n") | ConvertFrom-Json | ForEach-Object { $_ })
   foreach ($id in $dispatched) {
-    $branch = "mut/4i-$id"
+    $branch = "mut/4i$BranchTag-$id"
     $hit = @($runs | Where-Object { $_.headBranch -eq $branch } | Sort-Object createdAt -Descending | Select-Object -First 1)
     if ($hit.Count -eq 1) { Write-Row 'RUN' $id $branch $hit[0].headSha ([string]$hit[0].databaseId) }
     else { Write-Row 'RUN' $id $branch '' '? (run jos ne postoji; ponovi sa -ResolveOnly)' }
