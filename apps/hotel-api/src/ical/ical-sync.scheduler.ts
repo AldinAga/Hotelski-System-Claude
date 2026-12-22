@@ -224,7 +224,7 @@ export class IcalSyncScheduler implements OnModuleDestroy {
               AND next_pull_at <= ${nowIso}::timestamptz
               AND (lease_until IS NULL OR lease_until <= ${nowIso}::timestamptz)
               AND id <> ALL(${pgArray(claimed)}::uuid[])
-              AND unit_id IN (SELECT id FROM unit WHERE property_id = ${propertyId} AND active)
+              AND true
             ORDER BY next_pull_at, id
             LIMIT ${take}
               FOR UPDATE SKIP LOCKED)
