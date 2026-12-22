@@ -14,13 +14,15 @@ describe('an expired licence in a running hotel (e2e)', () => {
   });
   afterAll(() => fd.close());
 
-  /** One guest in house from 2026-11-02 (the property's today) to `departure`, who has paid one night. */
-  async function house(licence: Parameters<FrontDesk['reset']>[0], departure: string) {
+  /** One guest in house from 2026-11-02 (the property's today) to `departure`; with `prepay` they have paid one night. */
+  async function house(licence: Parameters<FrontDesk['reset']>[0], departure: string, prepay = true) {
     await fd.reset(licence);
     ({ typeId, planId, unitIds } = await fd.pricedType('DBL', 3));
     const guest = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', departure);
-    const paid = await fd.post(`/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: 'pay-before-0001' });
-    expect(paid.status).toBe(201);
+    if (prepay) {
+      const paid = await fd.post(`/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: 'pay-before-0001' });
+      expect(paid.status).toBe(201);
+    }
     return guest;
   }
   const counts = () =>
@@ -70,7 +72,8 @@ describe('an expired licence in a running hotel (e2e)', () => {
   });
 
   it('safe_mode: reading, payment, documents and check-out of the guest in the house still work', async () => {
-    const guest = await house({ expiry_mode: 'safe_mode' }, '2026-11-03');
+    // Not prepaid: check-out needs a zero balance, so the guest settles exactly what the preview says after the expiry.
+    const guest = await house({ expiry_mode: 'safe_mode' }, '2026-11-03', false);
     fd.shiftLicence(400 * DAY_MS);
     expect((await fd.get('/licence')).body.state).toBe('EXPIRED');
     const reads = [
@@ -85,7 +88,9 @@ describe('an expired licence in a running hotel (e2e)', () => {
     for (const path of reads) expect([path, (await fd.get(path)).status]).toEqual([path, 200]);
 
     const before = (await counts())[0];
-    expect((await fd.post(`/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: 5_000, key: 'pay-after-0002' })).status).toBe(201);
+    const due = (await fd.get(`/stays/${guest.stayId}/check-out-preview`)).body.balanceMinor as number;
+    expect(due).toBeGreaterThan(0);
+    expect((await fd.post(`/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: due, key: 'pay-after-0002' })).status).toBe(201);
     const receipt = await fd.post(`/stays/${guest.stayId}/folio/documents`, { kind: 'receipt', key: 'doc-after-0001' });
     expect(receipt.status).toBe(201);
     expect((await fd.get(`/folio-documents/${receipt.body.id}`)).status).toBe(200);
