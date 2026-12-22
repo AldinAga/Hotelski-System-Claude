@@ -82,7 +82,7 @@ describe('docker-compose.production.yml', () => {
   it('runs hub-api as production, against the production Central Admin, with the mock payment provider cleared', () => {
     const hub = environment(overlay, 'hub-api');
     expect(hub.get('HUB_ENV')).toBe('production');
-    expect(hub.get('HUB_CENTRAL_ADMIN_URL')).toBe(PRODUCTION_CENTRAL_ADMIN_URL);
+    expect(hub.get('HUB_CENTRAL_ADMIN_URL')).toBe(centralAdminDefault);
     // docker-compose.yml passes these from the env file; a staging env file must not carry them into production.
     expect(hub.get('HUB_PAYMENT_PROVIDER')).toBe('');
     expect(hub.get('HUB_PAYMENT_MOCK_SECRET')).toBe('');
@@ -93,7 +93,43 @@ describe('docker-compose.production.yml', () => {
   it('runs hotel-api as production, https only', () => {
     const api = environment(overlay, 'api');
     expect(api.get('HOTEL_ENV')).toBe('production');
-    expect(api.get('CENTRAL_ADMIN_URL')).toBe(PRODUCTION_CENTRAL_ADMIN_URL);
+    expect(api.get('CENTRAL_ADMIN_URL')).toBe(centralAdminDefault);
     expect(api.get('CENTRAL_ADMIN_ALLOW_HTTP')).toBe('false');
+  });
+});
+
+// One address for the Central Admin per stack: hosted and the production overlay derive hotel-api's and the
+// hub's variable from the same CENTRAL_ADMIN_URL, with the same default the guards accept.
+const centralAdminDefault = `\${CENTRAL_ADMIN_URL:-${PRODUCTION_CENTRAL_ADMIN_URL}}`;
+
+describe('Central Admin address in production and hosted files', () => {
+  const overlay = read('docker-compose.production.yml');
+  const hosted = readFileSync(resolve(DIR, '../hosted/docker-compose.hosted.yml'), 'utf8');
+  const hostedEnvExample = readFileSync(resolve(DIR, '../hosted/hotel-hosted.env.example'), 'utf8');
+  const liveLines = (text: string) => text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l));
+
+  it('hosted api and the overlay api and hub-api all read CENTRAL_ADMIN_URL with the guard production URL as default', () => {
+    expect(environment(hosted, 'api').get('CENTRAL_ADMIN_URL')).toBe(centralAdminDefault);
+    expect(environment(overlay, 'api').get('CENTRAL_ADMIN_URL')).toBe(centralAdminDefault);
+    expect(environment(overlay, 'hub-api').get('HUB_CENTRAL_ADMIN_URL')).toBe(centralAdminDefault);
+  });
+
+  it('no production or hosted file carries a staging address (LAN host or the :4100 API port)', () => {
+    for (const text of [overlay, hosted, hostedEnvExample]) {
+      expect(liveLines(text).filter((l) => /192\.168\.|:4100\b/.test(l))).toEqual([]);
+    }
+  });
+
+  it('the staging value of .env.example is not a default of the production overlay', () => {
+    const example = readFileSync(resolve(DIR, '../../.env.example'), 'utf8');
+    const staging = liveLines(example)
+      .map((l) => /^(?:HUB_)?CENTRAL_ADMIN_URL=(.+)$/.exec(l)?.[1]?.trim())
+      .filter((v): v is string => !!v);
+    expect(staging.length).toBeGreaterThan(0); // positive control: the example does carry a value
+    for (const value of staging) {
+      expect(value).not.toBe(PRODUCTION_CENTRAL_ADMIN_URL);
+      expect(overlay).not.toContain(value);
+      expect(hosted).not.toContain(value);
+    }
   });
 });

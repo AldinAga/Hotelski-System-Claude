@@ -8,6 +8,13 @@
  */
 export const PRODUCTION_ROOT_PUBLIC_KEYS: readonly string[] = [];
 
+/**
+ * Adresa produkcionog Centralnog Admina: jedino mesto u kodu. Oba guard-a je prihvataju kao jedinu
+ * produkcionu vrednost, a compose fajlovi (infrastructure/hosted, docker-compose.production.yml) je
+ * nose kao podrazumevanu; testovi proveravaju da se slažu.
+ */
+export const PRODUCTION_CENTRAL_ADMIN_URL = 'https://admin.ald1n.com';
+
 /** The pinned keys as the guards compare them: trimmed, blank entries dropped (a list of blanks is an empty list). */
 export function pinnedRootKeys(keys: readonly string[]): string[] {
   return keys.map((k) => k.trim()).filter((k) => k !== '');
