@@ -125,6 +125,35 @@ export class LicenceStore {
   }
 
   /**
+   * Raises the stored memory to `memory` field by field (the larger revision, the later of each timestamp) in ONE
+   * UPDATE, so the row lock serialises concurrent writers and none can lower what another stored: a clock that was
+   * set back must not undo the watermark. Skipped (false) when the stored licence is no longer `revision`: a newer
+   * licence (saveLicence) legitimately restarts the watermark and an old evaluation must not bring it back.
+   */
+  async mergeMemory(memory: VerifierMemory, revision: number): Promise<boolean> {
+    const m = installationLicence.memory;
+    const later = (key: 'maxIssuedAt' | 'lastServerTime' | 'highestNow', next: string | null | undefined) => {
+      const stored = sql`(${m} ->> ${sql.raw(`'${key}'`)})`;
+      const n = sql`${next ?? null}::text`;
+      return sql`CASE WHEN ${stored} IS NULL THEN ${n} WHEN ${n} IS NULL THEN ${stored}
+        WHEN ${stored}::timestamptz >= ${n}::timestamptz THEN ${stored} ELSE ${n} END`;
+    };
+    const rows = await this.db
+      .update(installationLicence)
+      .set({
+        memory: sql`jsonb_build_object(
+          'highestRevision', greatest(coalesce((${m} ->> 'highestRevision')::bigint, 0), ${memory.highestRevision}::bigint),
+          'maxIssuedAt', ${later('maxIssuedAt', memory.maxIssuedAt)},
+          'lastServerTime', ${later('lastServerTime', memory.lastServerTime)},
+          'highestNow', ${later('highestNow', memory.highestNow)})`,
+        updatedAt: sql`now()`,
+      })
+      .where(sql`(${installationLicence.envelope} -> 'payload' ->> 'revision')::bigint = ${revision}`)
+      .returning({ id: installationLicence.singleton });
+    return rows.length > 0;
+  }
+
+  /**
    * The next heartbeat seq, taken and stored in one statement (the row lock
    * serialises concurrent callers, so no two get the same value, and a failed
    * send never makes a later beat a repeat). It is the last taken value plus

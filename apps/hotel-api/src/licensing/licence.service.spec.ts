@@ -359,11 +359,47 @@ describe('LicenceService', () => {
     expect(service.snapshot()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback', modules: [] });
     expect(service.licenceIncludes('hotel.core')).toBe(false);
 
-    // Control: without that serverTime, the same clock is VALID.
-    await store.saveMemory({ ...(await store.get())!.memory, lastServerTime: null });
+    // Control: without that serverTime (and the watermark the VALID evaluation stored), the same clock is VALID.
+    await service.idle();
+    await store.saveMemory({ ...(await store.get())!.memory, lastServerTime: null, highestNow: null });
     const fresh = newService();
     await fresh.reload();
     expect(fresh.snapshot().state).toBe('VALID');
+  });
+
+  describe('clock watermark (highestNow) is stored after every evaluation, not only at activation', () => {
+    it('a clock set back a day cannot revive the licence, also after a restart; the stored watermark stays', async () => {
+      await activate();
+      await service.reload();
+      const issued = Date.parse((await store.get())!.envelope.payload.issued_at);
+      // Two days into the lease; no heartbeat, so lastServerTime stays null and only highestNow can catch a rollback.
+      const later = new Date(issued + 2 * DAY_MS);
+      clock = later;
+      expect(service.snapshot().state).toBe('VALID');
+      await service.idle();
+      expect((await store.get())!.memory.highestNow).toBe(later.toISOString());
+
+      // The server restarts and its clock is a day back: still after issued_at, so only the stored watermark refuses it.
+      const restarted = newService();
+      clock = new Date(later.getTime() - DAY_MS);
+      await restarted.reload();
+      expect(restarted.snapshot()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback', modules: [] });
+      expect(restarted.licenceIncludes('hotel.core')).toBe(false);
+      await restarted.idle();
+      expect((await store.get())!.memory.highestNow).toBe(later.toISOString());
+    });
+
+    it('a late evaluation with a lower clock reading cannot lower the stored watermark', async () => {
+      await activate();
+      await service.reload();
+      const issued = Date.parse((await store.get())!.envelope.payload.issued_at);
+      clock = new Date(issued + 2 * DAY_MS);
+      service.snapshot();
+      await service.idle();
+      const stored = (await store.get())!.memory;
+      await store.mergeMemory({ ...stored, highestNow: new Date(issued + DAY_MS).toISOString() }, 1);
+      expect((await store.get())!.memory).toEqual(stored);
+    });
   });
 
   it('a serverTime older than the stored one does not move lastServerTime back', async () => {

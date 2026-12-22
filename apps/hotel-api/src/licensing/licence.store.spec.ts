@@ -93,6 +93,26 @@ describe('LicenceStore', () => {
     expect(await store.get()).toMatchObject({ keySet: later, keyChain: [signedSet(later.issued_at)] });
   });
 
+  it('mergeMemory raises each field, never lowers one, and ignores a licence that is no longer the stored revision', async () => {
+    await store.saveActivation(activation('inst-1'));
+    const high: VerifierMemory = {
+      highestRevision: 4,
+      maxIssuedAt: '2026-02-01T00:00:00.000Z',
+      lastServerTime: null,
+      highestNow: '2026-02-03T00:00:00.000Z',
+    };
+    expect(await store.mergeMemory(high, 1)).toBe(true);
+    expect((await store.get())!.memory).toEqual(high);
+
+    // Lower or empty values (an older evaluation, a heartbeat without a watermark) change nothing; a later one is taken.
+    await store.mergeMemory({ highestRevision: 1, maxIssuedAt: null, lastServerTime: '2026-02-02T00:00:00.000Z', highestNow: '2026-02-02T00:00:00.000Z' }, 1);
+    expect((await store.get())!.memory).toEqual({ ...high, lastServerTime: '2026-02-02T00:00:00.000Z' });
+
+    // The stored licence is revision 1; a write made for revision 2 is skipped.
+    expect(await store.mergeMemory({ ...high, highestNow: '2026-03-01T00:00:00.000Z' }, 2)).toBe(false);
+    expect((await store.get())!.memory.highestNow).toBe('2026-02-03T00:00:00.000Z');
+  });
+
   it('saveMemory updates the memory column', async () => {
     await store.saveActivation(activation('inst-1'));
     const mem: VerifierMemory = { highestRevision: 1, maxIssuedAt: null, lastServerTime: '2026-02-01T00:00:00.000Z' };
