@@ -227,11 +227,18 @@ describe('external cleaners (e2e)', () => {
       expect((await fd.sql(`SELECT 1 FROM housekeeping_task WHERE status = 'done'`))).toHaveLength(0);
     });
 
-    it('safe mode: the cleaner link is blocked like any other housekeeping change', async () => {
+    it('safe mode: the cleaner sees her tasks (reading stays), marking one done is blocked, and the manager list stays', async () => {
       const ana = await newCleaner('Ana');
+      const task = await manualTask(0, 'x');
+      await assign(task, ana.id);
       fd.shiftLicence(400 * DAY_MS);
       const res = await anon().get(link(ana.token));
-      expect([res.status, res.body.code]).toEqual([403, 'safe_mode_blocked']);
+      expect([res.status, res.body.tasks?.length]).toEqual([200, 1]);
+      const done = await anon().post(`${link(ana.token)}/tasks/${task}/done`);
+      expect([done.status, done.body.code]).toEqual([403, 'safe_mode_blocked']);
+      expect(await fd.sql(`SELECT 1 FROM housekeeping_task WHERE status = 'done'`)).toHaveLength(0);
+      expect((await fd.get('/cleaners', fd.owner)).status).toBe(200);
+      expect((await fd.post('/cleaners', { name: 'Bojana' }, fd.owner)).body.code).toBe('safe_mode_blocked');
     });
   });
 

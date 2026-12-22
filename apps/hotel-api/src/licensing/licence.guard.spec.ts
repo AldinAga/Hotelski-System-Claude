@@ -177,12 +177,15 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view and the three read-only report actions', () => {
+  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links)', () => {
     expect([...SAFE_MODE_ALLOWED].sort()).toEqual(
       [
         'business_day.close',
         'business_day.view',
         'calendar.view',
+        'card_link.view',
+        'cleaner.task.view',
+        'cleaner.view',
         'company.view',
         'folio.document',
         'folio.pay',
@@ -190,12 +193,14 @@ describe('LicenceGuard', () => {
         'gallery.view',
         'guest.view',
         'hk.view',
+        'hub.view',
         'ical.view',
         'ips.view',
         'legal_profile.view',
         'maint.view',
         'message.view',
         'portal.view',
+        'pos.device.view',
         'rate.view',
         'report.occupancy',
         'report.revenue',
@@ -207,10 +212,11 @@ describe('LicenceGuard', () => {
         'stay.check_out',
         'unit.view',
         'user.view',
+        'widget.view',
       ],
     );
     // Changes that are not legal or operational necessities stay out (plan Task 3; phase 3: request.decide is blocked).
-    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'maint.manage', 'company.manage', 'invoice.issue', 'sef.submit', 'hub.manage', 'request.decide', 'widget.manage', 'gallery.manage', 'site.edit', 'site.publish', 'card_link.create', 'portal.manage', 'ical.refresh', 'ical.manage', 'ical.convert']) {
+    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'maint.manage', 'company.manage', 'invoice.issue', 'sef.submit', 'hub.manage', 'request.decide', 'widget.manage', 'gallery.manage', 'site.edit', 'site.publish', 'card_link.create', 'portal.manage', 'ical.refresh', 'ical.manage', 'ical.convert', 'cleaner.manage', 'cleaner.task', 'pos.device.manage', 'pos.charge', 'pos.in_house']) {
       expect(SAFE_MODE_ALLOWED.has(action)).toBe(false);
     }
   });

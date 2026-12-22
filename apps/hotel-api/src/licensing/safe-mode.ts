@@ -50,6 +50,14 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'report.occupancy',
   'report.revenue',
   'report.tax',
+  // Real expiry only (owner decision 22.12.2026, "reading stays after expiry"): the lists of the settings screens and
+  // the cleaner's own task list are read only; the matching *.manage, cleaner.task (done), card_link.create stay blocked.
+  'cleaner.view',
+  'cleaner.task.view',
+  'hub.view',
+  'pos.device.view',
+  'widget.view',
+  'card_link.view',
 ]);
 
 // A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"

@@ -22,7 +22,9 @@ export class CleanersController {
     return { id, name, token, path: `/ciscenje/${token}` };
   }
 
+  // Reading the list stays after expiry (cleaner.view in SAFE_MODE_ALLOWED); every other route here is cleaner.manage.
   @Get('cleaners')
+  @LicensedAction('hotel.housekeeping', 'cleaner.view')
   list(): Promise<CleanerView[]> {
     return this.cleaners.list();
   }

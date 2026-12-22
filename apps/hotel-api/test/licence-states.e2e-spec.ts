@@ -35,7 +35,7 @@ S GET /booking-requests/count
 B POST /booking-requests/:id/confirm
 B POST /booking-requests/:id/offer-alternative
 B POST /booking-requests/:id/decline
-B GET /settings/online
+S GET /settings/online
 B PUT /settings/online
 B POST /settings/online/rotate-key
 S GET /business-day
@@ -81,7 +81,7 @@ B POST /stays/:id/guests
 B DELETE /stays/:id/guests/:guestId
 B POST /stays/:id/guests/:guestId/primary
 B POST /cleaners
-B GET /cleaners
+S GET /cleaners
 B POST /cleaners/:id/rotate
 B POST /cleaners/:id/deactivate
 B POST /housekeeping/tasks/:id/assign
@@ -89,10 +89,10 @@ S GET /housekeeping/board
 B PUT /units/:id/cleanliness
 B POST /housekeeping/tasks
 B POST /housekeeping/tasks/:id/done
-B GET /public/cleaning/:token
+S GET /public/cleaning/:token
 B POST /public/cleaning/:token/tasks/:id/done
 B POST /hub/pair
-B GET /hub/status
+S GET /hub/status
 B PUT /hub/online-plan
 S GET /ical/conflicts
 B POST /ical/conflicts/:id/resolve
@@ -112,13 +112,13 @@ B POST /messages/:id/resend
 S GET /maintenance/issues
 B POST /maintenance/issues
 B POST /maintenance/issues/:id/status
-B GET /reservations/:id/card-links
+S GET /reservations/:id/card-links
 B POST /reservations/:id/card-link
 B GET /pos/in-house
 B POST /pos/charges
 B POST /pos/charges/:key/void
 B POST /pos/devices
-B GET /pos/devices
+S GET /pos/devices
 B POST /pos/devices/:id/revoke
 S GET /rate-plans
 B POST /rate-plans
