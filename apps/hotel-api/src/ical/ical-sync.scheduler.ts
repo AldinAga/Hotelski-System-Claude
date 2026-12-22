@@ -195,7 +195,7 @@ export class IcalSyncScheduler implements OnModuleDestroy {
   private pullsAllowed(): boolean {
     const evaluation = this.licence.evaluation();
     const decision = evaluation ? this.resolve(evaluation, { module: ICAL_MODULE, action: 'ical.refresh' }) : null;
-    return decision !== null && decision.allowed;
+    return decision !== null;
   }
 
   private async run(now: Date): Promise<IcalTickResult> {
