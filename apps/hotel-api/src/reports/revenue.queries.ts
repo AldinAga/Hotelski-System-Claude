@@ -72,11 +72,18 @@ export async function revenueRows(q: Queryable, propertyId: string, from: string
 /**
  * Gross, net and VAT of one group, the VAT taken out once by vatOf (the rule of the documents).
  * Not a VAT payer: net = gross. A payer's group without a rate stays gross and is `unrated`.
+ * A negative group (a storno on a later day than its original) is split as the mirror of its absolute
+ * value: vatOf rounds half up with Math.round, so -3 at 2000 bp would give VAT -0 and the storno would
+ * leave 1 minor of the original's VAT standing.
  */
 export function splitRow(row: RevenueRow, vatPayer: boolean): Money3 & { unrated: boolean } {
-  const split = vatOf([{ amountMinor: row.grossMinor, vatRateBp: row.vatRateBp }], vatPayer);
+  const split = vatOf([{ amountMinor: Math.abs(row.grossMinor), vatRateBp: row.vatRateBp }], vatPayer);
   if (!split) return { grossMinor: row.grossMinor, netMinor: row.grossMinor, vatMinor: 0, unrated: vatPayer && row.vatRateBp === null };
-  return { grossMinor: row.grossMinor, netMinor: split[0].baseMinor, vatMinor: split[0].vatMinor, unrated: false };
+  const { baseMinor, vatMinor } = split[0];
+  // 0 - x, not -x: a negated 0 is -0, which prints and compares as a different number.
+  return row.grossMinor < 0
+    ? { grossMinor: row.grossMinor, netMinor: 0 - baseMinor, vatMinor: 0 - vatMinor, unrated: false }
+    : { grossMinor: row.grossMinor, netMinor: baseMinor, vatMinor, unrated: false };
 }
 
 /** What is booked on folios but is not revenue of the property: tourist tax and deposits, by business date, with corrections. */

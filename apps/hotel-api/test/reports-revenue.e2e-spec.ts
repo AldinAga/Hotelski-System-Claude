@@ -212,6 +212,59 @@ describe('reports: revenue queries (e2e)', () => {
       ]);
     });
 
+    it('granice opsega: linija na poslovnom datumu from ulazi, na to ne ulazi (to je isključiv)', async () => {
+      const [{ id: folioId }] = await fd.sql<{ id: string }>(`SELECT id FROM folio WHERE stay_id = $1`, [fx.s1.stayId]);
+      for (const [day, amount] of [['2026-11-01', 1], ['2026-11-02', 20], ['2026-11-04', 300], ['2026-11-05', 4000]] as const) {
+        await fd.sql(
+          `INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date, night, source_type)
+           VALUES ($1, $2, 'fee', 'Granica', $3, 2000, $4::date, NULL, 'manual')`,
+          [fx.propertyId, folioId, amount, day],
+        );
+      }
+      const fees = (await rows(FROM, TO)).filter((x) => x.kind === 'fee');
+      expect(fees.map((x) => [x.day, x.grossMinor])).toEqual([
+        ['2026-11-02', 20], // the first day of the range is in
+        ['2026-11-04', 300], // the last day before `to` is in
+      ]); // 11-01 (before from) and 11-05 (exactly `to`) are out
+    });
+
+    it('no-show naknada koja je ispravljena ostaje no-show i sa stopom originala (izvor i stopa dolaze sa originala)', async () => {
+      const [{ id: folioId }] = await fd.sql<{ id: string }>(`SELECT id FROM folio WHERE stay_id = $1`, [fx.s1.stayId]);
+      const [{ id: original }] = await fd.sql<{ id: string }>(
+        `INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date, night, source_type)
+         VALUES ($1, $2, 'fee', 'No-show', 4000, 2000, '2026-11-03', NULL, 'no_show') RETURNING id`,
+        [fx.propertyId, folioId],
+      );
+      // The correction has its own source ('reversal') and no rate: both must be taken from the original.
+      await fd.sql(
+        `INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date, night, source_type, reverses_line_id)
+         VALUES ($1, $2, 'correction', 'Ispravka', -4000, NULL, '2026-11-04', NULL, 'reversal', $3)`,
+        [fx.propertyId, folioId, original],
+      );
+      const fees = (await rows()).filter((x) => x.kind === 'fee');
+      expect(fees.map((x) => [x.day, x.noShow, x.vatRateBp, x.grossMinor])).toEqual([
+        ['2026-11-03', true, 2000, 4000],
+        ['2026-11-04', true, 2000, -4000],
+      ]);
+    });
+
+    it('storno neparnog iznosa: 3 minor pri 2000 bp je tačno pola, a ispravka mora da poništi PDV originala', async () => {
+      const original = splitRow(row({ day: '2026-11-03', grossMinor: 3, vatRateBp: 2000 }), true);
+      const reversal = splitRow(row({ day: '2026-11-04', grossMinor: -3, vatRateBp: 2000 }), true);
+      expect([original.vatMinor, original.netMinor]).toEqual([1, 2]); // @platform/money rounds .5 up (Math.round)
+      // The same Math.round gives -0 for -0.5, so a plain vatOf would leave 1 of VAT after the storno.
+      expect([reversal.vatMinor, reversal.netMinor]).toEqual([-1, -2]);
+      expect(original.vatMinor + reversal.vatMinor).toBe(0);
+      expect(original.netMinor + reversal.netMinor).toBe(0);
+    });
+
+    it('izveštaj sabira PDV po grupi, dokument po stopi: razlika do 1 minor po grupi je poznata', () => {
+      // Two groups of 3 minor at 2000 bp (two days): the report gives 1 + 1, one document with both lines gives round(0,5 x 2) = 1.
+      const lines = [row({ day: '2026-11-02', grossMinor: 3, vatRateBp: 2000 }), row({ day: '2026-11-03', grossMinor: 3, vatRateBp: 2000 })];
+      expect(lines.reduce((acc, l) => acc + splitRow(l, true).vatMinor, 0)).toBe(2);
+      expect(vatOf(lines.map((l) => ({ amountMinor: l.grossMinor, vatRateBp: l.vatRateBp })), true)?.[0].vatMinor).toBe(1);
+    });
+
     it('linija bez stope ostaje svoja grupa: vatRateBp null, splitRow je bruto i unrated', async () => {
       const [{ id: folioId }] = await fd.sql<{ id: string }>(`SELECT id FROM folio WHERE stay_id = $1`, [fx.s1.stayId]);
       await fd.sql(
