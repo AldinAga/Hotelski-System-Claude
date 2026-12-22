@@ -96,6 +96,31 @@ describe('reports: occupancy queries (e2e)', () => {
       ]);
     });
 
+    it('po jedinici: period koji seče boravak i blokove uzima samo noći unutar sebe (oba kraja)', async () => {
+      const cells = async (from: string, to: string) =>
+        (await units(from, to)).map((r) => [r.name, r.soldNights, r.outOfServiceNights, r.ownerUseNights, r.channelNights, r.availableNights]);
+      // One night in the middle: S1 (11-02 -> 11-05) gives 1, maintenance (11-03 -> 11-04) 1, channel (11-02 -> 11-04) 1;
+      // S2 arrives on 11-04 (not before the end of the range): no "Bez jedinice" row.
+      expect(await cells('2026-11-03', '2026-11-04')).toEqual([
+        ['A-1', 1, 0, 0, 0, 1],
+        ['A-2', 0, 1, 0, 0, 0],
+        ['B1', 0, 0, 0, 1, 1],
+      ]);
+      // The range starts before everything: only the first night of S1, the owner_use night and the first channel night fit.
+      expect(await cells('2026-11-01', '2026-11-03')).toEqual([
+        ['A-1', 1, 0, 0, 0, 2],
+        ['A-2', 0, 0, 1, 0, 1],
+        ['B1', 0, 0, 0, 1, 2],
+      ]);
+      // The range starts where the maintenance block and the channel block end (their last night is 11-03): they give nothing.
+      expect(await cells('2026-11-04', '2026-11-05')).toEqual([
+        ['A-1', 1, 0, 0, 0, 1],
+        ['A-2', 0, 0, 0, 0, 1],
+        ['B1', 0, 1, 0, 0, 0],
+        ['Bez jedinice', 1, 0, 0, 0, 0],
+      ]);
+    });
+
     it('po jedinici: zbir prodatih noći jednak je zbiru po danima', async () => {
       const byUnit = (await units()).reduce((acc, r) => acc + r.soldNights, 0);
       expect(byUnit).toBe(5);
