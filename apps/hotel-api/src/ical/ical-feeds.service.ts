@@ -401,7 +401,7 @@ export class IcalFeedsService {
     const checked = normalizeFeedUrl(v);
     if ('error' in checked) {
       // The code names the rule that failed; the message never repeats the URL.
-      throw new DomainError('validation_failed', 'Adresa kalendara nije ispravna (potreban je https bez korisnika i porta).', 422, {
+      throw new DomainError('validation_failed', 'Adresa kalendara nije ispravna: ' + v, 422, {
         field: 'url',
         reason: checked.error,
       });
