@@ -1,0 +1,99 @@
+# Kako se licenca hotela pušta u rad
+
+Vodič za vlasnika. Sastavljen 22.12.2026 prema kodu i dokumentima u repou; ništa od ovoga nije izvršeno na živom
+sistemu, pa je ono što nisam mogao da potvrdim u izvoru označeno sa „nepotvrđeno". Detalji: `docs/produkcija-licenca.md`,
+`docs/produkcija-hub.md`, `docs/contracts/admin-panel.md`. Adresa servera ispod je `<NAS>` (staging), a `<env fajl>` je
+env fajl instalacije.
+
+Pre svega: lista `PRODUCTION_ROOT_PUBLIC_KEYS` u `packages/hub-protocol/src/production-root.ts` je u repou prazna, pa
+produkcioni start hotel-api i huba namerno pada dok se ne popuni (korak 2). Staging taj uslov nema.
+
+## 1. Šta radite, redom
+
+**Korak 1. Plan i aktivacioni kod u Centralnom adminu** (staging `http://<NAS>:4100`, produkcija `https://admin.ald1n.com`).
+Proizvod `hotel`, plan sa modulima i limitima `rooms` **i** `users` (bez `users` svako dodavanje osoblja je 403
+`limit_exceeded`), pretplata, instalacija u pretplati i aktivacioni kod. Kod je jednokratan. Za sajt, portal i plaćanje na
+hubu plan nosi `hotel.booking_engine`, `hotel.website`, `hotel.guest_portal`, `hotel.card_payments` i limite
+`website_languages` i `gallery_storage_gb`. Za hub vam treba i servisni token uloge `hosted_service` za proizvod `hotel`
+(prikazuje se jednom) i ID klijenta. Gde se ID klijenta vidi u Centralnom adminu: nepotvrđeno.
+
+**Korak 2. Ključevi u env fajlu.** Vrednosti ne ispisujte i ne šaljite u repo ni u čet.
+
+| Ključ | Odakle dolazi | Ko ga upisuje |
+|---|---|---|
+| `HOTEL_ROOT_KEYSET` | izlaz `GET <adresa centra>/v1/keys`, base64 u jednom redu (`base64 -w0`) | produkcija: vi; staging: `hotel-env.sh` sam, jednom |
+| `HUB_ROOT_KEYSET` | isti izlaz kao gore | vi (`hotel-env.sh` ga ne dopisuje ni na stagingu) |
+| javni ključevi iz tog izlaza (`keys[].public_key`) | isti izlaz | ulaze u `PRODUCTION_ROOT_PUBLIC_KEYS`, pa commit i nova slika (samo produkcija) |
+| `HOTEL_SECRET_KEY` | 32 nasumična bajta, base64url, napravljena jednom na mašini instalacije | produkcija: vi; staging: `hotel-env.sh`. Ne menja se posle aktivacije |
+| `HUB_CENTRAL_ADMIN_TOKEN` | `hosted_service` token iz Centralnog admina | vi |
+| `HUB_INTERNAL_TOKEN` | 32 nasumična bajta, base64url | produkcija: vi; staging: `hotel-env.sh` |
+| `CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_URL` | produkcija: ne upisujete, dopuna compose-a ih izvodi iz konstante `https://admin.ald1n.com`; staging: adresa `http://<NAS>:4100` uz `CENTRAL_ADMIN_ALLOW_HTTP=true` | staging env |
+| `HOTEL_ENV`, `HUB_ENV` | produkcija: `production` postavlja dopuna compose-a | compose |
+
+Svaka druga adresa centra od `https://admin.ald1n.com` u produkciji zaustavlja start. `HUB_PAYMENT_PROVIDER` ostaje prazan.
+Nasumična vrednost: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` direktno u env fajl.
+
+**Korak 3. Kopija obe baze i pokretanje.** Pre prvog starta nove slike `pg_dump` obe baze kroz `docker exec` (u produkciji
+nije automatski). Produkcija se pokreće uvek sa oba fajla:
+`docker compose -f infrastructure/docker/docker-compose.yml -f infrastructure/docker/docker-compose.production.yml --env-file <env fajl> up -d ...`.
+Staging: `bash infrastructure/nas/deploy.sh`.
+
+**Korak 4. Aktivacija kodom.** Kod za prvo podešavanje je u logu API-ja:
+`docker logs hotel-api-claude 2>&1 | grep "Kod za prvo podešavanje"`. U recepciji otvorite `/aktivacija`: korak „1. Aktivacija"
+traži kod za prvo podešavanje i aktivacioni kod iz Centralnog admina; zatim podaci objekta i vlasnika, pa prvi kod iz
+aplikacije za autentifikaciju. Aktivacija nije na ekranu Licenca, taj ekran je samo pregled. Posle potvrde TOTP-a
+`/aktivacija` je zatvoren (410 `setup_done`).
+
+**Korak 5. Veza sa hubom.** U kontejneru huba:
+`docker exec hotel-hub-api-claude node dist/tenants/tenant-cli.js create --client-id <uuid> --slug <slug>`.
+Ispisuje jednokratni kod za uparivanje, važi 24 h. Zatim kao vlasnik u recepciji `/podesavanja/hub`: adresa huba i kod,
+„Upari". Instalacija mora biti već aktivirana (inače 409 `not_activated`).
+
+## 2. Provera da radi
+
+| Šta | Kako | Očekivano |
+|---|---|---|
+| API živ | `GET /health` hotel-api | 200. Ako je 503, `docker logs hotel-api-claude` navodi razlog („Produkcioni start odbijen (HOTEL_ENV=production):") |
+| Okruženje | `docker exec hotel-api-claude printenv HOTEL_ENV CENTRAL_ADMIN_URL CENTRAL_ADMIN_ALLOW_HTTP` | `production`, `https://admin.ald1n.com`, `false` |
+| Licenca | prijavljeni korisnik, `GET /licence` (u pregledaču `/api/licence`) | `activated: true`, `state: "VALID"`, `modules` sa svim modulima plana, `validUntil` |
+| Ekran | `/podesavanja/licenca` (vlasnik, menadžer) | ID instalacije, moduli, limiti sa potrošnjom (`rooms`, `users`), poslednji kontakt ne stariji od nekoliko minuta (heartbeat na 5 min), bez upozorenja o podacima o radu |
+| Centar | Centralni admin | vidi heartbeat instalacije |
+| Hub | na hostu `curl -s http://127.0.0.1:4210/health`, 4 min posle poslednjeg starta `hub-api` | tačno `{"status":"ok"}`. Prva 3 min je uvek 200, pa to ništa ne dokazuje |
+| Veza | `/podesavanja/hub` | uparena i povezana, bez razloga greške |
+| Moduli na hubu | ako javni sajt ili portal odgovara 403 `module_not_licensed`, plan nema modul | keš do 5 min posle izmene plana |
+
+Opciono, samo na stagingu sa probnim klijentom, nikad na pravim podacima: suspendujte pretplatu u Centralnom adminu i posle
+najviše 5 min proverite da hub zatvara tenanta (sajt „Sajt je privremeno nedostupan.", portal i plaćanje 404). Vratite pretplatu.
+Ovaj test nisam pokretao; ponašanje je iz `docs/contracts/admin-panel.md`.
+
+## 3. Kad nešto ne radi
+
+| Simptom | Uzrok | Šta uraditi |
+|---|---|---|
+| Aktivacija 503 `licensing_not_configured` | `CENTRAL_ADMIN_URL`, `HOTEL_ROOT_KEYSET` ili `HOTEL_SECRET_KEY` nedostaje | dopisati u env fajl, restart |
+| Aktivacija 422 `activation_refused` (`parentCode`) | Centralni admin je odbio kod: već iskorišćen ili pogrešan | novi aktivacioni kod iz Centralnog admina |
+| Aktivacija 503 `central_admin_unavailable` | centar nedostupan; kod je verovatno još važeći | ponoviti kasnije |
+| Aktivacija 422 `activation_rejected` (`wrong_product` i drugi) | dobijena licenca nije prošla proveru, ništa nije sačuvano | kod mora biti za proizvod `hotel`; inače podrška |
+| 409 `already_activated` | instalacija je već aktivirana | ništa, kod se ne ponavlja |
+| `INVALID` `clock_rollback` | sat servera je pomeren unazad | ispraviti vreme (NTP). Sa vezom prolazi kad stigne sveže potpisana licenca, rok „oko sat" nije potvrđen; ako ostane, podrška |
+| `INVALID` `expired_keyset` | isteklo poverenje u skup ključeva, noviji nije stigao | proveriti vezu sa centrom, hotel sam traži noviji skup; ako ostane, podrška |
+| `INVALID` `unknown_key` | licenca potpisana ključem koji instalacija ne poznaje | hotel sam traži ključeve; ako ostane, podrška. Da li je uzrok pogrešan `HOTEL_ROOT_KEYSET`: nepotvrđeno |
+| `INVALID` `wrong_product` | licenca nije za proizvod `hotel` | podrška |
+| `INVALID` `licensing_not_configured` | `HOTEL_ROOT_KEYSET` nedostaje | upisati, restart |
+| `INVALID` bez poznatog razloga (npr. `memory_corrupt`) | ekran piše opštu poruku | podrška |
+| Poslednji kontakt star, licenca se ne obnavlja | nema `CENTRAL_ADMIN_URL`, ili se `HOTEL_SECRET_KEY` ne poklapa (log: „The installation key cannot be opened") | vratiti pravu vrednost; kako se oporavlja izgubljen ključ: nepotvrđeno |
+| `GRACE` | licenca je istekla, sve radi do `graceUntil` | produžiti pretplatu; hotel traži obnovu posle polovine trajanja licence |
+| Istekla (`EXPIRED`), `safe_mode` | posle `graceUntil` rade pregled, odjava gostiju, naplata, računi, zatvaranje dana i izveštaji; nove rezervacije, prijave, zaduženja i podešavanja ne rade | produžiti pretplatu |
+| Istekla, `hard_lock` | ne radi ništa osim prijave i obaveštenja | produžiti pretplatu |
+| Hub: sajt, portal, plaćanje posle isteka | pravi istek: čitanje ostaje, nove rezervacije, prijava gosta i početak plaćanja su 403 | produžiti pretplatu |
+| Hub: `suspended` ili `none` | sve zaključano: sajt „privremeno nedostupan", portal i plaćanje 404 | proveriti pretplatu. Potpisan `none` daje i ponovna aktivacija bez novog uparivanja |
+| Hub 403 `module_not_licensed` | plan nema modul, ili hub nema `HUB_CENTRAL_ADMIN_TOKEN` | dodati modul u plan (do 5 min), proveriti token |
+| „Uparite instalaciju ponovo" (`hub_refused`), `hub_pairing_failed` | hub odbija pristupni ključ ili kod (važi jednom, 24 h) | `tenant-cli rotate-code --slug <slug>`, pa `/podesavanja/hub` |
+| `credential_unreadable` | promenjen `HOTEL_SECRET_KEY` | vratiti staru vrednost ili ponovo upariti |
+| `hub_not_licensed` | licenca nije aktivna na hubu | podrška |
+| Hub `/health` 503 `credential_refused` | Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN` (401/403) | ispraviti token, restart `hub-api` |
+| Hub `/health` 503 `licence_never_verified` duže od 10 min | pogrešan `HUB_ROOT_KEYSET`, sat servera, pogrešna adresa ili centar bez potpisane provere; razlog je u `adminPanel.message` i u logu | ispraviti, restart `hub-api`; ne menjati bazu ručno |
+| Hub `/health` 200 sa `adminPanel` | centar ne odgovara ili odbija potpis; tenanti drže poslednje provereno stanje do `graceUntil` | pročitati `message` |
+
+Nepotvrđeno u ovom vodiču: gde se u Centralnom adminu vidi ID klijenta, imena kontejnera u `infrastructure/hosted` (ovde su imena iz `docker-compose.yml`), i da li je ijedan
+korak izvršen na živom sistemu.
