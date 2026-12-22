@@ -339,6 +339,12 @@ describe('hub module routes refuse a tenant without the module', () => {
     expect(gated.length).toBeGreaterThanOrEqual(11);
   });
 
+  it('while the licence is active the payment page and the portal guide carry no licence field (control for the expired signal)', async () => {
+    const pay = await request(app.getHttpServer()).get(`/v1/payments/links/${licensed.get('hotel.card_payments')!.payToken}`).expect(200);
+    const portal = await request(app.getHttpServer()).get(`/v1/portal/${licensed.get('hotel.guest_portal')!.portalToken}`).expect(200);
+    expect([pay.body.licence, portal.body.licence]).toEqual([undefined, undefined]);
+  });
+
   // The licence ends for every tenant at once, as the Admin Panel would say it (signed). The hub's clock is moved past
   // the cache each time, so the new answer is the one asked for. Every route of GATES that has a gate is called, so a
   // write that is marked or coded as a read (or not marked at all and read as one) is a failing line below.
@@ -375,8 +381,22 @@ describe('hub module routes refuse a tenant without the module', () => {
         probe.refused(await probe.call(http, unlicensed));
       });
 
+      // The guest holds a valid link or token, so after a real expiry these two say why (403) instead of "not found".
+      const EXPIRY_SAYS_WHY = ['POST /v1/payments/links/:token/start', 'POST /v1/portal/:token/checkin'];
+
       it.each(routesOf('write'))('%s (write): refused even for the tenant that had the module', async (route) => {
-        ALL_PROBES[route].refused(await ALL_PROBES[route].call(http, tenantFor(route)));
+        const res = await ALL_PROBES[route].call(http, tenantFor(route));
+        (EXPIRY_SAYS_WHY.includes(route) ? notLicensed : ALL_PROBES[route].refused)(res);
+      });
+
+      it('the two guest routes that say why still answer the tenant without the module with the one 404', async () => {
+        for (const route of EXPIRY_SAYS_WHY) notFound(await ALL_PROBES[route].call(http, unlicensed));
+      });
+
+      it('the payment page and the portal guide stay readable and say the licence is expired', async () => {
+        const pay = await http().get(`/v1/payments/links/${licensed.get('hotel.card_payments')!.payToken}`).expect(200);
+        const portal = await http().get(`/v1/portal/${licensed.get('hotel.guest_portal')!.portalToken}`).expect(200);
+        expect([pay.body.licence, portal.body.licence]).toEqual(['expired', 'expired']);
       });
     });
 

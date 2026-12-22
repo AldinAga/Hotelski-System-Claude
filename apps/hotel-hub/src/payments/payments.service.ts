@@ -4,7 +4,7 @@ import type { CardLinkCreate, PaymentResult } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { DomainError } from '../domain-error';
-import { type Access, grants, TenantLicenceService } from '../licensing/tenant-licence.service';
+import { type Access, expiredWith, grants, TenantLicenceService } from '../licensing/tenant-licence.service';
 import { DeliveryService } from '../sync/delivery.service';
 import { NackError } from '../sync/handlers';
 import { MockPaymentProvider } from './mock-payment.provider';
@@ -21,6 +21,8 @@ export interface PaymentLinkView {
   reservationNumber: string;
   expiresAt: string;
   language: string;
+  /** Only after a real licence expiry: the page is readable, paying is closed. */
+  licence?: 'expired';
 }
 
 type LinkRow = {
@@ -96,7 +98,7 @@ export class PaymentsService {
   }
 
   async view(token: string): Promise<PaymentLinkView> {
-    const l = await this.byToken(token, 'read');
+    const { l, expired } = await this.byToken(token, 'read');
     return {
       status: l.status === 'pending' && l.expired ? 'expired' : l.status,
       amountMinor: minor(l.amount_minor),
@@ -104,12 +106,14 @@ export class PaymentsService {
       reservationNumber: l.reservation_number,
       expiresAt: new Date(l.expires_at).toISOString(),
       language: l.language,
+      // After a real licence expiry the page reads on, but paying is closed: the page hides the pay button.
+      ...(expired ? { licence: 'expired' as const } : {}),
     };
   }
 
   /** Hands the guest to the provider; the amount is the link's. */
   async start(token: string): Promise<{ redirectUrl: string }> {
-    const l = await this.byToken(token, 'write');
+    const { l } = await this.byToken(token, 'write');
     if (!this.provider) throw new DomainError('payments_unavailable', 'Plaćanje karticom trenutno nije dostupno.', 503);
     if (l.status !== 'pending' || l.expired) throw new DomainError('link_not_payable', 'Ovaj link se više ne može platiti.', 409);
     const base = (process.env.HUB_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
@@ -197,14 +201,19 @@ export class PaymentsService {
     return rows[0];
   }
 
-  private async byToken(token: string, access: Access): Promise<LinkRow> {
+  private async byToken(token: string, access: Access): Promise<{ l: LinkRow; expired: boolean }> {
     if (!TOKEN.test(token)) throw notFound();
     const hash = sha256Hex(token);
     const { rows } = await this.db.execute<LinkRow>(sql`SELECT ${LINK_COLUMNS} FROM payment_link WHERE token_hash = ${hash}`);
     const l = rows[0];
     if (!l || !timingSafeEqual(Buffer.from(l.token_hash, 'hex'), Buffer.from(hash, 'hex'))) throw notFound();
-    if (!grants(await this.licence.modules(l.tenant_id), CARD_PAYMENTS, access)) throw notFound();
-    return l;
+    const licence = await this.licence.modules(l.tenant_id);
+    if (!grants(licence, CARD_PAYMENTS, access)) {
+      // The guest holds a valid link, so the true reason is no secret; suspended and none stay the one 404.
+      if (expiredWith(licence, CARD_PAYMENTS)) throw new DomainError('module_not_licensed', 'Plaćanje trenutno nije dostupno.', 403);
+      throw notFound();
+    }
+    return { l, expired: licence.status === 'expired' };
   }
 
   private async decide(tx: Tx, l: LinkRow, status: 'paid' | 'failed' | 'expired', providerRef: string | null): Promise<void> {

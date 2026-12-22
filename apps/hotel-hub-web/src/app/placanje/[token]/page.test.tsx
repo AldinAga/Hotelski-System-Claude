@@ -44,6 +44,14 @@ describe('payment page /placanje/[token]', () => {
     expect(screen.getByRole('main')).toHaveAttribute('lang', 'en');
   });
 
+  it('after a real licence expiry a pending link is shown with a notice and no pay button', async () => {
+    hubAnswers(200, { ...LINK, licence: 'expired' });
+    render(await page());
+    expect(screen.getByText('12.500,00 RSD')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Plaćanje i prijava trenutno nisu dostupni');
+    expect(screen.queryByRole('button', { name: 'Plati karticom' })).toBeNull();
+  });
+
   it('the hub answering 404 (unknown, foreign or unlicensed link) is the not-found page', async () => {
     hubAnswers(404, { code: 'not_found', message: 'Nije pronađeno.', details: null });
     await expect(page()).rejects.toThrow(/NEXT_(HTTP_ERROR_FALLBACK;404|NOT_FOUND)/);

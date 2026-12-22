@@ -36,6 +36,22 @@ class ProbeController {
   }
 }
 
+// 'read' on the class only: a method that carries no mark of its own is still a write.
+@Controller('v1/public/:publicKey')
+@TenantModule('hotel.booking_engine', 'read')
+class ClassReadProbeController {
+  @Get('probe-class')
+  probeClass(@Req() req: Request) {
+    return { tenantId: tenantOf(req) };
+  }
+
+  @Get('probe-class-read')
+  @TenantModule('hotel.booking_engine', 'read')
+  probeClassRead(@Req() req: Request) {
+    return { tenantId: tenantOf(req) };
+  }
+}
+
 describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', () => {
   let app: INestApplication;
   let db: TestDb;
@@ -51,7 +67,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     process.env.HUB_ROOT_KEYSET = JSON.stringify(fake.rootKeySet);
     db = await createTestDb();
     // The probe controller sits in the root module, which imports TenantsModule as a feature module would.
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule, TenantsModule], controllers: [ProbeController] })
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule, TenantsModule], controllers: [ProbeController, ClassReadProbeController] })
       .overrideProvider(PG_POOL)
       .useValue(db.pool)
       .compile();
@@ -366,6 +382,27 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
   });
 
+  it('active, then expired, then expired again after a new check: the second expired keeps the modules too (reads stay open)', async () => {
+    const { id, clientId } = await tenant('a');
+    const ended = { currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' };
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core', 'hotel.website'], limits: {} });
+    await licence.modules(id);
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, ...ended });
+    const expired = { status: 'expired', modules: ['hotel.core', 'hotel.website'], limits: {} };
+    expect(await licence.modules(id)).toEqual(expired);
+
+    // Five minutes on the check is asked again and the Admin Panel says expired again (signed later, so it replaces the first).
+    await new Promise((r) => setTimeout(r, 5));
+    clock += LICENCE_CACHE_MS;
+    const hits = fake.hits();
+    expect(await licence.modules(id)).toEqual(expired);
+    expect(fake.hits()).toBeGreaterThan(hits);
+    expect((await db.pool.query('SELECT modules FROM tenant_licence WHERE tenant_id = $1', [id])).rows).toEqual([
+      { modules: ['hotel.core', 'hotel.website'] },
+    ]);
+  });
+
   it('an expired answer keeps no modules when no active answer came before it, or when the last one was suspended or none', async () => {
     const never = await tenant('a');
     const suspended = await tenant('b');
@@ -450,6 +487,22 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     expect([await status('pk_a', 'probe-read'), await status('pk_a', 'probe')]).toEqual([200, 200]);
     // No answer at all (none).
     expect([await status('pk_z', 'probe-read'), await status('pk_z', 'probe')]).toEqual([403, 403]);
+  });
+
+  it("@TenantModule: a 'read' on the class is not inherited by a method without its own mark: after a real expiry that method is 403", async () => {
+    const server = app.getHttpServer();
+    const expiredNow = await tenant('e', 'pk_e');
+    const active = await tenant('a', 'pk_a');
+    for (const t of [expiredNow, active]) {
+      fake.setAnswer(t.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core', 'hotel.booking_engine'], limits: {} });
+      await licence.modules(t.id);
+    }
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(expiredNow.clientId, { status: 'expired', modules: [], limits: {}, currentPeriodEnd: '2026-12-01T00:00:00.000Z' });
+    const status = async (key: string, path: string) => (await request(server).get(`/v1/public/${key}/${path}`)).status;
+    expect([await status('pk_e', 'probe-class-read'), await status('pk_e', 'probe-class')]).toEqual([200, 403]);
+    // Control: an active tenant passes both, so the 403 above is the access mark and not the module.
+    expect([await status('pk_a', 'probe-class-read'), await status('pk_a', 'probe-class')]).toEqual([200, 200]);
   });
 
   it('an active answer with limits that are not number-or-null is no answer (absent is forbidden, never unlimited)', async () => {

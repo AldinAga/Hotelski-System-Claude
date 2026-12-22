@@ -99,6 +99,11 @@ export function grants(l: TenantModules, module: string, access: Access): boolea
   return (l.status === 'active' || (access === 'read' && l.status === 'expired')) && l.modules.includes(module);
 }
 
+/** A real expiry that still holds `module`: a write is refused only because of the expiry, not because the tenant never had it. */
+export function expiredWith(l: TenantModules, module: string): boolean {
+  return l.status === 'expired' && l.modules.includes(module);
+}
+
 /** The last 401/403 from the Admin Panel, until an answer comes back. */
 export interface CredentialRefusal {
   httpStatus: number;

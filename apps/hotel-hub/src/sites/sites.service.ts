@@ -33,6 +33,8 @@ export interface ResolvedSite {
   slug: string;
   /** The tenant is active (or really expired: read only) with hotel.website; otherwise the site shows "temporarily unavailable". */
   available: boolean;
+  /** Only after a real licence expiry: reading stays open, booking is closed. */
+  licence?: 'expired';
   /** The live version's package; null when unavailable or never published. */
   live: SitePackage | null;
   /** Absolute base of the site's pages, for canonical and hreflang. */
@@ -191,12 +193,15 @@ export class SitesService {
     const t = rows[0];
     if (!t) throw notFound();
     // Reading the live site stays open after a real expiry ("Čitanje ostaje"); publishing and uploads arrive as sync frames and blobs, both write.
-    const available = grants(await this.licence.modules(t.id), WEBSITE_MODULE, 'read');
+    const answer = await this.licence.modules(t.id);
+    const available = grants(answer, WEBSITE_MODULE, 'read');
     const base = publicBase();
     return {
       tenantId: t.id,
       slug: t.slug,
       available,
+      // After a real expiry the site reads on, but nothing new can be booked: the booking page says so instead of failing.
+      ...(answer.status === 'expired' ? { licence: 'expired' as const } : {}),
       live: available ? t.package : null,
       siteUrl: 'host' in key ? `https://${key.host}` : `${base}/_t/${t.slug}`,
       bookingUrl: t.public_key ? `${base}/b/${encodeURIComponent(t.public_key)}` : null,

@@ -4,7 +4,7 @@ import { type Localized, parseHubToHotel, type PortalCheckin, type PortalInvite,
 import { sql } from 'drizzle-orm';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { DomainError } from '../domain-error';
-import { type Access, grants, TenantLicenceService } from '../licensing/tenant-licence.service';
+import { type Access, expiredWith, grants, TenantLicenceService } from '../licensing/tenant-licence.service';
 import { DeliveryService } from '../sync/delivery.service';
 import { NackError } from '../sync/handlers';
 
@@ -28,6 +28,8 @@ export interface PortalView {
   houseRules: Localized;
   /** The online check-in was sent; the page shows the guide only. */
   submitted: boolean;
+  /** Only after a real licence expiry: the guide is readable, the check-in is closed. */
+  licence?: 'expired';
 }
 
 // A type alias (an interface does not satisfy execute's Record<string, unknown>).
@@ -97,7 +99,7 @@ export class PortalService {
   // ---- the guest -----------------------------------------------------------
 
   async view(token: unknown): Promise<PortalView> {
-    const p = await this.find(token, 'read');
+    const { p, expired } = await this.find(token, 'read');
     return {
       reservationNumber: p.reservation_number,
       arrival: p.arrival,
@@ -106,6 +108,8 @@ export class PortalService {
       guide: p.guide,
       houseRules: p.house_rules,
       submitted: p.submitted,
+      // After a real licence expiry the guide reads on, but the check-in is closed: the page hides the form.
+      ...(expired ? { licence: 'expired' as const } : {}),
     };
   }
 
@@ -116,7 +120,7 @@ export class PortalService {
    * same key again answers 200, another key 409 checkin_submitted.
    */
   async checkin(token: unknown, raw: unknown): Promise<{ submittedAt: string }> {
-    const p = await this.find(token, 'write');
+    const { p } = await this.find(token, 'write');
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalid('body');
     const b = raw as Record<string, unknown>;
     if (typeof b.key !== 'string' || !KEY.test(b.key)) throw invalid('key');
@@ -166,7 +170,7 @@ export class PortalService {
   }
 
   /** The live portal of a token whose tenant has hotel.guest_portal; anything else is the one 404. `access` has no default. */
-  private async find(token: unknown, access: Access): Promise<PortalRow> {
+  private async find(token: unknown, access: Access): Promise<{ p: PortalRow; expired: boolean }> {
     if (typeof token !== 'string' || !TOKEN.test(token)) throw portalNotFound();
     const hash = sha256Hex(token);
     const { rows } = await this.db.execute<PortalRow>(sql`
@@ -176,7 +180,12 @@ export class PortalService {
        WHERE token_hash = ${hash} AND revoked_at IS NULL AND expires_at > now()`);
     const p = rows[0];
     if (!p || !sameHash(p.token_hash, hash)) throw portalNotFound();
-    if (!grants(await this.licence.modules(p.tenant_id), GUEST_PORTAL, access)) throw portalNotFound();
-    return p;
+    const licence = await this.licence.modules(p.tenant_id);
+    if (!grants(licence, GUEST_PORTAL, access)) {
+      // The guest holds a live token, so the true reason is no secret; suspended and none stay the one 404.
+      if (expiredWith(licence, GUEST_PORTAL)) throw new DomainError('module_not_licensed', 'Online prijava trenutno nije dostupna.', 403);
+      throw portalNotFound();
+    }
+    return { p, expired: licence.status === 'expired' };
   }
 }

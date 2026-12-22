@@ -11,6 +11,8 @@ interface PaymentLinkView {
   reservationNumber: string;
   expiresAt: string;
   language: string;
+  /** Set by the hub after a real licence expiry: the page reads, paying is closed. */
+  licence?: 'expired';
 }
 
 /** The link by the guest's token; an unknown, foreign or unlicensed link is the 404 page. */
@@ -38,7 +40,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ token:
     redirect(redirectUrl);
   }
 
-  const outcome = link.status === 'pending' ? null : t[link.status];
+  const outcome = link.status !== 'pending' ? t[link.status] : link.licence === 'expired' ? t.unavailable : null;
   return (
     // The link's language, whatever ?lang= the address had (the provider returns without it).
     <main style={PAGE_STYLE} lang={htmlLang(lang)}>

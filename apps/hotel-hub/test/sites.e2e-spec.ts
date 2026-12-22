@@ -239,17 +239,31 @@ describe('sites on the hub', () => {
     const d = await tenant('hotel-d');
     expect((await upload(d.auth, img)).status).toBe(204);
     const { rows } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [d.tenantId]);
+    // Signed later than the active answer the upload cached, or the older active one would stay in force and prove nothing.
+    await new Promise((r) => setTimeout(r, 5));
     fake.setAnswer(rows[0].client_id, { status: 'expired' });
     const licence = app.get(TenantLicenceService);
     // The upload above already asked the licence (active, cached): move past the cache so the new answer is read.
     licence.now = () => Date.now() + LICENCE_CACHE_MS + 1_000;
     try {
       expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-d`)).status).toBe(200);
+      // The licence really was expired when it served (not still the cached active answer) ...
+      expect((await db.pool.query('SELECT status FROM tenant_licence WHERE tenant_id = $1', [d.tenantId])).rows).toEqual([{ status: 'expired' }]);
+      // ... resolve says so, so the booking page can close itself (an active tenant carries no such field, below) ...
+      expect((await internal('/v1/sites/resolve?slug=hotel-d')).body).toMatchObject({ available: true, licence: 'expired' });
+      // ... a write is refused by the same answer ...
+      expect((await upload(d.auth, png('after expiry'))).status).toBe(403);
+      // ... and an expired answer with no active one before it keeps no module, so it serves nothing (same blob, own tenant_blob row).
+      const never = await tenant('hotel-never');
+      await db.pool.query('INSERT INTO tenant_blob (tenant_id, sha256) VALUES ($1, $2)', [never.tenantId, sha(img)]);
+      const { rows: nr } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [never.tenantId]);
+      fake.setAnswer(nr[0].client_id, { status: 'expired' });
+      expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-never`)).status).toBe(404);
     } finally {
       licence.now = Date.now;
     }
 
-    const e =await tenant('hotel-e');
+    const e = await tenant('hotel-e');
     expect((await upload(e.auth, img)).status).toBe(204);
     // The upload above cached the default answer: start past that cache so the answer with graceUntil is asked for.
     let clock = Date.now() + LICENCE_CACHE_MS + 1_000;
@@ -268,7 +282,8 @@ describe('sites on the hub', () => {
       fake.setDown(true);
       clock += 48 * 3_600_000; // two days without the Admin Panel: the licence's own term still runs
       expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(200);
-      expect((await internal('/v1/sites/resolve?slug=hotel-e')).body.available).toBe(true);
+      const stillActive = (await internal('/v1/sites/resolve?slug=hotel-e')).body;
+      expect([stillActive.available, stillActive.licence]).toEqual([true, undefined]);
       clock = graceUntil + LICENCE_CACHE_MS; // past graceUntil: closed, outage or not
       expect((await internal(`/v1/sites/media/${sha(img)}?slug=hotel-e`)).status).toBe(404);
       expect((await internal('/v1/sites/resolve?slug=hotel-e')).body.available).toBe(false);
