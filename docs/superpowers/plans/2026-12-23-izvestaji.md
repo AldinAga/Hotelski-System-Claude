@@ -27,7 +27,7 @@
 | Blok jedinice sa razlogom `maintenance`, `owner_use`, `other`, `channel` | `unit_block` (`0005`, `0031`), svaki blok drži `blocked = 1` u opsegu jedinice | Razlog dolazi samo odavde; `inventory_day.blocked` ga ne razlikuje. |
 | Noćenja: `stay` (`arrival`, `departure`, `adults`, `children`, `status`, `unit_id`, `unit_type_id`), `stay_night(price_minor)` | `0007`, `0009` | `sold` se vraća kod otkaza, no-show-a i ranog odlaska, pa je `sold` = noći živih boravaka. |
 | Zaduženja: `folio_line(kind, amount_minor, vat_rate_bp, business_date, night, source_type, reverses_line_id)`, nepromenljiva; ispravka je nova linija sa suprotnim znakom | `0010`, `0017` | Iznos je **sa PDV-om** (`vatOf` u `documents.service.ts` deli bruto sa `10000 + stopa`). Stopa se čuva na liniji u trenutku knjiženja. |
-| Boravišna taksa kao vrsta linije `tourist_tax` | `0010` (CHECK) | **Nijedan kod ne piše takvu liniju**: ručno zaduženje dozvoljava samo `service` i `fee` (`CHARGE_KINDS`), a `hotel.eturista` (1c) nije izgrađen. Izveštaj o taksi je do tada tačan, ali prikazuje 0 naplaćeno. |
+| Boravišna taksa kao vrsta linije `tourist_tax` | `0010` (CHECK) | **Nijedan kod ne piše takvu liniju**: ručno zaduženje dozvoljava samo `service` i `fee` (`CHARGE_KINDS`), a `hotel.eturista` (1c) nije izgrađen. Izveštaj o taksi je do tada tačan, ali prikazuje 0 zaduženo. |
 | Pravni profil: `legal_profile.vat_payer` | `0001`, `LegalProfileService` | Bez PDV obveznika nema razdvajanja PDV-a. |
 | Vremenska zona i valuta objekta: `property.timezone`, `property.currency` | `0001`, `localDate` u `inventory.service.ts` | Svi datumi u izveštajima su datumi objekta (`date`), ne trenuci. |
 | Opseg i datum u zahtevu: `rangeOf(from, to, max)` (422 `range_too_long`, `validation_failed`) | `rates.service.ts` | Koristi se bez izmene, sa novim maksimumom. |
@@ -43,24 +43,26 @@
 |---|---|
 | Jedinice u prodaji (`total`) | `inventory_day.total`; bez reda: broj aktivnih jedinica tog opsega (`unit.active`) |
 | Prodate noći (`sold`) | `inventory_day.sold` |
-| Van prodaje (`outOfService`) | `unit_block` sa razlogom `maintenance`, `owner_use`, `other`, po danu (`period @> dan`), opseg preko `unit.unit_type_id` |
+| Van prodaje (`outOfService` za `maintenance` i `other`, `ownerUse` za `owner_use`) | `unit_block` po danu (`period @> dan`), opseg preko `unit.unit_type_id` |
 | Noći prodate preko kanala (`channel`) | `unit_block` sa razlogom `channel` |
 | Prihod | `folio_line`, po `business_date`, vrsta ispravke je vrsta originala (`reverses_line_id`) |
 | PDV | stopa sa linije (`vat_rate_bp`) i `legal_profile.vat_payer`; računa ga `vatOf` |
 | Jedinica prihoda | `folio.stay_id` → `stay.unit_id` (bez jedinice: `stay.unit_type_id`) |
 | Noćenja po osobi | `stay.adults`, `stay.children` × noći boravka u statusu `in_house` ili `checked_out` |
-| Naplaćena taksa | `folio_line` vrste `tourist_tax` po `business_date`, sa ispravkama |
+| Zadužena taksa | `folio_line` vrste `tourist_tax` po `business_date`, sa ispravkama |
 | Dnevni izveštaj | `business_day.report` |
 
-`inventory_day.blocked` se ne čita za brojke; kontrolni test traži da je `channel + outOfService` jednako njemu na svakom redu.
+`inventory_day.blocked` se ne čita za brojke; kontrolni test traži da je `channel + outOfService + ownerUse` jednako njemu na svakom redu.
 
 **O2. Popunjenost.** Po danu i za opseg:
-- `available = total − outOfService` (jedinica van prodaje zbog kvara, vlasnika ili ručnog bloka nije na raspolaganju).
+- `outOfService` je samo `maintenance` i `other`; `owner_use` je zasebno (`ownerUse`, po jedinici `ownerUseNights`); `channel` je zasebno i ne smanjuje `available`.
+- `available = total − outOfService − ownerUse` (jedinica van prodaje zbog kvara, vlasnika ili ručnog bloka nije na raspolaganju).
+- Boravak u statusu `expected` nije prodaja: ne ulazi u `sold` ni u popunjenost, nego u `expected` (po danu) i `expectedNights` (po jedinici). Dnevni upit uzima `inventory_day.sold` (svi živi boravci) i oduzima najavljene noći iz `stay`.
 - `occupancyBp = round((sold + channel) × 10000 / available)`, u bazisnim poenima, polovina naviše; `null` kad je `available = 0`. Noć koju je prodao kanal je zauzeta noć, pa ulazi u brojilac i ostaje u imeniocu.
 - `soldOnlyBp = round(sold × 10000 / available)`: samo naše rezervacije. Prikazuju se oba, jer prihod od kanala u ovom sistemu ne postoji.
 - Opseg se sabira po noćima (zbir brojilaca / zbir imenilaca), nikad prosek dnevnih procenata.
-- Noć je kalendarski datum objekta; opseg je `[from, to)` kao u kalendaru. Dan sa `sold` iz budućnosti (`expected`) ulazi, jer je to prodaja.
-- Po jedinici: prodate noći iz `stay` (status `expected`, `in_house`, `checked_out`; presek `[arrival, departure)` sa opsegom), jedinice van prodaje i kanal iz `unit_block`. Boravak bez dodeljene jedinice ide u red „Bez jedinice“ po tipu. Zbir prodatih noći po redovima jednak je zbiru po danima.
+- Noć je kalendarski datum objekta; opseg je `[from, to)` kao u kalendaru. Dan sa najavljenim boravkom iz budućnosti prikazuje `expected`, ne `sold`.
+- Po jedinici: prodate noći iz `stay` (status `in_house`, `checked_out`), najavljene (`expected`) posebno; presek `[arrival, departure)` sa opsegom, jedinice van prodaje, vlasnik i kanal iz `unit_block`. Boravak bez dodeljene jedinice ide u red „Bez jedinice“ po tipu (nosi najavljene noći). Zbir prodatih, najavljenih i raspoloživih noći po redovima jednak je zbiru po danima samo dok se broj aktivnih jedinica u opsegu ne menja: `availableNights` po jedinici je stanje jedinica SADA, ne iz `inventory_day`. Servis ne sme da prikaže oba zbira kao usaglašena.
 
 **O3. Prihod.**
 - Osnova je `business_date` (dan knjiženja), isto kao `AuditReport`, jer se tako slaže sa računima i zatvorenim danom. Noć koja je proknjižena pri odjavi ide na dan odjave.
@@ -112,7 +114,7 @@ Sat `NOW = 2026-11-02T08:00Z` (`front-desk.ts`), pa `fd.reset()` (moduli `hotel.
 - Tip `A` sa jedinicama `A1`, `A2` (`fd.pricedType('A', 2, 1_000_000)`), jedinica `B1` bez tipa (`scope_kind = 'unit'`, cena 1_000_000 u istom planu).
 - `S1`: `A1`, dolazak `2026-11-02`, odlazak `2026-11-05`, 2 odrasla i 1 dete, prijavljen (`fd.inHouse`).
 - `S2`: tip `A`, bez jedinice, `2026-11-04` → `2026-11-06`, 2 odrasla (`fd.bookStay`, ostaje `expected`).
-- Blok `maintenance` na `A2` za `[2026-11-03, 2026-11-04)`; blok `channel` na `B1` za `[2026-11-02, 2026-11-04)`.
+- Blokovi: `maintenance` na `A2` za `[2026-11-03, 2026-11-04)`, `owner_use` na `A2` za `[2026-11-02, 2026-11-03)`, `channel` na `B1` za `[2026-11-02, 2026-11-04)`, `other` na `B1` za `[2026-11-04, 2026-11-05)`.
 - Pravni profil: `vatPayer = true`; podešavanja: `accommodationVatBp = 2000`, `vatRatesBp = [1000, 2000]`.
 - Sat na `2026-11-03T08:00Z`: zatvara se dan `2026-11-02` (otvoren postaje `2026-11-03`).
 - Dok je otvoren `2026-11-03`: ručno zaduženje na `S1`, `service`, 110_000, stopa 1000 (dobija poslovni datum `2026-11-03`).
@@ -163,12 +165,12 @@ Očekivane vrednosti (ručno): vidi Zadatke 2, 3, 4.
   ```ts
   export type Queryable = Pick<Db, 'execute'>;
   export interface OccupancyDay {
-    day: string; total: number; outOfService: number; channel: number; sold: number;
+    day: string; total: number; outOfService: number; ownerUse: number; channel: number; sold: number; expected: number;
     available: number; occupancyBp: number | null; soldOnlyBp: number | null;
   }
   export interface OccupancyUnitRow {
     unitId: string | null; unitTypeId: string | null; name: string; typeName: string | null;
-    soldNights: number; outOfServiceNights: number; channelNights: number; availableNights: number;
+    soldNights: number; expectedNights: number; outOfServiceNights: number; ownerUseNights: number; channelNights: number; availableNights: number;
     occupancyBp: number | null;
   }
   export function occupancyDays(q: Queryable, propertyId: string, from: string, to: string): Promise<OccupancyDay[]>;
@@ -181,27 +183,29 @@ Očekivane vrednosti (ručno): vidi Zadatke 2, 3, 4.
 
 **Očekivano za fikturu, opseg `[2026-11-02, 2026-11-06)`:**
 
-| Dan | total | outOfService | channel | sold | available | occupancyBp | soldOnlyBp |
-|---|---|---|---|---|---|---|---|
-| 11-02 | 3 | 0 | 1 | 1 | 3 | 6667 | 3333 |
-| 11-03 | 3 | 1 | 1 | 1 | 2 | 10000 | 5000 |
-| 11-04 | 3 | 0 | 0 | 2 | 3 | 6667 | 6667 |
-| 11-05 | 3 | 0 | 0 | 1 | 3 | 3333 | 3333 |
-| Zbir | 12 | 1 | 2 | 5 | 11 | 6364 | 4545 |
+| Dan | total | outOfService | ownerUse | channel | sold | expected | available | occupancyBp | soldOnlyBp |
+|---|---|---|---|---|---|---|---|---|---|
+| 11-02 | 3 | 0 | 1 | 1 | 1 | 0 | 2 | 10000 | 5000 |
+| 11-03 | 3 | 1 | 0 | 1 | 1 | 0 | 2 | 10000 | 5000 |
+| 11-04 | 3 | 1 | 0 | 0 | 1 | 1 | 2 | 5000 | 5000 |
+| 11-05 | 3 | 0 | 0 | 0 | 0 | 1 | 3 | 0 | 0 |
+| Zbir | 12 | 2 | 1 | 2 | 3 | 2 | 9 | 5556 | 3333 |
 
-Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato 0; `B1` kanal 2, dostupno 4; „Bez jedinice“ (tip `A`) prodato 2. Zbir prodatih po redovima = 5.
+Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1 (maintenance), vlasnik 1, dostupno 2; `B1` van prodaje 1 (other), kanal 2, dostupno 3; „Bez jedinice“ (tip `A`) najavljeno 2. Zbir prodatih po redovima = 3, najavljenih 2, raspoloživih 9. Prosek dnevnih procenata je 6250, pogrešna formula.
 
 - [ ] **Korak 1: Testovi** (`reports-occupancy.e2e-spec.ts`, upiti se zovu direktno nad bazom kroz `fd.sql`/`app.get(DB)`):
   - `dnevni redovi se slažu sa tabelom iz plana` (svih 4 reda, sve kolone)
-  - `zbir za opseg je 5 prodatih, 11 raspoloživih, 6364 bp (zbir brojilaca, ne prosek procenata)`; prosek dnevnih (6667+10000+6667+3333)/4 = 6667 mora da se razlikuje od 6364, pa test pada na pogrešnoj formuli
-  - `blok maintenance smanjuje available, blok channel ne smanjuje` (11-03: available 2, ne 1)
-  - `channel + outOfService je jednako inventory_day.blocked na svakom redu` (nezavisna kontrola ledgera)
-  - `sold je jednako broju noći živih boravaka u opsegu` (`stay` presek, status `expected|in_house|checked_out`)
+  - `zbir za opseg je 3 prodate i 2 najavljene noći, 9 raspoloživih, 5556 bp (zbir brojilaca, ne prosek procenata)`; prosek dnevnih (10000+10000+5000+0)/4 = 6250 mora da se razlikuje od 5556, pa test pada na pogrešnoj formuli
+  - `maintenance i other smanjuju available kao outOfService, owner_use kao ownerUse, channel ga ne smanjuje` (11-03: available 2, ne 1)
+  - `channel + outOfService + ownerUse je jednako inventory_day.blocked na svakom redu` (nezavisna kontrola ledgera)
+  - `sold je broj noći boravaka u kući ili odjavljenih, expected broj noći najavljenih` (`stay` presek)
+  - `po jedinici: period koji seče boravak i blokove` i zbir po jedinicama = zbir po danima za sva tri perioda; `expectedNights` jedinice sa dodeljenom jedinicom (S1 u `expected`: A-1 prodato 0, najavljeno 3)
+  - `jedinica deaktivirana usred opsega: po danu 9, po jedinici 7` (fiksira razliku, ne usklađuje je)
   - `dan bez reda u inventory_day ima total aktivnih jedinica i sold 0` (opseg `[2026-12-01, 2026-12-03)`, 3 i 3)
-  - `otkazan boravak, no-show i rani odlazak ne ulaze u sold` (otkaži `S2`, `sold` na 11-04 pada na 1)
+  - `otkazan boravak, no-show i rani odlazak ne ulaze u sold` (otkaži `S2`: `expected` na 11-04 i 11-05 pada na 0, `sold` ostaje 1)
   - `deaktivirana jedinica sa istorijom: red postoji, availableNights 0, occupancyBp null`
-  - `po jedinici: zbir prodatih noći jednak je zbiru po danima` i red „Bez jedinice“ sa 2
-  - `A2 ima outOfServiceNights 1, B1 ima channelNights 2`
+  - `po jedinici: zbir prodatih noći jednak je zbiru po danima` i red „Bez jedinice“ sa 2 najavljene noći
+  - `A2 ima outOfServiceNights 1 i ownerUseNights 1, B1 ima outOfServiceNights 1 i channelNights 2`
   - `noć odlaska nije prodata noć` (`S1` odlazi 11-05, na 11-05 sold nema `S1`)
   - `tuđi objekat ne menja rezultat` (vidi Zadatak 5; ovde samo da svaki upit ima `property_id`: drugi `propertyId` daje nule)
 - [ ] **Korak 2:** fikstura i pomoćnik za blok sa kanalom; implementacija.
@@ -242,7 +246,7 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato
 | Usluga 11-03 (stopa 1000) | 110_000 | 10_000 | 100_000 |
 | Ukupno | 2_110_000 | 343_334 | 1_766_666 |
 
-`throughDay = 2026-11-04`. Prodate noći u `[11-02, 11-04)`: 2; available: 3 + 2 = 5. `ADR = 833_333`, `RevPAR = round(1_666_666 / 5) = 333_333`.
+`throughDay = 2026-11-04`. Prodate noći u `[11-02, 11-04)`: 2; available: 2 + 2 = 4 (11-02: 3 − 1 owner_use, 11-03: 3 − 1 maintenance). `ADR = 833_333`, `RevPAR = round(1_666_666 / 4) = 416_667` (416_666,5 zaokruženo od nule). Posle zatvaranja 11-04 sa no-show naknadom: ADR bez naknade 833_333, sa njom 1_111_111 (3_333_332 / 3).
 
 - [ ] **Korak 1: Testovi** (`reports-revenue.e2e-spec.ts`):
   - `bruto, PDV i osnovica po danu slažu se sa tabelom` (166_667 je 1_000_000 × 2000 / 12000 = 166_666,67 zaokruženo naviše; pada ako je PDV računat kao `bruto × stopa / 10000`, što daje 200_000)
@@ -255,7 +259,7 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato
   - `boravišna taksa i depozit nisu prihod` (SQL umetnuta `tourist_tax` linija ne ulazi u `revenueRows`, ulazi u `otherChargesRows`)
   - `prihod po jedinici: A1 ima 1_000_000 + 1_000_000 smeštaja i 110_000 usluge, red bez jedinice nema ništa`
   - `zbir po jedinicama jednak je zbiru po danima na minor` (grupe istog nivoa, bez razlike u zaokruživanju)
-  - `ADR 833_333 i RevPAR 333_333 za [11-02, 11-04), a otvoreni dan 11-04 ne ulazi u imenilac`
+  - `ADR 833_333 i RevPAR 416_667 za [11-02, 11-04), a otvoreni dan 11-04 ne ulazi u imenilac`
   - `zbir roomRevenue iz business_day.report za zatvorene dane jednak je smeštaju (bruto) iz revenueRows` (11-02 i 11-03: 2_000_000; kontrola protiv postojećeg `AuditReport`)
   - `plan upita može da koristi folio_line_business_date_idx` (u transakciji `SET LOCAL enable_seqscan = off`, `EXPLAIN` sadrži naziv indeksa; dokazuje da indeks postoji i služi opsegu, ne da ga planer uvek bira)
 - [ ] **Korak 2:** implementacija.
@@ -278,21 +282,21 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato
   ```ts
   export interface PersonNightsDay { day: string; adultNights: number; childNights: number }
   export function personNights(q: Queryable, propertyId: string, from: string, to: string): Promise<PersonNightsDay[]>;
-  export function touristTaxCollected(q: Queryable, propertyId: string, from: string, to: string): Promise<Array<{ day: string; collectedMinor: number }>>;
+  export function touristTaxCharged(q: Queryable, propertyId: string, from: string, to: string): Promise<Array<{ day: string; chargedMinor: number }>>;
   ```
 - `personNights`: `stay s CROSS JOIN LATERAL generate_series(greatest(s.arrival, $from), least(s.departure, $to) − 1, '1 day')`, uslov `s.property_id = $1 AND s.arrival < $to AND s.departure > $from AND s.status IN ('in_house','checked_out')`, `sum(s.adults)`, `sum(s.children)` po danu. Poziva se sa `to = throughDay` (noć otvorenog dana se još ne računa).
-- `touristTaxCollected`: linije `tourist_tax` (po vrsti originala) po `business_date`, zbir sa ispravkama.
+- `touristTaxCharged`: linije `tourist_tax` (po vrsti originala) po `business_date`, zbir sa ispravkama. To je zaduženje, ne naplata: naplata je uplata, a ne linija.
 - Brojke su rezervisani gosti (`stay.adults`, `stay.children`). Prijavljeni gosti, starost i oslobođenja ne postoje u modelu; zakonska prijava ostaje u 1c (`hotel.eturista`).
 
-**Očekivano za fikturu, opseg `[2026-11-02, 2026-11-04)`:** po danu 2 odrasle noći i 1 dečja noć (samo `S1`; `S2` je `expected`), zbir 4 i 2. Naplaćeno: umetnute dve linije `tourist_tax` 11-03 (30_000 i 20_000) i ispravka od −20_000 na 11-03: `collectedMinor` 11-03 je 30_000.
+**Očekivano za fikturu, opseg `[2026-11-02, 2026-11-04)`:** po danu 2 odrasle noći i 1 dečja noć (samo `S1`; `S2` je `expected`), zbir 4 i 2. Zaduženo: umetnute dve linije `tourist_tax` 11-03 (30_000 i 20_000) i ispravka od −20_000 na 11-03: `chargedMinor` 11-03 je 30_000.
 
 - [ ] **Korak 1: Testovi** (`reports-tax.e2e-spec.ts`):
   - `noći po osobi: 2 odrasle i 1 dete po danu za S1, S2 se ne broji jer je expected` (pada ako se `expected` uključi: 4 odrasle na 11-04)
   - `noć odlaska se ne broji` (S1 odlazi 11-05; opseg do 11-06 ne daje noć 11-05 za S1)
   - `boravak koji prelazi početak i kraj opsega se seče na opseg`
   - `otkazan i no-show boravak se ne broji`
-  - `naplaćena taksa: ispravka se oduzima na svoj dan, 11-03 je 30_000`
-  - `bez ijedne tourist_tax linije collectedMinor je 0 za svaki dan, a ne greška` (stvarno stanje do izgradnje 1c)
+  - `zadužena taksa: ispravka se oduzima na svoj dan, 11-03 je 30_000`
+  - `bez ijedne tourist_tax linije chargedMinor je 0 za svaki dan, a ne greška` (stvarno stanje do izgradnje 1c)
   - `tuđi objekat se ne računa`
 - [ ] **Korak 2:** implementacija.
 - [ ] **Korak 3:** commit, push, CI zelen; mutacija: `IN ('in_house','checked_out')` zamenjeno za `NOT IN ('cancelled')`.
@@ -324,8 +328,8 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato
   }
   export interface TouristTaxReport {
     from: string; to: string; granularity: 'day' | 'month'; throughDay: string;
-    periods: Array<{ period: string; adultNights: number; childNights: number; collectedMinor: number }>;
-    totals: { adultNights: number; childNights: number; collectedMinor: number };
+    periods: Array<{ period: string; adultNights: number; childNights: number; chargedMinor: number }>;
+    totals: { adultNights: number; childNights: number; chargedMinor: number };
   }
   export interface DailyRow { day: string; mode: 'manual' | 'auto'; closedAt: string; arrivals: number; departures: number; inHouse: number; noShows: number; roomRevenueMinor: number; chargesByKindMinor: Record<string, number>; paymentsByMethodMinor: Record<string, number> }
   // ReportsService
@@ -340,10 +344,10 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato
 - [ ] **Korak 1: Testovi** (`test/reports.e2e-spec.ts`, fikstura iz Zadatka 2):
   - Sadržaj:
     - `occupancy: odgovor se slaže sa tabelom iz Zadatka 2 (dani, zbir, jedinice)`
-    - `revenue: zbirevi, ADR 833_333, RevPAR 333_333, throughDay 2026-11-04, period 11-04 ima complete false`
+    - `revenue: zbirevi, ADR 833_333, RevPAR 416_667, throughDay 2026-11-04, period 11-04 ima complete false`
     - `revenue po mesecu: jedan period 2026-11-01 čiji je zbir jednak zbiru dnevnih` (bruto, PDV i osnovica)
     - `revenue: jedinice se slažu sa Zadatkom 3 i zbir po jedinicama jednak je zbiru po periodima`
-    - `tourist-tax: noćenja i naplaćeno iz Zadatka 4, throughDay 2026-11-04`
+    - `tourist-tax: noćenja i zaduženo iz Zadatka 4, throughDay 2026-11-04`
     - `daily: dva zatvorena dana sa roomRevenueMinor 1_000_000 svaki`
     - `datum bez reda u business_day: sistem bez otvorenog dana koristi današnji datum objekta` (novi `reset`, bez ijednog pisanja; `throughDay` je današnji datum)
     - `čitanje izveštaja ne piše ništa`: broji redove u `audit_log`, `business_day` i `inventory_day` pre i posle poziva sva četiri izveštaja na novoj instalaciji (bez otvorenog dana); brojevi su isti
@@ -391,7 +395,7 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1, dostupno 3, prodato
   - Popunjenost, deo 2 (jedinice, odvojeno praznim redom): `Jedinica;Tip;Prodato;Van prodaje;Preko kanala;Raspoloživo;Popunjenost %`.
   - Prihod, deo 1 (periodi): `Period;Kompletan;Smeštaj bruto;Smeštaj PDV;Smeštaj osnovica;Ostalo bruto;Ostalo PDV;Ostalo osnovica;Ukupno bruto;Ukupno PDV;Ukupno osnovica`.
   - Prihod, deo 2 (jedinice): `Jedinica;Smeštaj bruto;Smeštaj osnovica;Ostalo bruto;Ostalo osnovica;Ukupno bruto;Ukupno osnovica`.
-  - Taksa: `Period;Noći odraslih;Noći dece;Naplaćeno`.
+  - Taksa: `Period;Noći odraslih;Noći dece;Zaduženo`.
   - Dani: `Dan;Način;Dolasci;Odlasci;U objektu;Nisu došli;Smeštaj`, pa po jedna kolona za svaku vrstu zaduženja i način plaćanja koji postoji u opsegu (zaglavlje je unija ključeva, redovi bez ključa imaju 0,00).
 
 - [ ] **Korak 1: Testovi** (`reports-csv.e2e-spec.ts`):
@@ -483,7 +487,7 @@ Izostavljeno: nov dnevni izveštaj (postoji `AuditReport`); PDF; zakazani i mejl
 
 ## Šta nije provereno
 
-- Ništa od ovoga nije pokrenuto: nema `pnpm`, Docker-a ni CI-ja u ovoj sesiji. SQL iz opisa upita je napisan čitanjem migracija `0005`, `0007`, `0009`, `0010`, `0017`, `0031`, nije izvršen; nazivi kolona i spojevi mogu tražiti ispravku.
+- Zadaci 1–4 su izvršeni u CI-ju (PR #32, zeleno na `69d44af`); Zadaci 5–8 nisu pokrenuti: nema `pnpm`, Docker-a ni CI-ja u ovoj sesiji. SQL iz opisa upita je napisan čitanjem migracija `0005`, `0007`, `0009`, `0010`, `0017`, `0031`, nije izvršen; nazivi kolona i spojevi mogu tražiti ispravku.
 - Očekivane brojke u tabelama su izračunate rukom iz fikture. Treba ih potvrditi prvim pokretanjem, i ako se razlikuju, prvo proveriti fikturu, ne brojku.
 - Nije proverena stvarna mogućnost pravljenja bloka sa razlogom `channel` kroz postojeće servise u testu (`UnitBlocksService`, `IcalFeedsService`); pomoćnik `blockChannelNights` je pretpostavka.
 - Nije proveren oblik `reset({ modules })` i `shiftLicence` za sve slučajeve licence u Zadatku 5; uzeti su iz `test/front-desk.ts` i ranijih planova.

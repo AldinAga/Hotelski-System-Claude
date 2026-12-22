@@ -19,7 +19,7 @@ Zajednička fikstura (`test/reports-fixture.ts`) pravi stanje iz plana kroz API 
 
 **Najava nije prodaja.** Boravak u statusu `expected` ne ulazi u `sold` ni u popunjenost; prikazuje se kao `expected` (po danu) i `expectedNights` (po jedinici). Dnevni upit uzima iz `inventory_day.sold` sve žive boravke i oduzima najavljene noći iz `stay`; upit po jedinici broji `in_house` i `checked_out` kao prodato, a `expected` posebno. Red „Bez jedinice“ sada nosi najavljene noći (prodatih nema dok boravak nema jedinicu i nije stigao). `personNights` je to već radio (samo `in_house` i `checked_out`), pa je ujednačen bez izmene koda.
 
-**Raspoložive noći.** Dnevni `inventory_day.total` je istina. Zbir `availableNights` po jedinicama jednak je zbiru `available` po danima za isti opseg (test za novembar: 87 = 90 − 3). Razlika je moguća samo kad se broj jedinica menja usred opsega (jedinica dodata ili deaktivirana posle početka): dnevni red čuva stanje tog dana, red po jedinici broji današnje stanje jedinice za ceo opseg.
+**Raspoložive noći.** Dnevni `available` polazi od `inventory_day.total` (stanje tog dana). `availableNights` po jedinici se NE čita iz `inventory_day`: to je `(to − from) − outOfService − ownerUse` za jedinice koje su aktivne SADA (0 za neaktivnu). Zato je zbir po jedinicama jednak zbiru po danima samo dok se broj aktivnih jedinica u opsegu ne menja (test za novembar: 87 = 90 − 3; naslov testa to sada kaže). Kad se jedinica doda ili deaktivira usred opsega, brojke se razlaze: test „jedinica deaktivirana usred opsega“ fiksira da je za 11-02..11-06 po danu 9, a po jedinici 4 + 0 + 3 = 7. Izvođenje formule po jedinici iz dnevnog `total` nije jednostavno (`total` je po tipu, ne po jedinici), pa je razlika dokumentovana, ne uklonjena: servis (zadatak 5) ne sme da prikaže oba zbira kao usaglašena, nego jedan izvor po prikazu (zbir po danima za ukupnu popunjenost, red po jedinici samo uz napomenu da je to sadašnje stanje jedinice).
 
 **PDV.** `splitRow` računa PDV jednom po grupi (dan, jedinica, vrsta, stopa, no-show) funkcijom `vatOf`. Izdati dokument zaokružuje jednom po stopi na zbiru svih svojih linija, pa zbir PDV-a izveštaja i zbir izdatih dokumenata mogu da se razlikuju do 1 minor po grupi (test „izveštaj sabira PDV po grupi“ to beleži: dve grupe po 3 minor pri 2000 bp daju 1 + 1, dokument sa obe linije daje 1). Dokument se ne može rekonstruisati iz `folio_line` bez veze linija–dokument, pa je razlika dokumentovana, a ne uklonjena.
 
@@ -27,7 +27,7 @@ Pitanje za računovođu: da li je u izveštaju prihvatljivo da PDV po stopi odst
 
 **Storno.** `@platform/money` (`Math.round`, verzija 0.2.1) zaokružuje polovinu naviše: 3 minor pri 2000 bp daje PDV 1 i osnovicu 2, ali −3 daje PDV −0 (i osnovicu −3). Ispravka na kasniji dan je zasebna grupa, pa je original ostavljao 1 minor PDV-a. `splitRow` sada deli negativnu grupu kao ogledalo apsolutne vrednosti (−3 daje PDV −1, osnovicu −2), pa original i storno daju zbir 0. Nije proveravano kako izdati dokument beleži storno, pa poklapanje iz prethodne tačke za storno nije potvrđeno. Test: „storno neparnog iznosa“.
 
-**Preimenovanje.** `touristTaxCollected` je `touristTaxCharged`, `collectedMinor` je `chargedMinor`: linija `tourist_tax` je zaduženje, naplata je uplata. Plan u `docs/superpowers/plans/2026-12-23-izvestaji.md` još koristi staro ime (nije menjan u ovom koraku).
+**Preimenovanje.** `touristTaxCollected` je `touristTaxCharged`, `collectedMinor` je `chargedMinor`: linija `tourist_tax` je zaduženje, naplata je uplata. Plan u `docs/superpowers/plans/2026-12-23-izvestaji.md` je usklađen: novo ime, nove brojke popunjenosti i RevPAR-a, blokovi `owner_use` i `other`, polje `expected`.
 
 ## Pooštreni testovi
 
@@ -37,6 +37,10 @@ Pitanje za računovođu: da li je u izveštaju prihvatljivo da PDV po stopi odst
 - Odjavljen boravak (`checked_out`) se broji kao prodat po danima i po jedinici; pada ako se status izbaci iz upita.
 - `EXPLAIN` traži čvor indeksa `folio_line_business_date_idx`, a odmah posle njega `Index Cond` sa `property_id` i oba kraja opsega.
 - Stranac sa najavljenim boravkom ne utiče na naše `expected`.
+- Stranac ima i najavljen boravak BEZ jedinice (tuđi tip, 11-02..11-04): jedini red koji kroz CTE `nights` stiže u granu „Bez jedinice“. Test traži da naš red „Bez jedinice“ ostane jedan, sa našim tipom i 2 najavljene noći; ako se `s.property_id` obriše iz `nights`, pada.
+- `expectedNights` jedinice sa dodeljenom jedinicom: S1 vraćen u `expected` daje na A-1 `soldNights 0` i `expectedNights 3`.
+- Zbir po jedinicama i po danima za sva tri „sečena“ perioda, za svih šest veličina (prodato, najavljeno, kanal, van prodaje, vlasnik, raspoloživo).
+- Prihod bez no-show naknade: ADR sa naknadom je tačno `1_111_111` (3_333_332 / 3), ne samo „različit od 833_333“.
 - BOM u `csv.ts` i `csv.spec.ts` je sada `﻿` (u izvoru je bio nevidljiv znak); nijedan fajl ovog PR-a ne počinje BOM-om.
 
 ## Ostaje za servis (zadatak 5)
@@ -63,7 +67,15 @@ Pitanje za računovođu: da li je u izveštaju prihvatljivo da PDV po stopi odst
 
 ## Šta nije pokrenuto
 
-Ništa. Na računaru nema `pnpm`, Dockera ni baze: ni testovi, ni `typecheck`, ni SQL nisu izvršeni; prva provera je CI. Mutacije (`reason NOT IN ('channel', 'owner_use')` u `= 'maintenance'`, `l.source_type` umesto `o.source_type`, izbacivanje `checked_out`, `<=` umesto `<` na kraju opsega) su razmatrane čitanjem, ne izvršene.
+Na računaru nema `pnpm`, Dockera ni baze: ni testovi, ni `typecheck`, ni SQL nisu izvršeni lokalno. CI je izvršio kod do `69d44af` i prošao zeleno (PR #32); izmene posle toga (druga runda pregleda: fikstura sa stranim boravkom bez jedinice, tri testa popunjenosti, tačna vrednost ADR-a sa no-show naknadom, ovaj izveštaj i plan) CI još nije video. Mutacije (`reason NOT IN ('channel', 'owner_use')` u `= 'maintenance'`, `l.source_type` umesto `o.source_type`, izbacivanje `checked_out`, `<=` umesto `<` na kraju opsega) su razmatrane čitanjem, ne izvršene.
+
+## Izolacija e2e specova (withForeignProperty)
+
+`withForeignProperty` skida globalni indeks `property_singleton` i umeće drugi objekat, pa bi paralelan spec nad istom bazom video dva objekta. Provereno u konfiguraciji: `apps/hotel-api/jest.config.ts` ima `maxWorkers: 1`, a `pnpm test` ide kroz `turbo run test --concurrency=1`; CI poziva samo `pnpm test`. Jedan Jest proces izvršava specove jedan za drugim nad jednom bazom (`hotel_test_1`, uz `HOTEL_TEST_DB_PREFIX` po CI pokretanju), a testovi unutar fajla idu redom. Nema paralelnog izvršavanja, pa nalaz nije blokirajući. Čak i sa više radnika baza je po radniku (`hotel_test_${JEST_WORKER_ID}`), a jedan radnik izvršava specove redom, pa bi se preklapanje desilo samo kad bi dva radnika delila bazu, što `createTestDb` ne dozvoljava. Ostaje rizik samo ako proces umre usred poziva (`finally` se ne izvrši): indeks `property_singleton` tada nedostaje u toj bazi do njenog ponovnog stvaranja; u CI-ju je baza nova za svako pokretanje.
+
+## `personNights` i polje `expected`
+
+Plan ni izveštaj ne traže `expected` u `personNights`: noćenja po osobi su samo `in_house` i `checked_out`, a test „S2 se ne broji jer je expected“ to već proverava. Polje nije dodato.
 
 ## Rizici pri prvom pokretanju
 

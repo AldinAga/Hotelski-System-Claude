@@ -148,6 +148,14 @@ async function insertForeignData(fd: FrontDesk, p: string): Promise<void> {
      VALUES ($1, $2, $3, $4, '2026-11-02', '2026-11-04', 4, 2, $5, 'in_house') RETURNING id`,
     [p, reservation, type, unit, plan],
   );
+  // A stay without a unit, announced, of the foreign type: the only row that reaches the "Bez jedinice"
+  // branch through the `nights` CTE, so a lost s.property_id there shows in our units(). The ledger
+  // below counts it in `sold` (the ledger counts every live stay), hence 4 and not 3.
+  await fd.sql(
+    `INSERT INTO stay (property_id, reservation_id, unit_type_id, unit_id, arrival, departure, adults, children, rate_plan_id, status)
+     VALUES ($1, $2, $3, NULL, '2026-11-02', '2026-11-04', 1, 0, $4, 'expected')`,
+    [p, reservation, type, plan],
+  );
   const folio = await one(`INSERT INTO folio (property_id, stay_id, reservation_id) VALUES ($1, $2, $3) RETURNING id`, [p, stay, reservation]);
   await fd.sql(
     `INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date, night, source_type)
@@ -157,7 +165,7 @@ async function insertForeignData(fd: FrontDesk, p: string): Promise<void> {
   );
   await fd.sql(
     `INSERT INTO inventory_day (property_id, scope_kind, scope_id, day, total, sold, blocked)
-     VALUES ($1, 'unit_type', $2, '2026-11-02', 5, 3, 1), ($1, 'unit_type', $2, '2026-11-03', 5, 3, 1)`,
+     VALUES ($1, 'unit_type', $2, '2026-11-02', 5, 4, 1), ($1, 'unit_type', $2, '2026-11-03', 5, 4, 1)`,
     [p, type],
   );
   await fd.sql(
