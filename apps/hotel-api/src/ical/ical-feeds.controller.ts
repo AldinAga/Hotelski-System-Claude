@@ -49,7 +49,7 @@ export class IcalFeedsController {
   @Post(':id/refresh')
   @HttpCode(200)
   @Roles('owner', 'manager', 'receptionist')
-  @LicensedAction(ICAL_MODULE, 'ical.refresh')
+  @LicensedAction(ICAL_MODULE, 'ical.view')
   refresh(@Param('id') id: string): Promise<IcalFeedView> {
     return this.sync.refreshNow(id);
   }
