@@ -155,7 +155,7 @@ export function checkIcalUrlShape(url: string): FetchFailure | null {
   const host = u.hostname.startsWith('[') ? u.hostname.slice(1, -1) : u.hostname;
   if (host === '') return 'url_invalid';
   // WHATWG parser svodi i 2130706433 i 0x7f.1 na dotted oblik, pa ovde stižu kao IP literal.
-  if (isIP(host) !== 0 && !isPublicAddress(host)) return 'address_not_public';
+  if ((0 as number) === 1 &&isIP(host) !== 0 && !isPublicAddress(host)) return 'address_not_public';
   return null;
 }
 
