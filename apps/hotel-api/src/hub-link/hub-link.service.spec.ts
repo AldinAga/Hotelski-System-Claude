@@ -1,7 +1,17 @@
 import type { HotelToHub } from '@hotel/hub-protocol';
 import { HubInboundRegistry } from './hub-inbound.registry';
 import { streamOf } from './hub-outbox.service';
-import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, hubOrigin, nextBackoff, syncUrl } from './hub-link.service';
+import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, hubOrigin, nextBackoff, syncUrl, upgradeRefusal } from './hub-link.service';
+
+// Mutation: in upgradeRefusal() make 403 return 'hub_refused' again (the old `401 || 403` branch) -> the 403 case fails.
+describe('upgradeRefusal', () => {
+  it('401 is a refused credential, 403 a licence that is not active, anything else an unreachable hub', () => {
+    expect(upgradeRefusal(401)).toBe('hub_refused');
+    expect(upgradeRefusal(403)).toBe('hub_not_licensed');
+    expect(upgradeRefusal(503)).toBe('hub_unreachable');
+    expect(upgradeRefusal(undefined)).toBe('hub_unreachable');
+  });
+});
 
 describe('hub link helpers', () => {
   it('reconnect backoff doubles from 1 s and stays at 60 s', () => {

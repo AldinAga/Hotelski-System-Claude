@@ -3,6 +3,8 @@ import { DomainError } from '../common/domain-error';
 const TIMEOUT_MS = 30_000;
 
 export const hubUnavailable = () => new DomainError('hub_unavailable', 'Hub nije odgovorio. Proverite vezu sa hubom i pokušajte ponovo.', 502);
+/** The hub answers 403 module_not_licensed when the tenant has no active licence there. */
+export const hubNotLicensed = () => new DomainError('hub_not_licensed', 'Licenca nije aktivna na hubu. Obratite se podršci.', 502);
 const mediaMissing = () => new DomainError('site_media_missing', 'Neka fotografija sajta nije pronađena na disku. Otpremite je ponovo u galeriju.', 409);
 
 /**
@@ -27,6 +29,7 @@ export async function uploadMissing(
     } catch {
       throw hubUnavailable();
     }
+    if (res.status === 403) throw hubNotLicensed();
     if (!res.ok) throw hubUnavailable();
     return res;
   };

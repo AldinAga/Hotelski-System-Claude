@@ -49,6 +49,14 @@ describe('HubLinkPanel', () => {
     expect(screen.queryByText('Povezano')).toBeNull();
   });
 
+  // Mutation: delete the hub_not_licensed entry of HUB_LINK_ERRORS -> the generic text appears and this fails.
+  it('a hub that answers 403 (licence not active) does not tell the owner to pair again', async () => {
+    setup('owner', { ...CONNECTED, connected: false, lastError: 'hub_not_licensed' });
+    render(<HubLinkPanel />);
+    expect(await screen.findByText(/Licenca nije aktivna na hubu\. Obratite se podršci\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Uparite instalaciju ponovo/)).toBeNull();
+  });
+
   it('an installation that was never paired says so', async () => {
     setup('owner', UNPAIRED);
     render(<HubLinkPanel />);

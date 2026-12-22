@@ -29,7 +29,12 @@ const HANDSHAKE_MS = 10_000;
 const BATCH = 100;
 
 /** Why the link is down, as hub_link.last_error keeps it (hotel-web hub-messages.ts has the texts). */
-export type HubLinkError = 'hub_unreachable' | 'hub_refused' | 'credential_unreadable';
+export type HubLinkError = 'hub_unreachable' | 'hub_refused' | 'hub_not_licensed' | 'credential_unreadable';
+
+/** The hub answers the sync upgrade 401 for a credential it does not accept and 403 (module_not_licensed) for a tenant without an active licence. */
+export function upgradeRefusal(statusCode: number | undefined): HubLinkError {
+  return statusCode === 401 ? 'hub_refused' : statusCode === 403 ? 'hub_not_licensed' : 'hub_unreachable';
+}
 
 export interface HubStatus {
   paired: boolean;
@@ -369,10 +374,10 @@ export class HubLinkService implements OnModuleDestroy {
       if (!current()) return;
       this.inbound = this.inbound.then(() => this.receive(ws, propertyId, String(data))).catch(() => undefined);
     });
-    // The upgrade was answered with a plain HTTP response: 401/403 means the hub refuses this credential.
+    // The upgrade was answered with a plain HTTP response: 401 means the hub refuses this credential, 403 that the licence is not active.
     // With this listener ws leaves the request to us; terminate() ends it and still emits 'error' and 'close'.
     ws.on('unexpected-response', (_req, res) => {
-      reason = res.statusCode === 401 || res.statusCode === 403 ? 'hub_refused' : 'hub_unreachable';
+      reason = upgradeRefusal(res.statusCode);
       ws.terminate();
     });
     // Always listened to: an unhandled 'error' would end the process.

@@ -11,6 +11,7 @@ export interface SiteVersions {
 const PUBLISH_MESSAGES: Record<string, string> = {
   hub_not_paired: 'Instalacija još nije uparena sa hubom, pa sajt nema gde da se objavi. Uparite je u podešavanjima (Veza sa hubom).',
   hub_unavailable: 'Hub nije odgovorio, pa sajt nije objavljen. Pokušajte ponovo: fotografije koje su već stigle ne šalju se opet.',
+  hub_not_licensed: 'Licenca nije aktivna na hubu, pa sajt nije objavljen. Obratite se podršci.',
   site_media_missing: 'Neka fotografija sajta nije pronađena na disku. Otpremite je ponovo u galeriju, pa objavite.',
   version_not_found: 'Ta verzija sajta ne postoji. Osvežite prikaz.',
 };
