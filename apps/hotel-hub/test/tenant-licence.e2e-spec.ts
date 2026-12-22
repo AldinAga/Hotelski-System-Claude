@@ -85,7 +85,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     return { id: rows[0].id, clientId };
   }
 
-  it("asks for the tenant's client and maps the statuses: expired and suspended are suspended, error is no answer", async () => {
+  it("asks for the tenant's client and maps the statuses: expired is its own status, error is no answer", async () => {
     const t = [await tenant('a'), await tenant('b'), await tenant('c'), await tenant('d'), await tenant('e')];
     // Shapes as hosted-api.service.ts on Admin Panel master answers them.
     const period = { currentPeriodEnd: '2026-12-31T00:00:00.000Z', graceUntil: '2027-01-07T00:00:00.000Z' };
@@ -105,7 +105,7 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     for (const x of t) answers.push(await licence.modules(x.id));
     expect(answers).toEqual([
       { status: 'active', modules: ['hotel.core', 'hotel.website'], limits: { rooms: 20, users: null } },
-      { status: 'suspended', modules: [], limits: {} },
+      { status: 'expired', modules: [], limits: {} },
       { status: 'suspended', modules: [], limits: {} },
       { status: 'none', modules: [], limits: {} },
       { status: 'none', modules: [], limits: {} },
@@ -335,14 +335,66 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     fake.setDown(false);
   });
 
-  it('an expired answer closes the tenant, and stays closed while the Admin Panel is down', async () => {
+  it('a signed expired keeps the modules of the last verified active answer (read only), also while the Admin Panel is down and after a restart', async () => {
     const { id, clientId } = await tenant('a');
-    fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' });
-    expect(await licence.modules(id)).toEqual({ status: 'suspended', modules: [], limits: {} });
+    const ended = { currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' };
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core', 'hotel.website'], limits: { rooms: 5 } });
+    expect((await licence.modules(id)).status).toBe('active');
+    clock += LICENCE_CACHE_MS;
+    // The Admin Panel itself says expired with no modules: what the hub keeps is what the licence had, and no limits.
+    fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, ...ended });
+    const expired = { status: 'expired', modules: ['hotel.core', 'hotel.website'], limits: {} };
+    expect(await licence.modules(id)).toEqual(expired);
+    // Real expiry is permanent until the next verified answer: a long outage does not reopen it, nor close it.
     fake.setDown(true);
-    clock += 2 * DAY_MS;
-    expect(await licence.modules(id)).toEqual({ status: 'suspended', modules: [], limits: {} });
+    clock += 3 * DAY_MS;
+    expect(await licence.modules(id)).toEqual(expired);
+    const restarted = new TenantLicenceService(app.get(DB), app.get(CentralAdminClient));
+    restarted.now = () => clock;
+    expect(await restarted.modules(id)).toEqual(expired);
     fake.setDown(false);
+    // Renewed: active again with the new modules.
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
+    expect(await licence.modules(id)).toEqual({ status: 'active', modules: ['hotel.core'], limits: {} });
+  });
+
+  it('an expired answer keeps no modules when no active answer came before it, or when the last one was suspended or none', async () => {
+    const never = await tenant('a');
+    const suspended = await tenant('b');
+    const ended = { currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' };
+    fake.setAnswer(never.clientId, { status: 'expired', modules: ['hotel.website'], limits: {}, ...ended });
+    expect(await licence.modules(never.id)).toEqual({ status: 'expired', modules: [], limits: {} });
+
+    fake.setAnswer(suspended.clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core', 'hotel.website'], limits: {} });
+    await licence.modules(suspended.id);
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(suspended.clientId, { status: 'suspended', modules: [], limits: {} });
+    expect((await licence.modules(suspended.id)).status).toBe('suspended');
+    clock += LICENCE_CACHE_MS;
+    // A later signed time than the suspended answer (the same millisecond would not replace it).
+    await new Promise((r) => setTimeout(r, 5));
+    fake.setAnswer(suspended.clientId, { status: 'expired', modules: [], limits: {}, ...ended });
+    expect(await licence.modules(suspended.id)).toEqual({ status: 'expired', modules: [], limits: {} });
+  });
+
+  it('an unsigned or unverified answer is never an expiry: it holds the active answer by its own terms, it does not make it expired', async () => {
+    const { id, clientId } = await tenant('a');
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.core', 'hotel.website'],
+      limits: {},
+      graceUntil: new Date(clock + 10 * DAY_MS).toISOString(),
+    });
+    const active = { status: 'active', modules: ['hotel.core', 'hotel.website'], limits: {} };
+    expect(await licence.modules(id)).toEqual(active);
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, currentPeriodEnd: '2026-12-01T00:00:00.000Z' });
+    // Signed by a key nobody vouched for: refused, so an outage, so the active answer holds.
+    fake.setTamper({ signer: 'foreign' });
+    expect(await licence.modules(id)).toEqual(active);
+    fake.setTamper(null);
   });
 
   it('@TenantModule: the tenant of the public key with the module passes; without it 403; suspended 403; unknown key 404', async () => {

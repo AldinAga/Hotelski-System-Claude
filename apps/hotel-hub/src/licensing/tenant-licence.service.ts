@@ -28,8 +28,11 @@ export const OUTAGE_SEVERITY: readonly OutageKind[] = ['not_configured', 'untrus
 // LICENCE_CACHE_MS per tenant; a failed check is kept as long too, so a down
 // Admin Panel costs one timeout per tenant per 5 minutes, not one per request.
 // One check per tenant is in flight at a time (single flight): callers that
-// arrive meanwhile wait for the same answer. `expired` counts as `suspended`
-// (preflight N23).
+// arrive meanwhile wait for the same answer. A signed `expired` is its own status
+// (owner ruling 2026-12-22, "Čitanje ostaje"): it keeps the modules of the last
+// verified active answer, and only routes marked 'read' (grants(), TenantModule)
+// use them; every write needs `active`. `suspended` and `none` close everything.
+// An expired answer with no known active one before it carries no modules.
 //
 // While the Admin Panel does not answer (down, timeout, 401/403), the tenant's
 // last answer keeps counting by its own terms (orchestrator ruling, lic1b): an
@@ -81,10 +84,19 @@ export const MAX_THROTTLE_HOLD_MS = 60 * 60_000;
 export const STARTUP_GRACE_MS = 3 * 60_000;
 
 export interface TenantModules {
-  status: 'active' | 'suspended' | 'none';
+  status: 'active' | 'expired' | 'suspended' | 'none';
+  /** Of an `expired` answer: the modules of the last verified active one, for read routes only. */
   modules: string[];
   /** A number caps, null is unlimited, an absent key is forbidden. Empty unless active. */
   limits: Limits;
+}
+
+/** What a route does: 'read' keeps working after a real expiry, 'write' (anything that changes or creates) needs `active`. */
+export type Access = 'read' | 'write';
+
+/** The one place that decides whether an answer lets `access` use `module`; `access` is required, so no caller can forget it. */
+export function grants(l: TenantModules, module: string, access: Access): boolean {
+  return (l.status === 'active' || (access === 'read' && l.status === 'expired')) && l.modules.includes(module);
 }
 
 /** The last 401/403 from the Admin Panel, until an answer comes back. */
@@ -315,7 +327,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       const answer: TenantModules =
         a.status === 'active'
           ? { status: 'active', modules: [...a.modules], limits: { ...a.limits } }
-          : { status: a.status === 'none' ? 'none' : 'suspended', modules: [], limits: {} };
+          : a.status === 'expired'
+            ? { status: 'expired', modules: await this.modulesBeforeExpiry(tenantId, now), limits: {} }
+            : { status: a.status, modules: [], limits: {} };
       const holdsUntil = a.status === 'active' && a.holdsUntil !== null ? Date.parse(a.holdsUntil) : null;
       const fresh: Entry = { answer, answeredAt: Date.parse(a.issuedAt), receivedAt: now, holdsUntil, checkedAt: now };
       // When tenant_licence already has a newer answer (another hub process), that one is in force here too.
@@ -374,6 +388,15 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       this.cache.set(tenantId, kept);
       return held(kept, now, this.judgedAt(tenantId, now));
     }
+  }
+
+  /**
+   * The modules a signed `expired` keeps: those of the newest verified active (or already expired) answer known here
+   * or in tenant_licence. Any other last answer (suspended, none, nothing) gives none: read access fails closed.
+   */
+  private async modulesBeforeExpiry(tenantId: string, now: number): Promise<string[]> {
+    const last = newest(now, this.cache.get(tenantId), await this.stored(tenantId))?.answer;
+    return last && (last.status === 'active' || last.status === 'expired') ? [...last.modules] : [];
   }
 
   /** Writes a verified answer unless tenant_licence has a newer one (same rule as newest()); true when written. */
