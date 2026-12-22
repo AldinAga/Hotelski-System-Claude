@@ -138,7 +138,8 @@ describe('reports: revenue queries (e2e)', () => {
         const { rows: lines } = await tx.execute<{ 'QUERY PLAN': string }>(sql`EXPLAIN ${revenueRowsSql(fx.propertyId, FROM, TO)}`);
         return lines.map((l) => l['QUERY PLAN']).join('\n');
       });
-      expect(plan).toContain('folio_line_business_date_idx');
+      // The node of the index is followed by its condition, which holds the property and both ends of the range.
+      expect(plan).toMatch(/folio_line_business_date_idx[^\n]*\n\s*Index Cond:[^\n]*property_id[^\n]*business_date[^\n]*business_date/);
     });
 
     it('tuđi objekat ne menja rezultat, a svoj ID vidi svoje linije', async () => {
