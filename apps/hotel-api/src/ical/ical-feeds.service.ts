@@ -15,7 +15,7 @@ import { LICENSING_CONFIG, type LicensingConfig } from '../licensing/licensing.c
 import { ICAL_STALE_MS } from './ical.constants';
 import { checkIcalUrlShape } from './safe-fetch';
 
-export const ICAL_MODULE = 'hotel.channels';
+export const ICAL_MODULE = 'hotel.core';
 
 export const ICAL_CHANNELS = ['airbnb', 'booking', 'expedia', 'vrbo', 'other'] as const;
 export type IcalChannel = (typeof ICAL_CHANNELS)[number];
