@@ -167,7 +167,7 @@ describe('reports CSV export (e2e)', () => {
       const rows = parseCsv((await fd.get(csv(OCC))).text);
       const row = rows.find((r) => r[0].startsWith('A;'))!;
       expect(row[0]).toBe('A;"B" C');
-      expect(row).toHaveLength(7);
+      expect(row).toHaveLength(rows[0].length);
     });
 
     it('the name of a type is protected like the name of a unit', async () => {
