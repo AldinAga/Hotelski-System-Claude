@@ -221,10 +221,17 @@ describe('Izveštaji: licence', () => {
     const refused = apiError(403, 'expired_hard_lock');
     setup({
       state: 'EXPIRED',
-      routes: { 'GET /api/reports/occupancy': refused, 'GET /api/reports/revenue': refused, 'GET /api/reports/tourist-tax': refused },
+      routes: {
+        'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.folio'], limits: {}, state: 'EXPIRED', expiryMode: 'hard_lock' } },
+        'GET /api/reports/occupancy': refused,
+        'GET /api/reports/revenue': refused,
+        'GET /api/reports/tourist-tax': refused,
+      },
     });
     page();
     expect((await screen.findAllByText(MESSAGES.expired_hard_lock)).length).toBeGreaterThan(0);
+    // Mutation caught: hiding the strip (removing it, or reading expiryMode to drop it) fails here; the test used to pass either way.
+    expect(await screen.findByText('Licenca je istekla: izveštaji su samo za pregled.')).toBeInTheDocument();
   });
 
   it('no strip while the licence is valid', async () => {
