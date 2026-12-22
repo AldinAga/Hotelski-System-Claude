@@ -278,7 +278,15 @@ describe('Izveštaji: range and CSV', () => {
     const calls = setup();
     page();
     await heading('Popunjenost');
-    const before = calls.filter((c) => c.url.startsWith('/api/reports/')).length;
+    // The other reports load after the heading: count only once two polls agree, so a late first load is not a "new" call.
+    const reportCalls = () => calls.filter((c) => c.url.startsWith('/api/reports/')).length;
+    let settled = -1;
+    await waitFor(() => {
+      const n = reportCalls();
+      expect(n).toBe(settled);
+      settled = n;
+    });
+    const before = reportCalls();
     fireEvent.change(screen.getByLabelText('Od'), { target: { value: '2025-01-01' } });
     expect(screen.getByRole('button', { name: 'Prikaži' })).toBeDisabled();
     expect(screen.getByText('Opseg može imati najviše 366 dana.')).toBeInTheDocument();
