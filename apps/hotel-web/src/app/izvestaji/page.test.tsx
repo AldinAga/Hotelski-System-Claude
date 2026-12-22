@@ -147,8 +147,8 @@ describe('Izveštaji: numbers as the server sent them', () => {
   it('amounts are shown with VAT and without it: 2110000 as 21.100,00 and 1766666 as 17.666,66', async () => {
     setup();
     page();
-    await heading('Prihod');
-    expect(screen.getAllByText('21.100,00').length).toBeGreaterThan(0);
+    // The heading is there before the answer: wait for the data, not for the card.
+    expect((await screen.findAllByText('21.100,00')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('17.666,66').length).toBeGreaterThan(0);
     expect(screen.getAllByRole('columnheader', { name: 'Ukupno sa PDV-om' }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('columnheader', { name: 'Ukupno bez PDV-a' }).length).toBeGreaterThan(0);
@@ -160,16 +160,14 @@ describe('Izveštaji: numbers as the server sent them', () => {
   it('6364 bp is 63,64 % and null is a dash', async () => {
     setup();
     page();
-    await heading('Popunjenost');
-    expect(screen.getAllByText('63,64 %').length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('63,64 %')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('–').length).toBeGreaterThan(0);
   });
 
   it('a day that is not closed carries a note and its period is marked as partial', async () => {
     setup();
     page();
-    await heading('Prihod');
-    expect(screen.getByText('Prihod je prikazan do dana 3.11.2026 (dan koji nije zatvoren nije u zbiru ADR i RevPAR).')).toBeInTheDocument();
+    expect(await screen.findByText('Prihod je prikazan do dana 3.11.2026 (dan koji nije zatvoren nije u zbiru ADR i RevPAR).')).toBeInTheDocument();
     expect(screen.getAllByText('Delimično: dan nije zatvoren')).toHaveLength(1);
     expect(screen.getAllByText('Zatvoreno')).toHaveLength(1);
   });
@@ -183,9 +181,8 @@ describe('Izveštaji: numbers as the server sent them', () => {
   it('on a 375 px screen the tables sit in a box that scrolls sideways', async () => {
     setup();
     const { container } = page();
-    await heading('Prihod');
+    await waitFor(() => expect(container.querySelectorAll('table.report-table').length).toBeGreaterThanOrEqual(5));
     const tables = container.querySelectorAll('table.report-table');
-    expect(tables.length).toBeGreaterThanOrEqual(5);
     for (const table of tables) {
       expect(table.closest('.report-scroll')).not.toBeNull();
       expect(table.querySelector('caption')).not.toBeNull();
