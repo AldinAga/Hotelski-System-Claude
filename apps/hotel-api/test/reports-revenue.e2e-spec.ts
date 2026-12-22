@@ -195,7 +195,8 @@ describe('reports: revenue queries (e2e)', () => {
       const sold = sumOccupancy(await occupancyDays(db(), fx.propertyId, FROM, TO)).sold;
       expect(sold).toBe(3); // the no-show gave its nights back
       expect(perUnitMinor(net(accommodation.filter((x) => !x.noShow)), sold)).toBe(833_333);
-      expect(perUnitMinor(net(accommodation), sold)).not.toBe(833_333); // with the no-show charge it would be 1_111_111
+      // With the no-show charge: (3 x 833_333 + 833_333) / 3 = 3_333_332 / 3 = 1_111_110,67, rounded up.
+      expect(perUnitMinor(net(accommodation), sold)).toBe(1_111_111);
     });
 
     it('boravišna taksa i depozit nisu prihod', async () => {
