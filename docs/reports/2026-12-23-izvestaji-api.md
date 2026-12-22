@@ -37,7 +37,31 @@ smeštaj 500 000 na otvorenom danu): ako se ijedan uslov izbaci iz servisa, ADR 
 - `dailyCsv(rows, amounts)` prima izričit znak za iznose; `touristTaxCsv` prepoznaje iznose po `totals.chargedMinor`.
 - Prihod u CSV-u ima red „Ukupno“, a ADR i RevPAR nisu u CSV-u.
 - Mutacioni commitovi iz „Korak 3“ plana nisu pravljeni; mutacije su razmatrane čitanjem koda.
-- Dnevni izveštaj za recepciju nema `roomRevenueMinor`, `chargesByKindMinor` ni `paymentsByMethodMinor` (odluka vlasnika).
+- Noćna revizija (`GET /business-days`, `GET /business-days/:day`, `POST /business-day/close`) takođe ne daje iznose recepciji
+  (odluka vlasnika pri pregledu #34): izostavljeni su `roomRevenueMinor`, `chargesByKindMinor`, `paymentsByMethodMinor` i
+  `noShows[].chargedMinor`, ključevi ne postoje (nisu 0). Iznose vide samo `owner` i `manager`, uloga je iz sesije. Zatvaranje dana
+  ostaje radnja recepcije, a njen odgovor je bez iznosa; automatsko zatvaranje (planer) poziva servis i dobija ceo izveštaj. Folio ostaje
+  vidljiv recepciji. Stranica „Poslovni dan“ za recepciju nema Smeštaj, „Prihod od smeštaja“, „Stavke po vrsti“, „Plaćanja po
+  načinu“ ni „Zaduženo“. Ranija rečenica „recepcija nema iznose“ u ovom izveštaju odnosila se samo na `/reports/daily`.
+- Svi JSON i CSV odgovori izveštaja imaju `Cache-Control: no-store` i `Vary: Cookie`, jer uloga iz kolačića određuje da li iznosi postoje.
+
+## Nalaz o licenci: `hard_lock`
+
+`expiry_mode` je polje potpisane licence sa dve vrednosti. Odluka „posle isteka samo pregled“ važi za `safe_mode`: akcije
+`report.*` su u `SAFE_MODE_ALLOWED`. Za `hard_lock` guard odgovara 403 `expired_hard_lock` pre nego što pogleda taj skup
+(`licence.guard.spec.ts`, red „EXPIRED hard_lock“), pa posle `grace_until` i pregled i CSV izveštaja padaju, kao svaki drugi pregled
+u sistemu. To nije greška izveštaja i režim nije menjan; test `reports.e2e-spec.ts` to beleži. Stranica ipak pokazuje traku „samo
+za pregled“ za svako stanje `EXPIRED` jer ne čita `expiryMode`, pa uz `hard_lock` traka obećava više nego što API daje (kartice
+tada pokažu poruku „Licenca je istekla. Obratite se podršci.“). Za `INVALID` traka se ne prikazuje (režim `none`), a kartice
+pokazuju „Licenca nije ispravna“. Predlog za vlasnika: da traka čita `expiryMode` iz `GET /licence`; nije urađeno.
+
+## Otvorena pitanja za vlasnika i računovođu
+
+- RevPAR deli prihod od smeštaja sa raspoloživim noćima koje uključuju noći prodate preko kanala, a prihod tih noći nije u brojiocu
+  (naplaćuje ih kanal). Zato RevPAR može biti niži nego kad bi se kanalske noći izuzele iz imenioca ili njihov prihod dodao. Formula je
+  ostala kakva je u jezgru; treba odluka koju definiciju hotel koristi pre nego što se broj poredi sa drugim hotelima.
+- Granice: `chargedMinor` boravišne takse ide do `to` (uključujući otvoren dan, jer se taksa zadužuje pri knjiženju), a broj noćenja
+  ide do `throughDay` (poslednji zatvoreni dan). Dva zbira u istom izveštaju zato nisu uvek za isti raspon dana.
 
 ## Šta nije pokrenuto
 

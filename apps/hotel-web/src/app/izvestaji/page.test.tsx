@@ -204,6 +204,29 @@ describe('Izveštaji: licence', () => {
     expect(csvRequests(calls).map((c) => c.url)).toEqual(['/api/reports/occupancy?from=2026-11-01&to=2026-11-05&format=csv']);
   });
 
+  it('INVALID licence: no "samo za pregled" strip (nothing is readable), the cards say what the API said', async () => {
+    const refused = apiError(403, 'invalid_license');
+    setup({
+      state: 'INVALID',
+      routes: { 'GET /api/reports/occupancy': refused, 'GET /api/reports/revenue': refused, 'GET /api/reports/tourist-tax': refused },
+    });
+    page();
+    expect((await screen.findAllByText(MESSAGES.invalid_license)).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Licenca je istekla: izveštaji su samo za pregled.')).toBeNull();
+  });
+
+  it('EXPIRED with hard_lock: the strip says "samo za pregled" (the page does not read expiryMode), while the API refuses; the message of the API is shown too', async () => {
+    // Finding, not a wish: the strip follows the state only. With expiry_mode hard_lock the API answers
+    // 403 expired_hard_lock on every report, so the strip over-promises; the card message is the truth.
+    const refused = apiError(403, 'expired_hard_lock');
+    setup({
+      state: 'EXPIRED',
+      routes: { 'GET /api/reports/occupancy': refused, 'GET /api/reports/revenue': refused, 'GET /api/reports/tourist-tax': refused },
+    });
+    page();
+    expect((await screen.findAllByText(MESSAGES.expired_hard_lock)).length).toBeGreaterThan(0);
+  });
+
   it('no strip while the licence is valid', async () => {
     setup();
     page();

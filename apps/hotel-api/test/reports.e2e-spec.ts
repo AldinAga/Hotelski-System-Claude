@@ -393,6 +393,20 @@ describe('reports routes (e2e)', () => {
       }
     });
 
+    it('after expiry with expiry_mode hard_lock the licence itself refuses: all four, JSON and CSV, are 403 expired_hard_lock', async () => {
+      // The "read only after expiry" rule is the safe_mode configuration of the licence; hard_lock is the other
+      // value of the same field and the guard answers it before the safe-mode set is looked at.
+      await fd.reset({ expiry_mode: 'hard_lock' });
+      fd.shiftLicence(400 * DAY_MS);
+      expect((await fd.get('/licence')).body.state).toBe('EXPIRED');
+      for (const url of ALL) {
+        for (const suffix of ['', '&format=csv']) {
+          const res = await fd.get(url + suffix, fd.manager);
+          expect([url + suffix, res.status, res.body.code]).toEqual([url + suffix, 403, 'expired_hard_lock']);
+        }
+      }
+    });
+
     it('after expiry without hotel.folio in the licence: revenue and tourist-tax stay 403 module_not_licensed', async () => {
       await fd.reset({ modules: ['hotel.core'] });
       fd.shiftLicence(400 * DAY_MS);
