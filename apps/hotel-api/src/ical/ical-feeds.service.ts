@@ -235,7 +235,7 @@ export class IcalFeedsService {
     }
     const url = b.url === undefined ? undefined : this.urlOf(b);
     if (enabled === undefined && url === undefined) throw validationFailed('enabled', 'Nema izmena.');
-    const sealed = url === undefined ? null : this.seal(url);
+    const sealed = url === undefined ? null : url;
     const urlHost = url === undefined ? null : new URL(url).hostname;
     const propertyId = await this.property.id();
     const now = this.clock();
