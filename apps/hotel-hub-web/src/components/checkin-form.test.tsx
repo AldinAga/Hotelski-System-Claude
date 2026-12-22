@@ -92,6 +92,17 @@ describe('CheckinForm', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('already been sent');
   });
 
+  // Mutation: delete the `module_not_licensed` branch in submit() -> the 403 falls to t.failed ("could not be sent") and this fails.
+  it('a licence that expired after the page loaded (403 module_not_licensed) says it is not available, not "failed"', async () => {
+    hubAnswers({ status: 403, body: { code: 'module_not_licensed' } });
+    render(<CheckinForm token={TOKEN} lang="en" guestCount={1} submitted={false} />);
+    type('First name', 'Ana');
+    type('Last name', 'Anić');
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send check-in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('not available right now');
+  });
+
   it('a 422 names the field the hub refused, and the message takes the focus', async () => {
     hubAnswers({ status: 422, body: { code: 'validation_failed', message: 'x', details: { field: 'guests.0.citizenship' } } });
     render(<CheckinForm token={TOKEN} lang="en" guestCount={1} submitted={false} />);
