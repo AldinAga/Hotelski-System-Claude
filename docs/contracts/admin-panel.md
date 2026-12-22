@@ -550,10 +550,34 @@ Ruta bez oznake je `write` (`TenantModule(modul, 'read')`, `grants(odgovor, modu
 | `GET /v1/sites/resolve`, `GET /v1/sites/media/:sha256` (`hotel.website`) | `read` |
 | `GET /v1/portal/:token` (`hotel.guest_portal`) | `read` |
 | `GET /v1/payments/links/:token` (`hotel.card_payments`) | `read` |
-| `POST /v1/portal/:token/checkin`, `POST /v1/payments/links/:token/start` | `write` |
+| `POST /v1/portal/:token/checkin`, `POST /v1/payments/links/:token/start` | `write` (posle isteka `403 module_not_licensed`, ne `404`) |
 | `GET config`, `GET availability`, `POST requests` na `/v1/public/:publicKey` (`hotel.booking_engine`) | `write` (služe samo novoj rezervaciji) |
 | `POST /v1/sync/blobs/missing`, `PUT /v1/sync/blobs/:sha256`, svaki okvir na `WS /v1/sync` (objava sajta, `portal.invite`, `card_link.create`) | `write` (potreban `active`) |
 | `POST /v1/payments/callback/:provider`, mock rute, `/health`, `/v1/pair`, `OPTIONS`, `/internal/tls/ask` | `open` (callback beleži već uzet novac bez obzira na licencu) |
+
+Posle isteka `POST /v1/payments/links/:token/start` i `POST /v1/portal/:token/checkin` odgovaraju `403 module_not_licensed`
+(gost ima važeći link, pa razlog nije tajna) umesto `404`; `suspended` i `none` ostaju jedinstveni `404`. `GET` stranice
+plaćanja i portala, kao i `GET /v1/sites/resolve`, tada nose polje `licence: 'expired'`: stranice sakrivaju „Plati“ i
+formu za prijavu, a stranica rezervacije prikazuje poruku da rezervacije nisu dostupne umesto forme.
+
+**Provera pre deploya migracije `0011` (vlasnik, samo čitanje):** do `0011` je potpisan `expired` čuvan kao
+`suspended` bez modula. Takvi redovi ostaju potpuno zatvoreni (ni čitanje) dok Admin Panel ne vrati novi potpisan
+odgovor, a hub ga traži na svakih 5 minuta; ako Admin Panel u međuvremenu nije dostupan, ostaju zatvoreni. To nije greška:
+hub ne može da razlikuje stari `expired` od pravog `suspended` dok ne dobije nov proveren odgovor. Spisak tenanta na koje
+se to odnosi:
+
+```sql
+SELECT t.slug, l.status, l.answered_at
+  FROM tenant_licence l JOIN tenant t ON t.id = l.tenant_id
+ WHERE l.status = 'suspended' AND l.modules = '[]'::jsonb AND l.verified
+ ORDER BY l.answered_at;
+```
+
+Svaki red je ili pravi `suspended`, ili stari istek. Posle prvog novog odgovora Admin Panela stari istek postaje
+`expired`, ali bez modula: poslednji poznati odgovor je bio `suspended`, pa čitanje ostaje zatvoreno dok tenant ne
+obnovi licencu (nova `active` pretplata). Čitanje posle isteka važi za istek koji hub dočeka sa već proverenim `active`
+odgovorom. Pravi `suspended` ostaje `suspended`. Upit se pokreće ručno na bazi hub-a; sesija koja je ovo pisala nije
+ništa izvršila.
 
 **Pin korenog skupa (`HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET`):** isti parser (`@hotel/hub-protocol` `parseRootKeySet`,
 kriptografija iz `@platform/licensing`). Posle rotacije Admin Panel potpisuje novi skup starim ključem kome u tom istom
