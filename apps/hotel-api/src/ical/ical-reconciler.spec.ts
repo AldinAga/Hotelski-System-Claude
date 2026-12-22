@@ -142,6 +142,15 @@ describe('planUnit', () => {
     ]);
   });
 
+  it('owner decision 1: a unit with no iCal event (no feed, a channel without the option) gets no block and no conflict, even on a sold-out night', () => {
+    const none = input([]);
+    none.days.set('2026-11-10', { total: 1, sold: 1, blocked: 0 });
+    expect(planUnit(none, TODAY, END)).toEqual({ blocks: [], conflicts: [] });
+    // Only the channel that has an event is named; booking has no feed here and appears nowhere.
+    const plan = planUnit(input([ev('2026-11-10', '2026-11-12')]), TODAY, END);
+    expect(plan.blocks.map((b) => b.channels)).toEqual([['airbnb']]);
+  });
+
   it('two events of one feed back to back make one block', () => {
     const plan = planUnit(input([ev('2026-11-10', '2026-11-12'), ev('2026-11-12', '2026-11-14')]), TODAY, END);
     expect(plan.blocks).toEqual([{ from: '2026-11-10', to: '2026-11-14', channels: ['airbnb'] }]);
