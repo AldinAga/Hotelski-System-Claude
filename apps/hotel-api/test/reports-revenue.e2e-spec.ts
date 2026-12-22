@@ -253,8 +253,8 @@ describe('reports: revenue queries (e2e)', () => {
     it('storno neparnog iznosa: 3 minor pri 2000 bp je tačno pola, a ispravka mora da poništi PDV originala', async () => {
       const original = splitRow(row({ day: '2026-11-03', grossMinor: 3, vatRateBp: 2000 }), true);
       const reversal = splitRow(row({ day: '2026-11-04', grossMinor: -3, vatRateBp: 2000 }), true);
-      expect([original.vatMinor, original.netMinor]).toEqual([1, 2]); // @platform/money rounds .5 up (Math.round)
-      // The same Math.round gives -0 for -0.5, so a plain vatOf would leave 1 of VAT after the storno.
+      expect([original.vatMinor, original.netMinor]).toEqual([1, 2]); // @platform/money rounds a half away from zero
+      // The same rule gives -1 for -0.5 (never -0), so the storno cancels the VAT of the original.
       expect([reversal.vatMinor, reversal.netMinor]).toEqual([-1, -2]);
       expect(original.vatMinor + reversal.vatMinor).toBe(0);
       expect(original.netMinor + reversal.netMinor).toBe(0);
