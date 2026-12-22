@@ -6,6 +6,17 @@ Dopunjuje `2026-10-10-hotel-system-design.md` (§4.2, §5.5, §7, §13.2, §12.7
 
 Oznaka „nije provereno" znači: nije u repou, nije u dokumentaciji koju sam pročitao i treba je potvrditi sa računovođom ili iz tehničkog uputstva Poreske uprave. Nijedan zakonski iznos, stopa ni rok ovde nije upisan kao činjenica.
 
+## Četiri pitanja za vlasnika
+
+Ostalih 19 pitanja je u §16, svako sa podrazumevanim ponašanjem. Ova četiri određuju da li se uopšte može početi. Dok vlasnik ne odgovori, važi ono u zagradi.
+
+1. PDV stope i oznake: koje stope i koje oznake sa uređaja važe za smeštaj, usluge i taksu (pitanje 5). (Stopa bez oznake znači da se fiskalni račun ne izdaje i da se na ekranu vidi razlog; plaćanje se i dalje evidentira.)
+2. Uređaj: da li prvo ide L-PFR na računaru recepcije ili V-PFR, ko ga ima i gde je provera Poreske uprave (pitanje 13). (Do tada radi samo mock, čiji račun ne sme do gosta.)
+3. Paket: odobrenje za novu verziju `@platform/fiscal-rs`, objavu na Verdaccio i ručnu izmenu `pnpm-lock.yaml` (pitanje 18). (Ništa se ne instalira i ne objavljuje.)
+4. Avans i taksa: kako se avans iskazuje na konačnom računu i da li taksa ide kao stavka računa (pitanja 2 i 3). (Uplata se evidentira i avansni račun ide u red; konačni račun sa avansima i taksa se ne pišu dok nema odgovora.)
+
+Odluka vlasnika o blokadi odjave je doneta: meka (pitanje 1, §7.2). Odgovor na pitanje 16 je u §5.4.
+
 ## 1. Sažetak
 
 Danas hotel izdaje samo nefiskalne dokumente: račun `N-`, predračun `P-` i fakturu firmi `F-`. Uplate se beleže bez fiskalnog dokumenta, a SEF ima samo `NoopSefProvider`. Ovaj dokument opisuje kako da hotel izda avansni račun, konačni račun i storno kroz PFR, isto kao POS, i kako da faktura firmi stigne na SEF bez poziva provajdera unutar DB transakcije.
@@ -132,7 +143,7 @@ Okidač dozvoljava samo prelaze iz §4.3 i zabranjuje izmenu rezultata kad je re
 
 `sef_submission` (postojeća): dopunjuje se (§10).
 
-Folio dobija jedno novo stanje ili oznaku „u naplati" (`settling`), videti §7.
+Folio nema novo stanje: zatvara se kao i danas, u istoj transakciji u kojoj nastaje `final` dokument (§7.2).
 
 ### 4.3 Stanja i prelazi
 
@@ -182,7 +193,19 @@ Predlog politike (podešava se u `fiscal_profile`): do 12 pokušaja, osnova 3 s,
 
 Zakonski rok za izdavanje računa posle kvara uređaja: nije provereno (pitanje 9). Radni rok u sistemu je samo operativni: upozorenje posle prvog neuspeha, crveno posle isteka pokušaja.
 
-### 5.4 Šta se dešava kad provajder ne odgovori
+### 5.4 Račun ne sme da se izgubi
+
+Pravno osetljivo: fiskalni račun se izdaje u trenutku naplate (nije provereno sa računovođom, pitanje 23). Sistem zato ne dozvoljava da dokument nestane ni da ostane neprimećen.
+
+- Trajan red: `fiscal_document` se nikad ne briše (okidač zabranjuje DELETE) i nikad ne pada iz reda dok je u `pending`, `failed_retryable` ili `failed_terminal`. Zapis nastaje u istoj transakciji kao naplata (uplata, odjava), pa ne postoji naplata bez zapisa.
+- Ponavljanje: isti `RequestId` i ključ zahteva, politika iz §5.3. Posle isteka pokušaja dokument ostaje u redu kao `failed_terminal` i čeka čoveka; ne nestaje.
+- Vidljivost: stanje „Račun čeka" (svaki dokument koji nije `succeeded`) vidi se na recepciji (traka sa brojem i najstarijim čekanjem), na foliju i u listi boravaka. Crvena posle isteka pokušaja.
+- Zatvaranje poslovnog dana (odgovor na pitanje 16): ručno i automatsko zatvaranje se odbijaju (`409 close_failed`, spisak dokumenata) dok postoji dokument koji nije `succeeded`, uz tri izuzetka. Dokument vezan za `disabled` i `invoice_only` profil ne postoji, pa ne blokira. Dokument sa `failed_terminal` zbog trajne greške (4xx) menadžer može da zameni novim dokumentom. Ako uređaj ne radi dugo, jedini put je ručno rešavanje: akcija `fiscal.resolve` (vlasnik, razlog obavezan, revizija) koja dokument označava rešenim van sistema, npr. kad je račun izdat na uređaju a odgovor izgubljen. Bez toga bi kvar uređaja zauvek držao dan otvorenim; da li je to dozvoljeno, pitanje 23.
+- Restart `hotel-api`: u memoriji nema reda. Posle starta radnik čita redove `pending` i `failed_retryable` iz baze; zakupi iz prethodnog procesa isteknu sami (§5.1). Dokument koji je bio usred poziva se ponavlja sa istim `RequestId`, pa uređaj vraća prvobitni račun (§5.2).
+- Dvostruki poziv: ponovljen zahtev sa istim ključem vraća isti dokument. Dva istovremena poziva odjave: drugi gubi na verziji rezervacije i na statusu boravka (`409`), a jedinstveni indeks iz §4.4 ne dozvoljava drugi živ `final`. Dva radnika: zakup i `SKIP LOCKED`.
+- Upozorenje na isteku pokušaja ide recepciji i vlasniku (poruka kao ostala upozorenja); lista dokumenata u redu je u izveštaju poslovnog dana.
+
+### 5.5 Šta se dešava kad provajder ne odgovori
 
 | Situacija | Šta paket vraća | Šta radi hotel |
 |---|---|---|
@@ -211,7 +234,7 @@ Kad je profil `required` i modul uključen, svaka uplata primljena pre naplate k
 
 ### 6.3 Neuspeh
 
-Uplata ostaje evidentirana (novac je primljen; `card_link` se ne može poništiti). Dokument ostaje u redu. Recepcija vidi „Avansni račun nije izdat" na foliju, a noćni audit ga navodi u upozorenjima (spec §5.6). Da li neizdat avans zaustavlja zatvaranje poslovnog dana: pitanje 16.
+Uplata ostaje evidentirana (novac je primljen; `card_link` se ne može poništiti). Dokument ostaje u redu. Recepcija vidi „Avansni račun nije izdat" na foliju, a noćni audit ga navodi u upozorenjima (spec §5.6). Neizdat avans zaustavlja zatvaranje poslovnog dana (§5.4).
 
 ### 6.4 Poništenje uplate i povraćaj
 
@@ -226,15 +249,15 @@ Uplata ostaje evidentirana (novac je primljen; `card_link` se ne može poništit
 - Uplate na zahtevu: već primljeni avansi i uplata pri odjavi. Kako se avans iskazuje na uređaju, i kako `checkInvoiceInput` (zbir uplata = ukupno) to prihvata: nije provereno (pitanje 2). Predlog koji ne zahteva izmenu uređaja: avansi ulaze kao zasebne stavke plaćanja sa tipom `Other` i referentnim brojem; to je pretpostavka, ne odluka.
 - Ako je zbir avansa veći od ukupnog, razlika se vraća; kako (delimični storno avansa ili povraćaj uz račun) je pitanje 2.
 
-### 7.2 Dvofazna odjava (kad je profil `required`)
+### 7.2 Odjava sa mekom blokadom (odluka vlasnika, pitanje 1)
 
-Sadašnji `check-out` zatvara folio u istoj transakciji u kojoj se završava; poziv uređaju tu ne sme da stoji. Predlog:
+Gost se odjavljuje odmah, a fiskalni račun ide u trajan red i izdaje se čim PFR proradi. Poziv uređaju i dalje ne sme da stoji u transakciji odjave, pa `StayLifecycleService.checkOut` ostaje jedna transakcija:
 
-1. Naplata: zaključa folio, knjiži neknjižene noći (kao `check-out` danas), proverava da je ukupno stavki poznato, upisuje uplatu pri odjavi, upisuje `final` dokument u `pending` i stavlja folio u stanje `settling`. Dok je folio `settling`, stavke i uplate koje menjaju ukupno odbijaju se sa `409 folio_settling`.
-2. Upis rezultata: kad dokument postane `succeeded`, u istoj kratkoj transakciji se zatvara folio, boravak prelazi u `checked_out`, i izvršavaju se nuzefekti `check-out` (housekeeping, portal, inventar). Zato je `StayLifecycleService.checkOut` potrebno razdvojiti na „pripremi" i „završi".
-3. Ako uređaj ne odgovori: recepcija vidi „Račun u toku" i gost ostaje u kući dok račun ne uspe. Menadžer može da odjavi gosta „uz račun u redu" sa razlogom (revizija); tada se folio zatvara, račun ostaje `failed_retryable`, a upozorenje stoji do uspeha.
+1. U njoj se knjiže neknjižene noći, proverava saldo 0 (kao danas), upisuje uplata pri odjavi, zatvara folio i upisuje `final` dokument u `pending` sa `fiscal_document_payment`. Bez dokumenta nema zatvorenog folija: ili oba nastaju ili nijedan (kad je profil `required`).
+2. Posle potvrde ide sinhroni prvi pokušaj (§5.1). Ako uspe, recepcija vidi broj računa; ako ne, vidi „Račun čeka" (§5.4) i gost svejedno odlazi.
+3. Radnik dovršava dokument. Nuzefekti odjave (housekeeping, portal, inventar) ostaju u istoj transakciji kao i danas i ne zavise od uređaja.
 
-Ovo je jedna od dve opcije (pitanje 1). Druga, meka, ostavlja sadašnji tok: odjava i zatvaranje folija odmah, `final` dokument u redu, upozorenje do uspeha. Meka je u skladu sa spec §7 („plaćanje evidentirano, dokument u redu, upozorenje"), stroga sa §13.2 i §4.2 („bez uspešnog računa plaćanje se ne zatvara"). POS prvi neuspeh ne smatra razlogom da naplatu ne zatvori (§3.3).
+Ovo je u skladu sa spec §7 („plaćanje evidentirano, dokument u redu, upozorenje"). Rečenica u spec §4.2 i §13.2 „bez uspešnog računa plaćanje se ne zatvara" se čita kao: bez uspešnog računa se ne zatvara poslovni dan (§5.4), a ne odjava gosta. Spec §4.2/§13.2 se tako usklađuje sa §7; potrebna je potvrda računovođe da je izdavanje računa posle odlaska gosta dozvoljeno (pitanje 23).
 
 Profili `disabled` i `invoice_only` ne menjaju sadašnji tok.
 
@@ -349,7 +372,7 @@ POS ne mora da pređe na novu verziju. Svaka izmena `vectors/pfr-v1.json` je pro
 
 Svako pitanje ima podrazumevano ponašanje ako vlasnik ne odgovori; ono je navedeno u zagradi. „Računovođa" znači da odgovor mora da potvrdi knjigovođa ili Poreska uprava.
 
-1. Blokada odjave (vlasnik): stroga (gost ostaje dok račun ne uspe, menadžer sme izuzetak) ili meka (odjava odmah, račun u redu, upozorenje)? (podrazumevano: meka, jer ne zaustavlja goste i prati spec §7)
+1. Blokada odjave (vlasnik): odlučeno, meka. Gost se odjavi, račun ide u trajan red i izdaje se čim PFR proradi, uz upozorenje recepciji (§7.2, §5.4). Pravno potvrđuje računovođa (pitanje 23).
 2. Avans na konačnom računu (računovođa, tehničko uputstvo): kako se avans iskazuje i zatvara; može li jedan konačni račun da zatvori više avansa kad zahtev nosi jedan referentni broj; da li prvo ide storno avansa; kako se vraća razlika kad je avans veći od računa; koju oznaku nosi avansna stavka. (nema podrazumevanog: bez odgovora se ne piše kod za konačni račun sa avansima)
 3. Taksa na računu (računovođa, §12.7): posebna stavka sa sopstvenom oznakom ili van računa. (podrazumevano: `line`, ako računovođa potvrdi da je dozvoljeno)
 4. Iznosi takse (vlasnik): odluka opštine, kategorije gostiju, izuzeća (uzrast dece), paušal. (nema podrazumevanog; bez toga taksa se ne knjiži)
@@ -360,34 +383,35 @@ Svako pitanje ima podrazumevano ponašanje ako vlasnik ne odgovori; ono je naved
 9. Rok posle kvara uređaja (računovođa): koliko sme da prođe između naplate i računa, i šta propis dozvoljava dok uređaj ne radi. (podrazumevano: radni rok iz §5.3, bez pravne tvrdnje)
 10. IPS QR i prenos fizičkog lica (računovođa): tip plaćanja (`WireTransfer` ili `Other`) i trenutak izdavanja. (podrazumevano: `WireTransfer`, izdavanje pri evidentiranju uplate)
 11. Depozit i zadržani deo (računovođa): da li je vraćen depozit promet; kako se fiskalno tretira zadržana naknada pri otkazu ili no-show. (podrazumevano: depozit se ne fiskalizuje dok nije zadržan)
-12. Licenca: može li profil `required` bez uključenog modula `hotel.fiscal_rs` da blokira odjavu, ili samo upozorava? Danas to niko ne sprovodi. (podrazumevano: upozorenje, bez blokade)
+12. Licenca: profil `required` bez uključenog modula `hotel.fiscal_rs` ne blokira odjavu (meka blokada), ali upozorava. Danas to niko ne sprovodi. (podrazumevano: upozorenje; da li treba da blokira i novu naplatu, odlučuje vlasnik)
 13. Uređaj (vlasnik): L-PFR na računaru recepcije (po LAN-u) ili V-PFR (oblak) prvi; ko ima uređaj i ključ; gde je ESIR u postupku provere Poreske uprave; da li je test okruženje dostupno; koliko dugo uređaj pamti `RequestId`. (podrazumevano: mock provajder do pravog uređaja)
 14. POS račun na sobu (vlasnik): ko fiskalizuje račun restorana koji se knjiži na sobu, POS pri naplati ili hotel na konačnom računu? `docs/contracts/pos-link.md` o tome ćuti. (podrazumevano: POS ne izdaje fiskalni račun za račun na sobu, hotel ga uključuje; izmena na strani POS-a je njegov zadatak)
 15. Povraćaj novca (računovođa): sme li povraćaj na drugi način plaćanja od originalnog (kartica u gotovinu). (podrazumevano: isti način kao original)
-16. Zatvaranje dana (vlasnik): račun u redu samo upozorava (spec §5.6) ili zaustavlja zatvaranje poslovnog dana. (podrazumevano: upozorenje)
+16. Zatvaranje dana: odgovoreno u §5.4. Dokument koji nije `succeeded` zaustavlja zatvaranje poslovnog dana (ručno i automatsko), a izlaz je novi dokument ili `fiscal.resolve` (vlasnik, razlog, revizija).
 17. Uključivanje (vlasnik, računovođa): datum početka i postupak za boravke koji su već primili uplate bez fiskalnog dokumenta. (podrazumevano: uključivanje samo na dan bez takvih boravaka)
 18. Platform Kit (vlasnik): odobrenje za novu verziju `fiscal-rs` (§14), objavu na Verdaccio i ručnu izmenu `pnpm-lock.yaml`. Da li POS prelazi ili ostaje. (podrazumevano: ništa se ne radi dok ne odobrite)
 19. SEF (vlasnik): API ključ i test okruženje; preslikavanje u UBL; storno i knjižno odobrenje; da li SEF prima sopstveni identifikator zahteva i kako odgovara na ponovljeno slanje. (podrazumevano: provajder ostaje `Noop`)
 20. Jedna faktura po (folio, firma) (vlasnik): dovoljno? Treba li podela jednog folija na dve firme ili na firmu i gosta. (podrazumevano: jedna živa faktura, bez podele)
 21. Ime gosta na fiskalnom računu (računovođa): PFR zahtev ga ne nosi. Ide li ime i adresa u nefiskalni prilog (`N-`)? (podrazumevano: da, uz natpis)
 22. Čuvanje (računovođa): zakonski rok čuvanja slike računa, QR-a i pokušaja. (podrazumevano: bez brisanja)
+23. Fiskalni račun u trenutku naplate (računovođa, pravno osetljivo, nije provereno sa računovođom). Tekst koji se može preneti: „Hotelski softver naplatu evidentira odmah, a fiskalni račun šalje uređaju (PFR) odmah posle toga. Ako uređaj ne radi, račun ostaje u trajnom redu i izdaje se automatski čim uređaj proradi, a gost je u međuvremenu možda već otišao. Da li je to dozvoljeno? Koliko dugo sme da prođe između naplate i računa, i šta treba uraditi (i evidentirati) ako se račun ne može izdati u tom roku? Sme li se poslovni dan zatvoriti dok postoji neizdat račun, i kako se rešava račun koji je uređaj izdao a softver nije dobio odgovor? Šta gost dobija na ruke dok račun čeka?" (podrazumevano: meka blokada iz §7.2, bez pravne tvrdnje; poslovni dan se ne zatvara dok postoji neizdat račun)
 
 ## 17. Procena rada (radni dani jednog programera, grubo)
 
-Procena ne uključuje sertifikaciju, vreme čekanja na ministarstvo, Poresku upravu i SEF, ni rad u `platform-kit` i POS repou. Broji se tek kad pitanja 1, 2, 3 i 5 dobiju odgovor; do tada je raspon širok.
+Procena ne uključuje sertifikaciju, vreme čekanja na ministarstvo, Poresku upravu i SEF, ni rad u `platform-kit` i POS repou. Broji se tek kad pitanja 2, 3 i 5 dobiju odgovor; do tada je raspon širok. Posle odluke o mekoj blokadi: odjava ostaje jedna transakcija, pa razdvajanje odjave i stanje `settling` otpadaju (red „Konačni račun" 5 → 3, uključujući blokadu zatvaranja dana). Ta ušteda od 2 dana se troši na traku „Račun čeka" i akciju `fiscal.resolve` (+1 u ekranima) i na testove restarta i dvostrukog poziva (+1). Zbir se ne menja.
 
 | Posao | Dani |
 |---|---|
 | Šema, migracije, okidač, indeksi, testovi šeme | 3 |
 | `FiscalService` i `FiscalDispatcher` (zakup, dvofazni upis, sinhroni pokušaj, mock i `pfr` provajder, preslikavanje oznaka) | 5 |
 | Avans: ugrađivanje u `pay`, `payFromHub`, `voidPayment`, `refund` | 3 |
-| Konačni račun i dvofazna odjava (razdvajanje `checkOut`, stanje `settling`) | 5 |
+| Konačni račun u jednoj transakciji odjave i blokada zatvaranja poslovnog dana (ručno i automatsko) | 3 |
 | Storno i ponovno otvaranje folija | 4 |
 | Boravišna taksa (tabela stopa, obračun u noćnom auditu, podešavanja, ekran) | 4 |
 | SEF: radnik van transakcije, nova stanja, preslikavanje u UBL (bez kontakta sa pravim SEF-om) | 5 do 8 |
-| Ekrani (folio, red dokumenata, upozorenja, ručno nastavljanje, štampa slike računa, profil i oznake) | 6 |
-| Testovi (vektori `pfr-v1.json` kroz hotel, e2e sa mock provajderom, izolacija po objektu, padovi procesa, konkurentan storno) | 5 |
+| Ekrani (folio, traka „Račun čeka", red dokumenata, `fiscal.resolve`, ručno nastavljanje, štampa slike računa, profil i oznake) | 7 |
+| Testovi (vektori `pfr-v1.json` kroz hotel, e2e sa mock provajderom, izolacija po objektu, restart i padovi procesa, dvostruki poziv, konkurentan storno) | 6 |
 | Licenca, siguran režim, ugovor u `docs/contracts/`, izmene uputstva u `CLAUDE.md` | 1 |
-| Zbir | oko 41 do 44 |
+| Zbir | oko 41 do 44 (isto kao pre odluke; vidi napomenu iznad) |
 
 Pravi uređaj i sertifikacija su spoljna zavisnost bez procene. Do pravog uređaja radi samo mock, i njegov račun (`MOCK-...`) ne sme da stigne do gosta (paket).
