@@ -207,7 +207,7 @@ export class IcalFeedsService {
           action: 'ical.feed_create',
           entity: 'ical_feed',
           entityId: id,
-          after: { unitId, direction, channel, urlHost },
+          after: { unitId, direction, channel, urlHost, url },
         });
         const feed = await this.one(tx, propertyId, id, now);
         return token !== null && publicBase !== null ? { feed, exportUrl: exportUrl(publicBase, token) } : { feed };
