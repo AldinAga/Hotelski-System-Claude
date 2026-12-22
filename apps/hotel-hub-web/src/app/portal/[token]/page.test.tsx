@@ -62,6 +62,14 @@ describe('guest portal page', () => {
     expect(screen.queryByRole('button', { name: 'Send check-in' })).toBeNull();
   });
 
+  it('after a real licence expiry the guide is shown and the check-in form is replaced by a notice', async () => {
+    hubAnswers(200, { ...VIEW, licence: 'expired' });
+    await open('en');
+    expect(screen.getByText('Breakfast from 7 to 10.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('not available right now');
+    expect(screen.queryByRole('button', { name: 'Send check-in' })).toBeNull();
+  });
+
   it('an unknown, revoked or expired link is the 404 page', async () => {
     hubAnswers(404, { code: 'not_found', message: 'x', details: null });
     await expect(open('sr')).rejects.toThrow(/NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/);
