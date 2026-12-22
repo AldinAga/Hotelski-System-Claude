@@ -487,7 +487,7 @@ Izostavljeno: nov dnevni izveštaj (postoji `AuditReport`); PDF; zakazani i mejl
 
 ## Šta nije provereno
 
-- Zadaci 1–4 su izvršeni u CI-ju (PR #32, zeleno na `69d44af`); Zadaci 5–8 nisu pokrenuti: nema `pnpm`, Docker-a ni CI-ja u ovoj sesiji. SQL iz opisa upita je napisan čitanjem migracija `0005`, `0007`, `0009`, `0010`, `0017`, `0031`, nije izvršen; nazivi kolona i spojevi mogu tražiti ispravku.
+- Zadaci 1–4 su izvršeni u CI-ju (PR #32, zeleno na `022e3df`); Zadaci 5–8 nisu pokrenuti: nema `pnpm`, Docker-a ni CI-ja u ovoj sesiji. SQL iz opisa upita je napisan čitanjem migracija `0005`, `0007`, `0009`, `0010`, `0017`, `0031`, nije izvršen; nazivi kolona i spojevi mogu tražiti ispravku.
 - Očekivane brojke u tabelama su izračunate rukom iz fikture. Treba ih potvrditi prvim pokretanjem, i ako se razlikuju, prvo proveriti fikturu, ne brojku.
 - Nije proverena stvarna mogućnost pravljenja bloka sa razlogom `channel` kroz postojeće servise u testu (`UnitBlocksService`, `IcalFeedsService`); pomoćnik `blockChannelNights` je pretpostavka.
 - Nije proveren oblik `reset({ modules })` i `shiftLicence` za sve slučajeve licence u Zadatku 5; uzeti su iz `test/front-desk.ts` i ranijih planova.
