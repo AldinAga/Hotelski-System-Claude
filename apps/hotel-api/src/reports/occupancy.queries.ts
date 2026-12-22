@@ -59,7 +59,8 @@ type UnitRow = {
  * One row per day of [from, to). The ledger (inventory_day) gives total and the nights of all live stays;
  * the nights of stays still 'expected' are counted from stay and taken out of sold into `expected`. A day
  * without a ledger row counts the active units now (the rule of CalendarService). The reasons of a block
- * come only from unit_block: inventory_day.blocked does not tell them apart.
+ * come only from unit_block: inventory_day.blocked does not tell them apart. `sold` is never below 0: stays
+ * written around the ledger (SQL only) could announce more nights than it holds.
  */
 export async function occupancyDays(q: Queryable, propertyId: string, from: string, to: string): Promise<OccupancyDay[]> {
   const { rows } = await q.execute<DayRow>(sql`
@@ -99,7 +100,7 @@ export async function occupancyDays(q: Queryable, propertyId: string, from: stri
         JOIN unit u ON u.property_id = b.property_id AND u.id = b.unit_id
        GROUP BY d.day
     )
-    SELECT d.day::text AS day, COALESCE(l.total, 0) AS total, COALESCE(l.sold, 0) - COALESCE(a.n, 0) AS sold,
+    SELECT d.day::text AS day, COALESCE(l.total, 0) AS total, GREATEST(0, COALESCE(l.sold, 0) - COALESCE(a.n, 0)) AS sold,
            COALESCE(a.n, 0) AS expected,
            COALESCE(k.out_of_service, 0) AS out_of_service, COALESCE(k.owner_use, 0) AS owner_use,
            COALESCE(k.channel, 0) AS channel
@@ -143,7 +144,8 @@ export function sumOccupancy(days: OccupancyDay[]): Omit<OccupancyDay, 'day'> {
  * availableNights does NOT come from inventory_day: it is (t - f) - out of service - owner use for the units
  * active NOW (0 for an inactive one). Its sum equals the daily `available` only while the number of active
  * units does not change inside the range. A unit deactivated or added in the middle makes the two differ
- * (the day keeps its past total, the unit row has the present state); a caller must never show both sums as
+ * (the day keeps its past total, the unit row has the present state). The cause is that the schema keeps no
+ * history of when a unit was active, so a past day cannot be rebuilt per unit; a caller must never show both sums as
  * reconciled. The test "jedinica deaktivirana usred opsega" pins the difference.
  */
 export async function occupancyByUnit(q: Queryable, propertyId: string, from: string, to: string): Promise<OccupancyUnitRow[]> {

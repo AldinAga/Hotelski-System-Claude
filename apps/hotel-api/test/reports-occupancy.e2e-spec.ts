@@ -210,15 +210,27 @@ describe('reports: occupancy queries (e2e)', () => {
     });
 
     it('jedinica deaktivirana usred opsega: po danu 9 raspoloživih noći, po jedinici 7 (po jedinici se broji samo sadašnje stanje)', async () => {
-      // Direct SQL: the API refuses to deactivate a unit while its block is not over. The ledger keeps the
+      // Direct SQL: the API refuses to deactivate a unit while its block is not over. The ledger keeps each
       // day as it was (total 3), the per-unit row of the inactive unit has no available nights at all.
       await fd.sql(`UPDATE unit SET active = false WHERE id = $1`, [fx.a2]);
       const perDay = sumOccupancy(await days()).available;
       const perUnit = (await units()).map((r) => [r.name, r.availableNights]);
       expect(perDay).toBe(9);
       expect(perUnit).toEqual([['A-1', 4], ['A-2', 0], ['B1', 3], ['Bez jedinice', 0]]); // 4 + 0 + 3
-      // The two sums are NOT reconciled here; the service must not present them side by side as one number.
-      expect(perUnit.reduce((acc, [, n]) => acc + (n as number), 0)).toBe(7);
+      // The documented difference: the schema keeps no history of when a unit was active, so the per-unit rows
+      // count today's state for the whole range and cannot match the ledger days. The service must not show both as one number.
+      const unitSum = perUnit.reduce((acc, [, n]) => acc + (n as number), 0);
+      expect(unitSum).toBe(7);
+      expect(unitSum).not.toBe(perDay);
+    });
+
+    it('sold nikad nije ispod 0: više najavljenih noći nego što knjiga drži (SQL) daje 0, ne negativan broj', async () => {
+      // The ledger is emptied while S1 (in house) and S2 (announced) stay: 0 - 1 would be -1 on 11-02..11-05.
+      await fd.sql(`UPDATE inventory_day SET sold = 0 WHERE property_id = $1`, [fx.propertyId]);
+      const d = await days();
+      expect(d.map((x) => x.expected)).toEqual([0, 0, 1, 1]);
+      expect(d.map((x) => x.sold)).toEqual([0, 0, 0, 0]);
+      expect(d.every((x) => x.occupancyBp === null || x.occupancyBp >= 0)).toBe(true);
     });
 
     it('najavljen boravak sa dodeljenom jedinicom: soldNights 0, expectedNights 3 (S1 pre prijave)', async () => {
