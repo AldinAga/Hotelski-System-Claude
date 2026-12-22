@@ -30,8 +30,13 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
   poruci ili ciklusu, bez obrade i bez odgovora; instalacija je šalje ponovo posle ponovnog povezivanja.
   To nije 30 s kao kod opozvanog kredencijala: hub licencu čita iz keša `TenantLicenceService`
   (`LICENCE_CACHE_MS` = 5 min), pa gubitak licence vidi tek kad keš istekne i ponovi proveru, a veza se
-  zatvara na prvom ciklusu (30 s) posle toga. Najkasnije oko 5,5 min (5 min keš + 30 s ciklus), uz vreme
-  odgovora Admin Panela. Poruka koja stigne u tom prozoru obrađuje se normalno.
+  zatvara na prvom ciklusu (30 s) posle toga. Dok Admin Panel odgovara, to je najkasnije oko 5,5 min
+  (5 min keš + 30 s ciklus), uz vreme odgovora Admin Panela. Kad Admin Panel ne odgovara (ne radi,
+  istek, 401/403, 429), hub drži poslednji potpisani odgovor po njegovim uslovima, pa gubitak licence vidi
+  kasnije: aktivan odgovor važi do `holdsUntil` (`graceUntil`, inače `currentPeriodEnd`), nikad duže;
+  aktivan odgovor bez tih datuma važi samo 5 min od prijema (posle 429 do sledećeg pokušaja, najviše
+  60 min od prijema); bez poznatog odgovora licenca je `none`. Potpisano `none`, `suspended` ili `expired`
+  zatvara čim hub primi taj odgovor, bez zadrške. Poruka koja stigne u tom prozoru obrađuje se normalno.
   Isto važi za `PUT /v1/sync/blobs/<sha256>` i `POST /v1/sync/blobs/missing`: `403 module_not_licensed`.
 - Hub šalje poruke koje čekaju ACK pri svakom povezivanju i svakih 30 s, redom nastanka.
 - Hub nikad ne zove instalaciju. Veza uvek ide iznutra ka hubu, pa instalacija iza NAT-a radi bez
