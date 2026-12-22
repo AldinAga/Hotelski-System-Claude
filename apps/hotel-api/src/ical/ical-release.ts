@@ -102,7 +102,7 @@ export function applyPull(
       for (const e of absent) {
         const missingCount = e.missingCount + 1;
         const firstMissingAt = e.firstMissingAt ?? nowIso;
-        if (missingCount >= ICAL_RELEASE_AFTER_MISSES && minutesSince(firstMissingAt, now) >= ICAL_RELEASE_MIN_MINUTES) {
+        if (missingCount >= ICAL_RELEASE_AFTER_MISSES && minutesSince(firstMissingAt, now) > ICAL_RELEASE_MIN_MINUTES) {
           released.push(e.key);
           map.delete(e.key);
         } else {
