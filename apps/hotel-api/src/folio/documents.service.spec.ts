@@ -1,13 +1,18 @@
 import { vatOf } from './documents.service';
 
-// vatOf is vat = divide(multiply(sum, rate), 10000 + rate) per rate (preflight F32):
-// an integer product divided once, rounded half-up by @platform/money (Math.round),
+// vatOf is vat = mulDivRound(sum, rate, 10000 + rate) per rate (preflight F32):
+// exact integer arithmetic, rounded half away from zero by @platform/money (2.5 -> 3, -2.5 -> -3),
 // and base = sum - vat.
 
 describe('vatOf', () => {
   it('rounds an exact half up: 3 minor units at 20% hold 0.5, which is 1', () => {
     // 3 x 2000 = 6000; 6000 / 12000 = 0.5 exactly.
     expect(vatOf([{ amountMinor: 3, vatRateBp: 2000 }], true)).toEqual([{ rateBp: 2000, baseMinor: 2, vatMinor: 1 }]);
+  });
+
+  it('rounds an exact negative half away from zero, so a storno cancels the original: -3 gives VAT -1, base -2', () => {
+    expect(vatOf([{ amountMinor: -3, vatRateBp: 2000 }], true)).toEqual([{ rateBp: 2000, baseMinor: -2, vatMinor: -1 }]);
+    expect(vatOf([{ amountMinor: 0, vatRateBp: 2000 }], true)).toEqual([{ rateBp: 2000, baseMinor: 0, vatMinor: 0 }]);
   });
 
   it('rounds once per rate, not per line', () => {

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { add, divide, fromMinor, multiply, subtract, zero, type Money } from '@platform/money';
+import { add, fromMinor, mulDivRound, subtract, zero, type Money } from '@platform/money';
 import { sql } from 'drizzle-orm';
 import { BusinessDayService } from '../business-day/business-day.service';
 import { SettingsService } from '../business-day/settings.service';
@@ -118,8 +118,8 @@ const sum = (amounts: number[]): Money => amounts.reduce((acc, a) => add(acc, fr
 
 /**
  * The VAT contained in the prices, per rate in ascending order: the lines of
- * a rate are summed, then vat = round(sum × rate / (10000 + rate)) once, half-up
- * (an integer product divided once, preflight F32), base = sum − vat. null when
+ * a rate are summed, then vat = round(sum × rate / (10000 + rate)) once, half away
+ * from zero (mulDivRound, exact integer arithmetic, preflight F32; a storno of -3 gives -1), base = sum − vat. null when
  * the seller is not a VAT payer or any line has no rate.
  */
 export function vatOf(lines: Array<{ amountMinor: number; vatRateBp: number | null }>, vatPayer: boolean): DocumentContent['vat'] {
@@ -130,7 +130,7 @@ export function vatOf(lines: Array<{ amountMinor: number; vatRateBp: number | nu
     .sort(([a], [b]) => a - b)
     .map(([rateBp, amounts]) => {
       const gross = sum(amounts);
-      const vat = divide(multiply(gross, rateBp), 10_000 + rateBp);
+      const vat = mulDivRound(gross, rateBp, 10_000 + rateBp);
       return { rateBp, baseMinor: subtract(gross, vat).amount_minor, vatMinor: vat.amount_minor };
     });
 }
