@@ -174,7 +174,22 @@ function invalid(reason: string): Evaluated {
   };
 }
 
-const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+/** The larger of each field of two memories (what store.mergeMemory does in SQL). */
+export function raiseMemory(a: VerifierMemory, b: VerifierMemory): VerifierMemory {
+  const later = (x: string | null | undefined, y: string | null | undefined): string | null => {
+    if (!x) return y ?? null;
+    if (!y) return x;
+    return Date.parse(x) >= Date.parse(y) ? x : y;
+  };
+  return {
+    highestRevision: Math.max(a.highestRevision, b.highestRevision),
+    maxIssuedAt: later(a.maxIssuedAt, b.maxIssuedAt),
+    lastServerTime: later(a.lastServerTime, b.lastServerTime),
+    highestNow: later(a.highestNow, b.highestNow),
+  };
+}
+
+const ISO_UTC =/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 
 /**
  * The licence in operation: holds the stored licence, evaluates it against the
@@ -438,7 +453,11 @@ export class LicenceService implements OnApplicationShutdown {
       .mergeMemory(memory, held.record.envelope.payload.revision)
       .then(
         () => undefined,
-        (err) => this.logger.error(`Licence memory not stored: ${errorSummary(err)}`),
+        (err) => {
+          this.logger.error(`Licence memory not stored: ${errorSummary(err)}`);
+          // Back to what the database holds, so the next evaluation sees a difference and writes again.
+          if (held.record.memory === memory) held.record.memory = stored;
+        },
       )
       .finally(() => {
         this.memoryWrites.delete(write);
@@ -625,7 +644,8 @@ export class LicenceService implements OnApplicationShutdown {
     const next = { ...memory, lastServerTime: serverTime };
     // Merged in SQL, so it cannot lower a highestNow an evaluation stored meanwhile.
     await this.store.mergeMemory(next, this.held.record.envelope.payload.revision);
-    if (this.held) this.held.record.memory = next;
+    // An evaluation may have raised highestNow during the await: take the larger of each field, never `next` as it is.
+    if (this.held) this.held.record.memory = raiseMemory(this.held.record.memory, next);
     this.cache = null;
   }
 
