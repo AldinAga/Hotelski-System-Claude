@@ -17,6 +17,8 @@ export interface LicenceSnapshot {
   graceUntil?: string;
   /** safe_mode: after graceUntil a short list of actions stays (safe-mode.ts in hotel-api); hard_lock: none. */
   expiryMode?: string;
+  /** suspended and cancelled lock reading too (hotel-api licence.guard.ts); the other values change nothing here. */
+  subscriptionStatus?: string | null;
   /** VALID only: whole days until validUntil, rounded up. */
   daysLeft?: number;
   /** VALID only: 14, 7 or 1 once that many days (or fewer) are left; null before. */
@@ -38,6 +40,15 @@ export const SAFE_MODE_TEXT =
 // hard_lock: the guard refuses every licensed route; only sign-in and this notice work.
 export const HARD_LOCK_TEXT =
   'Licenca je istekla i sistem je zaključan: ne rade ni pregled ni bilo koja radnja, osim prijave i ovog obaveštenja.';
+// Suspended or cancelled subscription: not an expiry, so viewing is locked too. Only the guests already in the house
+// can still be checked out, paid, documented and the day closed (SUSPENDED_STILL_ALLOWED in hotel-api safe-mode.ts).
+export const SUSPENDED_TEXT =
+  'Pretplata je suspendovana ili otkazana. Pregled i nove radnje ne rade; samo gosti koji su već u kući mogu da se odjave i plate, a dan može da se zatvori. Obratite se podršci.';
+
+/** True for a subscription the Admin Panel suspended or cancelled (the licence then evaluates as EXPIRED). */
+export function isSuspended(licence: { state: string; subscriptionStatus?: string | null }): boolean {
+  return licence.state === 'EXPIRED' && (licence.subscriptionStatus === 'suspended' || licence.subscriptionStatus === 'cancelled');
+}
 const GRACE_THEN_SAFE =
   'a zatim prelazi u siguran režim: pregled, odjava, naplata, računi i zatvaranje dana i dalje rade, a nove rezervacije, prijave gostiju i zaduženja ne.';
 const GRACE_THEN_LOCK = 'a zatim se zaključava: neće raditi ni pregled ni bilo koja radnja.';
@@ -220,8 +231,10 @@ export function licenceSentence(licence: {
   state: LicenceSnapshot['state'];
   graceUntil?: string | null;
   expiryMode?: string | null;
+  subscriptionStatus?: string | null;
   reason?: string | null;
 }): string {
+  if (isSuspended(licence)) return SUSPENDED_TEXT;
   const safeMode = licence.expiryMode === 'safe_mode';
   switch (licence.state) {
     case 'GRACE': {

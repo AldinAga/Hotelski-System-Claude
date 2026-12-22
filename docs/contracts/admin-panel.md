@@ -352,6 +352,24 @@ planovi, limiti i aktivacioni kodovi rade kroz postojeći UI i manifest. Faza 6 
   blokada, na ekranu pretplate. Hotel to sprovodi sam, pa je ovo udobnost operatera, ne bezbednost. Radi se kao
   zaseban zadatak u Admin Panel repou posle faze 4, uz odobrenje korisnika.
 
+### Suspendovana ili otkazana pretplata (otvoreno pitanje za vlasnika)
+
+Odluka „čitanje ostaje posle isteka" važi samo za pravi istek roka. Potpisana licenca nosi `subscription_status`
+(`trial`, `active`, `past_due`, `suspended`, `cancelled`), a biblioteka `@platform/licensing` `suspended` i `cancelled`
+vrednuje kao `EXPIRED` bez obzira na datume. Zato `LicenceGuard` te dve vrednosti razlikuje od isteka: svaka licencirana
+ruta odgovara 403 `licence_suspended` (čitanje takođe), ruta `@Unlicensed` radi kao i pre. `GET /licence` i
+`/licence/details` dobijaju polje `subscriptionStatus`, pa ekran Licenca piše „Suspendovana" umesto „Istekla".
+Ništa nije traženo od Admin Panela ni Platform Kita: dovoljno je da Admin Panel izda novu reviziju sa tim statusom, što
+već radi (heartbeat donosi novu licencu). „Opozvana" nema svoju vrednost u licenci; opoziv je 403 na heartbeat-u, što
+hotel danas ne pretvara u zaključavanje (nije rađeno).
+
+Otvoreno, čeka odluku vlasnika: odjava, naplata, računi i zatvaranje dana gostiju koji su već u kući pod suspenzijom.
+Ostavljeno je kako je bilo (`SUSPENDED_STILL_ALLOWED` u `safe-mode.ts`: `stay.check_out`, `folio.pay`,
+`folio.document`, `business_day.close`), pa rade u `safe_mode`, a u `hard_lock` su zatvoreni kao pre. Pod suspenzijom
+nije otvoreno ni čitanje računa gosta (`folio.view`), pa ekran ne može da ga prikaže (`GET /stays/:id/check-out-preview` nosi `stay.check_out` i radi); ako vlasnik želi da ta četiri toka rade
+celovito, treba dodati `folio.view` (i verovatno `reservation.view`) u taj skup, ili ih zatvoriti zajedno sa ostalim.
+Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
+
 Faza 1b nije tražila ništa od Admin Panela. Nove akcije (gosti, prijava i odjava, folio, poslovni dan, pravni
 profil, poruke) stoje na modulima `hotel.core` i `hotel.folio`, koji su oba već u manifestu kao core moduli
 (`product/manifest.json` ostaje `0.1.0`, nova verzija se ne objavljuje). Spec 4.1 vodi `hotel.folio` kao jezgro,

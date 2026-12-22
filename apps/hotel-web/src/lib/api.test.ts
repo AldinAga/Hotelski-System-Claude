@@ -138,9 +138,9 @@ describe('messageFor', () => {
     const guard = readFileSync(resolve(__dirname, '../../../hotel-api/src/licensing/licence.guard.ts'), 'utf8');
     const block = /const MESSAGES[^{]*\{([\s\S]*?)\n\};/.exec(guard)?.[1] ?? '';
     const codes = [...block.matchAll(/^\s*([a-z_]+):/gm)].map((m) => m[1]);
-    // The scan read the guard: its six refusals (SPEC section 7), not an empty list.
+    // The scan read the guard: its six refusals (SPEC section 7) and licence_suspended, not an empty list.
     expect([...codes].sort()).toEqual(
-      ['expired_hard_lock', 'invalid_license', 'module_not_licensed', 'not_activated', 'route_not_classified', 'safe_mode_blocked'],
+      ['expired_hard_lock', 'invalid_license', 'licence_suspended', 'module_not_licensed', 'not_activated', 'route_not_classified', 'safe_mode_blocked'],
     );
     for (const code of codes) expect(MESSAGES[code], code).toBeTruthy();
     expect(messageFor(new ApiError(403, 'module_not_licensed', 'server text', { module: 'hotel.b2b', action: 'company.view' }))).toBe(

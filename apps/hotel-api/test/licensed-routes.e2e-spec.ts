@@ -310,6 +310,7 @@ describe('licensed routes (e2e)', () => {
         'limits',
         'modules',
         'state',
+        'subscriptionStatus',
         'validUntil',
       ]);
       const text = JSON.stringify(res.body);

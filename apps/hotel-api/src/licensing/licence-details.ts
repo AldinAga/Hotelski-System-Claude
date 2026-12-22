@@ -13,6 +13,8 @@ export interface LicenceDetails {
   graceUntil: string | null;
   /** safe_mode or hard_lock: the licence screen says what still works after expiry, as the banner does. */
   expiryMode: string | null;
+  /** trial, active, past_due, suspended or cancelled (null before activation); the last two lock reading too. */
+  subscriptionStatus: string | null;
   modules: string[];
   limits: Array<{ key: string; limit: number | null; used: number | null }>;
   lastContactAt: string | null;
@@ -38,6 +40,7 @@ export function buildLicenceDetails(input: {
     validUntil: snapshot.validUntil ?? null,
     graceUntil: snapshot.graceUntil ?? null,
     expiryMode: snapshot.expiryMode ?? null,
+    subscriptionStatus: snapshot.subscriptionStatus ?? null,
     modules: [...snapshot.modules],
     limits: Object.entries(snapshot.limits).map(([key, limit]) => ({
       key,

@@ -5,7 +5,7 @@ import { DomainError } from '../common/domain-error';
 import { LicenceGuard } from './licence.guard';
 import type { LicenceService } from './licence.service';
 import { LicensedAction, Unlicensed } from './licensed-action';
-import { SAFE_MODE_ALLOWED } from './safe-mode';
+import { SAFE_MODE_ALLOWED, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 // Routes as a controller would declare them.
 class Reservations {
@@ -23,6 +23,11 @@ class Reservations {
   open(): void {}
 
   unannotated(): void {}
+}
+
+class InHouse {
+  @LicensedAction('hotel.core', 'stay.check_out')
+  checkOut(): void {}
 }
 
 @Unlicensed()
@@ -106,6 +111,30 @@ describe('LicenceGuard', () => {
     const expired = STATES['EXPIRED safe_mode'];
     expect(decide(expired, Reservations, 'view')).toBe('allow');
     expect(decide(expired, Reservations, 'create')).toBe('safe_mode_blocked');
+  });
+
+  // A suspended or cancelled subscription evaluates as EXPIRED but is not an expiry: reading is locked too.
+  // Only the in-house actions (SUSPENDED_STILL_ALLOWED) keep their old answer, whatever the expiry_mode says.
+  it.each(['suspended', 'cancelled'] as const)('%s subscription: reading and changes are 403 licence_suspended, in-house actions keep working', (status) => {
+    for (const expiry_mode of ['safe_mode', 'hard_lock'] as const) {
+      const evaluation: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: status, expiry_mode }), memory };
+      expect(decide(evaluation, Reservations, 'view')).toBe('licence_suspended');
+      expect(decide(evaluation, Reservations, 'create')).toBe('licence_suspended');
+      expect(decide(evaluation, Reservations, 'open')).toBe('allow');
+      expect(decide(evaluation, InHouse, 'checkOut')).toBe(expiry_mode === 'safe_mode' ? 'allow' : 'expired_hard_lock');
+    }
+  });
+
+  it('an ordinary expiry and past_due are not a suspension: reading stays in safe mode', () => {
+    const expired: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: 'active' }), memory };
+    expect(decide(expired, Reservations, 'view')).toBe('allow');
+    const pastDue: LicenseEvaluation = { state: 'VALID', payload: payload({ subscription_status: 'past_due' }), memory };
+    expect(decide(pastDue, Reservations, 'view')).toBe('allow');
+  });
+
+  it('SUSPENDED_STILL_ALLOWED is only the in-house actions and a subset of SAFE_MODE_ALLOWED', () => {
+    expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual(['business_day.close', 'folio.document', 'folio.pay', 'stay.check_out']);
+    for (const action of SUSPENDED_STILL_ALLOWED) expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
   });
 
   it('module not in the licence: 403 module_not_licensed even in safe mode', () => {

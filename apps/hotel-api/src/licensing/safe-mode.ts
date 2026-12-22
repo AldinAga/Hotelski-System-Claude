@@ -51,3 +51,17 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'report.revenue',
   'report.tax',
 ]);
+
+// A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"
+// does not apply). Only what the guest already in the house needs is left as it was, until the owner decides
+// otherwise (docs/contracts/admin-panel.md, open question): check-out, payment, documents and closing the day.
+// These still go through the normal resolver, so the licence's own expiry_mode and modules apply to them.
+export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
+  'stay.check_out',
+  'folio.pay',
+  'folio.document',
+  'business_day.close',
+]);
+
+/** subscription_status values that lock the licence whatever its dates (the library evaluates them as EXPIRED). */
+export const LOCKING_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set(['suspended', 'cancelled']);

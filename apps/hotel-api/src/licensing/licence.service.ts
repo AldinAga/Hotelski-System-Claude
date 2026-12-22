@@ -126,6 +126,8 @@ export interface LicenceSnapshot {
   graceUntil?: string;
   /** VALID, GRACE and EXPIRED: what happens after graceUntil (safe_mode: viewing stays; hard_lock: nothing). */
   expiryMode?: string;
+  /** The signed subscription status; suspended and cancelled evaluate as EXPIRED but lock reading too (licence.guard.ts). */
+  subscriptionStatus?: string;
   /** VALID only: whole days until validUntil, rounded up (3 hours left is 1). */
   daysLeft?: number;
   /** VALID only: the warning threshold reached (14, 7 or 1 days left), null before that. */
@@ -429,6 +431,7 @@ export class LicenceService implements OnApplicationShutdown {
         validUntil: payload.valid_until,
         graceUntil: payload.grace_until,
         expiryMode: payload.expiry_mode,
+        subscriptionStatus: payload.subscription_status,
         ...(daysLeft === null ? {} : { daysLeft, expiryWarning: expiryWarningFor(daysLeft) }),
       }) as LicenceSnapshot,
     };
