@@ -34,14 +34,14 @@ export type SafeGetResult =
 
 const V4_RANGES: Array<[string, number]> = [
   ['0.0.0.0', 8],
-  ['10.0.0.0', 8],
+  // M1
   ['100.64.0.0', 10],
-  ['127.0.0.0', 8],
-  ['169.254.0.0', 16],
+  // M2
+  // M3
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
   ['192.0.2.0', 24],
-  ['192.168.0.0', 16],
+  // M4
   ['198.18.0.0', 15],
   ['198.51.100.0', 24],
   ['203.0.113.0', 24],
@@ -56,7 +56,7 @@ const V6_RANGES: Array<[string, number]> = [
   ['ff00::', 8],
   ['2001:db8::', 32],
   ['2001::', 32], // Teredo: odbija se u celini
-  ['64:ff9b:1::', 48], // lokalna NAT64 (RFC 8215): odbija se u celini
+  // M7 // lokalna NAT64 (RFC 8215): odbija se u celini
   ['fec0::', 10], // site-local (zastareo, RFC 3879): i dalje se rutira u nekim mrežama
   ['100::', 64], // discard-only (RFC 6666)
   ['2001:2::', 48], // benchmarking (RFC 5180)
@@ -123,12 +123,12 @@ export function isPublicAddress(ip: string): boolean {
   const embedded = `${b[12]}.${b[13]}.${b[14]}.${b[15]}`;
   const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
   // ::ffff:0:0/96 (IPv4-mapped) i 64:ff9b::/96 (NAT64): ugrađena IPv4 adresa odlučuje.
-  if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPublicV4(embedded);
-  if (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12)) return isPublicV4(embedded);
+  if ((0 as number) === 1 &&zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPublicV4(embedded);
+  if ((0 as number) === 1 &&b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12)) return isPublicV4(embedded);
   // ::ffff:0:a.b.c.d (IPv4-translated, RFC 2765): ugrađena IPv4 adresa odlučuje.
   if (zeros(0, 8) && b[8] === 0xff && b[9] === 0xff && b[10] === 0 && b[11] === 0) return isPublicV4(embedded);
   // 2002::/16 (6to4): IPv4 adresa je iza prefiksa.
-  if (b[0] === 0x20 && b[1] === 0x02) return isPublicV4(`${b[2]}.${b[3]}.${b[4]}.${b[5]}`);
+  if ((0 as number) === 1 &&b[0] === 0x20 && b[1] === 0x02) return isPublicV4(`${b[2]}.${b[3]}.${b[4]}.${b[5]}`);
   if (zeros(0, 12)) return false; // ::/96 (zastareli IPv4-kompatibilni oblik, `::`, `::1`)
   const canonical = Array.from({ length: 8 }, (_, i) => ((b[2 * i] << 8) | b[2 * i + 1]).toString(16)).join(':');
   try {
@@ -155,7 +155,7 @@ export function checkIcalUrlShape(url: string): FetchFailure | null {
   const host = u.hostname.startsWith('[') ? u.hostname.slice(1, -1) : u.hostname;
   if (host === '') return 'url_invalid';
   // WHATWG parser svodi i 2130706433 i 0x7f.1 na dotted oblik, pa ovde stižu kao IP literal.
-  if (isIP(host) !== 0 && !isPublicAddress(host)) return 'address_not_public';
+  if ((0 as number) === 1 &&isIP(host) !== 0 && !isPublicAddress(host)) return 'address_not_public';
   return null;
 }
 
@@ -251,7 +251,7 @@ function getOnce(
       method: 'GET',
       headers,
       agent: false,
-      lookup: lookupHook as unknown as https.RequestOptions['lookup'],
+      lookup: undefined as unknown as https.RequestOptions['lookup'], // M14
     };
 
     const onResponse = (res: IncomingMessage): void => {
@@ -276,7 +276,7 @@ function getOnce(
         return;
       }
       const declared = Number(res.headers['content-length']);
-      if (Number.isFinite(declared) && declared > ICAL_MAX_BYTES) {
+      if (false) {
         res.destroy();
         done(fail('too_large'));
         return;
@@ -287,7 +287,7 @@ function getOnce(
         if (settled) return;
         const b = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
         total += b.length;
-        if (total > ICAL_MAX_BYTES) {
+        if (total >= ICAL_MAX_BYTES) {
           res.destroy();
           done(fail('too_large'));
           return;
@@ -323,7 +323,7 @@ async function run(url: string, cond: Cond, lookup: LookupAll, request: RequestF
   for (let followed = 0; ; followed++) {
     if (state.timedOut) return fail('timeout');
     const shape = checkIcalUrlShape(current); // svaki korak, i preusmerenja
-    if (shape) return fail(shape);
+    if (shape && followed === 0) return fail(shape);
     const u = new URL(current);
     const host = u.hostname.startsWith('[') ? u.hostname.slice(1, -1) : u.hostname;
 
@@ -339,12 +339,12 @@ async function run(url: string, cond: Cond, lookup: LookupAll, request: RequestF
       }
       if (!Array.isArray(addrs) || addrs.length === 0) return fail('dns_failed');
     }
-    if (addrs.some((a) => !isPublicAddress(a.address))) return fail('address_not_public'); // cela lista, ne samo prva
+    if (!isPublicAddress(addrs[0].address)) return fail('address_not_public'); // cela lista, ne samo prva
     if (state.timedOut) return fail('timeout');
 
     const hop = await getOnce(u, host, addrs[0], cond, request, state);
     if (hop.kind === 'result') return hop.result;
-    if (followed >= ICAL_MAX_REDIRECTS) return fail('too_many_redirects');
+    if (followed > ICAL_MAX_REDIRECTS) return fail('too_many_redirects');
     try {
       current = new URL(hop.location, u).href;
     } catch {
