@@ -118,7 +118,7 @@ tenant je `none`** dok prva provera ne uspe: sajtovi, booking, portal i plaćanj
 Prva 3 min posle starta (`STARTUP_GRACE_MS`) hub na `/health` imenuje grešku licence, ali odgovara 200. Zato
 `docker compose up --wait` prolazi pre nego što bi se `unhealthy` uopšte mogao pojaviti. Na stagingu
 `infrastructure/nas/deploy.sh` zato na kraju pokreće `infrastructure/nas/hub-health.sh`: čeka `POST_GRACE_WAIT`
-sekundi (podrazumevano 240) i jednom čita `/health` huba. Prolazi samo 200 sa tačno `{"status":"ok"}`; 200 sa
+sekundi (240 kad promenljiva nije postavljena; postavljena a prazna se odbija) i jednom čita `/health` huba. Prolazi samo 200 sa tačno `{"status":"ok"}`; 200 sa
 upozorenjem (`adminPanel`, odbijen token), drugi status ili restart `hub-api` tokom čekanja (startni rok tada kreće
 ispočetka, pa 200 ništa ne dokazuje) ispisuju razlog i izlaze sa 1. `POST_GRACE_WAIT` mora biti `0` (preskače
 proveru) ili ceo broj sekundi od najmanje 180; drugu vrednost `deploy.sh` odbija pre nego što išta dira na NAS-u.
