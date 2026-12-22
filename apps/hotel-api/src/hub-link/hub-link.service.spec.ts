@@ -1,15 +1,93 @@
+import type { AddressInfo } from 'node:net';
+import { Logger } from '@nestjs/common';
 import type { HotelToHub } from '@hotel/hub-protocol';
+import { WebSocketServer } from 'ws';
 import { HubInboundRegistry } from './hub-inbound.registry';
 import { streamOf } from './hub-outbox.service';
-import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, hubOrigin, nextBackoff, syncUrl, upgradeRefusal } from './hub-link.service';
+import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, HubLinkService, hubOrigin, nextBackoff, syncUrl, upgradeRefusal } from './hub-link.service';
 
 // Mutation: in upgradeRefusal() make 403 return 'hub_refused' again (the old `401 || 403` branch) -> the 403 case fails.
 describe('upgradeRefusal', () => {
   it('401 is a refused credential, 403 a licence that is not active, anything else an unreachable hub', () => {
     expect(upgradeRefusal(401)).toBe('hub_refused');
     expect(upgradeRefusal(403)).toBe('hub_not_licensed');
-    expect(upgradeRefusal(503)).toBe('hub_unreachable');
+    for (const code of [404, 500, 502, 503]) expect(upgradeRefusal(code)).toBe('hub_unreachable');
     expect(upgradeRefusal(undefined)).toBe('hub_unreachable');
+  });
+});
+
+// The refusal reaches hub_link.last_error through the real 'unexpected-response' handler of connect(), against a local ws server.
+// Mutation: in connect() delete `reason = upgradeRefusal(res.statusCode);` -> all three cases record hub_unreachable, so 401 and 403 fail.
+describe('HubLinkService.connect: an upgrade the hub answers with an HTTP status', () => {
+  const link = { property_id: 'p1', hub_url: '', credential_enc: 'enc' };
+
+  async function recordedFor(status: number): Promise<string> {
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1', verifyClient: (_info, cb) => cb(false, status, 'no') });
+    await new Promise((r) => wss.once('listening', r));
+    const calls: { queryChunks: (string | { value?: unknown })[] }[] = [];
+    const db = { execute: jest.fn(async (q: (typeof calls)[number]) => (calls.push(q), { rows: calls.length === 1 ? [{ ...link, hub_url: `http://127.0.0.1:${(wss.address() as AddressInfo).port}` }] : [] })) };
+    const svc = new HubLinkService(
+      db as never,
+      { secretBox: { open: () => 'cred-0123456789abcdef' } } as never,
+      {} as never,
+      { id: async () => 'p1' } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    (svc as unknown as { started: boolean }).started = true;
+    try {
+      await (svc as unknown as { connect(): Promise<void> }).connect();
+      for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(calls.length).toBeGreaterThanOrEqual(2); // the SELECT, then the last_error UPDATE
+      // drizzle keeps the SQL text as {value: string[]} chunks and a bound parameter as the bare value (or a {value} wrapper).
+      return calls[1].queryChunks
+        .map((c) => {
+          if (typeof c === 'string') return c;
+          const v = c.value;
+          return Array.isArray(v) ? v.join('') : String(v ?? '');
+        })
+        .join('|');
+    } finally {
+      svc.stop();
+      await new Promise((r) => wss.close(r));
+    }
+  }
+
+  it('401 is recorded as hub_refused, 403 as hub_not_licensed, a 500 as hub_unreachable', async () => {
+    expect(await recordedFor(401)).toContain('hub_refused');
+    expect(await recordedFor(403)).toContain('hub_not_licensed');
+    expect(await recordedFor(500)).toContain('hub_unreachable');
+  });
+});
+
+// flush() and publishAri() guard themselves with a flag; the `finally` that clears it must run when the call throws.
+// Mutation: delete `this.flushing = false` (or `this.publishing = false`) from its finally -> the second call returns early, and the count stays 1.
+describe('HubLinkService guards are released when a call throws', () => {
+  beforeEach(() => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  const service = (db: unknown, ari: unknown) => {
+    const svc = new HubLinkService(db as never, {} as never, {} as never, {} as never, {} as never, {} as never, ari as never);
+    Object.assign(svc, { open: true, socket: {}, propertyId: 'p1' });
+    return svc;
+  };
+
+  it('flush: after a failing query the next flush asks the database again', async () => {
+    const execute = jest.fn().mockRejectedValueOnce(new Error('db down')).mockResolvedValue({ rows: [] });
+    const svc = service({ execute }, {});
+    await svc.flush();
+    await svc.flush();
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('publishAri: after a failing tick the next tick runs again', async () => {
+    const tick = jest.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(undefined);
+    const svc = service({ execute: jest.fn(async () => ({ rows: [] })) }, { tick });
+    const publish = (svc as unknown as { publishAri(full?: boolean): Promise<void> }).publishAri.bind(svc);
+    await publish();
+    await publish();
+    expect(tick).toHaveBeenCalledTimes(2);
   });
 });
 
