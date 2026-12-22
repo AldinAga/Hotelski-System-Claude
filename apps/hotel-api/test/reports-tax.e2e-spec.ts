@@ -1,9 +1,9 @@
 import { DB, type Db } from '../src/db/tokens';
-import { personNights, touristTaxCollected } from '../src/reports/tax.queries';
+import { personNights, touristTaxCharged } from '../src/reports/tax.queries';
 import { startFrontDesk, type FrontDesk } from './front-desk';
 import { buildReportsFixture, withForeignProperty, type ReportsFixture } from './reports-fixture';
 
-// Person-nights and the tourist tax collected (plan 2026-12-23-izvestaji.md, Task 4). Nothing writes a
+// Person-nights and the tourist tax charged (plan 2026-12-23-izvestaji.md, Task 4). Nothing writes a
 // tourist_tax line yet (e-Turista is phase 1c), so the lines of the tax tests are inserted by SQL.
 
 describe('reports: person-nights and tourist tax queries (e2e)', () => {
@@ -11,7 +11,7 @@ describe('reports: person-nights and tourist tax queries (e2e)', () => {
   let fx: ReportsFixture;
   const db = () => fd.app.get<Db>(DB);
   const nights = (from: string, to: string, property = fx.propertyId) => personNights(db(), property, from, to);
-  const tax = (from: string, to: string, property = fx.propertyId) => touristTaxCollected(db(), property, from, to);
+  const tax = (from: string, to: string, property = fx.propertyId) => touristTaxCharged(db(), property, from, to);
 
   const folioOf = async (stayId: string) =>
     (await fd.sql<{ id: string }>(`SELECT id FROM folio WHERE stay_id = $1`, [stayId]))[0].id;
@@ -62,10 +62,10 @@ describe('reports: person-nights and tourist tax queries (e2e)', () => {
       expect(await nights('2026-11-03', '2026-11-04')).toEqual([{ day: '2026-11-03', adultNights: 2, childNights: 1 }]);
     });
 
-    it('bez ijedne tourist_tax linije collectedMinor je 0 za svaki dan, a ne greška', async () => {
+    it('bez ijedne tourist_tax linije chargedMinor je 0 za svaki dan, a ne greška', async () => {
       expect(await tax('2026-11-02', '2026-11-04')).toEqual([
-        { day: '2026-11-02', collectedMinor: 0 },
-        { day: '2026-11-03', collectedMinor: 0 },
+        { day: '2026-11-02', chargedMinor: 0 },
+        { day: '2026-11-03', chargedMinor: 0 },
       ]);
     });
   });
@@ -86,13 +86,13 @@ describe('reports: person-nights and tourist tax queries (e2e)', () => {
       expect(await total()).toEqual([2, 2]);
     });
 
-    it('naplaćena taksa: ispravka se oduzima na svoj dan, 11-03 je 30_000', async () => {
+    it('zadužena taksa: ispravka se oduzima na svoj dan, 11-03 je 30_000', async () => {
       await taxLine(30_000, '2026-11-03');
       const second = await taxLine(20_000, '2026-11-03');
       await taxLine(-20_000, '2026-11-03', second);
       expect(await tax('2026-11-02', '2026-11-04')).toEqual([
-        { day: '2026-11-02', collectedMinor: 0 },
-        { day: '2026-11-03', collectedMinor: 30_000 },
+        { day: '2026-11-02', chargedMinor: 0 },
+        { day: '2026-11-03', chargedMinor: 30_000 },
       ]);
     });
 
@@ -100,8 +100,8 @@ describe('reports: person-nights and tourist tax queries (e2e)', () => {
       const original = await taxLine(20_000, '2026-11-03');
       await taxLine(-20_000, '2026-11-04', original);
       expect(await tax('2026-11-03', '2026-11-05')).toEqual([
-        { day: '2026-11-03', collectedMinor: 20_000 },
-        { day: '2026-11-04', collectedMinor: -20_000 },
+        { day: '2026-11-03', chargedMinor: 20_000 },
+        { day: '2026-11-04', chargedMinor: -20_000 },
       ]);
     });
 
@@ -114,7 +114,7 @@ describe('reports: person-nights and tourist tax queries (e2e)', () => {
           [4, 2],
           [4, 2],
         ]);
-        expect((await tax('2026-11-02', '2026-11-04', foreign)).map((d) => d.collectedMinor)).toEqual([0, 7_777_777]);
+        expect((await tax('2026-11-02', '2026-11-04', foreign)).map((d) => d.chargedMinor)).toEqual([0, 7_777_777]);
         expect(JSON.stringify([await nights('2026-11-02', '2026-11-04'), await tax('2026-11-02', '2026-11-04')])).toBe(before);
       });
     });
