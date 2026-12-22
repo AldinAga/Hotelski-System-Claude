@@ -2226,3 +2226,65 @@ p.is-late {
   gap: 8px;
   align-items: center;
 }
+
+/* Reports (/izvestaji): wide tables scroll sideways inside their own box, so the page itself never does (375 px). */
+.reports > .warn,
+.reports > .muted {
+  margin: 0 0 16px;
+}
+
+.report-filters .row {
+  align-items: end;
+}
+
+.report-card {
+  margin-bottom: 16px;
+}
+
+.report-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.report-scroll:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+}
+
+table.report-table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: max-content;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 8px 0;
+}
+
+.report-table th,
+.report-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.report-table th.num,
+.report-table td.num {
+  text-align: right;
+}
+
+.report-table thead th {
+  font-size: 0.85rem;
+  color: var(--muted);
+  white-space: normal;
+}
+
+.report-table tfoot th,
+.report-table tfoot td {
+  font-weight: 700;
+  border-top: 2px solid var(--line);
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import { ICAL_MODULE, ICAL_ROLES } from '@/lib/ical-types';
+import { reportsVisible } from '@/lib/reports';
 import { useModules } from '@/lib/use-modules';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { BusinessDayBadge } from './business-day-badge';
@@ -56,6 +57,17 @@ export function IcalMenu() {
   const modules = useModules();
   const role = useRole();
   return modules.has(ICAL_MODULE) && role !== null && ICAL_ROLES.has(role) ? <a href="/podesavanja/ical">iCal kalendari</a> : null;
+}
+
+/**
+ * "Izveštaji" is in the menu for whoever sees at least one report (reportsVisible: the role and the modules decide).
+ * While the role is unknown it stays hidden, because the revenue is not for every role; the API refuses what it must.
+ */
+export function ReportsMenu() {
+  const modules = useModules();
+  const role = useRole();
+  const visible = reportsVisible(role, modules);
+  return visible.occupancy || visible.revenue || visible.tax ? <a href="/izvestaji">Izveštaji</a> : null;
 }
 
 /** "Firme" needs hotel.b2b and a role that manages companies (owner, manager; @Roles in hotel-api). */
