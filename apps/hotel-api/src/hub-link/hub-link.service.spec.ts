@@ -24,7 +24,7 @@ describe('HubLinkService.connect: an upgrade the hub answers with an HTTP status
   async function recordedFor(status: number): Promise<string> {
     const wss = new WebSocketServer({ port: 0, host: '127.0.0.1', verifyClient: (_info, cb) => cb(false, status, 'no') });
     await new Promise((r) => wss.once('listening', r));
-    const calls: { queryChunks: { value: unknown }[] }[] = [];
+    const calls: { queryChunks: (string | { value?: unknown })[] }[] = [];
     const db = { execute: jest.fn(async (q: (typeof calls)[number]) => (calls.push(q), { rows: calls.length === 1 ? [{ ...link, hub_url: `http://127.0.0.1:${(wss.address() as AddressInfo).port}` }] : [] })) };
     const svc = new HubLinkService(
       db as never,
@@ -40,7 +40,14 @@ describe('HubLinkService.connect: an upgrade the hub answers with an HTTP status
       await (svc as unknown as { connect(): Promise<void> }).connect();
       for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
       expect(calls.length).toBeGreaterThanOrEqual(2); // the SELECT, then the last_error UPDATE
-      return calls[1].queryChunks.flatMap((c) => c.value as unknown[]).join('|');
+      // drizzle keeps the SQL text as {value: string[]} chunks and a bound parameter as the bare value (or a {value} wrapper).
+      return calls[1].queryChunks
+        .map((c) => {
+          if (typeof c === 'string') return c;
+          const v = c.value;
+          return Array.isArray(v) ? v.join('') : String(v ?? '');
+        })
+        .join('|');
     } finally {
       svc.stop();
       await new Promise((r) => wss.close(r));
