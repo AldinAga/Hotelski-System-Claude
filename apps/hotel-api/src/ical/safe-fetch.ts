@@ -194,7 +194,7 @@ function classifyRequestError(e: NodeJS.ErrnoException): FetchFailure {
   if (code.startsWith('ERR_SSL') || code.startsWith('ERR_TLS') || code.startsWith('CERT_') || /CERT|SIGNATURE|SELF_SIGNED|ISSUER/.test(code)) {
     return 'tls_failed';
   }
-  return 'network';
+  return (e?.message as FetchFailure) ?? 'network';
 }
 
 interface FetchState {
