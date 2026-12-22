@@ -230,6 +230,15 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
   (`highestRevision`, `maxIssuedAt`, `lastServerTime`, `highestNow`) jednom SQL naredbom (`LicenceStore.mergeMemory`) koja nijedno polje ne spušta.
   Biblioteka pomera `highestNow` najviše jednom na sat, pa je to oko jedan upis na sat.
 - Sat vraćen unazad ispod `highestNow` (ili `lastServerTime`, `maxIssuedAt`) uz toleranciju 10 min daje `INVALID` / `clock_rollback`, i posle restarta; hotel nikad ne spušta `highestNow` (`acceptTrustedTime` ne koristi).
+- Pogrešan, unapred pomeren sat može da blokira licencu i posle ispravke sata: `highestNow` ostaje na toj vrednosti, a evaluacija
+  se odbija dok se sat ne vrati iznad nje. Bez veze sa Centralnim adminom to traje dok sat ne stigne `highestNow` (u najgorem
+  slučaju skoro do `grace_until`; stvarno trajanje zavisi od toga koliko je sat bio pomeren). Heartbeat sam to ne ispravlja: samo
+  podiže `lastServerTime` iz odgovora (`recordServerTime`), nikad ne spušta `highestNow`.
+- Sa vezom blokada prolazi kad hotel preuzme sveže potpisanu licencu: Centralni admin licencu stariju od svog roka svežine
+  (`LICENSE_FRESHNESS_MS`, proverava se pri satnom heartbeatu) potpisuje ponovo sa novim `issued_at`, a noviji `maxIssuedAt`
+  poništava `highestNow` u biblioteci, pa `saveLicence` menja celu memoriju. To je ponašanje Admin Panela (samo za čitanje iz
+  ovog repoa), pa je rok „oko sat" nepotvrđen u hotelu.
+  Vlasnik ispravlja sat servera (NTP) i, ako licenca ostane `INVALID` / `clock_rollback`, javlja se podršci.
 
 ### `POST /v1/products/hotel/manifests` (servisni token)
 
