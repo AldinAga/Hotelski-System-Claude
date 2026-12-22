@@ -181,5 +181,6 @@ ručan događaj, pa je i popravka ručna:
 
 ## Šta nije pokriveno
 
-- Hosted compose iz PR #1 (`infrastructure/hosted`, nije u `master`-u) ne postavlja `HOTEL_ENV`; pri
-  rebase-u tog PR-a servis hotel-api mora dobiti `HOTEL_ENV`, inače ne startuje.
+- Hosted compose (`infrastructure/hosted`) je u `master`-u i postavlja `HOTEL_ENV: production`; ovde nije proveravan
+  osim čitanjem. Prvo puštanje huba i `/health` 503: `docs/produkcija-hub.md`, „Prvo puštanje: `/health` 503
+  `licence_never_verified` je očekivan".
