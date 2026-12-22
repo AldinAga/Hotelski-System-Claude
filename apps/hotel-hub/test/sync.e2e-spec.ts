@@ -13,7 +13,7 @@ import { SyncService } from '../src/sync/sync.service';
 import { TenantsService } from '../src/tenants/tenants.service';
 import { createTestApp } from './app';
 import type { TestDb } from './db';
-import { type FakeCentralAdmin, startFakeCentralAdmin } from './fake-central-admin';
+import { type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
 
 // The channel at its boundary: a real WebSocket to /v1/sync, the tenant decided
 // by the credential alone.
@@ -45,7 +45,12 @@ describe('WebSocket /v1/sync', () => {
 
   beforeAll(async () => {
     fake = await startFakeCentralAdmin();
-    process.env.HUB_ROOT_KEYSET = JSON.stringify(fake.rootKeySet);
+    // The channel needs an active licence (sync-licence.e2e-spec.ts): the fake Admin Panel answers `active` for these tenants.
+    Object.assign(process.env, {
+      HUB_ROOT_KEYSET: JSON.stringify(fake.rootKeySet),
+      HUB_CENTRAL_ADMIN_URL: fake.url,
+      HUB_CENTRAL_ADMIN_TOKEN: HUB_TOKEN,
+    });
     const t = await createTestApp();
     app = t.app;
     db = t.testDb!;
@@ -64,7 +69,7 @@ describe('WebSocket /v1/sync', () => {
   afterAll(async () => {
     await app.close();
     await fake.close();
-    delete process.env.HUB_ROOT_KEYSET;
+    for (const k of ['HUB_ROOT_KEYSET', 'HUB_CENTRAL_ADMIN_URL', 'HUB_CENTRAL_ADMIN_TOKEN']) delete process.env[k];
   });
 
   beforeEach(async () => {
@@ -82,6 +87,7 @@ describe('WebSocket /v1/sync', () => {
     const tenants = app.get(TenantsService);
     const { tenantId, code } = await tenants.create(clientId, slug);
     const { credential } = await tenants.pair({ code, licence: fake.licence({ client_id: clientId }), keyChain: fake.keyChain });
+    fake.setAnswer(clientId, { status: 'active', subscriptionStatus: 'active', modules: ['hotel.core'], limits: {} });
     return { tenantId, credential };
   }
 

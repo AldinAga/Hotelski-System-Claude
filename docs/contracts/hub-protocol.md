@@ -24,6 +24,11 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
 - Instalacija otvara WebSocket `/v1/sync` sa zaglavljem `Authorization: Bearer <credential>` pri
   upgrade-u. Kredencijal nikad ne ide u URL. Bez kredencijala, sa nepoznatim ili opozvanim upgrade je
   `401`, pre ijedne poruke. Kredencijal opozvan dok je veza otvorena zatvara vezu kodom `4401` (najkasnije 30 s).
+- Kredencijal samo imenuje tenanta; licenca mora biti dokazana (status `active` kod `TenantLicenceService`,
+  sa istim zadržavanjem poslednjeg potpisanog odgovora kao ostale licencirane rute). Inače je upgrade `403`,
+  a veza koja izgubi licencu dok je otvorena zatvara se kodom `4403` (`module_not_licensed`) na sledećoj
+  poruci ili ciklusu (najkasnije 30 s), bez obrade i bez odgovora; instalacija je šalje ponovo posle ponovnog povezivanja.
+  Isto važi za `PUT /v1/sync/blobs/<sha256>` i `POST /v1/sync/blobs/missing`: `403 module_not_licensed`.
 - Hub šalje poruke koje čekaju ACK pri svakom povezivanju i svakih 30 s, redom nastanka.
 - Hub nikad ne zove instalaciju. Veza uvek ide iznutra ka hubu, pa instalacija iza NAT-a radi bez
   otvorenih portova.

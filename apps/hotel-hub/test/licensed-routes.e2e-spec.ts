@@ -14,8 +14,9 @@ import { type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-
 // service that finds the tenant by token, slug or host). So a new route must be
 // classified here, by hand, with the gate it has; a route missing from GATES
 // fails this spec. The gates themselves are proven by the specs named below.
-// The WebSocket /v1/sync is not an Express route: the installation's
-// credential (sync.e2e-spec.ts); it stores, it does not serve.
+// The WebSocket /v1/sync is not an Express route, so GATES cannot see it: the
+// installation's credential plus an active licence, proven in
+// sync-licence.e2e-spec.ts (403 at the upgrade, close 4403 when it lapses).
 
 const GATES: Record<string, string> = {
   'GET /health': 'open: liveness only',
@@ -36,9 +37,10 @@ const GATES: Record<string, string> = {
   // hotel.guest_portal: PortalService.find (portal.e2e-spec.ts "without hotel.guest_portal").
   'GET /v1/portal/:token': 'module hotel.guest_portal',
   'POST /v1/portal/:token/checkin': 'module hotel.guest_portal',
-  // Uploads are stored for the credential's tenant; serving them needs hotel.website (below).
-  'POST /v1/sync/blobs/missing': "installation's credential; stores, does not serve",
-  'PUT /v1/sync/blobs/:sha256': "installation's credential; stores, does not serve",
+  // Uploads are stored for the credential's tenant and need an active licence (any module; blobs-licence.e2e-spec.ts);
+  // serving them needs hotel.website (below). Not "module hotel.x": no single add-on is asked, so no PROBES entry.
+  'POST /v1/sync/blobs/missing': "installation's credential + active licence; stores, does not serve",
+  'PUT /v1/sync/blobs/:sha256': "installation's credential + active licence; stores, does not serve",
   // hotel.website: SitesService.resolve and .media (sites.e2e-spec.ts).
   'GET /v1/sites/resolve': 'HUB_INTERNAL_TOKEN + module hotel.website (available)',
   'GET /v1/sites/media/:sha256': 'HUB_INTERNAL_TOKEN + module hotel.website',

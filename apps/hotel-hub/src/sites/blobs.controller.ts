@@ -1,5 +1,7 @@
 import { Body, Controller, Headers, HttpCode, Param, Post, Put, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { DomainError } from '../domain-error';
+import { TenantLicenceService } from '../licensing/tenant-licence.service';
 import { TenantsService } from '../tenants/tenants.service';
 import { SitesService, unauthorized } from './sites.service';
 
@@ -11,12 +13,17 @@ export class BlobsController {
   constructor(
     private readonly tenants: TenantsService,
     private readonly sites: SitesService,
+    private readonly licence: TenantLicenceService,
   ) {}
 
   private async tenantOf(authorization: string | undefined): Promise<string> {
     const m = /^Bearer (\S+)$/.exec(authorization ?? '');
     const installation = m ? await this.tenants.authenticate(m[1]) : null;
     if (!installation) throw unauthorized();
+    // The credential only names the tenant; like the other licensed routes, it must also be `active` (with the holds).
+    if ((await this.licence.modules(installation.tenantId)).status !== 'active') {
+      throw new DomainError('module_not_licensed', 'Ova usluga trenutno nije dostupna.', 403);
+    }
     return installation.tenantId;
   }
 
