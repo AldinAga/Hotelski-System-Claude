@@ -422,7 +422,7 @@ export class IcalFeedsService {
       SELECT l.block_id, l.channels
         FROM ical_block_link l
         JOIN unit_block b ON b.property_id = l.property_id AND b.id = l.block_id
-       WHERE l.property_id = ${propertyId} AND b.unit_id = ${unitId} AND ${channel} = ANY (l.channels)
+       WHERE l.property_id = ${propertyId} AND ${channel} = ANY (l.channels)
          AND upper(b.period) > ${today}::date
        ORDER BY lower(b.period)
          FOR UPDATE OF l`);
