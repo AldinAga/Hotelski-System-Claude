@@ -62,6 +62,14 @@ describe('guest portal page', () => {
     expect(screen.queryByRole('button', { name: 'Send check-in' })).toBeNull();
   });
 
+  // Mutation: drop `&& !view.submitted` from the page -> a guest who already sent the check-in sees "not available" instead of "already sent".
+  it('after a real licence expiry a check-in sent earlier still says it was sent, not that it is unavailable', async () => {
+    hubAnswers(200, { ...VIEW, licence: 'expired', submitted: true });
+    await open('en');
+    expect(screen.getByRole('status')).toHaveTextContent('already been sent');
+    expect(screen.queryByText(/not available right now/)).toBeNull();
+  });
+
   it('after a real licence expiry the guide is shown and the check-in form is replaced by a notice', async () => {
     hubAnswers(200, { ...VIEW, licence: 'expired' });
     await open('en');

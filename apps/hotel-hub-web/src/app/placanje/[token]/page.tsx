@@ -36,7 +36,14 @@ export default async function PaymentPage({ params }: { params: Promise<{ token:
 
   async function pay() {
     'use server';
-    const { redirectUrl } = await hubFetch<{ redirectUrl: string }>(`/v1/payments/links/${encodeURIComponent(token)}/start`, { method: 'POST' });
+    let redirectUrl: string;
+    try {
+      ({ redirectUrl } = await hubFetch<{ redirectUrl: string }>(`/v1/payments/links/${encodeURIComponent(token)}/start`, { method: 'POST' }));
+    } catch (err) {
+      // The licence expired after the page loaded: back to the page, which now shows the notice instead of the button.
+      if (err instanceof HubApiError && err.code === 'module_not_licensed') redirect(`/placanje/${encodeURIComponent(token)}`);
+      throw err;
+    }
     redirect(redirectUrl);
   }
 
