@@ -278,7 +278,11 @@ describe('Izveštaji: range and CSV', () => {
     const calls = setup();
     page();
     await heading('Popunjenost');
-    const before = calls.filter((c) => c.url.startsWith('/api/reports/')).length;
+    // The heading shows before the reports are fetched, and the owner's three cards fetch one report each:
+    // wait for all three, so a late first load is not counted as a call the range change caused.
+    const reportCalls = () => calls.filter((c) => c.url.startsWith('/api/reports/')).length;
+    await waitFor(() => expect(reportCalls()).toBeGreaterThanOrEqual(3));
+    const before = reportCalls();
     fireEvent.change(screen.getByLabelText('Od'), { target: { value: '2025-01-01' } });
     expect(screen.getByRole('button', { name: 'Prikaži' })).toBeDisabled();
     expect(screen.getByText('Opseg može imati najviše 366 dana.')).toBeInTheDocument();
