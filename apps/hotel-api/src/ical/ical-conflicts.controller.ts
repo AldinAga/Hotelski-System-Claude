@@ -24,7 +24,7 @@ export class IcalConflictsController {
   @Post(':id/resolve')
   @HttpCode(204)
   @Roles('owner', 'manager', 'receptionist')
-  @LicensedAction(ICAL_MODULE, 'ical.convert')
+  @LicensedAction(ICAL_MODULE, 'ical.view')
   resolve(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<void> {
     return this.conflicts.resolve(user, id);
   }
