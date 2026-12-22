@@ -414,6 +414,18 @@ describe('telo i vreme', () => {
     expect(t.calls).toHaveLength(0);
   });
 
+  it('DNS koji se završi posle isteka roka: zahtev se ne šalje', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] });
+    let release: (a: Addr[]) => void = () => undefined;
+    const late = jest.fn(() => new Promise<Addr[]>((resolve) => (release = resolve)));
+    const t = makeTransport([ok()]);
+    const p = safeGetIcal(URL_OK, NO_COND, { lookup: late, request: t.request });
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(await p).toEqual({ ok: false, error: 'timeout' });
+    release(PUB); // ime se razreši tek posle isteka roka
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(t.calls).toHaveLength(0);
+  });
 });
 
 describe('odgovori i zaglavlja', () => {
