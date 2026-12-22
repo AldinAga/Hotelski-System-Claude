@@ -152,7 +152,8 @@ describe('reports CSV export (e2e)', () => {
       );
       const revenue = (await fd.get(REV, fd.manager)).body;
       const revRows = parseCsv((await fd.get(csv(REV), fd.manager)).text);
-      const minor = (m: number) => `${Math.trunc(m / 100)},${String(Math.abs(m) % 100).padStart(2, '0')}`;
+      // Written apart from formatMinor on purpose, and with the sign kept for -1..-99 (Math.trunc(-5 / 100) is -0).
+      const minor = (m: number) => `${m < 0 ? '-' : ''}${Math.floor(Math.abs(m) / 100)},${String(Math.abs(m) % 100).padStart(2, '0')}`;
       revenue.periods.forEach((p: { period: string; total: { grossMinor: number } }, i: number) => {
         expect([revRows[1 + i][0], revRows[1 + i][8]]).toEqual([p.period, minor(p.total.grossMinor)]);
       });
@@ -180,6 +181,18 @@ describe('reports CSV export (e2e)', () => {
         expect(occ.map((r) => r[0])).toContain(`'${name}`);
         const rev = parseCsv((await fd.get(csv(REV), fd.manager)).text);
         expect(rev.map((r) => r[0])).toContain(`'${name}`);
+      }
+    });
+
+    it('a carriage return at the start of a name is a line break flattened to a space and still gets the prefix, even when no formula follows', async () => {
+      for (const [name, cellText] of [
+        ['\r=1', "' =1"],
+        ['\rabc', "' abc"],
+        ['\r\n=1', "' =1"],
+      ]) {
+        await rename(fx.a1, name);
+        const occ = parseCsv((await fd.get(csv(OCC))).text);
+        expect([name, occ.map((r) => r[0]).includes(cellText)]).toEqual([name, true]);
       }
     });
 
