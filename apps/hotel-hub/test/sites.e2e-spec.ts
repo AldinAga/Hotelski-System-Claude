@@ -251,7 +251,8 @@ describe('sites on the hub', () => {
 
     const e = await tenant('hotel-e');
     expect((await upload(e.auth, img)).status).toBe(204);
-    let clock = Date.now();
+    // The upload above cached the default answer: start past that cache so the answer with graceUntil is asked for.
+    let clock = Date.now() + LICENCE_CACHE_MS + 1_000;
     const graceUntil = clock + 10 * 86_400_000;
     const { rows: er } = await db.pool.query('SELECT client_id FROM tenant WHERE id = $1', [e.tenantId]);
     fake.setAnswer(er[0].client_id, {
