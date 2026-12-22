@@ -479,5 +479,5 @@ export class IcalSyncScheduler implements OnModuleDestroy {
 /** A code for the log, never an error text (a driver message can carry values). */
 function codeOf(err: unknown): string {
   if (err instanceof DomainError) return err.code;
-  return err instanceof Error ? err.name : 'error';
+  return err instanceof Error ? err.message : 'error';
 }
