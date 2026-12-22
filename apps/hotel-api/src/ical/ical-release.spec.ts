@@ -132,6 +132,15 @@ describe('applyPull', () => {
     expect(s.released).toEqual(['A']);
   });
 
+  it('odluka vlasnika 2: prekid duži od 30 min (čak i 24 h neuspelih povlačenja) zadržava svaki događaj i ne oslobađa ništa', () => {
+    const s = pull(start('A', 'B'), body([ev('B')]), 0); // A has one miss
+    for (const min of [31, 120, 24 * 60]) {
+      const f = applyPull(s.events, s.counters, FAILED, at(min), TODAY);
+      expect(f.next).toEqual(s.events);
+      expect(f.released).toEqual([]);
+    }
+  });
+
   it('failed usred praznih povlačenja ne povećava emptyStreak', () => {
     let s = start('A');
     s = pull(s, NONE, 0);
