@@ -101,11 +101,11 @@ describe('iCal routes and the licence (owner decisions 3 and 4)', () => {
       expect(decide(state(s, WITHOUT), cls, method)).toBe('module_not_licensed');
       expect(decide(state(s, WITH), cls, method)).toBe('allow');
     }
-    // Expired, and a suspended or cancelled subscription (the signed licence evaluates to EXPIRED): safe mode keeps
-    // only the reading routes, hard lock none; a licence without the module is refused first.
-    for (const e of [expired(WITH), expired(WITH, { subscription_status: 'suspended' })]) {
-      expect(decide(e, cls, method)).toBe(action === 'ical.view' ? 'allow' : 'safe_mode_blocked');
-    }
+    // A real expiry: safe mode keeps only the reading routes, hard lock none; a licence without the module is refused first.
+    expect(decide(expired(WITH), cls, method)).toBe(action === 'ical.view' ? 'allow' : 'safe_mode_blocked');
+    // A suspended or cancelled subscription (the signed licence evaluates to EXPIRED) is not an expiry: it locks reading too.
+    expect(decide(expired(WITH, { subscription_status: 'suspended' }), cls, method)).toBe('licence_suspended');
+    expect(decide(expired(WITH, { subscription_status: 'cancelled' }), cls, method)).toBe('licence_suspended');
     expect(decide(expired(WITHOUT), cls, method)).toBe('module_not_licensed');
     expect(decide(expired(WITH, { expiry_mode: 'hard_lock' }), cls, method)).toBe('expired_hard_lock');
   });
