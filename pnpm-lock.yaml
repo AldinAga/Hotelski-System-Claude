@@ -30,8 +30,8 @@ importers:
         specifier: file:../../vendor/platform/platform-licensing-0.7.1.tgz
         version: file:vendor/platform/platform-licensing-0.7.1.tgz
       '@platform/money':
-        specifier: file:../../vendor/platform/platform-money-0.2.1.tgz
-        version: file:vendor/platform/platform-money-0.2.1.tgz
+        specifier: file:../../vendor/platform/platform-money-0.3.0.tgz
+        version: file:vendor/platform/platform-money-0.3.0.tgz
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
@@ -1124,12 +1124,12 @@ packages:
 
   '@platform/licensing@file:vendor/platform/platform-licensing-0.7.1.tgz':
     resolution: {integrity: sha512-mjYUE56RsZeO4OkFYY0YhluQ0p5pgE3RRHXiF6lZ3cw6JJEyyFgCHITyYHhGaTWb4BAR/+bw76krk899dYZLeA==, tarball: file:vendor/platform/platform-licensing-0.7.1.tgz}
-    version: 0.6.1
+    version: 0.7.1
     engines: {node: '>=20'}
 
-  '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz':
-    resolution: {integrity: sha512-gZMpVuFq9aYBOeGIYZixQZ+w/a/h1U4WQs8/JgfspleC8AjkKqAEB9BkwNBTD26+1HnXG0AwDYrxJwmfKOo8Ow==, tarball: file:vendor/platform/platform-money-0.2.1.tgz}
-    version: 0.2.1
+  '@platform/money@file:vendor/platform/platform-money-0.3.0.tgz':
+    resolution: {integrity: sha512-J4k+uCdWKovMogdtdz8VUdLycm1WAtwnIvfd1e2kMWe0YqiqS5AYX+ddDyUK5jcCm92ZICVhHWHylR2dBNJZ5w==, tarball: file:vendor/platform/platform-money-0.3.0.tgz}
+    version: 0.3.0
     engines: {node: '>=20'}
 
   '@rolldown/pluginutils@1.0.0-beta.27':
@@ -4903,7 +4903,7 @@ snapshots:
 
   '@platform/licensing@file:vendor/platform/platform-licensing-0.7.1.tgz': {}
 
-  '@platform/money@file:vendor/platform/platform-money-0.2.1.tgz': {}
+  '@platform/money@file:vendor/platform/platform-money-0.3.0.tgz': {}
 
   '@rolldown/pluginutils@1.0.0-beta.27': {}
 
