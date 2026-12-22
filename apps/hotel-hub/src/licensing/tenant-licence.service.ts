@@ -146,6 +146,8 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
   private foreignSeen = '';
   /** The clock; the e2e spec moves it. */
   now: () => number = Date.now;
+  /** Per tenant: the latest hub time at which a kept answer was judged, so a clock set back cannot reopen a closed tenant. */
+  private readonly seen = new Map<string, number>();
   /** [0, 1) for the 429 jitter; the e2e spec fixes it. */
   random: () => number = Math.random;
 
@@ -250,8 +252,20 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
     const entry = this.cache.get(tenantId);
     // A hub clock that went back (now < checkedAt) asks again instead of waiting for it to catch up.
     const due = !entry || now < entry.checkedAt || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS);
-    if (entry && !due) return held(entry, now);
+    if (entry && !due) return held(entry, now, this.judgedAt(tenantId, now));
     return this.ask(tenantId, now);
+  }
+
+  /**
+   * The time a kept answer is judged at: never earlier than one already judged. A hub clock set back (a wrong NTP
+   * step, an operator) must not make an answer past its holdsUntil hold again while the Admin Panel does not answer.
+   * A verified answer from the Admin Panel starts over (refresh). Holds until the process restarts: a clock that was
+   * set far forward keeps a tenant closed until the next verified answer, which fails closed, never open.
+   */
+  private judgedAt(tenantId: string, now: number): number {
+    const t = Math.max(now, this.seen.get(tenantId) ?? now);
+    this.seen.set(tenantId, t);
+    return t;
   }
 
   /** One check per tenant in flight: a caller during it waits for that answer. */
@@ -288,6 +302,7 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       // A deleted tenant leaves nothing behind that could pin /health.
       this.outages.delete(tenantId);
       this.cache.delete(tenantId);
+      this.seen.delete(tenantId);
       return NONE;
     }
     try {
@@ -307,6 +322,8 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       const kept = (await this.store(tenantId, fresh, now)) ? fresh : (newest(now, fresh, await this.stored(tenantId)) ?? fresh);
       const inForce = newest(now, this.cache.get(tenantId), kept) ?? kept;
       this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined, heldUntil: undefined });
+      // A verified answer proves the hub's clock is right (the kit checked it against the signed time): start over.
+      this.seen.set(tenantId, now);
       return held(inForce, now);
     } catch (err) {
       if (!(err instanceof AdminPanelUnavailable)) throw err;
@@ -353,7 +370,7 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
         heldUntil: throttleHold(last, lastHeldUntil, now, retryAt),
       };
       this.cache.set(tenantId, kept);
-      return held(kept, now);
+      return held(kept, now, this.judgedAt(tenantId, now));
     }
   }
 
@@ -415,17 +432,19 @@ function newest(now: number, a: Entry | null | undefined, b: Entry | null | unde
 /**
  * What a kept entry grants at `now`. Suspended and none stay what they were. An active answer counts for
  * LICENCE_CACHE_MS after the hub received it, and after that only while its licence's own holdsUntil has not passed.
+ * `latest` is the latest hub time already judged (default `now`): a clock set back below it never makes the answer
+ * younger than it was at `latest`.
  */
-export function held(entry: Entry, now: number): TenantModules {
+export function held(entry: Entry, now: number, latest: number = now): TenantModules {
   const a = entry.answer;
   if (!a) return NONE;
   if (a.status !== 'active') return a;
+  const at = Math.max(now, latest);
   // A hub clock set back before the receipt must not stretch the window (a negative age is not "fresh").
-  const age = now - entry.receivedAt;
-  if (age >= 0 && age < LICENCE_CACHE_MS) return a;
+  if (now >= entry.receivedAt && at - entry.receivedAt < LICENCE_CACHE_MS) return a;
   // The 429 hold is only for an answer without dates; an answer with holdsUntil never holds past it.
   if (entry.holdsUntil === null && entry.heldUntil !== undefined && now >= entry.checkedAt && now < entry.heldUntil) return a;
-  return entry.holdsUntil !== null && Math.max(now, entry.receivedAt) < entry.holdsUntil ? a : NONE;
+  return entry.holdsUntil !== null && Math.max(at, entry.receivedAt) < entry.holdsUntil ? a : NONE;
 }
 
 /**

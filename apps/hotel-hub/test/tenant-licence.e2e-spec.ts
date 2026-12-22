@@ -962,6 +962,42 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     }
   });
 
+  // A hub clock set back below a time already judged must not reopen a tenant whose licence ran out (outage, no answer).
+  it('a clock set back after a tenant closed at its graceUntil does not reopen it until a verified answer says so', async () => {
+    const { id, clientId } = await tenant('a', 'pk_a');
+    const graceUntil = clock + 3 * DAY_MS;
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.booking_engine'],
+      limits: {},
+      graceUntil: new Date(graceUntil).toISOString(),
+    });
+    const probe = () => request(app.getHttpServer()).get('/v1/public/pk_a/probe');
+    await probe().expect(200, { tenantId: id });
+    fake.setDown(true);
+
+    clock = graceUntil;
+    await probe().expect(403);
+    // Set back by an hour (far more than MAX_CLOCK_SKEW_MS): by the clock alone the licence would run for another hour.
+    clock = graceUntil - HOUR_MS;
+    const res = await probe().expect(403);
+    expect(res.body.code).toBe('module_not_licensed');
+    // Also inside the 5 minute window of the answer's receipt, as the receipt is long behind this clock now.
+    clock = Date.parse('2026-12-09T10:00:00Z') + LICENCE_CACHE_MS - 1;
+    await probe().expect(403);
+    // A verified answer from the Admin Panel starts over: the tenant is licensed again when it says so.
+    fake.setDown(false);
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'active',
+      modules: ['hotel.booking_engine'],
+      limits: {},
+      graceUntil: new Date(clock + 3 * DAY_MS).toISOString(),
+    });
+    await probe().expect(200, { tenantId: id });
+  });
+
   // Follow-up of #18, A2: inside the startup grace (deploy.sh waits for healthy) licence faults are named with 200.
   it('/health is 200 inside the startup grace, before and after a first failed check, and 503 once it is over', async () => {
     const server = app.getHttpServer();
