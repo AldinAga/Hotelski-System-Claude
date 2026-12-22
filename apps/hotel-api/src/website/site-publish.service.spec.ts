@@ -45,6 +45,16 @@ describe('uploadMissing', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  // Mutation: delete the `res.status === 403` line in blob-uploader.ts -> the code is hub_unavailable and this fails.
+  it('a 403 from the hub is hub_not_licensed, not "the hub did not answer"; a 500 stays hub_unavailable', async () => {
+    const hashes = [A];
+    const read = async () => Buffer.from('x');
+    jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(null, { status: 403 }));
+    await expect(uploadMissing('http://hub.test', 'cred-0123456789abcdef', hashes, read)).rejects.toMatchObject({ code: 'hub_not_licensed' });
+    jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(null, { status: 500 }));
+    await expect(uploadMissing('http://hub.test', 'cred-0123456789abcdef', hashes, read)).rejects.toMatchObject({ code: 'hub_unavailable' });
+  });
+
   it('a file missing on disk stops the publish (409), not a silent skip', async () => {
     answer = { missing: [A] };
     await expect(uploadMissing('http://hub.test', 'cred-0123456789abcdef', [A], async () => null)).rejects.toMatchObject({ code: 'site_media_missing' });

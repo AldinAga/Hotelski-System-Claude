@@ -19,6 +19,7 @@ export interface HubStatus {
 export const HUB_LINK_ERRORS: Record<string, string> = {
   hub_unreachable: 'Hub nije dostupan. Pokušavamo ponovo automatski.',
   hub_refused: 'Hub je odbio pristupni ključ ove instalacije. Uparite instalaciju ponovo novim kodom.',
+  hub_not_licensed: 'Licenca nije aktivna na hubu. Obratite se podršci.',
   credential_unreadable: 'Sačuvani pristupni ključ ne može da se pročita (promenjen HOTEL_SECRET_KEY). Uparite instalaciju ponovo.',
 };
 
