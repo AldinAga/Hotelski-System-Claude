@@ -13,7 +13,7 @@ export class IcalConvertController {
 
   /** `{ holder, adults, children?, ratePlanId, note? }`; 201 `{ reservationId, number }`, the same again for a converted event. */
   @Post(':feedId/:key/convert')
-  @Roles('owner', 'manager', 'receptionist')
+  @Roles('owner', 'manager', 'receptionist', 'housekeeping')
   @LicensedAction(ICAL_MODULE, 'ical.convert')
   run(
     @CurrentUser() user: AuthUser,
