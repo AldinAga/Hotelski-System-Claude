@@ -236,3 +236,129 @@ koda. Zato `it.skip` testovi ostaju kakvi jesu.
 3. Ako se pre toga ipak želi test u jedinici: izvući `newExportToken(): { token, hash }` i pozivati ga iz `create` i `rotate`
    (mala izmena aplikacije, traži odobrenje, i `apply-mutation-4i.mjs` treba prilagoditi jer MB2 i MB4 traže tačan tekst reda).
    Takav test pokriva MB2 i MB4, ali ne i MB1 (audit) ni MB3 (upis pri rotaciji); njih hvataju samo e2e testovi iz stava 1.
+
+## Atribucija za puštanje (priprema, ništa nije pokrenuto)
+
+Od 69 mutacija 7 je pušteno i pada (tabela iznad), a 62 čekaju. Očekivani pad je dobijen čitanjem koda i testova (ne
+izvršavanjem): za svaku mutaciju je pronađen red u testu koji bi video drugačiju vrednost. `--check` na ovom stablu:
+70 od 70 zamena je jednoznačno (69 mutacija i P1).
+
+Prioritet: **1** auth, uloge, licenca i obim po objektu/jedinici/kanalu; **2** tajna, SSRF i TLS; **3** pravila oslobađanja,
+rokovi i granice, token izvoza (izvoz je isključen). Novac (PDV, taksa, folio) nije u ovom skupu: iCal ne računa ni ne
+upisuje iznose, pa nema mutacije iz te oblasti. Izolacija po objektu (`property_id`) ima jednu mutaciju (M57) i ona je
+ekvivalentna, jer instalacija ima tačno jedan objekat.
+
+Statusi (62): **spremna za CI run** 57, **ekvivalentna** 3 (M20, M23, M57), **nema testa** 2 (MB1, MB3). Od 57 spremnih šest
+nema potvrdu iz CI-ja jer im je test nov (M17, M21, M62, M65, MB2, MB4): njihov prvi run proverava i sam test.
+
+### Prioritet 1: licenca
+
+| Mut | Očekivani pad | Status |
+|---|---|---|
+| M36 | SY „expired licence …" i „hard lock after expiry": `job.refreshNow` mora da odbije sa `licence_expired_refresh` | spremna |
+| M37 | SY ista dva: posao ne sme da povuče (`pulled` 0), a dobija 1 | spremna |
+| M38 | LG „SAFE_MODE_ALLOWED is exactly …" (tačan skup, `ical.refresh` zabranjen); SY „expired licence" (`safe_mode_blocked`) | spremna |
+| M39 | LR „phase 4i: every /ical/* route …"; FE „without hotel.channels in the licence every route is 403"; SY „a licence without hotel.channels: runOnce does not pull" | spremna |
+| M40 | LR (refresh nosi `ical.refresh`); SY „expired licence" (stiže `licence_expired_refresh` umesto `safe_mode_blocked`) | spremna |
+| M41 | LR (POST /ical/feeds nosi `ical.manage`); FE „safe mode: GET is 200, every change is 403" | spremna |
+| M42 | LR (POST /ical/conflicts/:id/resolve nosi `ical.convert`); CAL „siguran režim: lista se čita, zatvaranje stavke je 403 safe_mode_blocked" | spremna |
+| M43 | LR (convert nosi `ical.convert`); CV „safe mode (spec 9, no new reservations)" | spremna |
+
+### Prioritet 1: uloge
+
+| Mut | Očekivani pad | Status |
+|---|---|---|
+| M44 | FE „receptionist reads (200) but cannot create, change, delete or rotate (403); housekeeping cannot read" (GET housekeeping) | spremna |
+| M46 | FE isti test (PATCH recepcije je 403) | spremna |
+| M47 | FE isti test (DELETE recepcije) | spremna |
+| M48 | FE isti test (rotate bi vratio 409 `ical_export_unavailable`, ne 403) | spremna |
+| M49 | SY „refresh twice within 60 s: the second is 429; receptionist 200, housekeeping 403" | spremna |
+| M50 | CV „housekeeping is 403 forbidden_role; the manager and the owner may convert" | spremna |
+| M51 | CAL „receptionist vidi listu, housekeeping 403; …" | spremna |
+| M52 | CAL „Otkazano na kanalu?: …" (korak `resolve` kao housekeeping, očekuje 403 `forbidden_role`) | spremna |
+
+### Prioritet 1: obim po jedinici, kanalu i objektu
+
+| Mut | Očekivani pad | Status |
+|---|---|---|
+| M53 | FE „deleting an import: …" (blok `otherUnit` mora ostati, a nestaje) | spremna |
+| M54 | isti FE test (blok `bookingOnly` drugog kanala) | spremna |
+| M55 | isti FE test (završeni blok `ended` mora ostati kao istorija) | spremna |
+| M56 | SY „a backlog of 25 due feeds is pulled in one tick …" (`pulled` 26 umesto 25; granica po ticku je 30, pa ne zavisi od redosleda) | spremna |
+| M57 | nijedan (baza dozvoljava jedan objekat) | ekvivalentna |
+
+### Prioritet 2: SSRF i TLS
+
+| Mut | Očekivani pad | Status |
+|---|---|---|
+| M2 | SF `isPublicAddress` „nije javna: 127.0.0.1", „::ffff:127.0.0.1", „64:ff9b::7f00:1"; `checkIcalUrlShape` „https://127.0.0.1" | spremna |
+| M3 | SF „nije javna: 169.254.169.254", „2002:a9fe:a9fe::" | spremna |
+| M4 | SF „nije javna: 192.168.1.199"; FE „webcal:// … a LAN address are 422" | spremna |
+| M5 | SF „nije javna: 2002:a00:1::1", „2002:7f00:1::", „2002:c0a8:1c7::1" | spremna |
+| M6 | SF „nije javna: 64:ff9b::a00:1", „64:ff9b::7f00:1" | spremna |
+| M7 | SF „nije javna: 64:ff9b:1::1", „64:ff9b:1::808:808" | spremna |
+| M9 | SF `checkIcalUrlShape` „ocena oblika" (IP literali: 192.168.1.199, 127.0.0.1, [::1], 2130706433, 0x7f.1); FE „… a LAN address are 422". Test „IP literal koji nije javan: odbijeno bez DNS-a" ga ne hvata: red 342 vraća isti kod | spremna |
+| M10 | SF „razrešavanje imena" `[javna, privatna]` (zahtev je poslat, a ne sme) | spremna |
+| M11 | SF „razrešavanje imena" (svih 5), „302 na ime koje se razrešava u privatnu adresu"; SY „a pull, a failed pull and a refused address …" | spremna |
+| M12 | SF „302 na http://: scheme_not_https" i „302 na drugi port i na kredencijale". „302 na https://10.0.0.1" ga ne hvata: red 342 vraća isti kod | spremna |
+| M13 | SF „četiri preusmerenja: too_many_redirects" (5 poziva umesto 4) | spremna |
+| M14 | SF „lookup kuka predata request-u vraća samo proverenu adresu …" (`typeof hook` nije funkcija) | spremna |
+| M20 | nijedan (kuka dobija adresu koju je `run` već proverio) | ekvivalentna |
+| M21 | SF „zahtev nosi podrazumevanu proveru sertifikata (rejectUnauthorized nije false)" (nov test) | spremna |
+
+### Prioritet 2: tajna
+
+| Mut | Očekivani pad | Status |
+|---|---|---|
+| M59 | FE „the secret part is in no text column of audit_log, hub_outbox or outbox_message …" (422 telo ne sme da nosi tajni deo); FE „webcal:// … are 422" | spremna |
+| M60 | FE „GET returns urlHost and no secret part; url_enc opened with the SecretBox is exactly the typed URL" | spremna |
+| M61 | isti FE test (`url_enc` ne sme da sadrži tajni deo) | spremna |
+| M62 | FE „PATCH url: the new URL is stored sealed, and its secret part is in no other column of the feed" (nov test) | spremna |
+| M63 | SY „a pull, a failed pull and a refused address log only the feed id, a code and a count" | spremna |
+| M64 | SF „TLS greška: tls_failed; ostale mrežne: network" (ECONNRESET sa porukom `x` vraća `x`); SF „tajni URL nikad ne izlazi" (greška zahteva čija poruka nosi URL) | spremna |
+| M65 | SY „pull_failed, apply_failed and reconcile_failed log the error name, never the message of the exception" (nov test) | spremna |
+
+### Prioritet 3: pravila oslobađanja, rokovi, granice, token izvoza
+
+| Mut | Očekivani pad | Status |
+|---|---|---|
+| M22 | REL „događaj nestane iz nepraznog feed-a: prvi put ne, drugi put posle 60 min da" | spremna |
+| M23 | nijedan (prvi izostanak postavlja `firstMissingAt = sada`, pa vremenski prag nikad ne prođe; stanje nije dostižno) | ekvivalentna |
+| M25 | REL „dva ručna osvežavanja u 3 min posle nestanka: ne oslobađa (vreme)" | spremna |
+| M26 | REL „dva prazna povlačenja u 90 min: ništa (premalo povlačenja …)" | spremna |
+| M27 | REL „tri prazna: drugo na 60 min ne oslobađa, treće tačno na 60 min oslobađa" | spremna |
+| M28 | REL isti test; REL „vremenska granica: … četvrto posle 60 min oslobađa sve" | spremna |
+| M29 | REL „tri prazna povlačenja do 59 min: nema oslobađanja" | spremna |
+| M30 | REL „izostanak A pa 59 min: nema oslobađanja" | spremna |
+| M31 | REL „clean false: novi događaj dodat, nestali ne broji i ne oslobađa" | spremna |
+| M32 | REL „200 clean:false izostavlja A, pa dva 304 u razmaku 60 min: A se ne oslobađa …" | spremna |
+| M33 | REL „prošao događaj: nije u released, ispada iz next" | spremna |
+| M34 | REL „failed između dva izostanka ne resetuje i ne povećava brojač" | spremna |
+| M15 | SF „server koji ne odgovara 15 s: timeout (lažni sat)" (pada po jest timeout-u, kao M16) | spremna |
+| M17 | SF „DNS koji se završi posle isteka roka: zahtev se ne šalje" (nov test) | spremna |
+| M18 | SF „telo od tačno 2 MiB prolazi" | spremna |
+| M19 | SF „Content-Length veći od granice: too_large pre čitanja tela" | spremna |
+| MB1 | samo FE „exportUrl once …", koji je `it.skip` dok P1 ne uključi izvoz; bazna linija posle P1 nije snimljena | nema testa |
+| MB2 | XT „the hash is the sha256 (hex) of the token, computed here independently" (nov test) | spremna |
+| MB3 | samo FE „rotation: a new hash …", `it.skip` dok P1 ne uključi izvoz | nema testa |
+| MB4 | XT isti test i „the stored value is not the token …" (nov test) | spremna |
+
+XT je `apps/hotel-api/src/ical/export-token.spec.ts`. MB1 i MB3 se puštaju tek posle bazne linije `P1` (jedan run samo sa
+`P1`: spisak padova tog run-a oduzima se od spiska padova MB1 i MB3); pre toga ishod nije dokaz.
+
+### Prva serija (10, jedna po sloju zaštite)
+
+M36, M37, M38, M39, M44, M49, M50, M51, M53, M56. Redosled pokriva svaki test fajl koji nosi prioritet 1 (SY, LG, LR, FE,
+CV, CAL), pa pad zbog okruženja ili baze (a ne zbog mutacije) pokaže u prvoj seriji, ne u poslednjoj. Zatim ostatak
+prioriteta 1 (M40–M43, M46–M48, M52, M54, M55), pa prioritet 2, pa 3.
+
+### Napomene za puštanje
+
+- `scripts/run-mutations-4i.ps1` pravi granu `mut/4i-<id>`, primenjuje mutaciju, commit-uje, pusha i pokreće
+  `gh workflow run ci.yml --ref mut/4i-<id>` (workflow ima `workflow_dispatch`; push na `mut/*` ne pokreće CI, pa nema dvostrukog
+  run-a). Nema pollinga: id run-ova se čita jednim `gh run list` na kraju.
+- Pad u koraku `pnpm build` ili `typecheck` (pre `pnpm test`) nije dokaz da test hvata mutaciju; za dokaz mora pasti
+  imenovani test iz tabele u koraku `pnpm test`. Nijedna mutacija se ne očekuje da obori prevođenje (nema `noUnusedLocals`).
+- Grane `mut/4i-*` ostaju na javnom repou sa namerno pokvarenim kodom; brišu se posle čitanja rezultata
+  (`git push origin --delete mut/4i-<id>`).
+- Run na grani se čita samo po padovima koji su imenovani; jedan test koji pada zbog drugog razloga ne računa se.
