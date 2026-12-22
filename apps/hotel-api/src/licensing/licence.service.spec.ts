@@ -442,6 +442,95 @@ describe('LicenceService', () => {
     expect(restarted.snapshot().state).toBe('VALID');
   });
 
+  describe('expired_keyset (the trusted key set is past its expires_at)', () => {
+    type Peek = { held: { trusted: { expires_at?: string } } };
+    /** Makes the trusted set expired and returns a function that lifts it, as a newer accepted set would. */
+    function expireTrust(svc: LicenceService): () => void {
+      const held = (svc as unknown as Peek).held;
+      const original = held.trusted;
+      held.trusted = { ...original, expires_at: new Date(clock.getTime() - 1000).toISOString() };
+      return () => {
+        held.trusted = original;
+      };
+    }
+
+    it('a heartbeat after which the held licence is INVALID expired_keyset refreshes the keys once', async () => {
+      await activate();
+      await service.reload();
+      expireTrust(service);
+      expect(service.snapshot()).toMatchObject({ state: 'INVALID', reason: 'expired_keyset' });
+      const refresh = jest.spyOn(service, 'refreshKeys').mockResolvedValue();
+      await service.heartbeat();
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('a fetched licence evaluated as expired_keyset is evaluated again after one key refresh, then stored', async () => {
+      await activate();
+      await service.reload();
+      const lift = expireTrust(service);
+      const refresh = jest.spyOn(service, 'refreshKeys').mockImplementation(async () => lift());
+      fake.setLicence({ modules: ['hotel.core', 'hotel.channel'] });
+      await service.heartbeat();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect((await store.get())!.envelope.payload.revision).toBe(2);
+      expect(service.snapshot()).toMatchObject({ state: 'VALID', modules: ['hotel.core', 'hotel.channel'] });
+    });
+  });
+
+  describe('the memory of the evaluation in the process', () => {
+    it('a heartbeat stores serverTime through mergeMemory and does not lower the highestNow an evaluation raised meanwhile', async () => {
+      await activate();
+      await service.reload();
+      const issued = Date.parse((await store.get())!.envelope.payload.issued_at);
+      clock = new Date(issued + 2 * DAY_MS);
+      service.snapshot();
+      await service.idle();
+      const serverTime = new Date(issued + DAY_MS);
+      fake.setServerTime(serverTime);
+
+      const original = store.mergeMemory.bind(store);
+      let bumped = false;
+      const merge = jest.spyOn(store, 'mergeMemory').mockImplementation(async (memory, revision) => {
+        if (!bumped) {
+          // While the heartbeat's write is in flight an evaluation a day later raises highestNow.
+          bumped = true;
+          clock = new Date(issued + 3 * DAY_MS);
+          service.snapshot();
+        }
+        return original(memory, revision);
+      });
+      await service.heartbeat();
+      await service.idle();
+
+      expect(merge).toHaveBeenCalledWith(expect.objectContaining({ lastServerTime: serverTime.toISOString() }), 1);
+      const inProcess = (service as unknown as { held: { record: { memory: { highestNow: string } } } }).held.record.memory;
+      expect(inProcess.highestNow).toBe(new Date(issued + 3 * DAY_MS).toISOString());
+      const row = (await store.get())!.memory;
+      expect(row.lastServerTime).toBe(serverTime.toISOString());
+      expect(row.highestNow).toBe(new Date(issued + 3 * DAY_MS).toISOString());
+    });
+
+    it('a failed write is tried again by the next evaluation', async () => {
+      await activate();
+      await service.reload();
+      const issued = Date.parse((await store.get())!.envelope.payload.issued_at);
+      const merge = jest.spyOn(store, 'mergeMemory').mockRejectedValueOnce(new Error('database down'));
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      clock = new Date(issued + 2 * DAY_MS);
+      service.snapshot();
+      await service.idle();
+      expect(merge).toHaveBeenCalledTimes(1);
+      logged.mockRestore();
+
+      // Past the 60 s cache; under an hour of progress, so a memory kept from the failed write would see no change.
+      clock = new Date(issued + 2 * DAY_MS + SNAPSHOT_TTL_MS);
+      service.snapshot();
+      await service.idle();
+      expect(merge).toHaveBeenCalledTimes(2);
+      expect((await store.get())!.memory.highestNow).toBe(clock.toISOString());
+    });
+  });
+
   it('a licence signed by a key that no published set vouches for is not stored', async () => {
     await activate();
     await service.reload();
