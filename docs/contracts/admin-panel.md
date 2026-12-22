@@ -360,8 +360,25 @@ vrednuje kao `EXPIRED` bez obzira na datume. Zato `LicenceGuard` te dve vrednost
 ruta odgovara 403 `licence_suspended` (čitanje takođe), ruta `@Unlicensed` radi kao i pre. `GET /licence` i
 `/licence/details` dobijaju polje `subscriptionStatus`, pa ekran Licenca piše „Suspendovana" umesto „Istekla".
 Ništa nije traženo od Admin Panela ni Platform Kita: dovoljno je da Admin Panel izda novu reviziju sa tim statusom, što
-već radi (heartbeat donosi novu licencu). „Opozvana" nema svoju vrednost u licenci; opoziv je 403 na heartbeat-u, što
-hotel danas ne pretvara u zaključavanje (nije rađeno).
+već radi (heartbeat donosi novu licencu). „Opozvana" nema svoju vrednost u licenci; opoziv je 403 na pozivu
+instalacije, a hotel ga pretvara u zaključavanje (odeljak niže).
+
+**Opozvana instalacija (odluka vlasnika 2026-12-22: opozvana zaključava kao suspendovana, i čitanje).**
+- Signal: `403` sa kodom `installation_revoked` na potpisanom pozivu instalacije (`POST /v1/heartbeat`,
+  `GET /v1/license`; guard `installation-auth.guard.ts` ga daje tek posle provere potpisa). Samo taj kod: drugi 403
+  (ili 429, 5xx, mreža) ništa ne menja.
+- Trajnost: hotel upisuje `installation_licence.revoked_at` (migracija `0034`) i učitava ga pri startu, pa opoziv
+  preživljava restart i nedostupan Admin Panel. Potpisana licenca u bazi ostaje netaknuta i može i dalje da piše
+  `VALID`; `GET /licence` tada vraća `subscriptionStatus: "revoked"`, a ekran Licenca „Opozvana".
+- Posledica: svaka licencirana ruta je `403 licence_revoked` (čitanje takođe); `@Unlicensed` rute rade. Odjava,
+  naplata, računi i zatvaranje dana (`SUSPENDED_STILL_ALLOWED`) prate isto pravilo kao pod suspenzijom, tj. ostaju kao
+  što su (otvoreno pitanje vlasniku niže važi i za opoziv). Hook pri odjavi (`isModuleEnabled`) ne radi ništa.
+- Poništavanje: samo nova potpisana licenca (200 na `GET /v1/license`, proverena i sačuvana) ili ponovna
+  aktivacija (novi red u `installation_licence`). Čim Admin Panel opet odgovori 200 na heartbeat, hotel odmah
+  traži licencu bez `If-None-Match` (304 ne bi ništa poništio), čak i kad revizija nije nova. Sam 200 na heartbeat ne
+  poništava opoziv.
+- Hub je drugačiji: njegova provera tenanta (`POST /v1/licenses/check`) ne daje `installation_revoked`. Opozvana
+  instalacija tenanta stiže kao potpisan `none` (200), koji hub već upisuje trajno (odeljak Faza 3).
 
 Otvoreno, čeka odluku vlasnika: odjava, naplata, računi i zatvaranje dana gostiju koji su već u kući pod suspenzijom.
 Ostavljeno je kako je bilo (`SUSPENDED_STILL_ALLOWED` u `safe-mode.ts`: `stay.check_out`, `folio.pay`,
@@ -451,6 +468,10 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
   Klijent se ne briše niti opoziva (arhivira se; opozivaju se instalacije), pa 404 za klijenta ne postoji; 404 u hubu
   znači samo pogrešnu rutu. Suspendovana pretplata je `suspended`, van grace-a `expired` (sa `current_period_end` i
   `grace_until`), promena kataloga `error` sa `error_code`; sve je potpisano, a `error` je za hub ispad.
+- **Opoziv instalacije tenanta u hubu nije 403.** Ruta provere nema guard instalacije: `installation_revoked` se na
+  njoj ne javlja (proveri `hosted-api.service.ts`, Admin Panel `origin/master`). Opozvana instalacija je potpisan
+  `none` (sledeća stavka), i to već zatvara tenanta trajno i kroz restart i ispad. 403 na ovoj ruti je samo
+  odbijen servisni token (`forbidden_role`) i ostaje globalna greška kao pre.
 - **Potpisan `none` zbog instalacije je pravo odbijanje (odluka 2026-12-21).** Ako `installationId` koji hub šalje
   nije aktivna instalacija te pretplate u Admin Panelu (opozvana, tuđa, nepoznata, npr. ponovna aktivacija bez novog
   uparivanja sa hubom), Admin Panel daje potpisan `none`. Hub ga upisuje kao i svaki proveren odgovor: tenant se odmah
