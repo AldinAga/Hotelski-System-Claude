@@ -1,7 +1,9 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody } from '../common/input';
+import { noStore } from '../common/no-store';
 import { LicensedAction } from '../licensing/licensed-action';
 import {
   NightAuditService,
@@ -29,19 +31,31 @@ export class NightAuditController {
   @Post('business-day/close')
   @HttpCode(200)
   @LicensedAction('hotel.folio', 'business_day.close')
-  async close(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<CloseResultView> {
+  async close(
+    @CurrentUser() actor: AuthUser,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CloseResultView> {
+    noStore(res);
     return closeResultFor(await this.audit.close(asBody(body).day, actor, 'manual'), sees(actor));
   }
 
   @Get('business-days')
   @LicensedAction('hotel.folio', 'business_day.view')
-  list(@CurrentUser() user: AuthUser, @Query('from') from: unknown, @Query('to') to: unknown): Promise<ClosedDaySummaryView[]> {
+  list(
+    @CurrentUser() user: AuthUser,
+    @Query('from') from: unknown,
+    @Query('to') to: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<ClosedDaySummaryView[]> {
+    noStore(res);
     return this.audit.list(from, to, sees(user));
   }
 
   @Get('business-days/:day')
   @LicensedAction('hotel.folio', 'business_day.view')
-  get(@CurrentUser() user: AuthUser, @Param('day') day: string): Promise<ClosedDayView> {
+  get(@CurrentUser() user: AuthUser, @Param('day') day: string, @Res({ passthrough: true }) res: Response): Promise<ClosedDayView> {
+    noStore(res);
     return this.audit.get(day, sees(user));
   }
 }

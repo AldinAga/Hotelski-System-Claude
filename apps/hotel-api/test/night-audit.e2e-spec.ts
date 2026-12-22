@@ -631,6 +631,25 @@ describe('night audit (e2e)', () => {
     }
   });
 
+  it('the close, the list and the day are not cacheable and vary by cookie, for the manager and the receptionist', async () => {
+    // Mutation caught: dropping noStore(res) from any one of the three handlers (the header would be absent there).
+    await inHouse(0, '2026-11-02', '2026-11-05');
+    for (const cookie of [fd.manager, fd.receptionist]) {
+      for (const [route, res] of [
+        ['POST /business-day/close', await close('2026-11-02', cookie)], // the first call closes, the second replays the stored report
+        ['GET /business-days', await fd.get('/business-days?from=2026-11-01&to=2026-11-04', cookie)],
+        ['GET /business-days/:day', await fd.get('/business-days/2026-11-02', cookie)],
+      ] as const) {
+        expect([route, res.status, res.headers['cache-control'], res.headers['vary']]).toEqual([
+          route,
+          200,
+          'no-store',
+          expect.stringMatching(/(^|,\s*)Cookie(,|$)/i),
+        ]);
+      }
+    }
+  });
+
   it('GET /business-days: a bad or too long range is 422; an open, unknown or malformed day is 404', async () => {
     await openToday();
     const seen = [];

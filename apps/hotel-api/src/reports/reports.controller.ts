@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { validationFailed } from '../common/input';
+import { noStore } from '../common/no-store';
 import { LicensedAction } from '../licensing/licensed-action';
 import { dailyCsv, occupancyCsv, revenueCsv, touristTaxCsv } from './report-csv';
 import { reportRange } from './report-range';
@@ -29,15 +30,6 @@ function wantsCsv(format: unknown): boolean {
   if (format === undefined || format === 'json') return false;
   if (format === 'csv') return true;
   throw validationFailed('format');
-}
-
-/**
- * Money and guest counts must not stay in a shared or browser cache, and the answer depends on the session
- * (the role decides the amounts), so a cache may not serve one cookie's answer to another.
- */
-function noStore(res: Response): void {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Vary', 'Cookie');
 }
 
 /** The CSV as a download; dates in the name were checked as YYYY-MM-DD by reportRange. */
