@@ -18,7 +18,7 @@ ponovo proveravano i označeno je sa „nije proverano“. Sve o strani hotela j
 
 | Promenljiva | Značenje |
 |---|---|
-| `CENTRAL_ADMIN_URL` | Osnovni URL API-ja (staging `http://<NAS>:4100`). Bez njega aktivacija daje 503 `licensing_not_configured`, a aktivirana instalacija ne šalje heartbeat (API to jednom loguje pri pokretanju). |
+| `CENTRAL_ADMIN_URL` | Osnovni URL API-ja (staging `http://<NAS>:4100`; produkcija i hosted `https://admin.ald1n.com`, jedna promenljiva i za hub, vidi `docs/produkcija-licenca.md`). Bez njega aktivacija daje 503 `licensing_not_configured`, a aktivirana instalacija ne šalje heartbeat (API to jednom loguje pri pokretanju). |
 | `CENTRAL_ADMIN_ALLOW_HTTP` | `true` dozvoljava plain http (samo LAN staging). |
 | `HOTEL_ROOT_KEYSET` | Izlaz `GET /v1/keys` (JSON ili base64), zakucan pri instalaciji: sidro poverenja. Ne čita se iz baze. |
 | `HOTEL_SECRET_KEY` | 32 bajta, base64url; šifruje privatni ključ instalacije u bazi. Bez njega (ili neispravan) nema potpisanih zahteva; API to jednom loguje pri pokretanju. |

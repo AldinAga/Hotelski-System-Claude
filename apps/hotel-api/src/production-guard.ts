@@ -1,4 +1,4 @@
-import { pinnedRootKeys, PRODUCTION_ROOT_PUBLIC_KEYS } from '@hotel/hub-protocol';
+import { pinnedRootKeys, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS } from '@hotel/hub-protocol';
 import { parseRootKeySet } from './licensing/licensing.config';
 
 // Produkcioni start hotel-api-ja (docs/produkcija-licenca.md). HOTEL_ENV je obavezan
@@ -9,8 +9,9 @@ import { parseRootKeySet } from './licensing/licensing.config';
 // NestFactory.create: greška ide kroz bootOrDegrade (boot.ts), pa kontejner ostaje
 // Up (unhealthy) sa /health 503, a log navodi šta ne valja, bez ijedne vrednosti tajne.
 
-export const PRODUCTION_CENTRAL_ADMIN_URL = 'https://admin.ald1n.com';
-const PRODUCTION_HOST = 'admin.ald1n.com';
+// Adresa je u packages/hub-protocol/src/production-root.ts (jedno mesto za oba guard-a).
+export { PRODUCTION_CENTRAL_ADMIN_URL };
+const PRODUCTION_HOST = new URL(PRODUCTION_CENTRAL_ADMIN_URL).hostname;
 
 // Produkcioni koren: jedna lista za hotel-api i hub (packages/hub-protocol/src/production-root.ts).
 // Svaki ključ u HOTEL_ROOT_KEYSET mora biti na njoj, pa staging ili test koren ne prolazi.
