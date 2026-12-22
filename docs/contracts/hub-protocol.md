@@ -33,8 +33,9 @@ Ovaj dokument opisuje isporuku. Kad se dokument i paket razlikuju, važi paket, 
   zatvara na prvom ciklusu (30 s) posle toga. Dok Admin Panel odgovara, to je najkasnije oko 5,5 min
   (5 min keš + 30 s ciklus), uz vreme odgovora Admin Panela. Kad Admin Panel ne odgovara (ne radi,
   istek, 401/403, 429), hub drži poslednji potpisani odgovor po njegovim uslovima, pa gubitak licence vidi
-  kasnije: aktivan odgovor važi do `holdsUntil` (`graceUntil`, inače `currentPeriodEnd`), nikad duže;
-  aktivan odgovor bez tih datuma važi samo 5 min od prijema (posle 429 do sledećeg pokušaja, najviše
+  kasnije: aktivan odgovor važi 5 min od prijema (`LICENCE_CACHE_MS`, i kad je njegov `holdsUntil` raniji),
+  a posle toga samo do `holdsUntil` (`graceUntil`, inače `currentPeriodEnd`), nikad duže od toga;
+  aktivan odgovor bez tih datuma važi samo tih 5 min od prijema (posle 429 do sledećeg pokušaja, najviše
   60 min od prijema); bez poznatog odgovora licenca je `none`. Potpisano `none`, `suspended` ili `expired`
   zatvara čim hub primi taj odgovor, bez zadrške. Poruka koja stigne u tom prozoru obrađuje se normalno.
   Isto važi za `PUT /v1/sync/blobs/<sha256>` i `POST /v1/sync/blobs/missing`: `403 module_not_licensed`.

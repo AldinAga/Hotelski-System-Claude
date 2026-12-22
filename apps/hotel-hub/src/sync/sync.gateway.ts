@@ -39,6 +39,12 @@ interface Connection {
   delivering: boolean;
 }
 
+function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms)));
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 @Injectable()
 export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(SyncGateway.name);
@@ -128,7 +134,8 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
     if (conn.delivering) return;
     conn.delivering = true;
     try {
-      for (const msg of await this.deliveries.pending(conn.installation.tenantId)) {
+      // A pending() that never answers must not keep `delivering` set for good: the deadline lets `finally` run (a late answer is dropped).
+      for (const msg of await withDeadline(this.deliveries.pending(conn.installation.tenantId), TICK_TIMEOUT_MS)) {
         if (ws.readyState !== ws.OPEN) return;
         ws.send(JSON.stringify(msg));
       }
@@ -150,22 +157,20 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  // Connections are checked side by side, each with its own deadline: a hanging one costs the others nothing.
   private async runTick(): Promise<void> {
-    for (const [ws, conn] of this.connections) {
-      if (!conn.alive) {
-        ws.terminate();
-        continue;
-      }
-      conn.alive = false;
-      ws.ping();
-      // A check that never answers must not freeze `ticking` for every connection: skip this connection for this tick.
-      let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, TICK_TIMEOUT_MS)));
-      try {
-        await Promise.race([this.checkAndDeliver(ws, conn), timeout]);
-      } finally {
-        clearTimeout(timer);
-      }
+    await Promise.all([...this.connections].map(([ws, conn]) => this.tickConnection(ws, conn)));
+  }
+
+  private async tickConnection(ws: WebSocket, conn: Connection): Promise<void> {
+    if (!conn.alive) return void ws.terminate();
+    conn.alive = false;
+    ws.ping();
+    try {
+      // checkAndDeliver never rejects, so a rejection here is the deadline: skip this connection for this tick.
+      await withDeadline(this.checkAndDeliver(ws, conn), TICK_TIMEOUT_MS);
+    } catch {
+      this.log.warn(`tenant ${conn.installation.tenantId}: tick check gave no answer in ${TICK_TIMEOUT_MS} ms, skipped`);
     }
   }
 

@@ -12,6 +12,12 @@ import { SyncGateway, TICK_TIMEOUT_MS } from './sync.gateway';
 //                the controls prove the same mocks do deliver when the licence is active.
 //   Mutation 4: in runTick() await checkAndDeliver() without the race with the timeout -> "a hanging check is abandoned" fails
 //                (firstDone stays false after TICK_TIMEOUT_MS).
+//   Mutation 5: runTick() back to a sequential `for ... await` over the connections -> "a hanging connection does not delay
+//                a healthy one" fails (healthy.send is not called before the stuck one's deadline).
+//   Mutation 6: tickConnection() catch without this.log.warn -> the same test fails (warn is called 0 times, not 1).
+//   Mutation 7: in deliver() call pending() without withDeadline -> "a pending() that never answers" fails (delivering stays
+//                true, pending is called once).
+//   Mutation 8: in checkAndDeliver() close with another code, or `return` without ws.close -> "revoked credential" fails.
 
 const INSTALLATION = { tenantId: 't1' } as never;
 
@@ -152,5 +158,60 @@ describe('SyncGateway tick timeout', () => {
     await priv.tick();
     expect(deliveries.pending).toHaveBeenCalledTimes(1);
     expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'job' }));
+  });
+
+  it('a hanging connection does not delay a healthy one, and the timeout is logged with the tenant', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const isLive = jest.fn(({ tenantId }: { tenantId: string }) => (tenantId === 'stuck' ? new Promise<boolean>(() => undefined) : Promise.resolve(true)));
+    const { priv } = build({ isLive, pending: jest.fn(async () => [{ type: 'job' }]) });
+    const stuck = fakeSocket();
+    const healthy = fakeSocket();
+    // The hanging one comes first: a sequential loop would make the healthy one wait for it.
+    priv.connections.set(stuck, { alive: true, installation: { tenantId: 'stuck' }, delivering: false } as never);
+    priv.connections.set(healthy, { alive: true, installation: { tenantId: 'ok' }, delivering: false } as never);
+
+    void priv.tick();
+    await jest.advanceTimersByTimeAsync(TICK_TIMEOUT_MS - 1);
+    expect(healthy.send).toHaveBeenCalledWith(JSON.stringify({ type: 'job' }));
+    expect(stuck.send).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('stuck');
+    jest.restoreAllMocks();
+  });
+
+  it('a pending() that never answers does not keep the connection from delivering later', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    let calls = 0;
+    const pending = jest.fn(() => (++calls === 1 ? new Promise<never[]>(() => undefined) : Promise.resolve([{ type: 'job' }])));
+    const { priv } = build({ pending });
+    const ws = fakeSocket();
+    const conn = { alive: true, installation: INSTALLATION, delivering: false };
+    priv.connections.set(ws, conn as never);
+
+    void priv.tick();
+    await jest.advanceTimersByTimeAsync(TICK_TIMEOUT_MS);
+    expect(conn.delivering).toBe(false);
+
+    conn.alive = true; // the pong
+    await priv.tick();
+    expect(pending).toHaveBeenCalledTimes(2);
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'job' }));
+    jest.restoreAllMocks();
+  });
+});
+
+describe('SyncGateway tick with a revoked credential', () => {
+  it('closes the connection with 4401 and delivers nothing', async () => {
+    const { priv, deliveries, licence } = build({ isLive: jest.fn(async () => false) });
+    const ws = fakeSocket();
+    priv.connections.set(ws, { alive: true, installation: INSTALLATION, delivering: false } as never);
+    await priv.tick();
+    expect(ws.close).toHaveBeenCalledWith(4401, 'credential revoked');
+    expect(licence.modules).not.toHaveBeenCalled();
+    expect(deliveries.pending).not.toHaveBeenCalled();
   });
 });
