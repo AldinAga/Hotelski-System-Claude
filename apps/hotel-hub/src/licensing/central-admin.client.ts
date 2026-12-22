@@ -240,7 +240,8 @@ export class CentralAdminClient {
       }
     };
     let verdict = verify(this.trustedKeySet());
-    if (!verdict.ok && verdict.reason === 'unknown_key') {
+    // expired_keyset: the trusted set ran past its own expires_at, so a newer one is looked for the same way.
+    if (!verdict.ok && (verdict.reason === 'unknown_key' || verdict.reason === 'expired_keyset')) {
       await this.walkKeys(base);
       verdict = verify(this.trustedKeySet());
     }
@@ -254,6 +255,7 @@ export class CentralAdminClient {
       missing_signed: 'missing',
       bad_format: 'format',
       unknown_key: 'unknown key_id',
+      expired_keyset: 'trusted key set expired (a newer one was not found)',
       bad_signature: 'signature',
       wrong_product: 'product',
       wrong_client: 'client_id',

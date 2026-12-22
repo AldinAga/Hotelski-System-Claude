@@ -439,7 +439,9 @@ export class LicenceService implements OnApplicationShutdown {
   private async recoverTrust(): Promise<void> {
     if (!this.held) return;
     const { snapshot } = this.evaluate(this.now());
-    if (snapshot.state === 'INVALID' && snapshot.reason === 'unknown_key') await this.refreshKeys();
+    if (snapshot.state === 'INVALID' && (snapshot.reason === 'unknown_key' || snapshot.reason === 'expired_keyset')) {
+      await this.refreshKeys();
+    }
   }
 
   /**
@@ -614,8 +616,8 @@ export class LicenceService implements OnApplicationShutdown {
     if (fetched.status === 'unchanged') return 'not_renewed';
 
     let evaluation = this.evaluateCandidate(fetched.envelope);
-    if (evaluation?.state === 'INVALID' && evaluation.reason === 'unknown_key') {
-      // Signed by a key we do not trust yet: one key refresh, then once more.
+    if (evaluation?.state === 'INVALID' && (evaluation.reason === 'unknown_key' || evaluation.reason === 'expired_keyset')) {
+      // Signed by a key we do not trust yet, or the trusted set expired: one key refresh, then once more.
       await this.refreshKeys();
       evaluation = this.evaluateCandidate(fetched.envelope);
     }
