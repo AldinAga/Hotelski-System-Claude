@@ -88,7 +88,7 @@ describe('night audit (e2e)', () => {
   it('two closes in parallel: one posts, both answer the same report', async () => {
     await inHouse(0, '2026-11-02', '2026-11-04');
     // Both wait on the held day and race for it at once (Ruling 27).
-    const [a, b] = await fd.raceUnderHeldDay(2, () => [close('2026-11-02'), close('2026-11-02', fd.manager)]);
+    const [a, b] = await fd.raceUnderHeldDay(2, () => [close('2026-11-02', fd.manager), close('2026-11-02', fd.manager)]);
     expect([a.status, b.status]).toEqual([200, 200]);
     expect([a.body.alreadyClosed, b.body.alreadyClosed].sort()).toEqual([false, true]);
     expect(a.body.report).toEqual(b.body.report);
