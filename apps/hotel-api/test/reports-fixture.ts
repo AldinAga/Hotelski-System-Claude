@@ -172,7 +172,36 @@ async function insertForeignData(fd: FrontDesk, p: string): Promise<void> {
     `INSERT INTO unit_block (property_id, unit_id, period, reason) VALUES ($1, $2, daterange('2026-11-02', '2026-11-04'), 'channel')`,
     [p, unit],
   );
+  // The business days of the foreign property: a closed day on the SAME date as our first closed day (2026-11-02) with
+  // the recognisable room revenue FOREIGN_DAY_REVENUE, and an open day on a different, later date (2026-11-20, past
+  // every report range here, so a lost filter moves throughDay). Our open day is 2026-11-04 in the reports fixture.
+  await fd.sql(
+    `INSERT INTO business_day (property_id, day, status, opened_at, closed_at, close_mode, report) VALUES
+       ($1, '2026-11-02', 'closed', now(), now(), 'manual', $2::jsonb)`,
+    [
+      p,
+      JSON.stringify({
+        day: '2026-11-02',
+        mode: 'manual',
+        arrivals: 0,
+        departures: 0,
+        inHouse: 0,
+        postedNights: 0,
+        noShows: [],
+        roomRevenueMinor: FOREIGN_DAY_REVENUE,
+        chargesByKindMinor: { accommodation: FOREIGN_DAY_REVENUE },
+        paymentsByMethodMinor: { cash: FOREIGN_DAY_REVENUE },
+      }),
+    ],
+  );
+  await fd.sql(`INSERT INTO business_day (property_id, day, status) VALUES ($1, '2026-11-20', 'open')`, [p]);
+  // Rewrite our own rows so their tuples sit after the foreign ones: a query that lost its property_id filter and
+  // reads rows[0] without ORDER BY would otherwise still meet our row first and the mutation would go unseen.
+  await fd.sql(`UPDATE business_day SET opened_at = opened_at WHERE property_id <> $1`, [p]);
 }
+
+/** The room revenue of the foreign property's closed day; no real report of the fixtures has this amount. */
+export const FOREIGN_DAY_REVENUE = 8_888_888;
 
 async function removeForeignData(fd: FrontDesk, p: string): Promise<void> {
   // folio_line is append-only (trigger); the rows of the foreign property are test data.
@@ -182,7 +211,7 @@ async function removeForeignData(fd: FrontDesk, p: string): Promise<void> {
   } finally {
     await fd.sql(`ALTER TABLE folio_line ENABLE TRIGGER folio_line_append_only`);
   }
-  for (const table of ['folio', 'stay', 'reservation', 'guest', 'unit_block', 'inventory_day', 'unit', 'unit_type', 'rate_plan']) {
+  for (const table of ['business_day', 'folio', 'stay', 'reservation', 'guest', 'unit_block', 'inventory_day', 'unit', 'unit_type', 'rate_plan']) {
     await fd.sql(`DELETE FROM ${table} WHERE property_id = $1`, [p]);
   }
   await fd.sql(`DELETE FROM property WHERE id = $1`, [p]);

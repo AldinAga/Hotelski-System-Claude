@@ -11,7 +11,7 @@ import { ReportsService } from '../src/reports/reports.service';
 import { createTestApp, type TestApp } from './app';
 import { seedUser, sessionCookieFor } from './auth-helpers';
 import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
-import { buildReportsFixture, withForeignProperty, type ReportsFixture } from './reports-fixture';
+import { buildReportsFixture, FOREIGN_DAY_REVENUE, withForeignProperty, type ReportsFixture } from './reports-fixture';
 import { discoverRoutes } from './routes';
 
 // The report routes (plan 2026-12-23-izvestaji.md, Task 5): numbers of the shared fixture, roles
@@ -264,6 +264,24 @@ describe('reports routes (e2e)', () => {
         expect(await fetchAll()).toBe(before);
       });
       expect(await fetchAll()).toBe(before);
+    });
+
+    it('the business days of a second property (a closed 2026-11-02 of 8_888_888, an open 2026-11-20) reach neither daily nor throughDay', async () => {
+      // Mutations caught: deleting `property_id = ${propertyId} AND` from daily() in reports.service.ts puts a third row
+      // (the foreign 2026-11-02, 8_888_888) into the list; deleting it from the open-day query in snapshot() makes the
+      // open day 2026-11-20 (our rows were rewritten after the foreign ones, see the fixture), so throughDay is 2026-11-05.
+      await withForeignProperty(fd, async () => {
+        for (const cookie of [fd.manager, fd.receptionist]) {
+          const rows = (await fd.get(DAILY, cookie)).body as Array<{ day: string; roomRevenueMinor?: number }>;
+          expect(rows.map((r) => r.day)).toEqual(['2026-11-02', '2026-11-03']);
+          expect(JSON.stringify(rows)).not.toContain(String(FOREIGN_DAY_REVENUE));
+        }
+        const managerRows = (await fd.get(DAILY, fd.manager)).body as Array<{ roomRevenueMinor: number }>;
+        expect(managerRows.map((r) => r.roomRevenueMinor)).toEqual([1_000_000, 1_000_000]);
+        for (const url of [REV, TAX]) {
+          expect([url, (await fd.get(url, fd.manager)).body.throughDay]).toEqual([url, '2026-11-04']);
+        }
+      });
     });
 
     it('a second property in the same database changes none of the four CSV files either (owner, manager and receptionist)', async () => {

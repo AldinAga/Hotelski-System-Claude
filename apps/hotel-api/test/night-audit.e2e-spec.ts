@@ -5,6 +5,7 @@ import { NightAuditService } from '../src/business-day/night-audit.service';
 import { PropertyContext } from '../src/common/property-context';
 import { LicenceService } from '../src/licensing/licence.service';
 import { startFrontDesk, type FrontDesk } from './front-desk';
+import { FOREIGN_DAY_REVENUE, withForeignProperty } from './reports-fixture';
 import { occupyNights } from './upgrade';
 
 const DAY_MS = 86_400_000;
@@ -648,6 +649,24 @@ describe('night audit (e2e)', () => {
         ]);
       }
     }
+  });
+
+  it('the business days of a second property (a closed 2026-11-02 of 8_888_888, an open 2026-11-20) change neither the list, the day, a replayed close nor the open day', async () => {
+    // Mutations caught: deleting `property_id = ${propertyId} AND` from list() gives two rows; from closedRow() makes
+    // GET /business-days/2026-11-02 and the replayed close answer the foreign report (our rows were rewritten after the
+    // foreign ones, so rows[0] is the foreign one); from the open-day query of view() makes the open day 2026-11-20.
+    await inHouse(0, '2026-11-02', '2026-11-05');
+    await close('2026-11-02', fd.manager);
+    await withForeignProperty(fd, async () => {
+      const list = (await fd.get('/business-days?from=2026-11-01&to=2026-11-25', fd.manager)).body;
+      expect(list).toEqual([{ day: '2026-11-02', closedAt: '2026-11-02T08:00:00.000Z', mode: 'manual', roomRevenueMinor: 1_000_000, noShows: 0 }]);
+      const day = (await fd.get('/business-days/2026-11-02', fd.manager)).body;
+      expect(day.report.roomRevenueMinor).toBe(1_000_000);
+      const replay = (await close('2026-11-02', fd.manager)).body;
+      expect([replay.alreadyClosed, replay.report.roomRevenueMinor]).toEqual([true, 1_000_000]);
+      expect(JSON.stringify([day, replay])).not.toContain(String(FOREIGN_DAY_REVENUE));
+      expect((await fd.get('/business-day')).body).toMatchObject({ day: '2026-11-03', started: true });
+    });
   });
 
   it('GET /business-days: a bad or too long range is 422; an open, unknown or malformed day is 404', async () => {
