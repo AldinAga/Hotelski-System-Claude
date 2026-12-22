@@ -340,8 +340,6 @@ async function run(url: string, cond: Cond, lookup: LookupAll, request: RequestF
       if (!Array.isArray(addrs) || addrs.length === 0) return fail('dns_failed');
     }
     if (addrs.some((a) => !isPublicAddress(a.address))) return fail('address_not_public'); // cela lista, ne samo prva
-    if (state.timedOut) return fail('timeout');
-
     const hop = await getOnce(u, host, addrs[0], cond, request, state);
     if (hop.kind === 'result') return hop.result;
     if (followed >= ICAL_MAX_REDIRECTS) return fail('too_many_redirects');
