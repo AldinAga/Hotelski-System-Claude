@@ -13,6 +13,7 @@ const MESSAGES: Record<string, string> = {
   safe_mode_blocked: 'Licenca je istekla; u sigurnom režimu ova radnja nije dozvoljena.',
   expired_hard_lock: 'Licenca je istekla.',
   licence_suspended: 'Pretplata je suspendovana ili otkazana. Obratite se podršci.',
+  licence_revoked: 'Instalacija je opozvana. Obratite se podršci.',
   route_not_classified: 'Ova ruta nije razvrstana za licencu.',
 };
 
@@ -49,6 +50,11 @@ export class LicenceGuard implements CanActivate {
   private check({ module, action }: LicensedActionMeta): true {
     const evaluation = this.licence.evaluation();
     if (!evaluation) throw deny('not_activated', { module, action });
+    // Revoked by the Admin Panel (stored, so also after a restart): locked like a suspended subscription, reading too,
+    // with the same exception (SUSPENDED_STILL_ALLOWED) until the owner decides otherwise.
+    if (this.licence.isRevoked() && !SUSPENDED_STILL_ALLOWED.has(action)) {
+      throw deny('licence_revoked', { module, action });
+    }
     // Not a real expiry: "reading stays after expiry" does not cover a suspended or cancelled subscription.
     if (
       evaluation.state === 'EXPIRED' &&

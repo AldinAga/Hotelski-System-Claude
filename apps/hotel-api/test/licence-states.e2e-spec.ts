@@ -204,6 +204,7 @@ const LICENCE_CODES = new Set([
   'safe_mode_blocked',
   'expired_hard_lock',
   'licence_suspended',
+  'licence_revoked',
   'route_not_classified',
 ]);
 
@@ -239,6 +240,24 @@ async function suspended(fd: FrontDesk, expiry_mode: 'safe_mode' | 'hard_lock', 
   await fd.reset(withModules(expiry_mode));
   fd.fake.setLicence({ subscription_status: status });
   const licence = fd.app.get(LicenceService);
+  await licence.heartbeat();
+  await licence.idle();
+}
+
+/**
+ * A valid licence whose installation the Admin Panel then revokes (403 installation_revoked on the heartbeat), after
+ * which the service restarts (reload: memory dropped, state read from the database) and the Admin Panel is down.
+ * The signed licence still says VALID; only the stored revocation can lock the routes.
+ */
+async function revoked(fd: FrontDesk, expiry_mode: 'safe_mode' | 'hard_lock'): Promise<void> {
+  await fd.reset(withModules(expiry_mode));
+  fd.fake.setRefusal({ status: 403, code: 'installation_revoked' });
+  const licence = fd.app.get(LicenceService);
+  await licence.heartbeat();
+  await licence.idle();
+  await licence.reload();
+  fd.fake.setRefusal(null);
+  fd.fake.setDown(true);
   await licence.heartbeat();
   await licence.idle();
 }
@@ -282,6 +301,10 @@ const SCENARIOS: Scenario[] = [
   { name: 'suspended subscription, expiry_mode safe_mode', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: null, prepare: (fd) => suspended(fd, 'safe_mode') },
   { name: 'suspended subscription, expiry_mode hard_lock', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: 'expired_hard_lock', prepare: (fd) => suspended(fd, 'hard_lock') },
   { name: 'cancelled subscription, expiry_mode safe_mode', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: null, prepare: (fd) => suspended(fd, 'safe_mode', 'cancelled') },
+  // Revoked: same rule as suspended (all licensed routes 403, in-house actions as before), a new code. The signed
+  // licence still evaluates as VALID, so this fails without the stored revocation.
+  { name: 'revoked installation, expiry_mode safe_mode, after a restart with the Admin Panel down', state: 'VALID', S: 'licence_revoked', B: 'licence_revoked', H: null, prepare: (fd) => revoked(fd, 'safe_mode') },
+  { name: 'revoked installation, expiry_mode hard_lock, after a restart with the Admin Panel down', state: 'VALID', S: 'licence_revoked', B: 'licence_revoked', H: null, prepare: (fd) => revoked(fd, 'hard_lock') },
   {
     name: 'INVALID (the pinned root key set is gone, nothing verifies)',
     state: 'INVALID',
@@ -322,6 +345,8 @@ describe('licence states across every route (e2e)', () => {
     // Put back what a scenario changed on the shared app and the shared fake Admin Panel.
     (fd.app.get(LICENSING_CONFIG) as { rootKeySet: unknown }).rootKeySet = rootKeySet;
     fd.fake.setLicence({ subscription_status: 'active' });
+    fd.fake.setRefusal(null);
+    fd.fake.setDown(false);
   });
   afterAll(async () => {
     await fd.close();
@@ -379,6 +404,37 @@ describe('licence states across every route (e2e)', () => {
     }
   };
 
+  describe('revocation is lifted only by a new signed licence', () => {
+    it('stays while the Admin Panel keeps refusing or is down, then a 200 licence opens the routes again (also after a restart)', async () => {
+      await revoked(fd, 'safe_mode');
+      const licence = fd.app.get(LicenceService);
+      const code = async () => (await fd.get('/guests', fd.owner)).body?.code;
+      expect(await code()).toBe('licence_revoked');
+      expect((await fd.get('/licence', fd.owner)).body).toMatchObject({ state: 'VALID', subscriptionStatus: 'revoked' });
+
+      // Still refused: nothing changes.
+      fd.fake.setDown(false);
+      fd.fake.setRefusal({ status: 403, code: 'installation_revoked' });
+      await licence.heartbeat();
+      await licence.idle();
+      expect(await code()).toBe('licence_revoked');
+
+      // Another 403 (a refused body, not a revocation) does not lift it either.
+      fd.fake.setRefusal({ status: 403, code: 'forbidden_something' });
+      await licence.heartbeat();
+      await licence.idle();
+      expect(await code()).toBe('licence_revoked');
+
+      // The Admin Panel answers again: the heartbeat fetches the licence, the signed 200 lifts the revocation.
+      fd.fake.setRefusal(null);
+      await licence.heartbeat();
+      await licence.idle();
+      await licence.reload();
+      expect(await code()).not.toBe('licence_revoked');
+      expect((await fd.get('/licence', fd.owner)).body.subscriptionStatus).toBe('active');
+    });
+  });
+
   describe.each(SCENARIOS)('$name', (scenario) => {
     it('every route answers as the rules say', async () => {
       await scenario.prepare(fd);
@@ -404,7 +460,7 @@ describe('licence states across every route (e2e)', () => {
       const expectedRefusals = served.filter((r) => wantFor(scenario, r, TABLE.get(r.key) as RouteClass) !== null).length;
       expect(refused).toBe(expectedRefusals);
       // The suspended rows must really refuse routes, and spare exactly the in-house ones.
-      if (scenario.S === 'licence_suspended') {
+      if (scenario.S === 'licence_suspended' || scenario.S === 'licence_revoked') {
         expect(refused).toBeGreaterThan(100);
         expect(served.filter((r) => SUSPENDED_STILL_ALLOWED.has(r.action ?? '')).length).toBeGreaterThanOrEqual(4);
       }

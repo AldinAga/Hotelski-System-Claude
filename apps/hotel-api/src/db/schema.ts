@@ -64,6 +64,8 @@ export const installationLicence = pgTable('installation_licence', {
   heartbeatSeq: bigint('heartbeat_seq', { mode: 'number' }).notNull().default(0),
   heartbeatSeqAccepted: bigint('heartbeat_seq_accepted', { mode: 'number' }).notNull().default(0),
   lastContactAt: timestamp('last_contact_at', { withTimezone: true }),
+  // Migration 0034: set when the centre answered 403 installation_revoked; cleared by a new signed licence.
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
   updateTarget: jsonb('update_target'),
   lastRunVersion: text('last_run_version'),
   pendingUpdateResult: jsonb('pending_update_result'),

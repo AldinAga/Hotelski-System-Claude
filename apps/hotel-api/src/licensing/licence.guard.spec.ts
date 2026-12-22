@@ -69,18 +69,18 @@ const STATES: Record<string, LicenseEvaluation | null> = {
   'not activated': null,
 };
 
-function guardFor(evaluation: LicenseEvaluation | null): LicenceGuard {
-  const licence = { evaluation: () => evaluation } as unknown as LicenceService;
+function guardFor(evaluation: LicenseEvaluation | null, revoked = false): LicenceGuard {
+  const licence = { evaluation: () => evaluation, isRevoked: () => revoked } as unknown as LicenceService;
   return new LicenceGuard(new Reflector(), licence);
 }
 
 /** 'allow' or the 403 code the guard answered with. */
-function decide(evaluation: LicenseEvaluation | null, cls: new () => object, method: string): string {
+function decide(evaluation: LicenseEvaluation | null, cls: new () => object, method: string, revoked = false): string {
   const handler = (cls.prototype as Record<string, () => void>)[method];
   const ctx = new ExecutionContextHost([{}, {}], cls as never, handler);
   ctx.setType('http');
   try {
-    return guardFor(evaluation).canActivate(ctx) === true ? 'allow' : 'returned false';
+    return guardFor(evaluation, revoked).canActivate(ctx) === true ? 'allow' : 'returned false';
   } catch (err) {
     if (err instanceof DomainError && err.status === 403) return err.code;
     throw err;
@@ -123,6 +123,18 @@ describe('LicenceGuard', () => {
       expect(decide(evaluation, Reservations, 'open')).toBe('allow');
       expect(decide(evaluation, InHouse, 'checkOut')).toBe(expiry_mode === 'safe_mode' ? 'allow' : 'expired_hard_lock');
     }
+  });
+
+  // Revoked by the Admin Panel: the signed licence itself may still say VALID, the stored revocation locks it.
+  it('revoked: reading and changes are 403 licence_revoked even on a VALID licence, @Unlicensed and in-house actions as when suspended', () => {
+    const valid = STATES.VALID;
+    expect(decide(valid, Reservations, 'view', true)).toBe('licence_revoked');
+    expect(decide(valid, Reservations, 'create', true)).toBe('licence_revoked');
+    expect(decide(valid, Reservations, 'open', true)).toBe('allow');
+    expect(decide(valid, InHouse, 'checkOut', true)).toBe('allow');
+    const hardLock: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ expiry_mode: 'hard_lock' }), memory };
+    expect(decide(hardLock, InHouse, 'checkOut', true)).toBe('expired_hard_lock');
+    expect(decide(valid, Reservations, 'view', false)).toBe('allow');
   });
 
   it('an ordinary expiry and past_due are not a suspension: reading stays in safe mode', () => {

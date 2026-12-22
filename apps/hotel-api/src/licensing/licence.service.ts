@@ -29,6 +29,10 @@ import { replayKeyChain, walkKeyChain } from './key-chain';
 import { LicenceStore, type LicenceRecord } from './licence.store';
 import { LICENSING_CONFIG, type LicensingConfig } from './licensing.config';
 
+/** The Admin Panel's 403 code for a revoked installation (installation-auth.guard.ts), on every signed call. */
+export const INSTALLATION_REVOKED = 'installation_revoked';
+/** What snapshot().subscriptionStatus says while revoked. */
+export const REVOKED_STATUS = 'revoked';
 export const HEARTBEAT_INTERVAL_MS = 5 * 60_000;
 export const KEY_REFRESH_INTERVAL_MS = 24 * 60 * 60_000;
 /** How long an evaluation is reused; any licence or key change drops it at once. */
@@ -305,8 +309,32 @@ export class LicenceService implements OnApplicationShutdown {
   }
 
   snapshot(): LicenceSnapshot {
-    const snapshot = this.current().snapshot;
+    let snapshot = this.current().snapshot;
+    // A revoked installation shows "revoked" instead of the signed status (the licence screen reads it).
+    if (this.isRevoked() && snapshot.activated) snapshot = { ...snapshot, subscriptionStatus: REVOKED_STATUS };
     return this.renewal && snapshot.activated ? { ...snapshot, renewal: this.renewal } : snapshot;
+  }
+
+  /**
+   * The centre told this installation 403 installation_revoked, and no new signed licence (200) has arrived
+   * since. Stored (installation_licence.revoked_at), so it holds across a restart and while the centre is down.
+   */
+  isRevoked(): boolean {
+    return this.held?.record.revokedAt != null;
+  }
+
+  /** Stores a 403 installation_revoked; true when `err` was one. Any other refusal or outage changes nothing. */
+  private async noteRevocation(err: unknown): Promise<boolean> {
+    if (!(err instanceof ParentRefusal) || err.status !== 403 || err.code !== INSTALLATION_REVOKED) return false;
+    if (!this.held) return true;
+    const at = this.now();
+    if (!this.held.record.revokedAt) {
+      this.logger.error('The Admin Panel reports this installation as revoked: the licence is locked until a new licence arrives.');
+    }
+    this.held.record.revokedAt ??= at;
+    this.cache = null;
+    await this.store.markRevoked(at).catch((e) => this.logger.error(`Revocation not stored: ${errorSummary(e)}`));
+    return true;
   }
 
   /** The evaluation the guard resolves against; null when not activated. */
@@ -320,6 +348,7 @@ export class LicenceService implements OnApplicationShutdown {
    * licence turns an optional module off without refusing the caller.
    */
   isModuleEnabled(key: string): boolean {
+    if (this.isRevoked()) return false;
     const { state, modules } = this.snapshot();
     return (state === 'VALID' || state === 'GRACE') && modules.includes(key);
   }
@@ -331,6 +360,7 @@ export class LicenceService implements OnApplicationShutdown {
    * or INVALID: false.
    */
   licenceIncludes(key: string): boolean {
+    if (this.isRevoked()) return false;
     const { state, modules } = this.snapshot();
     return (state === 'VALID' || state === 'GRACE' || state === 'EXPIRED') && modules.includes(key);
   }
@@ -528,12 +558,16 @@ export class LicenceService implements OnApplicationShutdown {
     const now = this.now();
     const latest = beat.latestRevision;
     const newer = latest !== null && latest > payload.revision;
-    if (!newer && !renewalDue(payload, now)) return;
+    // A revoked installation that the centre answers again fetches the licence at once, whatever its revision:
+    // that signed 200 is what lifts the revocation (saveLicence).
+    const revoked = this.isRevoked();
+    if (!newer && !revoked && !renewalDue(payload, now)) return;
     // Backoff after failed fetches, except for a revision announced after the last failure.
     const retry = this.retry;
     if (retry && now.getTime() < retry.at && !(newer && latest !== retry.revision)) return;
 
-    const error = await this.fetchLicence(client, auth, payload.revision);
+    // No If-None-Match while revoked: a 304 would never lift the revocation.
+    const error = await this.fetchLicence(client, auth, revoked ? null : payload.revision);
     if (error === null) {
       this.retry = null;
       this.renewal = { lastAttemptAt: now.toISOString(), ok: true };
@@ -617,7 +651,8 @@ export class LicenceService implements OnApplicationShutdown {
     return answer;
   }
 
-  private heartbeatNotAnswered(err: unknown): null {
+  private async heartbeatNotAnswered(err: unknown): Promise<null> {
+    await this.noteRevocation(err);
     if (err instanceof ParentUnavailable || err instanceof ParentRefusal) {
       this.logger.warn(`Heartbeat not answered: ${err.message}`);
       const now = this.now();
@@ -656,12 +691,13 @@ export class LicenceService implements OnApplicationShutdown {
   private async fetchLicence(
     client: CentralAdminClient,
     auth: InstallationAuth,
-    heldRevision: number,
+    heldRevision: number | null,
   ): Promise<RenewalError | null> {
     let fetched;
     try {
       fetched = await client.fetchLicence(auth, heldRevision);
     } catch (err) {
+      await this.noteRevocation(err);
       if (err instanceof ParentUnavailable || err instanceof ParentRefusal) {
         this.logger.warn(`Licence not fetched: ${err.message}`);
         return err instanceof ParentRefusal ? 'refused' : 'unavailable';
@@ -689,6 +725,7 @@ export class LicenceService implements OnApplicationShutdown {
       if (this.held) {
         this.held.record.envelope = envelope;
         this.held.record.memory = evaluation.memory;
+        this.held.record.revokedAt = null;
       }
       this.cache = null;
     } else {
