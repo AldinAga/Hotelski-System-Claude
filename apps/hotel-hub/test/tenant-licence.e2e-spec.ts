@@ -27,6 +27,13 @@ class ProbeController {
   probe(@Req() req: Request) {
     return { tenantId: tenantOf(req) };
   }
+
+  // The same gate marked as a read: the only kind a really expired tenant may still use.
+  @Get('probe-read')
+  @TenantModule('hotel.booking_engine', 'read')
+  probeRead(@Req() req: Request) {
+    return { tenantId: tenantOf(req) };
+  }
 }
 
 describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', () => {
@@ -413,6 +420,36 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     }
     const unknown = await request(server).get('/v1/public/pk_nobody/probe').expect(404);
     expect(unknown.body.code).toBe('not_found');
+  });
+
+  it('@TenantModule after a real expiry: a route marked read passes, an unmarked one (a write) is 403; suspended and none refuse both; the module is still required', async () => {
+    const server = app.getHttpServer();
+    const modules = ['hotel.core', 'hotel.booking_engine'];
+    const expiredNow = await tenant('e', 'pk_e');
+    const noModule = await tenant('n', 'pk_n');
+    const suspended = await tenant('s', 'pk_s');
+    const active = await tenant('a', 'pk_a');
+    await tenant('z', 'pk_z');
+    const ended = { currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' };
+    for (const t of [expiredNow, noModule, suspended, active]) {
+      fake.setAnswer(t.clientId, { status: 'active', subscriptionStatus: 'active', modules: t === noModule ? ['hotel.core'] : modules, limits: {} });
+      await licence.modules(t.id);
+    }
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(expiredNow.clientId, { status: 'expired', modules: [], limits: {}, ...ended });
+    fake.setAnswer(noModule.clientId, { status: 'expired', modules: [], limits: {}, ...ended });
+    fake.setAnswer(suspended.clientId, { status: 'suspended', modules: [], limits: {} });
+
+    const code = async (key: string, path: string) => (await request(server).get(`/v1/public/${key}/${path}`)).body.code;
+    const status = async (key: string, path: string) => (await request(server).get(`/v1/public/${key}/${path}`)).status;
+    expect([await status('pk_e', 'probe-read'), await status('pk_e', 'probe')]).toEqual([200, 403]);
+    expect(await code('pk_e', 'probe')).toBe('module_not_licensed');
+    // Expired without the module before it: nothing to read.
+    expect([await status('pk_n', 'probe-read'), await status('pk_n', 'probe')]).toEqual([403, 403]);
+    expect([await status('pk_s', 'probe-read'), await status('pk_s', 'probe')]).toEqual([403, 403]);
+    expect([await status('pk_a', 'probe-read'), await status('pk_a', 'probe')]).toEqual([200, 200]);
+    // No answer at all (none).
+    expect([await status('pk_z', 'probe-read'), await status('pk_z', 'probe')]).toEqual([403, 403]);
   });
 
   it('an active answer with limits that are not number-or-null is no answer (absent is forbidden, never unlimited)', async () => {

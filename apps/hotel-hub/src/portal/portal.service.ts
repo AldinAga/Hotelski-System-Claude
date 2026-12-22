@@ -4,7 +4,7 @@ import { type Localized, parseHubToHotel, type PortalCheckin, type PortalInvite,
 import { sql } from 'drizzle-orm';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { DomainError } from '../domain-error';
-import { TenantLicenceService } from '../licensing/tenant-licence.service';
+import { type Access, grants, TenantLicenceService } from '../licensing/tenant-licence.service';
 import { DeliveryService } from '../sync/delivery.service';
 import { NackError } from '../sync/handlers';
 
@@ -97,7 +97,7 @@ export class PortalService {
   // ---- the guest -----------------------------------------------------------
 
   async view(token: unknown): Promise<PortalView> {
-    const p = await this.find(token);
+    const p = await this.find(token, 'read');
     return {
       reservationNumber: p.reservation_number,
       arrival: p.arrival,
@@ -116,7 +116,7 @@ export class PortalService {
    * same key again answers 200, another key 409 checkin_submitted.
    */
   async checkin(token: unknown, raw: unknown): Promise<{ submittedAt: string }> {
-    const p = await this.find(token);
+    const p = await this.find(token, 'write');
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalid('body');
     const b = raw as Record<string, unknown>;
     if (typeof b.key !== 'string' || !KEY.test(b.key)) throw invalid('key');
@@ -165,8 +165,8 @@ export class PortalService {
     });
   }
 
-  /** The live portal of a token whose tenant has hotel.guest_portal; anything else is the one 404. */
-  private async find(token: unknown): Promise<PortalRow> {
+  /** The live portal of a token whose tenant has hotel.guest_portal; anything else is the one 404. `access` has no default. */
+  private async find(token: unknown, access: Access): Promise<PortalRow> {
     if (typeof token !== 'string' || !TOKEN.test(token)) throw portalNotFound();
     const hash = sha256Hex(token);
     const { rows } = await this.db.execute<PortalRow>(sql`
@@ -176,8 +176,7 @@ export class PortalService {
        WHERE token_hash = ${hash} AND revoked_at IS NULL AND expires_at > now()`);
     const p = rows[0];
     if (!p || !sameHash(p.token_hash, hash)) throw portalNotFound();
-    const { status, modules } = await this.licence.modules(p.tenant_id);
-    if (status !== 'active' || !modules.includes(GUEST_PORTAL)) throw portalNotFound();
+    if (!grants(await this.licence.modules(p.tenant_id), GUEST_PORTAL, access)) throw portalNotFound();
     return p;
   }
 }
