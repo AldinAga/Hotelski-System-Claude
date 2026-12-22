@@ -119,7 +119,7 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
     void this.deliver(ws, conn);
   }
 
-  /** The same answer the licensed routes use (TenantLicenceService, with its holds): only an active tenant may use the channel. */
+  /** The same answer the licensed routes use (TenantLicenceService, with its holds): only an active tenant may use the channel (every frame writes, so a really expired one is closed out too). */
   private async licensed(tenantId: string): Promise<boolean> {
     return (await this.licence.modules(tenantId)).status === 'active';
   }

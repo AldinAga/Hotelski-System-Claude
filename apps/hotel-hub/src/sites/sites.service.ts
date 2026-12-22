@@ -4,7 +4,7 @@ import type { SitePackage, SitePublish, SiteRollback } from '@hotel/hub-protocol
 import { type SQL, sql } from 'drizzle-orm';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { DomainError } from '../domain-error';
-import { TenantLicenceService } from '../licensing/tenant-licence.service';
+import { grants, TenantLicenceService } from '../licensing/tenant-licence.service';
 import { NackError } from '../sync/handlers';
 import { BlobStore, imageType } from './blob-store';
 
@@ -31,8 +31,10 @@ export type SiteKey = { host: string } | { slug: string } | { publicKey: string 
 export interface ResolvedSite {
   tenantId: string;
   slug: string;
-  /** The tenant is active with hotel.website; otherwise the site shows "temporarily unavailable". */
+  /** The tenant is active (or really expired: read only) with hotel.website; otherwise the site shows "temporarily unavailable". */
   available: boolean;
+  /** Only after a real licence expiry: reading stays open, booking is closed. */
+  licence?: 'expired';
   /** The live version's package; null when unavailable or never published. */
   live: SitePackage | null;
   /** Absolute base of the site's pages, for canonical and hreflang. */
@@ -190,13 +192,16 @@ export class SitesService {
        WHERE ${tenantWhere(key)}`);
     const t = rows[0];
     if (!t) throw notFound();
-    const { status, modules } = await this.licence.modules(t.id);
-    const available = status === 'active' && modules.includes(WEBSITE_MODULE);
+    // Reading the live site stays open after a real expiry ("Čitanje ostaje"); publishing and uploads arrive as sync frames and blobs, both write.
+    const answer = await this.licence.modules(t.id);
+    const available = grants(answer, WEBSITE_MODULE, 'read');
     const base = publicBase();
     return {
       tenantId: t.id,
       slug: t.slug,
       available,
+      // After a real expiry the site reads on, but nothing new can be booked: the booking page says so instead of failing.
+      ...(answer.status === 'expired' ? { licence: 'expired' as const } : {}),
       live: available ? t.package : null,
       siteUrl: 'host' in key ? `https://${key.host}` : `${base}/_t/${t.slug}`,
       bookingUrl: t.public_key ? `${base}/b/${encodeURIComponent(t.public_key)}` : null,
@@ -206,7 +211,7 @@ export class SitesService {
   }
 
   /**
-   * An image of the site named by `key`, only when that tenant uploaded it and is active with hotel.website.
+   * An image of the site named by `key`, only when that tenant uploaded it and is active (or really expired) with hotel.website.
    * hotel-hub-web asks for images without resolve (its middleware skips /media), so the licence is checked here.
    */
   async media(key: SiteKey, sha: string): Promise<{ type: string; data: Buffer }> {
@@ -218,8 +223,7 @@ export class SitesService {
         JOIN blob b ON b.sha256 = tb.sha256
        WHERE ${tenantWhere(key)}`);
     if (!rows[0]) throw notFound();
-    const { status, modules } = await this.licence.modules(rows[0].tenant_id);
-    if (status !== 'active' || !modules.includes(WEBSITE_MODULE)) throw notFound();
+    if (!grants(await this.licence.modules(rows[0].tenant_id), WEBSITE_MODULE, 'read')) throw notFound();
     const data = await this.blobs.get(sha);
     if (!data) throw notFound();
     return { type: rows[0].content_type, data };

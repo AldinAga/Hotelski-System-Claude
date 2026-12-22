@@ -15,6 +15,8 @@ export interface PortalView {
   guide: Record<string, string>;
   houseRules: Record<string, string>;
   submitted: boolean;
+  /** Set by the hub after a real licence expiry: the guide reads, the check-in is closed. */
+  licence?: 'expired';
 }
 
 /** The page language as the root layout's <html lang> has it (pageLang); every language but Serbian reads the English page. */
@@ -63,6 +65,7 @@ export const TEXT = {
     invalid: 'Proverite unete podatke.',
     tooMany: (n: number) => `Rezervacija je za najviše ${n} gostiju.`,
     gone: 'Ovaj link više ne važi. Javite se hotelu.',
+    unavailable: 'Plaćanje i prijava trenutno nisu dostupni. Javite se hotelu.',
     busy: 'Previše pokušaja. Pokušajte ponovo za minut.',
     failed: 'Slanje nije uspelo. Pokušajte ponovo.',
   },
@@ -91,6 +94,7 @@ export const TEXT = {
     invalid: 'Please check what you entered.',
     tooMany: (n: number) => `The reservation is for at most ${n} guests.`,
     gone: 'This link is no longer valid. Please contact the hotel.',
+    unavailable: 'Payment and check-in are not available right now. Please contact the hotel.',
     busy: 'Too many attempts. Please try again in a minute.',
     failed: 'Sending failed. Please try again.',
   },

@@ -401,8 +401,8 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
   (`{ keySets: [...] }`) redom, preko `acceptKeySet` (zastareli se preskaču, svako drugo odbijanje zaustavlja hod).
   Ključ iz konfiguracije se ne koristi. Skup se drži u memoriji; nepoznat `key_id` pokreće jedan hod i jednu ponovnu
   proveru, pa odbijanje.
-- `payload.result` `active` daje module i limite iz payload-a; `expired` i `suspended` hub tretira kao suspendovan
-  tenant; `none` kao bez pretplate; `error`, nepoznata vrednost, ne-200 i istek (5 s) kao „ne odgovara". Odgovor se čuva 5 min po tenantu, u memoriji i u tabeli
+- `payload.result` `active` daje module i limite iz payload-a; `expired` je poseban status (samo čitanje, odeljak
+  „Istek licence: čitanje ostaje" niže), `suspended` suspendovan tenant; `none` kao bez pretplate; `error`, nepoznata vrednost, ne-200 i istek (5 s) kao „ne odgovara". Odgovor se čuva 5 min po tenantu, u memoriji i u tabeli
   `tenant_licence` (migracija `0008`), pa ga zna i hub restartovan tokom ispada. Od migracije `0009` red ima
   `verified`: hub ga upisuje kao `true` samo posle potpisom proverenog odgovora i čita samo takve redove. Redovi od pre
   `0009` (nepotpisan JSON, koji je neko između huba i Admin Panela mogao da podmetne, npr. `active` do 2099) dobijaju
@@ -468,7 +468,8 @@ stanje do njegovog `grace_until` (inače `current_period_end`), nikad duže; ten
 | Ishod | Šta je za hub | Tenant | `/health` i log |
 |---|---|---|---|
 | 200, potpisan `active` | odgovor | moduli i limiti iz payload-a | — |
-| 200, potpisan `none` (i nepoznat ispravan UUID), `suspended`, `expired` | odgovor | zatvoren odmah, i kroz kasniji ispad i restart | — |
+| 200, potpisan `none` (i nepoznat ispravan UUID), `suspended` | odgovor | zatvoren odmah, i kroz kasniji ispad i restart | — |
+| 200, potpisan `expired` | odgovor | samo čitanje odmah, i kroz kasniji ispad i restart | — |
 | 200, potpisan `error` (npr. promena kataloga) | ispad | drži poslednje provereno stanje | „nije dostupan N h" |
 | 200 bez `signed`, nevažeći potpis, tuđ ili zastareo payload, loš oblik | ispad | drži | „Potpis … nije prihvaćen N h" |
 | 401 `token_invalid`, 403 `forbidden_role` | odbijen servisni token | drži (pogrešan token ne sme tiho da gasi hotele) | glasno: `/health` 503 `credential_refused`, `error` u logu jednom po kodu |
@@ -510,7 +511,7 @@ snake_case polja iz `signed.payload`, ne camelCase polja sa vrha:
 | `result` | Polja | Hub |
 |---|---|---|
 | `active` | `subscription_status` (`trial`, `active` ili `past_due`), `modules`, `limits`, `current_period_end`, `grace_until` | moduli i limiti važe; grace posle `current_period_end` i dalje stiže kao `active` |
-| `expired` | `modules: []`, `limits: {}`, `current_period_end`, `grace_until` | suspendovan |
+| `expired` | `modules: []`, `limits: {}`, `current_period_end`, `grace_until` | `expired`: moduli poslednjeg proverenog `active` odgovora, samo za čitanje |
 | `suspended`, `none` | `modules: []`, `limits: {}` | suspendovan / bez pretplate |
 | `error` | `error_code` (npr. promena kataloga) | „ne odgovara" |
 
@@ -532,6 +533,51 @@ Potpis: Ed25519 nad RFC 8785 kanonskim JSON-om payload-a, base64url bez dopune.
   hub su oba ispad sa porukom o ažuriranju Admin Panela, ne zatvaranje tenanta. Ruta ima `HostedThrottlerGuard`:
   prekoračenje je 429 `rate_limited`: za hub ispad sa razmakom po tenantu (tabela gore), nikad zatvaranje.
 - `hotel-api` ovu rutu ne zove (koristi `/v1/installations/activate`, `/v1/license`, `/v1/heartbeat`, `/v1/keys`).
+
+**Istek licence: čitanje ostaje (odluka vlasnika 2026-12-22).** Posle pravog isteka (potpisan `result: expired`)
+javni sajt i portal gosta ostaju čitljivi, a sve novo i sve izmene su zaključani. Hub tada drži status `expired` i
+module poslednjeg proverenog `active` odgovora (Admin Panel za `expired` šalje `modules: []`); bez ranijeg `active`
+odgovora, ili posle `suspended` ili `none`, `expired` nema modula, pa je i čitanje zatvoreno. Nepotpisan ili neproveren
+odgovor nikad nije istek: ostaje ispad i `active` važi po svojim rokovima. `suspended` i `none` zaključavaju sve kao
+ranije. Status se čuva i u `tenant_licence` (migracija `0011` dodaje `expired` u proveru).
+
+Svaka ruta ima oznaku pristupa: `read` radi i posle isteka, `write` traži `active`, `open` nema licencnu kapiju.
+Ruta bez oznake je `write` (`TenantModule(modul, 'read')`, `grants(odgovor, modul, pristup)`); `GATES` u
+`licensed-routes.e2e-spec.ts` ne propušta rutu bez oznake.
+
+| Ruta | Pristup |
+|---|---|
+| `GET /v1/sites/resolve`, `GET /v1/sites/media/:sha256` (`hotel.website`) | `read` |
+| `GET /v1/portal/:token` (`hotel.guest_portal`) | `read` |
+| `GET /v1/payments/links/:token` (`hotel.card_payments`) | `read` |
+| `POST /v1/portal/:token/checkin`, `POST /v1/payments/links/:token/start` | `write` (posle isteka `403 module_not_licensed`, ne `404`) |
+| `GET config`, `GET availability`, `POST requests` na `/v1/public/:publicKey` (`hotel.booking_engine`) | `write` (služe samo novoj rezervaciji) |
+| `POST /v1/sync/blobs/missing`, `PUT /v1/sync/blobs/:sha256`, svaki okvir na `WS /v1/sync` (objava sajta, `portal.invite`, `card_link.create`) | `write` (potreban `active`) |
+| `POST /v1/payments/callback/:provider`, mock rute, `/health`, `/v1/pair`, `OPTIONS`, `/internal/tls/ask` | `open` (callback beleži već uzet novac bez obzira na licencu) |
+
+Posle isteka `POST /v1/payments/links/:token/start` i `POST /v1/portal/:token/checkin` odgovaraju `403 module_not_licensed`
+(gost ima važeći link, pa razlog nije tajna) umesto `404`; `suspended` i `none` ostaju jedinstveni `404`. `GET` stranice
+plaćanja i portala, kao i `GET /v1/sites/resolve`, tada nose polje `licence: 'expired'`: stranice sakrivaju „Plati“ i
+formu za prijavu, a stranica rezervacije prikazuje poruku da rezervacije nisu dostupne umesto forme.
+
+**Provera pre deploya migracije `0011` (vlasnik, samo čitanje):** do `0011` je potpisan `expired` čuvan kao
+`suspended` bez modula. Takvi redovi ostaju potpuno zatvoreni (ni čitanje) dok Admin Panel ne vrati novi potpisan
+odgovor, a hub ga traži na svakih 5 minuta; ako Admin Panel u međuvremenu nije dostupan, ostaju zatvoreni. To nije greška:
+hub ne može da razlikuje stari `expired` od pravog `suspended` dok ne dobije nov proveren odgovor. Spisak tenanta na koje
+se to odnosi:
+
+```sql
+SELECT t.slug, l.status, l.answered_at
+  FROM tenant_licence l JOIN tenant t ON t.id = l.tenant_id
+ WHERE l.status = 'suspended' AND l.modules = '[]'::jsonb AND l.verified
+ ORDER BY l.answered_at;
+```
+
+Svaki red je ili pravi `suspended`, ili stari istek. Posle prvog novog odgovora Admin Panela stari istek postaje
+`expired`, ali bez modula: poslednji poznati odgovor je bio `suspended`, pa čitanje ostaje zatvoreno dok tenant ne
+obnovi licencu (nova `active` pretplata). Čitanje posle isteka važi za istek koji hub dočeka sa već proverenim `active`
+odgovorom. Pravi `suspended` ostaje `suspended`. Upit se pokreće ručno na bazi hub-a; sesija koja je ovo pisala nije
+ništa izvršila.
 
 **Pin korenog skupa (`HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET`):** isti parser (`@hotel/hub-protocol` `parseRootKeySet`,
 kriptografija iz `@platform/licensing`). Posle rotacije Admin Panel potpisuje novi skup starim ključem kome u tom istom

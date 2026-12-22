@@ -20,7 +20,7 @@ export class BlobsController {
     const m = /^Bearer (\S+)$/.exec(authorization ?? '');
     const installation = m ? await this.tenants.authenticate(m[1]) : null;
     if (!installation) throw unauthorized();
-    // The credential only names the tenant; like the other licensed routes, it must also be `active` (with the holds).
+    // The credential only names the tenant; like the other licensed routes, it must also be `active` (with the holds). Both routes write, so a really expired tenant is refused too.
     if ((await this.licence.modules(installation.tenantId)).status !== 'active') {
       throw new DomainError('module_not_licensed', 'Ova usluga trenutno nije dostupna.', 403);
     }

@@ -101,7 +101,8 @@ export default async function BookingPage({ params, searchParams }: Props) {
 
   const site = await siteOf(publicKey);
   if (site === null) notFound();
-  const loaded = await loadConfig(publicKey);
+  // After a real licence expiry the hub's own answer closes booking: no config call, no form, the same message as a 403.
+  const loaded: Loaded = site?.licence === 'expired' ? { status: 403, code: 'module_not_licensed' } : await loadConfig(publicKey);
   if ('status' in loaded && loaded.status === 404) notFound();
 
   const name = nameOf(site);

@@ -11,6 +11,7 @@ import { RateLimiter } from './rate-limit';
 
 export const BOOKING = 'hotel.booking_engine';
 
+// All three routes serve the booking of a new stay, so none is marked 'read': a really expired tenant gets 403 on each.
 @Controller('v1/public/:publicKey')
 @UseGuards(PublicCorsGuard)
 export class PublicApiController {

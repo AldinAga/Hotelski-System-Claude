@@ -82,6 +82,7 @@ export function CheckinForm({ token, lang, guestCount, submitted }: { token: str
     } catch (err) {
       if (!(err instanceof HubApiError)) setError(t.failed);
       else if (err.code === 'checkin_submitted') setDone(t.alreadyDone);
+      else if (err.code === 'module_not_licensed') setError(t.unavailable);
       else if (err.status === 404) setError(t.gone);
       else if (err.status === 429) setError(t.busy);
       else if (err.status === 422) setError(invalidField(err.details?.field));
