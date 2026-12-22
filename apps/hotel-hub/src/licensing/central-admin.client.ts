@@ -289,8 +289,10 @@ export class CentralAdminClient {
       try {
         res = await this.fetch(base, `/v1/keys?since=${encodeURIComponent(state.keySet.issued_at)}`, { method: 'GET' }, Math.min(this.timeoutMs, left));
       } catch (err) {
-        // The page was cut at the end of the budget: say so, not just "aborted".
-        if (Date.now() >= deadline) throw new AdminPanelUnavailable(`GET /v1/keys: key walk took longer than ${this.keyWalkBudgetMs} ms`);
+        // The page was cut at the end of the budget: say so, not just "aborted". The abort timer can fire a millisecond
+        // before `deadline` by the wall clock, so a timeout of a page that was given only what was left counts too.
+        const cutByBudget = left <= this.timeoutMs && /abort|timeout|timed out/i.test((err as Error).message);
+        if (cutByBudget || Date.now() >= deadline) throw new AdminPanelUnavailable(`GET /v1/keys: key walk took longer than ${this.keyWalkBudgetMs} ms`);
         throw err;
       }
       // A 429 here backs the tenant off exactly as one on the check itself.
