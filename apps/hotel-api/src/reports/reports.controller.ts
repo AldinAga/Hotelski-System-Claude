@@ -31,10 +31,19 @@ function wantsCsv(format: unknown): boolean {
   throw validationFailed('format');
 }
 
+/**
+ * Money and guest counts must not stay in a shared or browser cache, and the answer depends on the session
+ * (the role decides the amounts), so a cache may not serve one cookie's answer to another.
+ */
+function noStore(res: Response): void {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'Cookie');
+}
+
 /** The CSV as a download; dates in the name were checked as YYYY-MM-DD by reportRange. */
 function download(res: Response, what: 'popunjenost' | 'prihod' | 'taksa' | 'dani', from: string, to: string, body: string): string {
   res.type('text/csv; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
+  noStore(res);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', `attachment; filename="izvestaj-${what}-${from}_${to}.csv"`);
   return body;
@@ -54,6 +63,7 @@ export class ReportsController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<OccupancyReport | string> {
     const csv = wantsCsv(format);
+    noStore(res);
     const report = await this.reports.occupancy(from, to);
     return csv ? download(res, 'popunjenost', report.from, report.to, occupancyCsv(report)) : report;
   }
@@ -69,6 +79,7 @@ export class ReportsController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<RevenueReport | string> {
     const csv = wantsCsv(format);
+    noStore(res);
     const report = await this.reports.revenue(from, to, granularity);
     return csv ? download(res, 'prihod', report.from, report.to, revenueCsv(report)) : report;
   }
@@ -85,6 +96,7 @@ export class ReportsController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<TouristTaxReport | string> {
     const csv = wantsCsv(format);
+    noStore(res);
     const report = await this.reports.touristTax(from, to, granularity, sees(user));
     return csv ? download(res, 'taksa', report.from, report.to, touristTaxCsv(report)) : report;
   }
@@ -100,6 +112,7 @@ export class ReportsController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<DailyRow[] | string> {
     const csv = wantsCsv(format);
+    noStore(res);
     const rows = await this.reports.daily(from, to, sees(user));
     if (!csv) return rows;
     const range = reportRange(from, to);

@@ -266,6 +266,55 @@ describe('reports routes (e2e)', () => {
       expect(await fetchAll()).toBe(before);
     });
 
+    it('a second property in the same database changes none of the four CSV files either (owner, manager and receptionist)', async () => {
+      const csvAll = async () =>
+        JSON.stringify(
+          await Promise.all(
+            [fd.owner, fd.manager, fd.receptionist].flatMap((cookie) =>
+              ALL.map(async (url) => {
+                const res = await fd.get(`${url}&format=csv`, cookie);
+                return [res.status, res.text];
+              }),
+            ),
+          ),
+        );
+      const before = await csvAll();
+      expect(before).toContain('Zaduženo'); // the owner's and the manager's tax file has the amount column
+      await withForeignProperty(fd, async () => {
+        const during = await csvAll();
+        expect(during).toBe(before);
+        // Its 9_999_999 and 7_777_777 and its names must not show in any file.
+        expect(during).not.toMatch(/99999,99|77777,77|Tuđ/);
+      });
+    });
+
+    it('the receptionist stays without amounts whatever the query says: includeAmounts=true and a foreign property_id change nothing', async () => {
+      await withForeignProperty(fd, async (foreign) => {
+        for (const extra of ['&includeAmounts=true', `&property_id=${foreign}`, `&includeAmounts=true&property_id=${foreign}&role=owner`]) {
+          for (const url of [TAX, DAILY]) {
+            const json = await fd.get(url + extra);
+            expect([url + extra, json.status, keysOf(json.body).filter((k) => k.endsWith('Minor'))]).toEqual([url + extra, 200, []]);
+            const csv = (await fd.get(`${url}${extra}&format=csv`)).text;
+            expect(csv).not.toMatch(/Zaduženo|Smeštaj|Gotovina|cash/);
+          }
+          const revenue = await fd.get(REV + extra);
+          expect([revenue.status, revenue.body.code]).toEqual([403, 'forbidden_role']);
+        }
+        // The same query for the manager is the manager's answer, not the foreign property's.
+        const manager = await fd.get(`${TAX}&property_id=${foreign}`, fd.manager);
+        expect(manager.body.totals.chargedMinor).toBe(30_000);
+      });
+    });
+
+    it('JSON answers are not cacheable and vary by cookie (the role decides the amounts); the CSV too', async () => {
+      for (const url of ALL) {
+        for (const suffix of ['', '&format=csv']) {
+          const res = await fd.get(url + suffix, fd.manager);
+          expect([url + suffix, res.headers['cache-control'], res.headers['vary']]).toEqual([url + suffix, 'no-store', expect.stringMatching(/(^|,\s*)Cookie(,|$)/i)]);
+        }
+      }
+    });
+
     it('a range of 367 days is 422 range_too_long on all four', async () => {
       for (const path of ['occupancy', 'revenue', 'tourist-tax', 'daily']) {
         const res = await fd.get(`/reports/${path}?from=2026-01-01&to=2027-01-03`, fd.manager);
