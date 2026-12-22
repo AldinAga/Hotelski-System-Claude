@@ -14,7 +14,7 @@ export class IcalConflictsController {
 
   /** `?status=open` (the default): the open conflicts, oldest night first. */
   @Get()
-  @Roles('owner', 'manager', 'receptionist')
+  @Roles('owner', 'manager', 'receptionist', 'housekeeping')
   @LicensedAction(ICAL_MODULE, 'ical.view')
   list(@Query('status') status: unknown): Promise<IcalConflictView[]> {
     return this.conflicts.list(status);
