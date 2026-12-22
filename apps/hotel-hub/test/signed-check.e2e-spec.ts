@@ -200,6 +200,16 @@ describe('signed licence check (CentralAdminClient)', () => {
     expect(fake.hits() - before).toBe(2);
   });
 
+  it('a trusted key set past its expires_at (expired_keyset) walks GET /v1/keys once, then is refused if nothing newer exists', async () => {
+    await client.check(clientId, installationId);
+    const trusted = (client as unknown as { trusted: { keySet: { expires_at?: string } } }).trusted;
+    trusted.keySet = { ...trusted.keySet, expires_at: new Date(Date.now() - 1000).toISOString() } as typeof trusted.keySet;
+    const before = fake.hits();
+    await refused(/signed answer refused: trusted key set expired/);
+    // The check, then one GET /v1/keys?since= (the walk); without it the answer is refused after one hit.
+    expect(fake.hits() - before).toBe(2);
+  });
+
   it('the retired root key no longer signs once the rotation is trusted', async () => {
     await client.check(clientId, installationId);
     fake.setTamper({ signer: 'root' });

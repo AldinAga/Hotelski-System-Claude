@@ -7,6 +7,7 @@ import {
   type LicenseEnvelope,
   type LicenseEvaluation,
   type SignedKeySet,
+  type VerifierMemory,
 } from '@platform/licensing';
 import { DomainError, errorSummary } from '../common/domain-error';
 import { PRODUCT } from './activation.service';
@@ -173,6 +174,21 @@ function invalid(reason: string): Evaluated {
   };
 }
 
+/** The larger of each field of two memories (what store.mergeMemory does in SQL). */
+export function raiseMemory(a: VerifierMemory, b: VerifierMemory): VerifierMemory {
+  const later = (x: string | null | undefined, y: string | null | undefined): string | null => {
+    if (!x) return y ?? null;
+    if (!y) return x;
+    return Date.parse(x) >= Date.parse(y) ? x : y;
+  };
+  return {
+    highestRevision: Math.max(a.highestRevision, b.highestRevision),
+    maxIssuedAt: later(a.maxIssuedAt, b.maxIssuedAt),
+    lastServerTime: later(a.lastServerTime, b.lastServerTime),
+    highestNow: later(a.highestNow, b.highestNow),
+  };
+}
+
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 
 /**
@@ -199,6 +215,8 @@ export class LicenceService implements OnApplicationShutdown {
   private timers: NodeJS.Timeout[] = [];
   private heartbeatRun: Promise<void> | null = null;
   private keysRun: Promise<void> | null = null;
+  /** Memory writes started by evaluations and not finished yet. */
+  private readonly memoryWrites = new Set<Promise<void>>();
   /** Consecutive failed fetches, when the next may run, and the revision announced at the last failure. */
   private retry: { failures: number; at: number; revision: number | null } | null = null;
   private renewal: RenewalStatus | null = null;
@@ -257,7 +275,7 @@ export class LicenceService implements OnApplicationShutdown {
 
   /** Resolves when the heartbeat and key refresh in flight (if any) are done. Starts nothing. */
   async idle(): Promise<void> {
-    await Promise.all([this.heartbeatRun, this.keysRun]);
+    await Promise.all([this.heartbeatRun, this.keysRun, ...this.memoryWrites]);
   }
 
   stop(): void {
@@ -398,6 +416,7 @@ export class LicenceService implements OnApplicationShutdown {
     if (evaluation.state === 'INVALID') return invalid(evaluation.reason);
     const { payload } = evaluation;
     if (payload.product !== PRODUCT) return invalid('wrong_product');
+    this.rememberMemory(held, evaluation.memory);
     const daysLeft =
       evaluation.state === 'VALID' ? Math.ceil((Date.parse(payload.valid_until) - now.getTime()) / DAY_MS) : null;
     return {
@@ -413,6 +432,37 @@ export class LicenceService implements OnApplicationShutdown {
         ...(daysLeft === null ? {} : { daysLeft, expiryWarning: expiryWarningFor(daysLeft) }),
       }) as LicenceSnapshot,
     };
+  }
+
+  /**
+   * SPEC 6: the memory every successful evaluation returns (VALID, GRACE, EXPIRED) must be persisted, or the clock
+   * watermark (highestNow) is lost at restart and a clock set back revives an expired licence. The library moves it
+   * at most once an hour, so this is about one write an hour. The write is one UPDATE (store.mergeMemory) that never
+   * lowers a stored value; it runs in the background because evaluate() is synchronous (idle() waits for it).
+   */
+  private rememberMemory(held: Held, memory: VerifierMemory): void {
+    const stored = held.record.memory;
+    const same =
+      stored.highestRevision === memory.highestRevision &&
+      (stored.maxIssuedAt ?? null) === (memory.maxIssuedAt ?? null) &&
+      (stored.lastServerTime ?? null) === (memory.lastServerTime ?? null) &&
+      (stored.highestNow ?? null) === (memory.highestNow ?? null);
+    if (same) return;
+    held.record.memory = memory;
+    const write: Promise<void> = this.store
+      .mergeMemory(memory, held.record.envelope.payload.revision)
+      .then(
+        () => undefined,
+        (err) => {
+          this.logger.error(`Licence memory not stored: ${errorSummary(err)}`);
+          // Back to what the database holds, so the next evaluation sees a difference and writes again.
+          if (held.record.memory === memory) held.record.memory = stored;
+        },
+      )
+      .finally(() => {
+        this.memoryWrites.delete(write);
+      });
+    this.memoryWrites.add(write);
   }
 
   /**
@@ -439,7 +489,9 @@ export class LicenceService implements OnApplicationShutdown {
   private async recoverTrust(): Promise<void> {
     if (!this.held) return;
     const { snapshot } = this.evaluate(this.now());
-    if (snapshot.state === 'INVALID' && snapshot.reason === 'unknown_key') await this.refreshKeys();
+    if (snapshot.state === 'INVALID' && (snapshot.reason === 'unknown_key' || snapshot.reason === 'expired_keyset')) {
+      await this.refreshKeys();
+    }
   }
 
   /**
@@ -590,8 +642,10 @@ export class LicenceService implements OnApplicationShutdown {
     const previous = memory.lastServerTime;
     if (previous !== null && Date.parse(previous) >= Date.parse(serverTime)) return;
     const next = { ...memory, lastServerTime: serverTime };
-    await this.store.saveMemory(next);
-    this.held.record.memory = next;
+    // Merged in SQL, so it cannot lower a highestNow an evaluation stored meanwhile.
+    await this.store.mergeMemory(next, this.held.record.envelope.payload.revision);
+    // An evaluation may have raised highestNow during the await: take the larger of each field, never `next` as it is.
+    if (this.held) this.held.record.memory = raiseMemory(this.held.record.memory, next);
     this.cache = null;
   }
 
@@ -614,8 +668,8 @@ export class LicenceService implements OnApplicationShutdown {
     if (fetched.status === 'unchanged') return 'not_renewed';
 
     let evaluation = this.evaluateCandidate(fetched.envelope);
-    if (evaluation?.state === 'INVALID' && evaluation.reason === 'unknown_key') {
-      // Signed by a key we do not trust yet: one key refresh, then once more.
+    if (evaluation?.state === 'INVALID' && (evaluation.reason === 'unknown_key' || evaluation.reason === 'expired_keyset')) {
+      // Signed by a key we do not trust yet, or the trusted set expired: one key refresh, then once more.
       await this.refreshKeys();
       evaluation = this.evaluateCandidate(fetched.envelope);
     }

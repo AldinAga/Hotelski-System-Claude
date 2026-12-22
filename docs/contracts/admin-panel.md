@@ -220,6 +220,16 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
 - Sa `since`: `{ keySets: [...] }`, svi key set-ovi objavljeni posle tog trenutka, od najstarijeg.
   Hotel ih prihvata jedan po jedan (svaki potpisan prethodnim) pri aktivaciji, pri pokretanju, svaka 24 h i
   kad licenca nosi nepoznat ključ. `Cache-Control: public, max-age=300`.
+- Od `@platform/licensing` 0.9.1: key set može da ima `expires_at`. Kad ga poverenje dostigne, licenca je
+  `INVALID` / `expired_keyset`, pa hotel odmah traži noviji set (kao kod `unknown_key`). Skup sa `expires_at`
+  objavljuje se tek kad su svi potrošači na 0.9.x.
+
+### Memorija verifikatora licence (sat unazad)
+
+- Posle svake uspešne evaluacije (`VALID`, `GRACE`, `EXPIRED`), ne samo pri aktivaciji, hotel upisuje memoriju
+  (`highestRevision`, `maxIssuedAt`, `lastServerTime`, `highestNow`) jednom SQL naredbom (`LicenceStore.mergeMemory`) koja nijedno polje ne spušta.
+  Biblioteka pomera `highestNow` najviše jednom na sat, pa je to oko jedan upis na sat.
+- Sat vraćen unazad ispod `highestNow` (ili `lastServerTime`, `maxIssuedAt`) uz toleranciju 10 min daje `INVALID` / `clock_rollback`, i posle restarta; hotel nikad ne spušta `highestNow` (`acceptTrustedTime` ne koristi).
 
 ### `POST /v1/products/hotel/manifests` (servisni token)
 

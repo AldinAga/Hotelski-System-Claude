@@ -322,6 +322,7 @@ export function messageFor(err: unknown): string {
  */
 export const INVALID_LICENCE_REASONS: Record<string, string> = {
   unknown_key: 'Licenca nije ispravna: ključ kojim je potpisana nije poznat ovoj instalaciji. Obratite se podršci.',
+  expired_keyset: 'Licenca se ne može proveriti: isteklo je poverenje u skup ključeva, a noviji nije stigao. Proverite vezu sa Centralnim adminom ili se obratite podršci.',
   wrong_product: 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.',
   clock_rollback: 'Licenca nije ispravna: sat na serveru je pomeren unazad. Proverite vreme na serveru.',
   licensing_not_configured: MESSAGES.licensing_not_configured,
