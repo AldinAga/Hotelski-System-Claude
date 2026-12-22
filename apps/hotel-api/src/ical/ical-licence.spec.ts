@@ -132,16 +132,17 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
     return { scheduler, dbCall, propertyId };
   }
 
-  // The third value is "revoked": a revoked installation still evaluates VALID, only isRevoked() says no.
-  const refused: Array<[string, LicenseEvaluation | null, boolean?]> = [
+  // The third value is "revoked": a revoked installation still evaluates VALID, only isRevoked() says no. Every row
+  // carries all three values: jest.each hands the callback a trailing done() when a row is shorter than its parameters.
+  const refused: Array<[string, LicenseEvaluation | null, boolean]> = [
     ['revoked installation (signed licence still VALID with hotel.channels)', state('VALID', WITH), true],
-    ['not activated', null],
-    ['invalid', INVALID],
-    ['no hotel.channels (valid)', state('VALID', WITHOUT)],
-    ['no hotel.channels (grace)', state('GRACE', WITHOUT)],
-    ['expired, safe mode', expired(WITH)],
-    ['expired, hard lock', expired(WITH, { expiry_mode: 'hard_lock' })],
-    ['suspended subscription', expired(WITH, { subscription_status: 'suspended' })],
+    ['not activated', null, false],
+    ['invalid', INVALID, false],
+    ['no hotel.channels (valid)', state('VALID', WITHOUT), false],
+    ['no hotel.channels (grace)', state('GRACE', WITHOUT), false],
+    ['expired, safe mode', expired(WITH), false],
+    ['expired, hard lock', expired(WITH, { expiry_mode: 'hard_lock' }), false],
+    ['suspended subscription', expired(WITH, { subscription_status: 'suspended' }), false],
   ];
 
   it.each(refused)('%s: the job does not even look for the property, nothing is pulled or written', async (_name, evaluation, revoked) => {
