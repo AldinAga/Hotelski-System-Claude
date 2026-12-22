@@ -67,10 +67,12 @@ export const AuditReport = forwardRef<HTMLHeadingElement, { report: Report }>(fu
           <dt>Proknjižene noći</dt>
           <dd>{report.postedNights}</dd>
         </div>
-        <div>
-          <dt>Prihod od smeštaja</dt>
-          <dd className="num">{formatRsd(report.roomRevenueMinor)}</dd>
-        </div>
+        {report.roomRevenueMinor !== undefined && (
+          <div>
+            <dt>Prihod od smeštaja</dt>
+            <dd className="num">{formatRsd(report.roomRevenueMinor)}</dd>
+          </div>
+        )}
       </dl>
 
       <section aria-label="Gosti koji nisu došli">
@@ -83,7 +85,9 @@ export const AuditReport = forwardRef<HTMLHeadingElement, { report: Report }>(fu
               <li key={n.stayId}>
                 <div className="head">
                   <strong>{n.number}</strong>
-                  <span className="num">{n.chargedMinor > 0 ? `Zaduženo ${formatRsd(n.chargedMinor)}` : 'Bez naplate'}</span>
+                  {n.chargedMinor !== undefined && (
+                    <span className="num">{n.chargedMinor > 0 ? `Zaduženo ${formatRsd(n.chargedMinor)}` : 'Bez naplate'}</span>
+                  )}
                 </div>
                 <div className="muted">{`${n.guest} · dolazak ${formatDay(n.arrival)}`}</div>
               </li>
@@ -92,8 +96,8 @@ export const AuditReport = forwardRef<HTMLHeadingElement, { report: Report }>(fu
         )}
       </section>
 
-      <Amounts title="Stavke po vrsti" amounts={report.chargesByKindMinor} labels={LINE_KIND_LABELS} />
-      <Amounts title="Plaćanja po načinu" amounts={report.paymentsByMethodMinor} labels={PAYMENT_METHOD_LABELS} />
+      {report.chargesByKindMinor && <Amounts title="Stavke po vrsti" amounts={report.chargesByKindMinor} labels={LINE_KIND_LABELS} />}
+      {report.paymentsByMethodMinor && <Amounts title="Plaćanja po načinu" amounts={report.paymentsByMethodMinor} labels={PAYMENT_METHOD_LABELS} />}
     </section>
   );
 });

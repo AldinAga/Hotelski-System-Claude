@@ -46,7 +46,7 @@ describe('night audit (e2e)', () => {
   it('closing posts each in-house night once, opens the next day and stores the report', async () => {
     await inHouse(0, '2026-11-02', '2026-11-04');
     await inHouse(1, '2026-11-02', '2026-11-03');
-    const res = await close('2026-11-02');
+    const res = await close('2026-11-02', fd.manager); // the amounts below are for owner and manager
     expect(res.status).toBe(200);
     expect(res.body.alreadyClosed).toBe(false);
     expect(res.body.report).toMatchObject({
@@ -136,7 +136,7 @@ describe('night audit (e2e)', () => {
 
   it('an expected stay whose arrival day closes becomes no_show and frees its unit and nights', async () => {
     const b = await fd.bookStay({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-04');
-    const res = await close('2026-11-02');
+    const res = await close('2026-11-02', fd.manager);
     expect(res.body.report.noShows).toEqual([
       { stayId: b.stayId, number: expect.any(String), guest: 'Petar Petrović', arrival: '2026-11-02', chargedMinor: 0 },
     ]);
@@ -164,7 +164,7 @@ describe('night audit (e2e)', () => {
   it('with no_show_charge first_night the first night is posted to the no-show folio', async () => {
     await fd.put('/settings/business', { noShowCharge: 'first_night' });
     const b = await fd.bookStay({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-04');
-    const res = await close('2026-11-02');
+    const res = await close('2026-11-02', fd.manager);
     expect(res.body.report.noShows[0].chargedMinor).toBe(1_000_000);
     expect(res.body.report).toMatchObject({ postedNights: 1, roomRevenueMinor: 1_000_000, inHouse: 0 });
     expect((await fd.get(`/stays/${b.stayId}/folio`)).body.lines).toEqual([
@@ -294,7 +294,7 @@ describe('night audit (e2e)', () => {
   it('a payment waiting on the close lands on the next business date', async () => {
     const s = await inHouse(0, '2026-11-02', '2026-11-04');
     const [c, p] = await fd.raceUnderHeldDay(2, () => [
-      close('2026-11-02'),
+      close('2026-11-02', fd.manager),
       fd.post(`/stays/${s.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000, key: 'pay-wait-0001' }),
     ]);
     expect(c.status).toBe(200);
@@ -330,7 +330,7 @@ describe('night audit (e2e)', () => {
         [pid, folioId, rows[0].day],
       );
       let done = false;
-      closing = Promise.resolve(close('2026-11-02')).then((r) => {
+      closing = Promise.resolve(close('2026-11-02', fd.manager)).then((r) => {
         done = true;
         return r;
       });
@@ -391,7 +391,7 @@ describe('night audit (e2e)', () => {
     const b = await fd.bookStay({ typeId, planId, unitId: unitIds[2] }, '2026-11-02', '2026-11-03');
     await fd.post(`/stays/${c.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: 'pay-report-01' });
     expect((await fd.post(`/stays/${c.stayId}/check-out`, { version: c.version })).status).toBe(200);
-    const res = await close('2026-11-02');
+    const res = await close('2026-11-02', fd.manager);
     expect(res.body.report).toMatchObject({
       arrivals: 2,
       departures: 1,
@@ -415,7 +415,7 @@ describe('night audit (e2e)', () => {
     const charge = { kind: 'service', description: 'Mini bar', amountMinor: 5_000, key: 'chg-minibar-1' };
     expect((await fd.post(`/stays/${s.stayId}/folio/charges`, charge)).status).toBe(201);
     await fd.post(`/stays/${s.stayId}/folio/payments`, { method: 'card', amountMinor: 2_000, key: 'pay-card-0001' });
-    const res = await close('2026-11-03');
+    const res = await close('2026-11-03', fd.manager);
     expect(res.body.report).toMatchObject({
       roomRevenueMinor: 0, // the night of 11-03 posted, the night of 11-02 reversed, both on 11-03
       chargesByKindMinor: { accommodation: 0, service: 5_000 },
@@ -565,10 +565,10 @@ describe('night audit (e2e)', () => {
   it('GET /business-days lists the closed days of the range with their revenue; GET /business-days/:day has the report', async () => {
     await inHouse(0, '2026-11-02', '2026-11-05');
     await fd.bookStay({ typeId, planId, unitId: unitIds[1] }, '2026-11-02', '2026-11-03');
-    const first = await close('2026-11-02');
+    const first = await close('2026-11-02', fd.manager);
     await fd.travel(new Date('2026-11-03T08:00:00Z'));
     await close('2026-11-03');
-    const list = await fd.get('/business-days?from=2026-11-01&to=2026-11-04');
+    const list = await fd.get('/business-days?from=2026-11-01&to=2026-11-04', fd.manager);
     expect(list.status).toBe(200);
     expect(list.body).toEqual([
       { day: '2026-11-02', closedAt: '2026-11-02T08:00:00.000Z', mode: 'manual', roomRevenueMinor: 1_000_000, noShows: 1 },
@@ -589,6 +589,46 @@ describe('night audit (e2e)', () => {
       mode: 'manual',
       report: first.body.report,
     });
+  });
+
+  it('the receptionist gets no amounts from the close, the list or the day (keys absent, not 0); manager and owner do', async () => {
+    await fd.put('/settings/business', { noShowCharge: 'first_night' });
+    await inHouse(0, '2026-11-02', '2026-11-05');
+    await fd.bookStay({ typeId, planId, unitId: unitIds[1] }, '2026-11-02', '2026-11-03'); // a no-show with a charge
+    await fd.post(`/stays/${(await fd.sql<{ id: string }>(`SELECT id FROM stay WHERE status = 'in_house'`))[0].id}/folio/payments`, {
+      method: 'cash',
+      amountMinor: 1_000,
+      key: 'pay-no-amounts-1',
+    });
+    const keysOf = (v: unknown): string[] =>
+      Array.isArray(v) ? v.flatMap(keysOf) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...keysOf(x)]) : [];
+    const amountKeys = (v: unknown) => keysOf(v).filter((k) => k.endsWith('Minor'));
+
+    const closed = await close('2026-11-02'); // the receptionist closes the day: the action stays
+    expect(closed.status).toBe(200);
+    expect(closed.body.report).toMatchObject({ arrivals: 1, inHouse: 1, postedNights: 2 });
+    expect(closed.body.report.noShows).toEqual([{ stayId: expect.any(String), number: expect.any(String), guest: expect.any(String), arrival: '2026-11-02' }]);
+    expect(amountKeys(closed.body)).toEqual([]);
+    // Closing again answers the stored report, also without amounts.
+    expect(amountKeys((await close('2026-11-02')).body)).toEqual([]);
+
+    // A query value never opens the amounts (nor does another property id).
+    for (const url of ['/business-days?from=2026-11-01&to=2026-11-04', '/business-days/2026-11-02']) {
+      for (const extra of ['', '&includeAmounts=true', '&property_id=00000000-0000-4000-8000-000000000001']) {
+        const res = await fd.get(url + (url.includes('?') ? extra : extra.replace('&', '?')));
+        expect([url + extra, res.status, amountKeys(res.body)]).toEqual([url + extra, 200, []]);
+      }
+    }
+    const day = (await fd.get('/business-days/2026-11-02')).body;
+    expect(day.report).toMatchObject({ day: '2026-11-02', arrivals: 1, mode: 'manual' });
+
+    for (const cookie of [fd.manager, fd.owner]) {
+      const list = (await fd.get('/business-days?from=2026-11-01&to=2026-11-04', cookie)).body;
+      expect(list[0].roomRevenueMinor).toBe(2_000_000);
+      const full = (await fd.get('/business-days/2026-11-02', cookie)).body.report;
+      expect(full).toMatchObject({ roomRevenueMinor: 2_000_000, chargesByKindMinor: { accommodation: 2_000_000 }, paymentsByMethodMinor: { cash: 1_000 } });
+      expect(full.noShows[0].chargedMinor).toBe(1_000_000);
+    }
   });
 
   it('GET /business-days: a bad or too long range is 422; an open, unknown or malformed day is 404', async () => {

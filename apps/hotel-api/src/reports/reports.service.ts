@@ -251,7 +251,10 @@ export class ReportsService {
     });
   }
 
-  /** The closed days of [from, to) as GET /business-days gives them, with the counts of their stored report. */
+  /**
+   * The closed days of [from, to) with the counts of their stored report; the amounts only with `includeAmounts`,
+   * the same rule as GET /business-days (owner, manager), but in this report's own row shape (one row per day with the report's counts).
+   */
   async daily(rawFrom: unknown, rawTo: unknown, includeAmounts: boolean): Promise<DailyRow[]> {
     const { from, to } = reportRange(rawFrom, rawTo);
     return this.snapshot(async ({ tx, propertyId }) => {

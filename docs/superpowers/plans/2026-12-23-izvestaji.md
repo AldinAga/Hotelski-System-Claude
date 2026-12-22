@@ -92,7 +92,7 @@
 | `GET /reports/daily` | `hotel.folio` | `business_day.view` | `owner`, `manager`, `receptionist` |
 
 - Svaki metod nosi i `@Roles` i `@LicensedAction` na sebi (bez klasnog podrazumevanog), da zaboravljena anotacija ne nasledi širi pristup. `housekeeping` ne vidi nijedan izveštaj.
-- `report.*` nisu u `SAFE_MODE_ALLOWED`: posle isteka licence 403 `safe_mode_blocked`. `daily` koristi postojeću akciju koja jeste u sigurnom režimu, jer čita isti sadržaj kao `GET /business-days/:day`.
+- `report.*` nisu u `SAFE_MODE_ALLOWED`: posle isteka licence 403 `safe_mode_blocked`. `daily` koristi postojeću akciju koja jeste u sigurnom režimu, jer čita zatvorene dane kao `GET /business-days/:day`, uz isto pravilo o iznosima (samo `owner` i `manager`).
 - CSV je isti metod (`?format=csv`), pa nema druge, nezaštićene rute. Nepoznata vrednost `format` je 422.
 
 **O7. CSV.** UTF-8 sa BOM-om, razdvajač `;`, decimalni zarez, `CRLF`, svaki tekst pod navodnicima. Tekst koji počinje znakom `=`, `+`, `-`, `@`, tabom ili `CR` (posle eventualnih razmaka) dobija prefiks `'` (zaštita od ubacivanja formule; imena jedinica i tipova unosi korisnik). Brojevi se ne šalju kao tekst: iznos, ceo broj i procenat idu kroz tipizirane ćelije, pa negativan iznos `-0,05` ne dobija prefiks, a tekst `-5` dobija. Odgovor nosi `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` i `Content-Disposition: attachment` sa imenom iz proverenih datuma.
@@ -339,7 +339,7 @@ Po jedinici: `A1` prodato 3, dostupno 4; `A2` van prodaje 1 (maintenance), vlasn
   daily(from: unknown, to: unknown): Promise<DailyRow[]>;
   ```
 - Rute: tabela u O6. Query: `from`, `to`, `granularity` (`day` podrazumevano, `month`), `format` (`json` podrazumevano, `csv` u Zadatku 6). Nepoznata vrednost je 422 `validation_failed`.
-- Servis otvara jednu transakciju `{ isolationLevel: 'repeatable read', accessMode: 'read only' }`, prvo `SET LOCAL statement_timeout = '15s'`, čita svojstva objekta (`currency`), `vatPayer`, otvoreni dan i „danas“ (O4), pa zove funkcije iz Zadataka 2–4. `daily` čita `business_day.report` zatvorenih dana u `[from, to)` i vraća ih u istom obliku kao `GET /business-days`, uz brojeve iz izveštaja.
+- Servis otvara jednu transakciju `{ isolationLevel: 'repeatable read', accessMode: 'read only' }`, prvo `SET LOCAL statement_timeout = '15s'`, čita svojstva objekta (`currency`), `vatPayer`, otvoreni dan i „danas“ (O4), pa zove funkcije iz Zadataka 2–4. `daily` čita `business_day.report` zatvorenih dana u `[from, to)` i vraća po jedan red za dan sa brojevima iz izveštaja (iznosi samo za `owner` i `manager`, kao na `GET /business-days`).
 
 - [ ] **Korak 1: Testovi** (`test/reports.e2e-spec.ts`, fikstura iz Zadatka 2):
   - Sadržaj:
