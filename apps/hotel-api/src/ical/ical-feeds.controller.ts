@@ -16,7 +16,7 @@ export class IcalFeedsController {
   ) {}
 
   @Get()
-  @Roles('owner', 'manager', 'receptionist')
+  @Roles('owner', 'manager', 'receptionist', 'housekeeping')
   @LicensedAction(ICAL_MODULE, 'ical.view')
   list(): Promise<IcalFeedView[]> {
     return this.feeds.list();
