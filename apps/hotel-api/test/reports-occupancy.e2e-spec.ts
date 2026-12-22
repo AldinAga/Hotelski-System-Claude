@@ -128,6 +128,28 @@ describe('reports: occupancy queries (e2e)', () => {
       ]);
     });
 
+    it('po jedinici: za periode koji seku boravak i blokove zbir po jedinicama jednak je zbiru po danima (svih šest veličina)', async () => {
+      const sums = async (from: string, to: string) => {
+        const r = sumOccupancy(await days(from, to));
+        const byUnit = await units(from, to);
+        const s = (pick: (x: (typeof byUnit)[number]) => number) => byUnit.reduce((acc, x) => acc + pick(x), 0);
+        return {
+          perDay: [r.sold, r.expected, r.channel, r.outOfService, r.ownerUse, r.available],
+          perUnit: [s((x) => x.soldNights), s((x) => x.expectedNights), s((x) => x.channelNights), s((x) => x.outOfServiceNights), s((x) => x.ownerUseNights), s((x) => x.availableNights)],
+        };
+      };
+      // sold, expected, channel, outOfService, ownerUse, available (worked out by hand from the fixture)
+      const middle = await sums('2026-11-03', '2026-11-04');
+      expect(middle.perDay).toEqual([1, 0, 1, 1, 0, 2]);
+      expect(middle.perUnit).toEqual(middle.perDay);
+      const before = await sums('2026-11-01', '2026-11-03'); // 11-01 has no ledger row: 3 active units
+      expect(before.perDay).toEqual([1, 0, 1, 0, 1, 5]);
+      expect(before.perUnit).toEqual(before.perDay);
+      const after = await sums('2026-11-04', '2026-11-05');
+      expect(after.perDay).toEqual([1, 1, 0, 1, 0, 2]);
+      expect(after.perUnit).toEqual(after.perDay);
+    });
+
     it('po jedinici: zbir prodatih, najavljenih i raspoloživih noći jednak je zbiru po danima', async () => {
       const byUnit = await units();
       const sum = (pick: (r: (typeof byUnit)[number]) => number) => byUnit.reduce((acc, r) => acc + pick(r), 0);
@@ -136,7 +158,7 @@ describe('reports: occupancy queries (e2e)', () => {
       expect([range.sold, range.expected, range.available]).toEqual([3, 2, 9]);
     });
 
-    it('raspoložive noći po jedinici i po danu daju isti broj za isti mesec (dnevni inventory_day je istina)', async () => {
+    it('raspoložive noći po jedinici i po danu daju isti broj za isti mesec dok se broj aktivnih jedinica u mesecu ne menja', async () => {
       const [from, to] = ['2026-11-01', '2026-12-01'];
       const range = sumOccupancy(await days(from, to));
       // 3 units x 30 nights, minus maintenance 1, other 1 and owner_use 1.
@@ -185,6 +207,26 @@ describe('reports: occupancy queries (e2e)', () => {
   describe('changes of the fixture', () => {
     beforeEach(async () => {
       fx = await buildReportsFixture(fd);
+    });
+
+    it('jedinica deaktivirana usred opsega: po danu 9 raspoloživih noći, po jedinici 7 (po jedinici se broji samo sadašnje stanje)', async () => {
+      // Direct SQL: the API refuses to deactivate a unit while its block is not over. The ledger keeps the
+      // day as it was (total 3), the per-unit row of the inactive unit has no available nights at all.
+      await fd.sql(`UPDATE unit SET active = false WHERE id = $1`, [fx.a2]);
+      const perDay = sumOccupancy(await days()).available;
+      const perUnit = (await units()).map((r) => [r.name, r.availableNights]);
+      expect(perDay).toBe(9);
+      expect(perUnit).toEqual([['A-1', 4], ['A-2', 0], ['B1', 3], ['Bez jedinice', 0]]); // 4 + 0 + 3
+      // The two sums are NOT reconciled here; the service must not present them side by side as one number.
+      expect(perUnit.reduce((acc, [, n]) => acc + (n as number), 0)).toBe(7);
+    });
+
+    it('najavljen boravak sa dodeljenom jedinicom: soldNights 0, expectedNights 3 (S1 pre prijave)', async () => {
+      // Direct SQL: S1 is back to "announced" (before check-in); the ledger still counts it as a live stay.
+      await fd.sql(`UPDATE stay SET status = 'expected' WHERE id = $1`, [fx.s1.stayId]);
+      expect((await units()).find((r) => r.unitId === fx.a1)).toMatchObject({ soldNights: 0, expectedNights: 3 });
+      expect((await days()).map((d) => [d.sold, d.expected])).toEqual([[0, 1], [0, 1], [0, 2], [0, 1]]);
+      expect((await units()).find((r) => r.unitId === null)).toMatchObject({ soldNights: 0, expectedNights: 2 });
     });
 
     it('otkazan boravak ne ulazi ni u sold ni u expected (otkaži S2: 11-04 i 11-05 gube najavu)', async () => {

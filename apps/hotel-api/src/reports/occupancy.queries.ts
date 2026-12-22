@@ -139,6 +139,12 @@ export function sumOccupancy(days: OccupancyDay[]): Omit<OccupancyDay, 'day'> {
  * One row per unit with nights in [from, to) (stays, blocks) and per active unit, then one row
  * "Bez jedinice" for each type with stays that have no unit yet. Sold nights (in house, checked out) and
  * announced nights ('expected') come from `stay`: the sums over the rows equal those of occupancyDays.
+ *
+ * availableNights does NOT come from inventory_day: it is (t - f) - out of service - owner use for the units
+ * active NOW (0 for an inactive one). Its sum equals the daily `available` only while the number of active
+ * units does not change inside the range. A unit deactivated or added in the middle makes the two differ
+ * (the day keeps its past total, the unit row has the present state); a caller must never show both sums as
+ * reconciled. The test "jedinica deaktivirana usred opsega" pins the difference.
  */
 export async function occupancyByUnit(q: Queryable, propertyId: string, from: string, to: string): Promise<OccupancyUnitRow[]> {
   const { rows } = await q.execute<UnitRow>(sql`
