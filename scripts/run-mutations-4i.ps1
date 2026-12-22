@@ -149,7 +149,8 @@ else {
 if ($dispatched.Count -gt 0) {
   $json = & gh run list -R $Repo --workflow $Workflow --event workflow_dispatch --limit 100 --json databaseId,headBranch,headSha,createdAt
   if ($LASTEXITCODE -ne 0) { throw 'gh run list nije uspeo' }
-  $runs = @($json | ConvertFrom-Json)
+  # PowerShell 5.1 vraca JSON niz kao jedan objekat; ForEach-Object ga razvija u pojedinacne run-ove.
+  $runs = @(($json -join "`n") | ConvertFrom-Json | ForEach-Object { $_ })
   foreach ($id in $dispatched) {
     $branch = "mut/4i-$id"
     $hit = @($runs | Where-Object { $_.headBranch -eq $branch } | Sort-Object createdAt -Descending | Select-Object -First 1)
