@@ -43,6 +43,7 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   private readonly connections = new Map<WebSocket, Connection>();
   private timer: NodeJS.Timeout | undefined;
+  private ticking = false;
   private readonly onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => void this.upgrade(req, socket, head);
 
   constructor(
@@ -137,6 +138,17 @@ export class SyncGateway implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async tick(): Promise<void> {
+    // A slow licence or credential answer must not let the next tick find `alive` still false and drop a healthy socket.
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.runTick();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async runTick(): Promise<void> {
     for (const [ws, conn] of this.connections) {
       if (!conn.alive) {
         ws.terminate();
