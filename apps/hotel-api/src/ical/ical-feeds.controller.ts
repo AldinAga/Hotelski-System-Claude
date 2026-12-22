@@ -31,7 +31,7 @@ export class IcalFeedsController {
   }
 
   @Patch(':id')
-  @Roles('owner', 'manager')
+  @Roles('owner', 'manager', 'receptionist')
   @LicensedAction(ICAL_MODULE, 'ical.manage')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<IcalFeedView> {
     return this.feeds.update(user, id, body);
