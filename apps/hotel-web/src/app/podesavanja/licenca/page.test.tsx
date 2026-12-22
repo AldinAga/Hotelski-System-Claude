@@ -255,7 +255,8 @@ describe('Licenca: status in plain words, what is locked, how to renew', () => {
     const status = screen.getByRole('region', { name: 'Stanje licence' });
     expect(within(status).getByText('Suspendovana', { selector: 'strong' })).toBeInTheDocument();
     expect(within(status).getByText(sentence)).toBeInTheDocument();
-    expect(within(status).getByText(locked, { exact: false })).toBeInTheDocument();
+    // The status sentence and the "what is locked" paragraph may both carry the phrase, so any match will do.
+    expect(within(status).getAllByText(locked, { exact: false }).length).toBeGreaterThan(0);
     if (expiryMode === 'hard_lock') expect(status.textContent).not.toMatch(/mogu da se odjave/);
   });
 
