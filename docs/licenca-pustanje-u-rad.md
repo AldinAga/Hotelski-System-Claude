@@ -30,6 +30,10 @@ hubu plan nosi `hotel.booking_engine`, `hotel.website`, `hotel.guest_portal`, `h
 | `CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_URL` | produkcija: ne upisujete, dopuna compose-a ih izvodi iz konstante `https://admin.ald1n.com`; staging: adresa `http://<NAS>:4100` uz `CENTRAL_ADMIN_ALLOW_HTTP=true` | staging env |
 | `HOTEL_ENV`, `HUB_ENV` | produkcija: `production` postavlja dopuna compose-a | compose |
 
+**Samo produkcija, korak vlasnika pre prvog deploy-a:** popunite `PRODUCTION_ROOT_PUBLIC_KEYS` u
+`packages/hub-protocol/src/production-root.ts` javnim ključevima iz izlaza `GET /v1/keys` (`keys[].public_key`),
+commitujte i napravite novu sliku. Dok je lista prazna, produkcioni start hotel-api i huba pada namerno.
+
 Svaka druga adresa centra od `https://admin.ald1n.com` u produkciji zaustavlja start. `HUB_PAYMENT_PROVIDER` ostaje prazan.
 Nasumična vrednost: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` direktno u env fajl.
 
