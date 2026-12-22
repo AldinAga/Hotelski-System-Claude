@@ -370,6 +370,20 @@ nije otvoreno ni čitanje računa gosta (`folio.view`), pa ekran ne može da ga 
 celovito, treba dodati `folio.view` (i verovatno `reservation.view`) u taj skup, ili ih zatvoriti zajedno sa ostalim.
 Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
 
+Do odluke vlasnika API se ne širi; ekrani i tekstovi prate stvarno stanje. Baner i ekran Licenca razlikuju suspenziju
+sa `safe_mode` (odjava, naplata, računi i zatvaranje dana rade, pregled ne) od suspenzije sa `hard_lock` (ne radi ništa,
+ni odjava ni naplata, jer guard zatvara i te četiri akcije). Ekrani rezervacije i poslovnog dana ne mogu da pročitaju
+zaključano (`reservation.view`, `business_day.view`, `folio.view`): umesto prazne strane ili šifre greške prikazuju
+poruku „Pretplata je suspendovana ili otkazana. Obratite se podršci.", bez dugmeta za zatvaranje dana koji ne mogu da
+prikažu. Odjava ide kroz `GET /stays/:id/check-out-preview` i `POST /stays/:id/check-out` samo dok ekran koji ih
+poziva može da se otvori.
+
+Link čistačice: javno čitanje `GET /public/cleaning/:token` ostaje otvoreno pod pravim istekom (`cleaner.task.view`),
+pa su rotiranje i deaktivacija linka (`POST /cleaners/:id/rotate`, `POST /cleaners/:id/deactivate`) izdvojeni u akciju
+`cleaner.link.revoke` koja je u `SAFE_MODE_ALLOWED`. Dodavanje nove čistačice (`POST /cleaners`) i ostale izmene
+ostaju zaključani. Pod suspenzijom i ovo odgovara 403 `licence_suspended` (nije u `SUSPENDED_STILL_ALLOWED`), pa se
+link ne može opozvati, ali ni pročitati. Napomena: rotiranje vraća novi link; to je zahtev vlasnika ("rotacija").
+
 Faza 1b nije tražila ništa od Admin Panela. Nove akcije (gosti, prijava i odjava, folio, poslovni dan, pravni
 profil, poruke) stoje na modulima `hotel.core` i `hotel.folio`, koji su oba već u manifestu kao core moduli
 (`product/manifest.json` ostaje `0.1.0`, nova verzija se ne objavljuje). Spec 4.1 vodi `hotel.folio` kao jezgro,

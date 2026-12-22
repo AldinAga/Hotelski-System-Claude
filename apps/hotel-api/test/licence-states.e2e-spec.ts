@@ -82,8 +82,8 @@ B DELETE /stays/:id/guests/:guestId
 B POST /stays/:id/guests/:guestId/primary
 B POST /cleaners
 S GET /cleaners
-B POST /cleaners/:id/rotate
-B POST /cleaners/:id/deactivate
+S POST /cleaners/:id/rotate
+S POST /cleaners/:id/deactivate
 B POST /housekeeping/tasks/:id/assign
 S GET /housekeeping/board
 B PUT /units/:id/cleanliness

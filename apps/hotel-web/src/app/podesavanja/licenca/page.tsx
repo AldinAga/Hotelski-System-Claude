@@ -18,7 +18,9 @@ const STATE_LABEL: Record<LicenceDetails['state'], string> = {
 /** What is locked right now, in plain words; follows SAFE_MODE_TEXT and the guard (no evaluation or hard_lock: everything). */
 function lockedText(d: Pick<LicenceDetails, 'state' | 'expiryMode' | 'subscriptionStatus'>): string {
   if (isSuspended(d)) {
-    return 'Sve je zaključano, i pregled. Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.';
+    return d.expiryMode === 'safe_mode'
+      ? 'Sve je zaključano, i pregled. Samo gosti koji su već u kući mogu da se odjave i plate, računi se izdaju i dan se zatvara.'
+      : 'Sve je zaključano: ne rade ni pregled ni radnje, ni odjava ni naplata.';
   }
   switch (d.state) {
     case 'VALID':
