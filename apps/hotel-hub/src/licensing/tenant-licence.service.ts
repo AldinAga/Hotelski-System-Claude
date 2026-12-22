@@ -141,7 +141,11 @@ type StoredRow = {
   holds_until_ms: number | null;
   answered_at_ms: number;
   received_at_ms: number | null;
+  judged_at_ms: number | null;
 };
+
+/** judged_at is written at most this often per tenant. */
+const JUDGED_WRITE_EVERY_MS = 60_000;
 
 @Injectable()
 export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -165,6 +169,8 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
   now: () => number = Date.now;
   /** Per tenant: the latest hub time at which a kept answer was judged, so a clock set back cannot reopen a closed tenant. */
   private readonly seen = new Map<string, number>();
+  /** Per tenant: the value last written to tenant_licence.judged_at and when (uptime), to write at most once a minute. */
+  private readonly persisted = new Map<string, { value: number; at: number }>();
   /** [0, 1) for the 429 jitter; the e2e spec fixes it. */
   random: () => number = Math.random;
 
@@ -269,15 +275,46 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
     const entry = this.cache.get(tenantId);
     // A hub clock that went back (now < checkedAt) asks again instead of waiting for it to catch up.
     const due = !entry || now < entry.checkedAt || now >= (entry.retryAt ?? entry.checkedAt + LICENCE_CACHE_MS);
-    if (entry && !due) return held(entry, now, this.judgedAt(tenantId, now));
+    if (entry && !due) {
+      const at = this.judgedAt(tenantId, now);
+      await this.persistJudged(tenantId, at);
+      return held(entry, now, at);
+    }
     return this.ask(tenantId, now);
+  }
+
+  /**
+   * Keeps judgedAt's time in tenant_licence.judged_at (only ever raised), so a restart does not forget it: stored()
+   * reads it back into `seen`. A failed write is logged and never fails the licence check.
+   * shortcut: judged_at lags up to a minute, so a clock rolled back by less than that can still reopen
+   * (a write per request would cost more than the window is worth).
+   */
+  private async persistJudged(tenantId: string, t: number, reset = false): Promise<void> {
+    const last = this.persisted.get(tenantId);
+    const mono = this.uptime();
+    if (!reset && last && (t <= last.value || mono - last.at < JUDGED_WRITE_EVERY_MS)) return;
+    this.persisted.set(tenantId, { value: last && !reset ? last.value : t, at: mono });
+    try {
+      const iso = new Date(t).toISOString();
+      // GREATEST ignores NULL, so a row from before 0012 takes the value. A verified answer proves the clock right and
+      // starts over (reset), the same as `seen` does.
+      await this.db.execute(
+        reset
+          ? sql`UPDATE tenant_licence SET judged_at = ${iso}::timestamptz WHERE tenant_id = ${tenantId}`
+          : sql`UPDATE tenant_licence SET judged_at = GREATEST(judged_at, ${iso}::timestamptz) WHERE tenant_id = ${tenantId}`,
+      );
+      this.persisted.set(tenantId, { value: t, at: mono });
+    } catch (err) {
+      this.log.warn(`tenant ${tenantId}: judged_at not written: ${(err as Error).name}`);
+    }
   }
 
   /**
    * The time a kept answer is judged at: never earlier than one already judged. A hub clock set back (a wrong NTP
    * step, an operator) must not make an answer past its holdsUntil hold again while the Admin Panel does not answer.
-   * A verified answer from the Admin Panel starts over (refresh). Holds until the process restarts: a clock that was
-   * set far forward keeps a tenant closed until the next verified answer, which fails closed, never open.
+   * A verified answer from the Admin Panel starts over (refresh). The value is kept in tenant_licence.judged_at
+   * (persistJudged) and read back with the stored answer, so it survives a restart: a clock that was set far forward
+   * keeps a tenant closed until the next verified answer, which fails closed, never open.
    */
   private judgedAt(tenantId: string, now: number): number {
     const t = Math.max(now, this.seen.get(tenantId) ?? now);
@@ -320,6 +357,7 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       this.outages.delete(tenantId);
       this.cache.delete(tenantId);
       this.seen.delete(tenantId);
+      this.persisted.delete(tenantId);
       return NONE;
     }
     try {
@@ -345,6 +383,7 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       this.cache.set(tenantId, { ...inForce, checkedAt: now, retryAt: undefined, heldUntil: undefined });
       // A verified answer proves the hub's clock is right (the kit checked it against the signed time): start over.
       this.seen.set(tenantId, now);
+      await this.persistJudged(tenantId, now, true);
       return held(inForce, now);
     } catch (err) {
       if (!(err instanceof AdminPanelUnavailable)) throw err;
@@ -391,7 +430,9 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
         heldUntil: throttleHold(last, lastHeldUntil, now, retryAt),
       };
       this.cache.set(tenantId, kept);
-      return held(kept, now, this.judgedAt(tenantId, now));
+      const at = this.judgedAt(tenantId, now);
+      await this.persistJudged(tenantId, at);
+      return held(kept, now, at);
     }
   }
 
@@ -429,10 +470,13 @@ export class TenantLicenceService implements OnApplicationBootstrap, OnModuleDes
       SELECT status, modules, limits,
              (extract(epoch FROM holds_until) * 1000)::float8 AS holds_until_ms,
              (extract(epoch FROM answered_at) * 1000)::float8 AS answered_at_ms,
-             (extract(epoch FROM received_at) * 1000)::float8 AS received_at_ms
+             (extract(epoch FROM received_at) * 1000)::float8 AS received_at_ms,
+             (extract(epoch FROM judged_at) * 1000)::float8 AS judged_at_ms
         FROM tenant_licence WHERE tenant_id = ${tenantId} AND verified`);
     const r = rows[0];
     if (!r) return null;
+    // What an earlier process already judged: a restart must not judge below it (see judgedAt).
+    if (r.judged_at_ms !== null) this.seen.set(tenantId, Math.max(this.seen.get(tenantId) ?? -Infinity, Number(r.judged_at_ms)));
     const answeredAt = Number(r.answered_at_ms);
     return {
       answer: { status: r.status, modules: r.modules, limits: r.limits },
