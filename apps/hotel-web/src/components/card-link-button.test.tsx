@@ -64,7 +64,7 @@ describe('CardLinkButton', () => {
     render(<CardLinkButton reservationId="r1" reservation={RES} />);
     const line = await screen.findByRole('status');
     expect(line).toHaveTextContent('Plaćeno karticom: 20.000,00 RSD.');
-    expect(line).toHaveTextContent('poništen posle promene datuma');
+    expect(line).toHaveTextContent('u međuvremenu poništen');
     expect(line).not.toHaveTextContent('undefined');
   });
 
@@ -95,7 +95,7 @@ describe('CardLinkButton', () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toHaveTextContent(/Link je poslat gostu i čeka uplatu \(20\.000,00 RSD/);
     expect(lines[1]).toHaveTextContent('Plaćeno karticom: 15.000,00 RSD.');
-    expect(lines[1]).toHaveTextContent('poništen posle promene datuma');
+    expect(lines[1]).toHaveTextContent('u međuvremenu poništen');
   });
 
   it('a paid link without a problem adds no warning line, and "undefined" is never printed', async () => {

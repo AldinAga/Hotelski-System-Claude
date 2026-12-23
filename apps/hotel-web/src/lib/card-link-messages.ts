@@ -26,6 +26,6 @@ export const CARD_LINK_TEXT = {
   noGuarantee: 'Neuspeh ne potvrđuje garanciju; pošaljite novi link.',
   reservation_cancelled: 'Uplata za otkazanu rezervaciju. Povraćaj se ne radi automatski.',
   folio_closed: 'Uplata je stigla, ali je folio boravka zatvoren; evidentirajte je ručno.',
-  link_voided: 'Gost je platio link koji je poništen posle promene datuma boravka. Uplata je proknjižena, ali iznos možda ne odgovara onome što se sada duguje; proverite folio i, ako treba, vratite razliku.',
+  link_voided: 'Gost je platio link koji je u međuvremenu poništen (promena datuma, otkazivanje, nedolazak ili istek roka). Uplata je proknjižena, ali iznos možda ne odgovara onome što se sada duguje; proverite folio i, ako treba, vratite razliku.',
   amount_mismatch: 'Hub je javio drugi iznos od iznosa linka, pa uplata nije proknjižena. Proverite iznos kod platnog servisa i evidentirajte je ručno.',
 } as const;
