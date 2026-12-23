@@ -167,22 +167,24 @@ export class CardLinksService implements OnModuleInit {
       last_name: string;
       email: string | null;
       language: string;
-      nights: string;
-      paid: string;
     }>(sql`
-      SELECT r.number, r.status, g.first_name, g.last_name, g.email::text AS email, g.language,
-             (SELECT coalesce(sum(n.price_minor), 0) FROM stay_night n
-                JOIN stay s ON s.id = n.stay_id AND s.property_id = n.property_id
-               WHERE s.reservation_id = r.id AND s.property_id = r.property_id)::text AS nights,
-             (SELECT coalesce(sum(pm.amount_minor), 0) FROM payment pm
-                JOIN folio f ON f.id = pm.folio_id AND f.property_id = pm.property_id
-               WHERE f.reservation_id = r.id AND f.property_id = r.property_id)::text AS paid
+      SELECT r.number, r.status, g.first_name, g.last_name, g.email::text AS email, g.language
         FROM reservation r
         JOIN guest g ON g.id = r.holder_guest_id AND g.property_id = r.property_id
        WHERE r.id = ${reservationId} AND r.property_id = ${propertyId}
          FOR UPDATE OF r`);
-    const r = res[0];
-    if (!r) throw reservationNotFound();
+    if (!res[0]) throw reservationNotFound();
+    // What is owed is summed in a statement of its own, after the lock: sub-selects of the locking statement would
+    // read the snapshot from before the wait and miss a date change that committed meanwhile (change-dates holds
+    // this row). Lock order: reservation, then card_link (the same in change-dates and payment.result).
+    const { rows: sums } = await tx.execute<{ nights: string; paid: string }>(sql`
+      SELECT (SELECT coalesce(sum(n.price_minor), 0) FROM stay_night n
+                JOIN stay s ON s.id = n.stay_id AND s.property_id = n.property_id
+               WHERE s.reservation_id = ${reservationId} AND s.property_id = ${propertyId})::text AS nights,
+             (SELECT coalesce(sum(pm.amount_minor), 0) FROM payment pm
+                JOIN folio f ON f.id = pm.folio_id AND f.property_id = pm.property_id
+               WHERE f.reservation_id = ${reservationId} AND f.property_id = ${propertyId})::text AS paid`);
+    const r = { ...res[0], ...sums[0] };
 
     const { rows: prev } = await tx.execute<{ id: string; request_hash: string }>(sql`
       SELECT id, request_hash FROM card_link WHERE property_id = ${propertyId} AND idempotency_key = ${p.key}`);
