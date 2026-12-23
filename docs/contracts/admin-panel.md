@@ -232,17 +232,20 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
 - Sat vraćen unazad ispod `highestNow` (ili `lastServerTime`, `maxIssuedAt`) uz toleranciju 10 min daje `INVALID` / `clock_rollback`, i posle restarta; hotel nikad ne spušta `highestNow` (`acceptTrustedTime` ne koristi).
 - Pogrešan, unapred pomeren sat može da blokira licencu i posle ispravke sata: `highestNow` ostaje na toj vrednosti, a evaluacija
   se odbija dok se sat ne vrati iznad nje. Bez veze sa Centralnim adminom to traje dok sat ne stigne `highestNow` (u najgorem
-  slučaju skoro do `grace_until`; stvarno trajanje zavisi od toga koliko je sat bio pomeren). Heartbeat sam to ne ispravlja: samo
-  podiže `lastServerTime` iz odgovora (`recordServerTime`), nikad ne spušta `highestNow`.
+  slučaju skoro do `grace_until`; stvarno trajanje zavisi od toga koliko je sat bio pomeren). Sam heartbeat `highestNow` ne spušta: samo
+  podiže `lastServerTime` iz odgovora (`recordServerTime`). Spušta ga tek nova licenca, vidi dole.
 - Sa vezom blokada prolazi kad hotel preuzme licencu sa kasnijim `issued_at`: Centralni admin pri svakom izdavanju, i pri
   ponovnom potpisu istog roka (keepTerm), upisuje novi `issued_at`, a noviji `maxIssuedAt` poništava `highestNow` u biblioteci,
   pa `saveLicence` menja celu memoriju. Ponovni potpis licence starije od roka svežine (oko 1 h, `LICENSE_FRESHNESS_MS`) radi
   Centralni admin unutar `GET /v1/license`.
-  Hotel taj poziv ne pravi zbog starosti licence: `GET /v1/license` traži samo kad heartbeat javi viši `revision`, kad je licenca
-  prešla pola svog roka (`renewalDue`) ili dok je opozvan. Zato se zaključan hotel ne otključava sam u roku od oko 1 h: ako
-  nijedan od ta tri uslova ne važi, čeka se viša revizija sa Centralnog admina ili pola roka (kod zakupa od 30 dana do 15 dana od
-  izdavanja). Pokriveno testom `licence-clock-rollback.e2e-spec.ts`. Moguća popravka u hotelu: pri `clock_rollback` pozvati
-  `GET /v1/license` na svakom satnom heartbeatu (nije urađeno).
+  Heartbeat taj ponovni potpis ne najavljuje (javlja revision od pre njega), pa hotel dok je licenca `INVALID` / `clock_rollback`
+  traži `GET /v1/license` na svakom heartbeatu, kao da je stigao viši `revision`. Provera se ne popušta: odgovor prolazi isti put
+  kao svaki drugi (`evaluateLicense`, `saveLicence`), pa otključava samo potpisana licenca sa kasnijim `issued_at`; licenca sa istim
+  ili starijim `issued_at` se odbija (`invalid_licence`). `highestNow` se ne dira i `acceptTrustedTime` se ne koristi. Postojeći
+  razmak posle neuspelog pokušaja (5, 10, 20, 40 pa 60 min) važi i ovde, pa je to najviše jedan poziv na sat. Hotel se tako otključava
+  sam u roku od oko 1 h od ispravke sata (rok svežine plus razmak). Van `clock_rollback` hotel traži licencu kao i pre: kad heartbeat
+  javi viši `revision`, kad je prošla polovina roka (`renewalDue`) i dok je opozvan. Pokriveno testom
+  `licence-clock-rollback.e2e-spec.ts`.
   Vlasnik ispravlja sat servera (NTP) i, ako licenca ostane `INVALID` / `clock_rollback`, javlja se podršci.
 
 ### `POST /v1/products/hotel/manifests` (servisni token)
