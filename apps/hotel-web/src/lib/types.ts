@@ -485,6 +485,8 @@ export interface LicenceDetails {
   update: { version: string; channel: string; notes: string | null } | null;
   /** Centralni admin odbija puno telo heartbeat-a (422): licenca se obnavlja, podaci o radu ne stižu. */
   telemetryRefusal: { code: string; since: string } | null;
+  /** Poslednji neuspeli pokušaj preuzimanja nove licence (od starta API-ja); izostavljeno kad nije bilo neuspeha. */
+  renewal?: { lastAttemptAt: string; ok: boolean; error?: 'unavailable' | 'refused' | 'not_renewed' | 'invalid_licence'; nextAttemptAt?: string };
 }
 
 /** 1 osoba, 2–4 osobe, 5+ osoba (11–14 osoba). */

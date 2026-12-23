@@ -1,5 +1,14 @@
 import { ApiError } from './api';
 import { formatDate, formatRsd } from './format';
+import {
+  INVALID_LICENCE_GENERIC,
+  INVALID_LICENCE_REASONS,
+  LICENSING_NOT_CONFIGURED,
+  REVOKED_HARD_LOCK_TEXT,
+  SUSPENDED_HARD_LOCK_TEXT,
+} from './licence-texts';
+
+export { INVALID_LICENCE_REASONS };
 
 /**
  * What the person at the desk reads for every error code the screens can
@@ -20,7 +29,7 @@ export const MESSAGES: Record<string, string> = {
   totp_invalid: 'Kod iz aplikacije za autentifikaciju nije ispravan. Unesite trenutni šestocifreni kod.',
   activation_refused: 'Centralni admin je odbio aktivacioni kod ({parentCode}). Proverite kod ili se obratite podršci.',
   activation_rejected: 'Licenca dobijena pri aktivaciji nije prošla proveru, pa instalacija nije aktivirana. Obratite se podršci.',
-  licensing_not_configured: 'Licenciranje na serveru nije podešeno. Obratite se podršci.',
+  licensing_not_configured: LICENSING_NOT_CONFIGURED,
   central_admin_unavailable: 'Centralni admin trenutno nije dostupan. Aktivacioni kod je verovatno još važeći; pokušajte ponovo.',
   property_missing: 'Objekat još nije podešen. Završite prvo podešavanje.',
 
@@ -46,10 +55,10 @@ export const MESSAGES: Record<string, string> = {
   // licence
   safe_mode_blocked:
     'Licenca je istekla. U sigurnom režimu ova radnja nije dozvoljena; pregled, odjava gostiju, naplata, računi i zatvaranje dana i dalje rade.',
-  expired_hard_lock: 'Licenca je istekla. Obratite se podršci.',
+  expired_hard_lock: 'Licenca je istekla i sistem je zaključan. Obratite se podršci.',
   licence_suspended: 'Pretplata je suspendovana ili otkazana. Obratite se podršci.',
   licence_revoked: 'Instalacija je opozvana. Obratite se podršci.',
-  invalid_license: 'Licenca nije ispravna. Obratite se podršci.',
+  invalid_license: INVALID_LICENCE_GENERIC,
   module_not_licensed: 'Ovaj modul nije uključen u licencu.',
   route_not_classified: 'Ova radnja nije razvrstana za licencu. Obratite se podršci.',
   limit_exceeded: 'Licenca dozvoljava najviše {limit} (traženo {wanted}). Za više se obratite podršci.',
@@ -307,9 +316,30 @@ function codeFor(err: ApiError): string {
     : err.code;
 }
 
+/**
+ * 403s of the licence guard that say more when the details are known: why the licence is invalid (details.reason),
+ * which status locks an expired hard_lock licence (details.licenceStatus) and which module is missing (details.module).
+ * null: the plain MESSAGES entry applies.
+ */
+function licenceRefusal(err: ApiError): string | null {
+  const d = err.details;
+  if (err.code === 'invalid_license' && typeof d?.reason === 'string') return ownEntry(INVALID_LICENCE_REASONS, d.reason) ?? null;
+  if (err.code === 'expired_hard_lock') {
+    if (d?.licenceStatus === 'revoked') return REVOKED_HARD_LOCK_TEXT;
+    if (d?.licenceStatus === 'suspended' || d?.licenceStatus === 'cancelled') return SUSPENDED_HARD_LOCK_TEXT;
+  }
+  if (err.code === 'module_not_licensed' && typeof d?.module === 'string') {
+    const name = ownEntry(MODULE_NAMES, d.module);
+    if (name) return `Modul „${name}“ nije uključen u licencu. Za uključivanje se obratite podršci.`;
+  }
+  return null;
+}
+
 /** The text to show for any error a screen caught. */
 export function messageFor(err: unknown): string {
   if (!(err instanceof ApiError)) return MESSAGES.unknown;
+  const refusal = licenceRefusal(err);
+  if (refusal) return refusal;
   const template = MESSAGES[codeFor(err)];
   if (template) {
     const text = fill(template, err.details);
@@ -317,18 +347,6 @@ export function messageFor(err: unknown): string {
   }
   return err.message || MESSAGES.unknown;
 }
-
-/**
- * Why an INVALID licence is invalid, by the reason GET /licence reports. A reason
- * not listed here (or none) falls back to MESSAGES.invalid_license.
- */
-export const INVALID_LICENCE_REASONS: Record<string, string> = {
-  unknown_key: 'Licenca nije ispravna: ključ kojim je potpisana nije poznat ovoj instalaciji. Obratite se podršci.',
-  expired_keyset: 'Licenca se ne može proveriti: isteklo je poverenje u skup ključeva, a noviji nije stigao. Proverite vezu sa Centralnim adminom ili se obratite podršci.',
-  wrong_product: 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.',
-  clock_rollback: 'Licenca nije ispravna: sat na serveru je pomeren unazad. Proverite vreme na serveru.',
-  licensing_not_configured: MESSAGES.licensing_not_configured,
-};
 
 /** Manifest names of the hotel modules (product/manifest.json); a key not listed is shown as it is. */
 export const MODULE_NAMES: Record<string, string> = {
