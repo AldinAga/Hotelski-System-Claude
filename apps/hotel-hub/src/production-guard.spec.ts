@@ -203,3 +203,35 @@ describe('assertHubProductionConfig', () => {
     expect(check({ ...productionEnv(), HUB_INTERNAL_TOKEN: undefined })).toThrow(/HUB_INTERNAL_TOKEN nije postavljen/);
   });
 });
+
+// Dev switches that must not reach production (docs/deploy/hotel-produkcija-priprema.md, 4.2). Values are built
+// at run time; the refusal names the variable and never prints the value.
+describe('assertHubProductionConfig: dev switches', () => {
+  const cfSite = ['1x', '0'.repeat(20), 'AA'].join('');
+  const cfSecret = ['3x', '0'.repeat(30), 'AA'].join('');
+  const devPassword = ['hotel', 'hub', 'dev'].join('_');
+  const devUrl = `postgres://hotel_hub:${devPassword}@db:5432/hotel_hub`;
+  const realUrl = `postgres://hotel_hub:${randomBytes(18).toString('base64url')}@db:5432/hotel_hub`;
+
+  it.each([
+    ['HUB_TURNSTILE_SITE_KEY', cfSite, cfSite],
+    ['HUB_TURNSTILE_SECRET_KEY', cfSecret, cfSecret],
+    ['HUB_DATABASE_URL', devUrl, devPassword],
+  ])('refuses %s in production, names it and prints no value', (name, value, secret) => {
+    const env = { ...productionEnv(), [name]: value };
+    expect(check(env)).toThrow(new RegExp(name));
+    expect(messageOf(env)).not.toContain(secret);
+  });
+
+  it('lets the same values pass in staging and development', () => {
+    for (const mode of ['staging', 'development']) {
+      const env = { ...stagingEnv(), HUB_ENV: mode, HUB_TURNSTILE_SITE_KEY: cfSite, HUB_DATABASE_URL: devUrl };
+      expect(check(env)).not.toThrow();
+    }
+  });
+
+  it('accepts a real captcha key and a random database password in production', () => {
+    const real = ['0x4', randomBytes(10).toString('hex')].join('');
+    expect(check({ ...productionEnv(), HUB_TURNSTILE_SITE_KEY: real, HUB_TURNSTILE_SECRET_KEY: real, HUB_DATABASE_URL: realUrl })).not.toThrow();
+  });
+});

@@ -90,6 +90,14 @@ describe('docker-compose.production.yml', () => {
     expect(environment(overlay, 'hub-web').get('HUB_ENV')).toBe('production');
   });
 
+  it('requires both database passwords (no dev default) and the base file really carries the dev defaults', () => {
+    expect(environment(overlay, 'postgres').get('POSTGRES_PASSWORD')).toMatch(/^\$\{HOTEL_POSTGRES_PASSWORD:\?[^}]+\}$/);
+    expect(environment(overlay, 'hub-postgres').get('POSTGRES_PASSWORD')).toMatch(/^\$\{HOTEL_HUB_POSTGRES_PASSWORD:\?[^}]+\}$/);
+    // Positive control: the base still has the defaults, so the overlay line above is what removes them.
+    expect(environment(base, 'postgres').get('POSTGRES_PASSWORD')).toContain(':-');
+    expect(environment(base, 'hub-postgres').get('POSTGRES_PASSWORD')).toContain(':-');
+  });
+
   it('runs hotel-api as production, https only', () => {
     const api = environment(overlay, 'api');
     expect(api.get('HOTEL_ENV')).toBe('production');
