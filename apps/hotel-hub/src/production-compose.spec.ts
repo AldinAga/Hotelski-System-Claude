@@ -45,6 +45,28 @@ function environment(text: string, name: string): Map<string, string> {
   return env;
 }
 
+/** `command:` of a service as an argv; flow form `['a', 'b']` or block list; empty when there is none. */
+function commandOf(text: string, name: string): string[] {
+  const lines = text.split(/\r?\n/);
+  const start = lines.indexOf(`  ${name}:`);
+  if (start < 0) return [];
+  const argv: string[] = [];
+  let inCommand = false;
+  for (const l of lines.slice(start + 1)) {
+    if (/^\s*(#|$)/.test(l)) continue;
+    if (/^ {0,2}\S/.test(l)) break;
+    if (/^ {4}\S/.test(l)) {
+      inCommand = l.startsWith('    command:');
+      const flow = /^ {4}command:\s*\[(.*)\]\s*$/.exec(l);
+      if (flow) return flow[1].split(',').map((s) => s.trim().replace(/^'(.*)'$|^"(.*)"$/, '$1$2'));
+      continue;
+    }
+    const item = /^ {6}- (.*)$/.exec(l);
+    if (inCommand && item) argv.push(item[1].trim().replace(/^'(.*)'$|^"(.*)"$/, '$1$2'));
+  }
+  return argv;
+}
+
 /** Port mappings of `services.<name>.ports` and whether the block is tagged `!override`; no YAML parsing. */
 function ports(text: string, name: string): { override: boolean; list: string[] } {
   const lines = text.split(/\r?\n/);
@@ -150,6 +172,22 @@ describe('docker-compose.production.yml', () => {
       expect(live).not.toMatch(/!override|!reset|^include:/m);
     }
     for (const name of services(overlay)) expect(ports(overlay, name).list).toEqual([]);
+  });
+
+  // web and hub-web have no guard: `up --no-deps web` with another address would open them on the LAN. Compose
+  // interpolates the whole merged file, so `:?` stops it when the variable is missing; the command covers a wrong value.
+  it('web and hub-web require HOTEL_BIND_ADDR and refuse to start unless it is 127.0.0.1, then run the base command', () => {
+    for (const name of ['web', 'hub-web']) {
+      expect(environment(overlay, name).get('HOTEL_BIND_ADDR')).toMatch(/^\$\{HOTEL_BIND_ADDR:\?[^}]+\}$/);
+      const over = commandOf(overlay, name);
+      const original = commandOf(base, name);
+      expect(original).toEqual(['node', 'node_modules/next/dist/bin/next', 'start', '-p', '3000', '-H', '0.0.0.0']);
+      expect(over.slice(0, 2)).toEqual(['sh', '-c']);
+      // `$$` is the Compose escape for a literal `$` in the container.
+      expect(over[2]).toContain('[ "$$HOTEL_BIND_ADDR" = 127.0.0.1 ] ||');
+      expect(over[2]).toMatch(/exec sleep \d+; \}; exec node node_modules/);
+      expect(over[2].endsWith(`exec ${original.join(' ')}`)).toBe(true);
+    }
   });
 
   it('stops compose when HOTEL_BIND_ADDR is missing, and hands it to the guards in api and hub-api', () => {
