@@ -141,6 +141,25 @@ describe('change-dates and the pending card link (e2e)', () => {
     expect(list.body).toEqual([expect.objectContaining({ id: open.body.id, status: 'paid', problem: 'link_voided' })]);
   });
 
+  // A link whose deadline has passed but whose status is still pending (the hub's expired has not arrived) can still be
+  // paid late at the hub, so it is voided too, and the late payment is flagged.
+  // Mutation: put `AND expires_at > now` back into the voiding UPDATE of StayDatesService.change: the link stays
+  // pending, and the late payment is posted with problem null.
+  it('a pending link past its deadline is voided by change-dates too, and its late payment is flagged link_voided', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    await fd.sql(`UPDATE card_link SET expires_at = $2::timestamptz WHERE id = $1`, [open.body.id, new Date(NOW.getTime() - 3_600_000).toISOString()]);
+    expect((await links())[0].status).toBe('pending');
+
+    expect((await change(b.stayId, { arrival: '2026-11-10', departure: '2026-11-11', version: b.version })).status).toBe(200);
+    expect((await links())[0].status).toBe('expired');
+    expect(await voidAudits()).toHaveLength(1);
+
+    await deliver(open.body.id, 2_000_000);
+    expect(await payments()).toHaveLength(1);
+    expect(await fd.sql(`SELECT status, problem FROM card_link WHERE id = $1`, [open.body.id])).toEqual([{ status: 'paid', problem: 'link_voided' }]);
+  });
+
   // Lock order of everything that touches a reservation's card link: business day, reservation, card_link, folio.
   // change-dates and link issuing take the reservation before card_link, so payment.result must too; the other
   // way round they deadlock (Postgres aborts one of them).
