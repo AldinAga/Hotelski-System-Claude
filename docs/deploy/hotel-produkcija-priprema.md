@@ -67,7 +67,7 @@ njegove ključeve, imenom. Produkcija treba svoj fajl; staging fajl se ne kopira
 | `HOTEL_ROOT_KEYSET` | vlasnik | da | izlaz `GET https://admin.ald1n.com/v1/keys`, base64 u jednom redu; guard proverava ključeve |
 | `CENTRAL_ADMIN_URL` | dopuna compose-a | da | prazno ili tačno `https://admin.ald1n.com`; svaka druga vrednost zaustavlja start |
 | `CENTRAL_ADMIN_ALLOW_HTTP` | dopuna compose-a | ne | `false`; `true` zaustavlja start |
-| `HOTEL_WEB_ORIGIN` | vlasnik | preporučeno | javni origin recepcije (CSRF); lista sa zarezima |
+| `HOTEL_WEB_ORIGIN` | vlasnik | da | javni https origin recepcije (CSRF); lista sa zarezima, bez zvezdice; guard i produkciona dopuna compose-a ga zahtevaju |
 | `HOTEL_API_PORT`, `HOTEL_MEDIA_DIR` | compose | ne | 4200, `/data/media` |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | vlasnik (Cloudflare) | ne | uključuje se tek kad su oba; `TURNSTILE_HOSTNAMES` opciono |
 | `SMTP_HOST`, `_PORT`, `_SECURE`, `_USER`, `_PASSWORD`, `MAIL_FROM` | vlasnik | ne | bez `SMTP_HOST` ili `MAIL_FROM` potvrde se čuvaju, ali ne šalju |
@@ -95,7 +95,7 @@ Nema tajni. Promena adrese API-ja je nov build slike.
 | `HUB_PUBLIC_URL`, `HUB_PUBLIC_HOST` | vlasnik | da | javni origin i host huba; `.env.example` nosi LAN vrednosti |
 | `HUB_WEB_INTERNAL_URL` | `hotel-env.sh` ili vlasnik | preporučeno | `http://hotel-hub-web-claude:3000`; bez nje keš sajta ističe za 60 s |
 | `HUB_TRUSTED_PROXY` | vlasnik | da, uz proksi | adrese proksija; bez njih svi gosti dele jedan rate limit |
-| `HUB_WEB_ORIGIN` | vlasnik | preporučeno | CSRF huba |
+| `HUB_WEB_ORIGIN` | vlasnik | da | javni https origin huba (CSRF); isto pravilo kao `HOTEL_WEB_ORIGIN` |
 | `HUB_TURNSTILE_SITE_KEY`, `_SECRET_KEY` | vlasnik | ne | uključuje se tek kad su oba |
 | `HUB_SMTP_*`, `HUB_MAIL_FROM` | vlasnik | ne | mejl "Zahtev je primljen" gostu |
 | `HOTEL_HUB_API_PORT`, `HUB_MEDIA_DIR` | compose | ne | 4210, `/data/media` |
@@ -176,20 +176,26 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 - `HOTEL_ROOT_KEYSET` / `HUB_ROOT_KEYSET` nedostaje, nije ispravan ili nosi ključ koji nije u `PRODUCTION_ROOT_PUBLIC_KEYS`;
 - `HOTEL_SECRET_KEY`, `HUB_CENTRAL_ADMIN_TOKEN` ili `HUB_INTERNAL_TOKEN` nedostaje;
 - `HUB_PAYMENT_PROVIDER` nije prazan;
-- `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `HUB_TURNSTILE_SITE_KEY` ili `HUB_TURNSTILE_SECRET_KEY` je Cloudflare test
-  kljuc (pocinje sa `1x`, `2x` ili `3x` i nulama);
-- `HOTEL_SMOKE_PASSWORD` je postavljen u okruzenju hotel-api-ja;
-- `DATABASE_URL` ili `HUB_DATABASE_URL` nosi lozinku koja se zavrsava na `_dev` (`hotel_dev`, `hotel_hub_dev`).
+- `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `HUB_TURNSTILE_SITE_KEY` ili `HUB_TURNSTILE_SECRET_KEY` je Cloudflare test ključ (počinje sa `1x`, `2x` ili `3x` i nulama);
+- `HOTEL_SMOKE_PASSWORD` je postavljen u okruženju hotel-api-ja;
+- `DATABASE_URL` ili `HUB_DATABASE_URL` nosi lozinku koja se završava na `_dev` (`hotel_dev`, `hotel_hub_dev`);
+- `HOTEL_WEB_ORIGIN` / `HUB_WEB_ORIGIN` je prazan, ima `http`, zvezdicu, putanju ili nije lista origin-a (isto pravilo kao CSRF u `http.ts`, uz obavezan https).
 
-`docker-compose.production.yml` dodatno zaustavlja compose kad `HOTEL_POSTGRES_PASSWORD` ili `HOTEL_HUB_POSTGRES_PASSWORD`
-nedostaje (bez podrazumevane razvojne lozinke). Poruke imenuju promenljivu, nikad vrednost.
+Session kolačić hotel-api-ja je u produkciji uvek `Secure` (`HOTEL_ENV=production`), bez obzira na `X-Forwarded-Proto`.
+
+`docker-compose.production.yml` dodatno zaustavlja compose kad `HOTEL_POSTGRES_PASSWORD`, `HOTEL_HUB_POSTGRES_PASSWORD`, `HOTEL_WEB_ORIGIN` ili `HUB_WEB_ORIGIN`
+nedostaje (bez podrazumevanih vrednosti), i vezuje portove api, web, hub-api i hub-web samo na `127.0.0.1` (`ports: !override`, traži Docker Compose 2.24.4 ili noviji). Poruke imenuju promenljivu, nikad vrednost.
 
 Fajlovi: `apps/hotel-api/src/production-guard.ts`, `apps/hotel-hub/src/production-guard.ts`.
 
 ### 4.2 Šta guard ne hvata (nalazi iz čitanja koda)
 
 Redovi "Podrazumevane lozinke baza" i "Cloudflare test ključevi" su zatvoreni u 4.1 (guard i produkciona dopuna compose-a).
-Ostaje otvoreno: demo oznaka u bazi, Turnstile isključen, prazan `HOTEL_WEB_ORIGIN`, `TRUSTED_PROXIES`, Secure kolačić, Adminer.
+Ostaje otvoreno: demo oznaka u bazi, Turnstile isključen, `TRUSTED_PROXIES`, Adminer. Obavezan Turnstile i `TRUSTED_PROXIES` su opisani ispod, bez implementacije.
+
+**Obavezan Turnstile (nije implementirano).** Bez ključeva prijava nema captcha, a smoke skripte rade samo tada. Od vlasnika treba par pravih Cloudflare ključeva za hostname recepcije (za hub `HUB_TURNSTILE_*`). Uključuje se dopisivanjem oba ključa u env fajl i ponovnim podizanjem `api`. Guard bi mogao da zahteva oba ključa u produkciji tek posle te odluke (pitanje 8); do tada ostaje opcioni.
+
+**`TRUSTED_PROXIES` (nije implementirano).** Danas je konstanta u `apps/hotel-api/src/http.ts` (`loopback, linklocal, uniquelocal`), pa API veruje `X-Forwarded-For` i `X-Forwarded-Proto` sa svake privatne adrese. Portovi produkcije su na `127.0.0.1`, pa to ostaje rizik samo ako se port ikad otvori ili ako na istom hostu radi tuđ proces. Od vlasnika treba tačna lista adresa proksija (kao `HUB_TRUSTED_PROXY` kod huba); tada bi `TRUSTED_PROXIES` postao env promenljiva koju guard zahteva neprazno u produkciji.
 
 | Rizik | Stanje u kodu | Predlog |
 |---|---|---|
@@ -198,9 +204,9 @@ Ostaje otvoreno: demo oznaka u bazi, Turnstile isključen, prazan `HOTEL_WEB_ORI
 | Podrazumevane lozinke baza | `docker-compose.yml`: `${HOTEL_POSTGRES_PASSWORD:-hotel_dev}`, `${HOTEL_HUB_POSTGRES_PASSWORD:-hotel_hub_dev}`. Produkcioni env bez tih ključeva tiho koristi razvojnu lozinku. | U `docker-compose.production.yml` zameniti sa `${...:?postavite}` za oba. Mala izmena, jedan test kao `production-compose.spec.ts`. |
 | Cloudflare test ključevi | `.env.example` navodi `1x00000000000000000000AA` i secret koji uvek prolazi. U produkciji bi isključili stvarnu zaštitu prijave. | Guard odbija `TURNSTILE_SITE_KEY` koji počinje sa `1x`, `2x` ili `3x` (Cloudflare-ovi test ključevi). Isto za `HUB_TURNSTILE_SITE_KEY`. |
 | Turnstile isključen | Dok nema oba ključa, prijava nema captcha. Smoke skripte rade samo tada. | Odluka vlasnika (pitanje 8). U produkciji uključiti; smoke skripte se ne pokreću. |
-| `HOTEL_WEB_ORIGIN` prazan | Prazno: dozvoljen je samo `Origin` jednak hostu kome je zahtev poslat. Radi, ali zavisi od `X-Forwarded-Host` proksija. | Postaviti na javni origin recepcije. Guard može da zahteva neprazno u produkciji. |
+| `HOTEL_WEB_ORIGIN` prazan | Zatvoreno: guard u produkciji zahteva https origin-e (4.1). | Postaviti javni origin recepcije. |
 | `TRUSTED_PROXIES` | Konstanta u `apps/hotel-api/src/http.ts`: `loopback, linklocal, uniquelocal`. Nije env promenljiva. Veruje `X-Forwarded-For` i `X-Forwarded-Proto` sa svake privatne adrese. Port 4200 sluša na svim adresama NAS-a, pa svaki LAN klijent može da pošalje lažan `X-Forwarded-For` (`docs/contracts/turnstile.md`). | Ne pustiti 4200 na LAN u produkciji: vezati na `127.0.0.1` ili samo na mrežu proksija. Hub: `HUB_TRUSTED_PROXY` navodi tačne adrese. |
-| Secure kolačić | `secure: req.secure`, a `req.secure` dolazi iz `X-Forwarded-Proto` od poverenog proksija. Preko običnog HTTP-a kolačić nije Secure. | Proksi mora slati `X-Forwarded-Proto: https`, a produkcija ne sme da radi preko HTTP-a. Provera posle starta: odgovor prijave nosi `; Secure`. |
+| Secure kolačić | Zatvoreno: u produkciji je kolačić uvek `Secure` (`cookieOptions` u `auth.controller.ts`). | Proksi i dalje treba da radi preko HTTPS-a. |
 | Adminer | Profil `tools`, samo `127.0.0.1`. | U produkciji se ne uključuje. |
 
 Predlog za mesto provere: nova funkcija u istom `production-guard.ts` (hotel-api i hub), isti obrazac `problems.push`,
