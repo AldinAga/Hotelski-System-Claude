@@ -175,11 +175,21 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 - `CENTRAL_ADMIN_URL` nije tačno `https://admin.ald1n.com`, ili je `CENTRAL_ADMIN_ALLOW_HTTP=true`;
 - `HOTEL_ROOT_KEYSET` / `HUB_ROOT_KEYSET` nedostaje, nije ispravan ili nosi ključ koji nije u `PRODUCTION_ROOT_PUBLIC_KEYS`;
 - `HOTEL_SECRET_KEY`, `HUB_CENTRAL_ADMIN_TOKEN` ili `HUB_INTERNAL_TOKEN` nedostaje;
-- `HUB_PAYMENT_PROVIDER` nije prazan.
+- `HUB_PAYMENT_PROVIDER` nije prazan;
+- `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `HUB_TURNSTILE_SITE_KEY` ili `HUB_TURNSTILE_SECRET_KEY` je Cloudflare test
+  kljuc (pocinje sa `1x`, `2x` ili `3x` i nulama);
+- `HOTEL_SMOKE_PASSWORD` je postavljen u okruzenju hotel-api-ja;
+- `DATABASE_URL` ili `HUB_DATABASE_URL` nosi lozinku koja se zavrsava na `_dev` (`hotel_dev`, `hotel_hub_dev`).
+
+`docker-compose.production.yml` dodatno zaustavlja compose kad `HOTEL_POSTGRES_PASSWORD` ili `HOTEL_HUB_POSTGRES_PASSWORD`
+nedostaje (bez podrazumevane razvojne lozinke). Poruke imenuju promenljivu, nikad vrednost.
 
 Fajlovi: `apps/hotel-api/src/production-guard.ts`, `apps/hotel-hub/src/production-guard.ts`.
 
 ### 4.2 Šta guard ne hvata (nalazi iz čitanja koda)
+
+Redovi "Podrazumevane lozinke baza" i "Cloudflare test ključevi" su zatvoreni u 4.1 (guard i produkciona dopuna compose-a).
+Ostaje otvoreno: demo oznaka u bazi, Turnstile isključen, prazan `HOTEL_WEB_ORIGIN`, `TRUSTED_PROXIES`, Secure kolačić, Adminer.
 
 | Rizik | Stanje u kodu | Predlog |
 |---|---|---|

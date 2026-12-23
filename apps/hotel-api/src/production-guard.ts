@@ -19,6 +19,18 @@ export { PRODUCTION_ROOT_PUBLIC_KEYS };
 
 const MODES = ['production', 'staging', 'development'] as const;
 
+const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
+
+/** True for a database URL whose password is a dev default (hotel_dev, hotel_hub_dev); never returns the value. */
+function usesDevDbPassword(raw: string | undefined): boolean {
+  if (!raw?.trim()) return false;
+  try {
+    return /_dev$/.test(decodeURIComponent(new URL(raw.trim()).password));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Baca grešku kad HOTEL_ENV nije production, staging ili development, i kad je
  * production a licenciranje nije produkciono (sa svim problemima odjednom).
@@ -102,6 +114,19 @@ export function assertProductionConfig(
 
   if (!env.HOTEL_SECRET_KEY?.trim()) {
     problems.push('HOTEL_SECRET_KEY nije postavljen (bez njega aktivacija vraća 503)');
+  }
+
+  // Cloudflare test keys (1x/2x/3x + zeros, in .env.example) always pass or always fail: no real captcha.
+  for (const name of ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY']) {
+    if (CLOUDFLARE_TEST_KEY.test(env[name]?.trim() ?? '')) {
+      problems.push(`${name} je Cloudflare test ključ (uvek prolazi ili uvek pada); u produkciji ide pravi ključ ili nijedan`);
+    }
+  }
+  if (env.HOTEL_SMOKE_PASSWORD?.trim()) {
+    problems.push('HOTEL_SMOKE_PASSWORD ne sme biti u okruženju produkcionog servisa (lozinka za smoke skripte)');
+  }
+  if (usesDevDbPassword(env.DATABASE_URL)) {
+    problems.push('DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }
 
   if (problems.length > 0) {

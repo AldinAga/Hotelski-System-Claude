@@ -13,6 +13,13 @@
 # (konstanta u packages/hub-protocol/src/production-root.ts), pa druga vrednost iz env fajla zaustavlja start
 # umesto da ga preusmeri; promena adrese je konstanta, ovi literali i nova slika (docs/produkcija-licenca.md).
 services:
+  # docker-compose.yml puts the dev passwords (hotel_dev, hotel_hub_dev) in as defaults; here a missing one stops compose.
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${HOTEL_POSTGRES_PASSWORD:?HOTEL_POSTGRES_PASSWORD must be set in production}
+  hub-postgres:
+    environment:
+      POSTGRES_PASSWORD: ${HOTEL_HUB_POSTGRES_PASSWORD:?HOTEL_HUB_POSTGRES_PASSWORD must be set in production}
   api:
     environment:
       HOTEL_ENV: production
