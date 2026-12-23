@@ -356,9 +356,16 @@ describe('assertHubProductionConfig: weak tokens and the mock payment secret', (
     expect(check({ ...productionEnv(), HUB_INTERNAL_TOKEN: randomBytes(32).toString('base64url'), HUB_CENTRAL_ADMIN_TOKEN: adminToken() })).not.toThrow();
   });
 
-  // Probability argument: a random 43-character base64url token is refused only if it holds a whole placeholder word
-  // between '-' or '_' (each separator has probability 2/64 per character) AND that word is one of 20 short words;
-  // for a 3-letter word like "dev" that is about 1e-6 per token, for the longer ones far less. 1000 tokens: ~1e-3 overall.
+  // A token that looks random but holds whole placeholder words ('xxx', 'dev') between dashes, four words in all: the
+  // old rule (any listed word in a value of up to 4 words) refused it. Mutation: bring the old rule back.
+  it('a random-looking HUB_INTERNAL_TOKEN with short placeholder words inside passes (deterministic regression for the old word rule)', () => {
+    const token = `xxx-${'k3Fq9ZxLm2Rt7VbNc1'}-dev-${'Yw5HsJd8Gp4UaE3Q'}`;
+    expect(weakSecretReason(token)).toBeNull();
+    expect(check({ ...productionEnv(), HUB_INTERNAL_TOKEN: token })).not.toThrow();
+  });
+
+  // Extra, not the proof: with the coverage rule a random 43-character token would need 17 or more characters made of
+  // whole placeholder words between dashes (about 1e-30), so 1000 tokens cannot fail by chance.
   it('does not raise a false alarm on 1000 random 32-byte base64url tokens', () => {
     for (let i = 0; i < 1000; i++) {
       expect(weakSecretReason(randomBytes(32).toString('base64url'))).toBeNull();
@@ -381,14 +388,19 @@ describe('weakSecretReason: each rule on its own', () => {
     }
   });
 
-  it('(b) a whole placeholder word in a value of at most 4 words; mutation: delete the words rule or drop the word limit', () => {
-    // 3 and 4 words, 'secret' / 'dev' as a whole word; no regex word and not the whole value.
-    expect(weakSecretReason(['qwerty', 'secret', 'zzzzzz'].join('-'))).toBe('probna vrednost');
-    expect(weakSecretReason(['a1b2c3', 'dev', 'd4e5f6', 'g7h8i9'].join('_'))).toBe('probna vrednost');
-    // 5 words: past the limit, so a random-looking token with a short word in it is not refused.
+  // Placeholder words count only when they cover at least 40% of the letters and digits.
+  it('(b) placeholder words covering most of the value; mutation: delete the coverage rule', () => {
+    expect(weakSecretReason(['your', 'secret', 'internal', 'token'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['your', 'token', 'here'].join('_'))).toBe('probna vrednost');
+    expect(weakSecretReason(['my', 'secret'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['dev', 'token'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(`secret-${'Q'.repeat(6)}`)).toBe('probna vrednost'); // 6 of 12 = 50%
+  });
+
+  it('(b3) a placeholder word that covers too little is not enough; mutation: lower the threshold to "any word" (the old rule)', () => {
+    expect(weakSecretReason(`secret-${'Q'.repeat(20)}`)).toBeNull(); // 6 of 26 = 23%
+    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull(); // a word inside a longer word is not a word
     expect(weakSecretReason(['a1b2c3', 'd4e5f6', 'dev', 'g7h8i9', 'j0k1l2'].join('-'))).toBeNull();
-    // A word inside a longer word is not a word.
-    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull();
   });
 
   it('(b2) the whole value without separators; mutation: delete the PLACEHOLDER_WORDS.has(whole value) test', () => {

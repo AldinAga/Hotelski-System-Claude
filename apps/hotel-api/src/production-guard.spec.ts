@@ -277,7 +277,9 @@ describe('assertProductionConfig: dev switches', () => {
   it('accepts a real captcha key pair and a random database password in production', () => {
     const real = ['0x4', randomBytes(10).toString('hex')].join('');
     expect(check({ ...productionEnv(), TURNSTILE_SITE_KEY: real, TURNSTILE_SECRET_KEY: real, DATABASE_URL: realUrl })).not.toThrow();
-    expect(check({ ...productionEnv(), DATABASE_URL: 'not a url' })).not.toThrow();
+    // An unreadable URL is refused in production (the guard cannot see its host) and left alone elsewhere.
+    expect(check({ ...productionEnv(), DATABASE_URL: 'not a url' })).toThrow(/nije moguće proveriti adresu baze/);
+    for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, DATABASE_URL: 'not a url' })).not.toThrow();
   });
 });
 
@@ -354,22 +356,45 @@ describe('weakSecretReason (api copy): each rule on its own', () => {
     }
   });
 
-  it('(b) a whole placeholder word in a value of at most 4 words; mutation: delete the words rule or drop the word limit', () => {
-    expect(weakSecretReason(['qwerty', 'secret', 'zzzzzz'].join('-'))).toBe('probna vrednost');
+  // Placeholder words count only when they cover at least 40% of the letters and digits.
+  it('(b) placeholder words covering most of the value; mutation: delete the coverage rule', () => {
     expect(weakSecretReason(['your', 'secret', 'internal', 'token'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['your', 'token', 'here'].join('_'))).toBe('probna vrednost');
+    expect(weakSecretReason(['my', 'secret'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['dev', 'token'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(`secret-${'Q'.repeat(6)}`)).toBe('probna vrednost'); // 6 of 12 = 50%
+  });
+
+  it('(b3) a placeholder word that covers too little is not enough; mutation: lower the threshold to "any word" (the old rule)', () => {
+    expect(weakSecretReason(`secret-${'Q'.repeat(20)}`)).toBeNull(); // 6 of 26 = 23%
+    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull(); // a word inside a longer word is not a word
     expect(weakSecretReason(['a1b2c3', 'd4e5f6', 'dev', 'g7h8i9', 'j0k1l2'].join('-'))).toBeNull();
-    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull();
   });
 
   it('(b2) the whole value without separators; mutation: delete the PLACEHOLDER_WORDS.has(whole value) test', () => {
     expect(weakSecretReason(['pass', 'word'].join('_'))).toBe('probna vrednost');
   });
 
-  // Same probability argument as in the hub spec: a random token has whole placeholder words with probability ~1e-6.
-  it('does not raise a false alarm on 1000 random 32-byte base64url keys, and HOTEL_SECRET_KEY goes through the same rule', () => {
+  // A key that looks random but holds whole placeholder words ('xxx', 'dev') between dashes, four words in all: the
+  // old rule (any listed word in a value of up to 4 words) refused it, which could stop a production start with a
+  // legitimate random key. Mutation: bring the old rule back. 43 characters, the last one canonical ('Q'), so it is a
+  // valid 32-byte key and the guard reaches the weakness check.
+  it('a random-looking key with short placeholder words inside passes (deterministic regression for the old word rule)', () => {
+    const key = `xxx-${'k3Fq9ZxLm2Rt7VbNc1'}-dev-${'Yw5HsJd8Gp4UaE3Q'}`;
+    expect(key).toHaveLength(43);
+    expect(weakSecretReason(key)).toBeNull();
+    expect(check({ ...productionEnv(), HOTEL_SECRET_KEY: key })).not.toThrow();
+  });
+
+  // Extra, not the proof: with the coverage rule a random 43-character token would need 17 or more characters made of
+  // whole placeholder words (7-9 letters each, between dashes), about 1e-30, so 1000 keys cannot fail by chance.
+  it('does not raise a false alarm on 1000 random 32-byte base64url keys', () => {
     for (let i = 0; i < 1000; i++) expect(weakSecretReason(randomBytes(32).toString('base64url'))).toBeNull();
-    // A well-formed 32-byte key (so the format check passes) whose text is a placeholder shape: refused as weak, by the word rule only.
-    const wordKey = `dev-${'Q'.repeat(39)}`;
+  });
+
+  it('HOTEL_SECRET_KEY goes through the same rule: a placeholder-heavy but well-formed key is refused as weak', () => {
+    // Mutation: delete the weakSecretReason call for the key. 'secret-token-your-here-' + 20 Q: 19 of 39 letters (49%), 43 characters.
+    const wordKey = `secret-token-your-here-${'Q'.repeat(20)}`;
     expect(wordKey).toHaveLength(43);
     const env = { ...productionEnv(), HOTEL_SECRET_KEY: wordKey };
     expect(check(env)).toThrow(/HOTEL_SECRET_KEY je slab/);

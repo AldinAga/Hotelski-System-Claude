@@ -25,15 +25,20 @@ const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
 const MIN_INTERNAL_TOKEN = 24;
 const ADMIN_SERVICE_TOKEN = /^pk_[A-Za-z0-9_-]{43}$/;
 const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token', 'your', 'here', 'insert', 'fixme', 'sample', 'demo']);
-/** A placeholder word counts only in a value of at most this many words (a random base64url token rarely has whole words between dashes). */
-const MAX_PLACEHOLDER_WORDS = 4;
+/**
+ * Placeholder words count only when they make up this share of the value's letters and digits. A random base64url token
+ * can hold a short word between '-' or '_' by chance (~1e-5 per token), but never 40% of itself (below 1e-30).
+ */
+const MIN_PLACEHOLDER_COVERAGE = 0.4;
 
 /** Why a secret is a known placeholder or one repeated character, or null. Never returns the value. */
 export function weakSecretReason(value: string): string | null {
   const v = value.trim().toLowerCase();
   if (/^(.)\1*$/.test(v)) return 'ponovljen znak';
   const words = v.split(/[^a-z0-9]+/).filter(Boolean);
-  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || (words.length <= MAX_PLACEHOLDER_WORDS && words.some((w) => PLACEHOLDER_WORDS.has(w)))) return 'probna vrednost';
+  const alnum = v.replace(/[^a-z0-9]/g, '');
+  const covered = words.filter((w) => PLACEHOLDER_WORDS.has(w)).reduce((n, w) => n + w.length, 0);
+  if (PLACEHOLDER_WORDS.has(alnum) || (alnum.length > 0 && covered / alnum.length >= MIN_PLACEHOLDER_COVERAGE)) return 'probna vrednost';
   if (/change[-_ ]?me|replace[-_ ]?me|placeholder/.test(v)) return 'probna vrednost';
   return null;
 }
