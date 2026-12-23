@@ -419,6 +419,30 @@ describe('LicenceService', () => {
     expect(fresh.snapshot().state).toBe('VALID');
   });
 
+  it('INVALID clock_rollback: every heartbeat asks for the licence, and one signed with a later issued_at opens it', async () => {
+    await activate();
+    await service.reload();
+    const issued = Date.parse((await store.get())!.envelope.payload.issued_at);
+    clock = new Date(issued + 2 * DAY_MS);
+    expect(service.snapshot().state).toBe('VALID');
+    await service.idle();
+    clock = new Date(issued + DAY_MS);
+    expect(service.snapshot()).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+
+    // The heartbeat announces no newer revision; the centre signs the licence again inside GET /v1/license.
+    fake.setFreshness(0);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    await service.heartbeat();
+    await service.idle();
+    expect(requestsTo('/v1/license')).toHaveLength(1);
+    expect(service.snapshot().state).toBe('VALID');
+    expect((await store.get())!.envelope.payload.revision).toBe(2);
+
+    // Not locked any more: the next heartbeat asks for nothing.
+    await service.heartbeat();
+    expect(requestsTo('/v1/license')).toHaveLength(1);
+  });
+
   describe('clock watermark (highestNow) is stored after every evaluation, not only at activation', () => {
     it('a clock set back a day cannot revive the licence, also after a restart; the stored watermark stays', async () => {
       await activate();

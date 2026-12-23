@@ -101,6 +101,12 @@ export interface FakeCentralAdmin {
   /** GET /v1/license only: answer 503, or a licence whose signature was tampered with; null clears it. */
   setLicenceFault(fault: 'unavailable' | 'bad_signature' | null): void;
   /**
+   * GET /v1/license only: a licence issued more than `ms` ago (on the Admin Panel's clock) is signed again in that
+   * call with the same term, a new issued_at and revision + 1, while the heartbeat still answers the old revision
+   * (as the real centre does, license-issuer.ts). null (default) never does.
+   */
+  setFreshness(ms: number | null): void;
+  /**
    * 'phase3' (default) is the centre of CA phase 3 (docs/installation-api.md at 7e26c6b):
    * the extended heartbeat with its field rules and the seq rules, and /v1/crash-reports.
    * 'legacy' is a centre from before phase 3: only {version} is accepted, any other
@@ -326,6 +332,7 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
   let fakeNow: Date | null = null;
   let periodEnd: Date | null = null;
   let licenceFault: 'unavailable' | 'bad_signature' | null = null;
+  let freshnessMs: number | null = null;
   const nowMs = () => (fakeNow ?? new Date()).getTime();
   let heartbeatMode: HeartbeatMode = 'phase3';
   let bareNotFound = false;
@@ -458,6 +465,13 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
         const p = inst.envelope.payload;
         const issued = Date.parse(p.issued_at);
         const until = Date.parse(p.valid_until);
+        // Freshness (license-issuer.ts): a licence older than the window is signed again inside this call, same term,
+        // new issued_at, revision + 1. The heartbeat did not announce it: it answers the revision from before.
+        if (freshnessMs !== null && nowMs() - issued > freshnessMs) {
+          inst.overrides = { ...inst.overrides, valid_until: p.valid_until, grace_until: p.grace_until };
+          inst.revision += 1;
+          inst.envelope = issue(inst);
+        }
         const beforePeriodEnd = periodEnd === null || until < periodEnd.getTime();
         if (beforePeriodEnd && until - nowMs() < (until - issued) / 2) {
           inst.revision += 1;
@@ -625,6 +639,9 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
     },
     setLicenceFault(fault: 'unavailable' | 'bad_signature' | null): void {
       licenceFault = fault;
+    },
+    setFreshness(ms: number | null): void {
+      freshnessMs = ms;
     },
     setHeartbeatMode(mode: HeartbeatMode): void {
       heartbeatMode = mode;

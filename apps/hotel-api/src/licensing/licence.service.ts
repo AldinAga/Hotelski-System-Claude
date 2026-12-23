@@ -323,6 +323,12 @@ export class LicenceService implements OnApplicationShutdown {
     return this.held?.record.revokedAt != null;
   }
 
+  /** The held licence evaluates as INVALID / clock_rollback now (the signed evaluation, not the revocation override). */
+  private isClockRollback(): boolean {
+    const { state, reason } = this.current().snapshot;
+    return state === 'INVALID' && reason === 'clock_rollback';
+  }
+
   /** Stores a 403 installation_revoked; true when `err` was one. Any other refusal or outage changes nothing. */
   private async noteRevocation(err: unknown): Promise<boolean> {
     if (!(err instanceof ParentRefusal) || err.status !== 403 || err.code !== INSTALLATION_REVOKED) return false;
@@ -561,7 +567,12 @@ export class LicenceService implements OnApplicationShutdown {
     // A revoked installation that the centre answers again fetches the licence at once, whatever its revision:
     // that signed 200 is what lifts the revocation (saveLicence).
     const revoked = this.isRevoked();
-    if (!newer && !revoked && !renewalDue(payload, now)) return;
+    // A clock set back below the watermark locks the licence until one signed with a later issued_at arrives. The centre
+    // signs a licence older than about an hour again inside GET /v1/license and the heartbeat does not announce it, so
+    // while locked every heartbeat asks. Nothing is relaxed: the answer goes through the same checks as any other
+    // (fetchLicence: evaluateLicense, saveLicence), and the backoff below still holds.
+    const rolledBack = this.isClockRollback();
+    if (!newer && !revoked && !rolledBack && !renewalDue(payload, now)) return;
     // Backoff after failed fetches, except for a revision announced after the last failure.
     const retry = this.retry;
     // Not while revoked: the centre just answered the heartbeat, and only this fetch can lift the revocation.
