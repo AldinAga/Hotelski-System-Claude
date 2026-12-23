@@ -19,16 +19,20 @@ export type CardLinkCreate = Envelope<
 
 /**
  * Hotel → hub: withdraw a pending link (its fixed amount no longer fits the
- * stay). The hub cancels it only while pending; a paid link stays paid. On the
+ * stay, or the reservation was cancelled). The hub cancels it only while
+ * pending; a paid link stays paid. On the
  * link's own stream, so it always follows its card_link.create.
  */
 export type CardLinkCancel = Envelope<
   'card_link.cancel',
   {
     linkId: string;
-    reason: 'stay_dates_changed';
+    reason: CardLinkCancelReason;
   }
 >;
+
+export const CARD_LINK_CANCEL_REASONS = ['stay_dates_changed', 'reservation_cancelled'] as const;
+export type CardLinkCancelReason = (typeof CARD_LINK_CANCEL_REASONS)[number];
 
 /** Hub → hotel: how the payment page ended. */
 export type PaymentResult = Envelope<
@@ -57,7 +61,7 @@ export function cardLinkCreatePayload(p: Obj): CardLinkCreate['payload'] {
 export function cardLinkCancelPayload(p: Obj): CardLinkCancel['payload'] {
   return {
     linkId: uuid(p.linkId, 'payload.linkId'),
-    reason: oneOf(p.reason, 'payload.reason', ['stay_dates_changed'] as const),
+    reason: oneOf(p.reason, 'payload.reason', CARD_LINK_CANCEL_REASONS),
   };
 }
 

@@ -26,7 +26,7 @@ import { type SitePublish, sitePublishPayload, type SiteRollback, siteRollbackPa
 
 export { PROTOCOL_VERSION, ProtocolError, parseReply, type Ack, type Envelope, type Localized, type Nack } from './envelope';
 export type { AriDay, AriDelta } from './ari';
-export type { CardLinkCancel, CardLinkCreate, PaymentResult } from './payments';
+export type { CardLinkCancel, CardLinkCancelReason, CardLinkCreate, PaymentResult } from './payments';
 export type { CheckinGuest, PortalCheckin, PortalInvite, PortalRevoke } from './portal';
 export type { RequestNew, RequestOutcome } from './requests';
 export { PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, pinnedRootKeys } from './production-root';

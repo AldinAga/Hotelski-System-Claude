@@ -118,7 +118,7 @@ prvog pogrešnog polja (npr. `payload.days.0.date`).
 | instalacija → hub | `site.publish` | verzija sajta i ceo paket (`SitePackage`) |
 | instalacija → hub | `site.rollback` | povratak na raniju objavljenu verziju |
 | instalacija → hub | `card_link.create` | link za plaćanje karticom (hub dobija samo sha256 tokena) |
-| instalacija → hub | `card_link.cancel` | povlačenje linka koji čeka uplatu (`linkId`, `reason`: `stay_dates_changed`) |
+| instalacija → hub | `card_link.cancel` | povlačenje linka koji čeka uplatu (`linkId`, `reason`: `stay_dates_changed` ili `reservation_cancelled`) |
 | instalacija → hub | `portal.invite` | portal gosta za rezervaciju (hub dobija samo sha256 tokena) |
 | instalacija → hub | `portal.revoke` | gašenje portala |
 | hub → instalacija | `request.new` | novi zahtev gosta sa sajta ili widgeta |
@@ -181,8 +181,9 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
   rezervaciju (oznaka za recepciju, bez automatskog povraćaja); zatvoren folio: bez knjiženja, oznaka `folio_closed`.
   `paid` sa iznosom različitim od iznosa linka se nikad ne knjiži: link postaje `paid` sa oznakom `amount_mismatch`
   (migracija `0030`), a recepcija uplatu proverava i evidentira ručno. Već plaćen link takav kasniji izveštaj ne menja.
-- Povlačenje linka (`card_link.cancel`): kad recepcija promeni datume boravka, instalacija u istoj transakciji
-  prebacuje link koji čeka uplatu u `expired` (iznos više ne odgovara boravku) i stavlja `card_link.cancel` u
+- Povlačenje linka (`card_link.cancel`): kad recepcija promeni datume boravka (`reason` `stay_dates_changed`,
+  iznos više ne odgovara boravku) ili otkaže rezervaciju (`reservation_cancelled`), instalacija u istoj transakciji
+  prebacuje svaki link te rezervacije koji čeka uplatu u `expired` (audit `card_link.expired` sa razlogom) i stavlja `card_link.cancel` u
   sanduče, u tok tog linka, pa stiže tek posle ACK-a za njegov `card_link.create`. Hub link tog tenanta
   (`tenant_id` iz kredencijala, `link_id` iz poruke) prebacuje iz `pending` u `cancelled` (migracija huba `0013`).
   Povlačenje zatvara samo nove pokušaje: stranica prikazuje „Hotel je povukao ovaj link.", a `start` je
@@ -197,7 +198,8 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
 - Kompatibilnost: verzija protokola (`PROTOCOL_VERSION`) se ne šalje i nema pregovora o mogućnostima. Hub koji ne
   zna `card_link.cancel` odgovara NACK `invalid_message` (polje `type`). NACK je konačan: poruka ostaje u sandučetu
   kao neuspela (recepcija je vidi), tok linka se ne blokira, ostali tokovi idu dalje. Link na takvom hubu ostaje
-  otvoren do isteka, kao pre ove poruke, pa se hub ažurira pre instalacije.
+  otvoren do isteka, kao pre ove poruke, pa se hub ažurira pre instalacije. Isto važi za novu vrednost `reason`:
+  hub koji je ne zna odgovara NACK `invalid_message` (`payload.reason`).
 - Probni provajder (`HUB_PAYMENT_PROVIDER=mock`): telo `{ ref, status, amountMinor, providerRef }`, potpis
   HMAC-SHA256 heks u `X-Mock-Signature` tajnom `HUB_PAYMENT_MOCK_SECRET`; stranica `/placanje/mock`.
 - Verifikovan `paid` koji hub ne plati (posle isteka, za istekao, neuspeo ili već plaćen link) ide u log huba kao
@@ -208,7 +210,7 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
 1. Adapter za servis (nova klasa i ime u `paymentProviderFrom`); form-urlencoded ili server–server potvrda menja samo adapter.
 2. Potpisani timestamp sa vremenskim prozorom; danas potpis važi dok stanje linka to dozvoljava.
 3. ID plaćanja (`payment_link.id`) jedinstven kod servisa, da dva klika na „Plati" ne otvore dve naplate.
-4. Povraćaj (protokol ga nema). Povlačenje linka postoji samo za promenu datuma (`card_link.cancel`).
+4. Povraćaj (protokol ga nema). Povlačenje linka postoji za promenu datuma i otkazanu rezervaciju (`card_link.cancel`).
 5. CSP za 3DS (`frame-src`, `form-action` tačno za domen servisa).
 6. Token gosta je u `returnUrl` i servis ga vidi; po potrebi kraći povratni ID.
 7. Dok nema poruke ni ekrana za povraćaj, novac za odbijen `paid` vraća se ručno, po logu huba.

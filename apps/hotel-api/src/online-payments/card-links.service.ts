@@ -82,8 +82,9 @@ const reservationNotFound = () => new DomainError('reservation_not_found', 'Reze
  * smaller amount the front desk types; never more, never the online quote. The
  * token is made here and travels only in the guest's e-mail; the hub gets its
  * sha256 (card_link.create). One pending link per reservation, so a second
- * live one cannot be paid twice. Only a change of the stay's dates withdraws a
- * link (StayDatesService, card_link.cancel); a live link otherwise ends at the hub.
+ * live one cannot be paid twice. A change of the stay's dates and a cancelled
+ * reservation withdraw a link (voidPendingCardLinks, card_link.cancel); a live
+ * link otherwise ends at the hub.
  *
  * payment.result (registered with the hub link, so it runs in safe mode and
  * without the module) never throws for content: an unknown link is skipped,
