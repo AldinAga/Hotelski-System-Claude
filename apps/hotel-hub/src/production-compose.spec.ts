@@ -45,6 +45,36 @@ function environment(text: string, name: string): Map<string, string> {
   return env;
 }
 
+/** Port mappings of `services.<name>.ports` and whether the block is tagged `!override`; no YAML parsing. */
+function ports(text: string, name: string): { override: boolean; list: string[] } {
+  const lines = text.split(/\r?\n/);
+  const start = lines.indexOf(`  ${name}:`);
+  const out = { override: false, list: [] as string[] };
+  if (start < 0) return out;
+  let inPorts = false;
+  for (const l of lines.slice(start + 1)) {
+    if (/^\s*(#|$)/.test(l)) continue;
+    if (/^ {0,2}\S/.test(l)) break;
+    if (/^ {4}\S/.test(l)) {
+      inPorts = /^ {4}ports:/.test(l);
+      if (inPorts && /!override/.test(l)) out.override = true;
+      continue;
+    }
+    const m = /^ {6}- ['"]?([^'"]+)['"]?\s*$/.exec(l);
+    if (inPorts && m) out.list.push(m[1]);
+  }
+  return out;
+}
+
+describe('compose ports reader (positive and negative controls)', () => {
+  const fixture = ['services:', '  a:', '    ports: !override', "      - '127.0.0.1:1:1'", '    environment:', '      X: y', '  b:', '    ports:', '      - "2:2"'].join('\n');
+  it('reads each service block on its own', () => {
+    expect(ports(fixture, 'a')).toEqual({ override: true, list: ['127.0.0.1:1:1'] });
+    expect(ports(fixture, 'b')).toEqual({ override: false, list: ['2:2'] });
+    expect(ports(fixture, 'nobody').list).toEqual([]);
+  });
+});
+
 describe('compose environment reader (positive and negative controls)', () => {
   const fixture = [
     'services:',
@@ -96,6 +126,43 @@ describe('docker-compose.production.yml', () => {
     // Positive control: the base still has the defaults, so the overlay line above is what removes them.
     expect(environment(base, 'postgres').get('POSTGRES_PASSWORD')).toContain(':-');
     expect(environment(base, 'hub-postgres').get('POSTGRES_PASSWORD')).toContain(':-');
+  });
+
+  // The NAS has Docker Compose 2.20.1: a second file APPENDS to a ports list (only `!override`/`!reset`, 2.24.4+,
+  // would replace it), so the overlay must not name ports; the address comes from one variable in the base file.
+  const BIND = '${HOTEL_BIND_ADDR:-0.0.0.0}:';
+
+  it('binds every published port to 127.0.0.1 or to HOTEL_BIND_ADDR; the staging default is the old all-interfaces mapping', () => {
+    const published = services(base).flatMap((name) => ports(base, name).list.map((m) => [name, m] as const));
+    expect(published.length).toBeGreaterThan(0);
+    for (const [name, mapping] of published) expect(`${name}: ${mapping}`).toMatch(/^[a-z-]+: (127\.0\.0\.1:|\$\{HOTEL_BIND_ADDR:-0\.0\.0\.0\}:)/);
+    // Positive control: the services public traffic reaches go through the variable, with the container ports they had.
+    const viaVariable = (name: string) => ports(base, name).list.map((m) => (m.startsWith(BIND) ? m.slice(BIND.length) : m));
+    expect(viaVariable('api')).toEqual(['4200:4200']);
+    expect(viaVariable('web')).toEqual(['4201:3000']);
+    expect(viaVariable('hub-api')).toEqual(['4210:4210']);
+    expect(viaVariable('hub-web')).toEqual(['4211:3000']);
+  });
+
+  it('uses no Compose 2.24+ feature (!override, !reset, include) and does not redefine ports', () => {
+    for (const text of [overlay, base]) {
+      const live = text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
+      expect(live).not.toMatch(/!override|!reset|^include:/m);
+    }
+    for (const name of services(overlay)) expect(ports(overlay, name).list).toEqual([]);
+  });
+
+  it('stops compose when HOTEL_BIND_ADDR is missing, and hands it to the guards in api and hub-api', () => {
+    for (const name of ['api', 'hub-api']) {
+      expect(environment(overlay, name).get('HOTEL_BIND_ADDR')).toMatch(/^\$\{HOTEL_BIND_ADDR:\?[^}]+\}$/);
+    }
+  });
+
+  it('requires the public web origin of both stacks (no empty default)', () => {
+    expect(environment(overlay, 'api').get('HOTEL_WEB_ORIGIN')).toMatch(/^\$\{HOTEL_WEB_ORIGIN:\?[^}]+\}$/);
+    expect(environment(overlay, 'hub-api').get('HUB_WEB_ORIGIN')).toMatch(/^\$\{HUB_WEB_ORIGIN:\?[^}]+\}$/);
+    // Staging file is untouched: it passes the variable with an empty default.
+    expect(environment(base, 'api').get('HOTEL_WEB_ORIGIN')).toBe('${HOTEL_WEB_ORIGIN:-}');
   });
 
   it('runs hotel-api as production, https only', () => {

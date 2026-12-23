@@ -21,6 +21,30 @@ const MODES = ['production', 'staging', 'development'] as const;
 
 const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
 
+/**
+ * Why a *_WEB_ORIGIN list is not fit for production, or null. Same shape as parseAllowedOrigins (src/http.ts):
+ * comma-separated exact origins; production adds "not empty" and "https only". The text never carries the value.
+ */
+function webOriginProblem(raw: string | undefined): string | null {
+  const list = (raw ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '');
+  if (list.length === 0) return 'nije postavljen (u produkciji mora navesti javni https origin, npr. https://recepcija.example.com)';
+  for (const item of list) {
+    if (item.includes('*')) return 'ne sme sadržati zvezdicu (samo tačni origin-i)';
+    let url: URL;
+    try {
+      url = new URL(item);
+    } catch {
+      return 'nije lista origin-a (stavka se ne može pročitati kao URL; zvezdica i slično nisu dozvoljeni)';
+    }
+    if (url.protocol !== 'https:') return 'mora sadržati samo https origin-e u produkciji';
+    if (url.origin !== item.replace(/\/+$/, '')) return 'mora sadržati samo origin-e oblika https://host[:port], bez putanje, upita ili korisnika';
+  }
+  return null;
+}
+
 /** True for a database URL whose password is a dev default (hotel_dev, hotel_hub_dev); never returns the value. */
 function usesDevDbPassword(raw: string | undefined): boolean {
   if (!raw?.trim()) return false;
@@ -125,6 +149,14 @@ export function assertProductionConfig(
   if (env.HOTEL_SMOKE_PASSWORD?.trim()) {
     problems.push('HOTEL_SMOKE_PASSWORD ne sme biti u okruženju produkcionog servisa (lozinka za smoke skripte)');
   }
+  // Compose (docker-compose.production.yml) passes it in and refuses to start without it; unset here means no
+  // compose overlay (hosted stack binds on its own), so only a set value is judged.
+  const bind = env.HOTEL_BIND_ADDR?.trim() ?? '';
+  if (bind !== '' && bind !== '127.0.0.1') {
+    problems.push('HOTEL_BIND_ADDR mora biti 127.0.0.1 u produkciji (portovi se ne otvaraju na LAN; spolja ide samo reverse proxy)');
+  }
+  const originProblem = webOriginProblem(env.HOTEL_WEB_ORIGIN);
+  if (originProblem) problems.push(`HOTEL_WEB_ORIGIN ${originProblem}`);
   if (usesDevDbPassword(env.DATABASE_URL)) {
     problems.push('DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }

@@ -134,8 +134,11 @@ na već odjavljenom boravku.
 
 1. Modul `pos.hotel_link` u POS manifestu i u Admin Panelu (vidi `docs/contracts/admin-panel.md`, otvoreni zahtevi),
    isključen dok vlasnik ne poveže hotel.
-2. Podešavanje u POS-u: adresa hotel API-ja (LAN, npr. `http://192.168.1.199:4200`), `X-Device-Id` i akreditiv iz
-   hotela. Akreditiv se čuva kao tajna, nikad u logu ni u repou.
+2. Podešavanje u POS-u: adresa hotel API-ja, `X-Device-Id` i akreditiv iz hotela. Akreditiv se čuva kao tajna, nikad u
+   logu ni u repou. U produkciji je adresa javni https origin hotel-api-ja iza reverse proxy-ja; port 4200 produkcije
+   je vezan na `127.0.0.1` (`HOTEL_BIND_ADDR`), pa sa LAN-a nije dostupan. Samo na stagingu je adresa LAN, npr.
+   `http://192.168.1.199:4200`. Reverse proxy mora da propušta `/pos/*` ka hotel-api-ju (javni origin za API još nije
+   određen, vidi `docs/deploy/hotel-produkcija-priprema.md`).
 3. Izbor sobe: `GET /pos/in-house` dok korisnik kuca broj sobe ili prezime; prikaz `guestName` i `unit`.
 4. Plaćanje „na sobu": `POST /pos/charges` sa ID-jem POS računa kao `key`. Odgovori 201 i 200 su uspeh (zapisati
    `lineId` uz račun); 409 `folio_closed` znači da gost više nije u kući; 409 `idempotency_key_reused` je greška

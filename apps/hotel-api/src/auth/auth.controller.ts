@@ -14,8 +14,10 @@ import { TurnstileService } from './turnstile';
 // foreign Origin/Sec-Fetch-Site). Production gets its own hostname.
 // Secure when the request is https, also behind the Next rewrite or another
 // trusted proxy: req.secure reads X-Forwarded-Proto there (trust proxy, src/http.ts).
-function cookieOptions(req: Request): CookieOptions {
-  return { httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/' };
+// HOTEL_ENV=production: always Secure, whatever the proxy forwards (a missing X-Forwarded-Proto
+// must not downgrade the cookie). Staging and development keep the rule above.
+export function cookieOptions(req: Pick<Request, 'secure'>, env: Record<string, string | undefined> = process.env): CookieOptions {
+  return { httpOnly: true, sameSite: 'strict', secure: env.HOTEL_ENV?.trim() === 'production' || req.secure, path: '/' };
 }
 
 @Controller('auth')

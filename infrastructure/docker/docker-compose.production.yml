@@ -12,6 +12,9 @@
 # podrazumevano https://admin.ald1n.com (isto kao infrastructure/hosted). Produkcija prihvata samo tu adresu
 # (konstanta u packages/hub-protocol/src/production-root.ts), pa druga vrednost iz env fajla zaustavlja start
 # umesto da ga preusmeri; promena adrese je konstanta, ovi literali i nova slika (docs/produkcija-licenca.md).
+# Portovi: docker-compose.yml vezuje api, web, hub-api i hub-web na ${HOTEL_BIND_ADDR:-0.0.0.0} (staging bez promenljive: isto kao pre).
+# Compose 2.20 spaja liste portova dodavanjem, pa ovaj fajl ne navodi ports; umesto toga api i hub-api traže HOTEL_BIND_ADDR (:?),
+# pa compose staje bez nje, a guard u kontejneru odbija vrednost koja nije 127.0.0.1. Spolja je vidljiv samo reverse proxy.
 services:
   # docker-compose.yml puts the dev passwords (hotel_dev, hotel_hub_dev) in as defaults; here a missing one stops compose.
   postgres:
@@ -25,6 +28,8 @@ services:
       HOTEL_ENV: production
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}
       CENTRAL_ADMIN_ALLOW_HTTP: 'false'
+      HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:?HOTEL_WEB_ORIGIN must be set in production (public https origin of the front desk)}
+      HOTEL_BIND_ADDR: ${HOTEL_BIND_ADDR:?HOTEL_BIND_ADDR must be set to 127.0.0.1 in production}
   hub-api:
     environment:
       HUB_ENV: production
@@ -32,6 +37,8 @@ services:
       # docker-compose.yml prosleđuje ih iz env fajla; staging vrednost (probni provajder mock) ne sme u produkciju.
       HUB_PAYMENT_PROVIDER: ''
       HUB_PAYMENT_MOCK_SECRET: ''
+      HUB_WEB_ORIGIN: ${HUB_WEB_ORIGIN:?HUB_WEB_ORIGIN must be set in production (public https origin of the hub)}
+      HOTEL_BIND_ADDR: ${HOTEL_BIND_ADDR:?HOTEL_BIND_ADDR must be set to 127.0.0.1 in production}
   hub-web:
     environment:
       HUB_ENV: production

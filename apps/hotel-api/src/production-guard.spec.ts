@@ -48,6 +48,7 @@ const productionEnv = (): Record<string, string | undefined> => ({
   CENTRAL_ADMIN_URL: PRODUCTION_CENTRAL_ADMIN_URL,
   HOTEL_ROOT_KEYSET: PROD_KEYSET,
   HOTEL_SECRET_KEY: SECRET,
+  HOTEL_WEB_ORIGIN: 'https://recepcija.example.com',
 });
 
 const check = (env: Record<string, string | undefined>, pinned: readonly string[] = PINNED) => () =>
@@ -275,5 +276,47 @@ describe('assertProductionConfig: dev switches', () => {
     const real = ['0x4', randomBytes(10).toString('hex')].join('');
     expect(check({ ...productionEnv(), TURNSTILE_SITE_KEY: real, TURNSTILE_SECRET_KEY: real, DATABASE_URL: realUrl })).not.toThrow();
     expect(check({ ...productionEnv(), DATABASE_URL: 'not a url' })).not.toThrow();
+  });
+});
+
+describe('assertProductionConfig: HOTEL_WEB_ORIGIN', () => {
+  it.each([
+    ['unset', undefined],
+    ['blank', '  , '],
+    ['http', 'http://recepcija.example.com'],
+    ['a wildcard', 'https://*.example.com'],
+    ['not a URL', 'recepcija.example.com'],
+    ['a path', 'https://recepcija.example.com/app'],
+    ['one good and one http origin', 'https://recepcija.example.com, http://other.example.com'],
+  ])('refuses %s in production, naming the variable', (_name, value) => {
+    const env = { ...productionEnv(), HOTEL_WEB_ORIGIN: value };
+    expect(check(env)).toThrow(/HOTEL_WEB_ORIGIN/);
+    if (value && value.trim().replace(/,/g, '') !== '') expect(messageOf(env)).not.toContain(value);
+  });
+
+  it('accepts a list of https origins, with a port and a trailing slash', () => {
+    expect(check({ ...productionEnv(), HOTEL_WEB_ORIGIN: 'https://a.example.com, https://b.example.com:8443/' })).not.toThrow();
+  });
+
+  it('does not apply in staging and development', () => {
+    for (const mode of ['staging', 'development']) {
+      expect(check({ ...stagingEnv(), HOTEL_ENV: mode, HOTEL_WEB_ORIGIN: undefined })).not.toThrow();
+      expect(check({ ...stagingEnv(), HOTEL_ENV: mode, HOTEL_WEB_ORIGIN: 'http://192.168.1.199:4201' })).not.toThrow();
+    }
+  });
+});
+
+describe('assertProductionConfig: HOTEL_BIND_ADDR', () => {
+  it.each(['0.0.0.0', '192.168.1.199', '::', 'localhost'])('refuses %s in production, naming the variable', (value) => {
+    expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: value })).toThrow(/HOTEL_BIND_ADDR mora biti 127\.0\.0\.1/);
+  });
+
+  it('accepts 127.0.0.1, and unset (no compose overlay, e.g. the hosted stack)', () => {
+    expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: '127.0.0.1' })).not.toThrow();
+    expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: undefined })).not.toThrow();
+  });
+
+  it('does not apply in staging and development', () => {
+    for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, HOTEL_BIND_ADDR: '0.0.0.0' })).not.toThrow();
   });
 });
