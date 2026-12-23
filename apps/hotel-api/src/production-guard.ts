@@ -119,14 +119,14 @@ export function assertProductionConfig(
   // Cloudflare test keys (1x/2x/3x + zeros, in .env.example) always pass or always fail: no real captcha.
   for (const name of ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY']) {
     if (CLOUDFLARE_TEST_KEY.test(env[name]?.trim() ?? '')) {
-      problems.push(`${name} je Cloudflare test kljuc (uvek prolazi ili uvek pada); u produkciji ide pravi kljuc ili nijedan`);
+      problems.push(`${name} je Cloudflare test ključ (uvek prolazi ili uvek pada); u produkciji ide pravi ključ ili nijedan`);
     }
   }
   if (env.HOTEL_SMOKE_PASSWORD?.trim()) {
-    problems.push('HOTEL_SMOKE_PASSWORD ne sme biti u okruzenju produkcionog servisa (lozinka za smoke skripte)');
+    problems.push('HOTEL_SMOKE_PASSWORD ne sme biti u okruženju produkcionog servisa (lozinka za smoke skripte)');
   }
   if (usesDevDbPassword(env.DATABASE_URL)) {
-    problems.push('DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija trazi nasumicnu');
+    problems.push('DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }
 
   if (problems.length > 0) {

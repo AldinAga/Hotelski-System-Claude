@@ -140,11 +140,11 @@ export function assertHubProductionConfig(
   // Cloudflare test keys (1x/2x/3x + zeros, in .env.example) always pass or always fail: no real captcha.
   for (const name of ['HUB_TURNSTILE_SITE_KEY', 'HUB_TURNSTILE_SECRET_KEY']) {
     if (CLOUDFLARE_TEST_KEY.test(env[name]?.trim() ?? '')) {
-      problems.push(`${name} je Cloudflare test kljuc (uvek prolazi ili uvek pada); u produkciji ide pravi kljuc ili nijedan`);
+      problems.push(`${name} je Cloudflare test ključ (uvek prolazi ili uvek pada); u produkciji ide pravi ključ ili nijedan`);
     }
   }
   if (usesDevDbPassword(env.HUB_DATABASE_URL)) {
-    problems.push('HUB_DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija trazi nasumicnu');
+    problems.push('HUB_DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }
 
   if (problems.length > 0) {
