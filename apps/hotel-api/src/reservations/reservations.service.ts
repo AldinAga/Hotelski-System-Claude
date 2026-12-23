@@ -556,7 +556,8 @@ export class ReservationsService {
   /**
    * The nights [arrival, departure) priced on the plan today, as book stores them; the first night that
    * cannot be sold is 422 (closed or price_missing). `stay` is the index of the stay in a request, for the details.
-   * Prices the given range on its own, so a plan's discount by stay length counts only these nights.
+   * The plan's discount by stay length follows `stayNights` (the whole stay, when this range is only the nights
+   * added to it), by default the length of the range.
    */
   async quoteNights(
     tx: Tx,
@@ -566,8 +567,9 @@ export class ReservationsService {
     arrival: string,
     departure: string,
     stay?: number,
+    stayNights?: number,
   ): Promise<Array<{ day: string; priceMinor: number }>> {
-    const q = await this.rates.quote(tx, propertyId, ratePlanId, scope, arrival, departure);
+    const q = await this.rates.quote(tx, propertyId, ratePlanId, scope, arrival, departure, stayNights);
     if (!q.ok) {
       const message = q.reason === 'closed' ? `Noć ${q.day} je zatvorena za prodaju.` : `Nema cene za noć ${q.day}.`;
       throw new DomainError(q.reason, message, 422, { day: q.day, ...(stay === undefined ? {} : { stay }) });

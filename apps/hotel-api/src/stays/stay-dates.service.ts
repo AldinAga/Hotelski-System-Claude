@@ -300,12 +300,14 @@ export class StayDatesService {
     const add = rangesOf(added);
     const remove = rangesOf(removed);
 
-    // shortcut: each added run is priced as a stay of its own, so a plan's discount for long stays
-    // (7 or 30 nights) counts only the added nights; upgrade when the owner wants whole-stay discounts.
+    // The plan's long-stay discount (7 or 30 nights) follows the length of the whole new stay, as when booking;
+    // only the added nights are priced now, the agreed ones keep their price (so they are not re-discounted).
     const scope = scopeOfStay(s);
     const nightsToAdd: Array<{ night: string; priceMinor: number }> = [];
     for (const range of add) {
-      const priced = await this.reservations.quoteNights(tx, propertyId, s.rate_plan_id, scope, range.from, range.to);
+      const priced = await this.reservations.quoteNights(
+        tx, propertyId, s.rate_plan_id, scope, range.from, range.to, undefined, newDays.length,
+      );
       nightsToAdd.push(...priced.map((n) => ({ night: n.day, priceMinor: n.priceMinor })));
     }
 
