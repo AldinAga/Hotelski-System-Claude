@@ -45,6 +45,36 @@ function environment(text: string, name: string): Map<string, string> {
   return env;
 }
 
+/** Port mappings of `services.<name>.ports` and whether the block is tagged `!override`; no YAML parsing. */
+function ports(text: string, name: string): { override: boolean; list: string[] } {
+  const lines = text.split(/\r?\n/);
+  const start = lines.indexOf(`  ${name}:`);
+  const out = { override: false, list: [] as string[] };
+  if (start < 0) return out;
+  let inPorts = false;
+  for (const l of lines.slice(start + 1)) {
+    if (/^\s*(#|$)/.test(l)) continue;
+    if (/^ {0,2}\S/.test(l)) break;
+    if (/^ {4}\S/.test(l)) {
+      inPorts = /^ {4}ports:/.test(l);
+      if (inPorts && /!override/.test(l)) out.override = true;
+      continue;
+    }
+    const m = /^ {6}- ['"]?([^'"]+)['"]?\s*$/.exec(l);
+    if (inPorts && m) out.list.push(m[1]);
+  }
+  return out;
+}
+
+describe('compose ports reader (positive and negative controls)', () => {
+  const fixture = ['services:', '  a:', '    ports: !override', "      - '127.0.0.1:1:1'", '    environment:', '      X: y', '  b:', '    ports:', '      - "2:2"'].join('\n');
+  it('reads each service block on its own', () => {
+    expect(ports(fixture, 'a')).toEqual({ override: true, list: ['127.0.0.1:1:1'] });
+    expect(ports(fixture, 'b')).toEqual({ override: false, list: ['2:2'] });
+    expect(ports(fixture, 'nobody').list).toEqual([]);
+  });
+});
+
 describe('compose environment reader (positive and negative controls)', () => {
   const fixture = [
     'services:',
@@ -96,6 +126,34 @@ describe('docker-compose.production.yml', () => {
     // Positive control: the base still has the defaults, so the overlay line above is what removes them.
     expect(environment(base, 'postgres').get('POSTGRES_PASSWORD')).toContain(':-');
     expect(environment(base, 'hub-postgres').get('POSTGRES_PASSWORD')).toContain(':-');
+  });
+
+  it('publishes every port on 127.0.0.1 only, so only the reverse proxy reaches the stack', () => {
+    for (const name of services(base)) {
+      const baseP = ports(base, name);
+      const overlayP = ports(overlay, name);
+      // Compose appends lists from a second file; only `!override` replaces the base list (which has 0.0.0.0 mappings).
+      const effective = overlayP.override ? overlayP.list : [...baseP.list, ...overlayP.list];
+      for (const mapping of effective) expect(`${name}: ${mapping}`).toMatch(/^[a-z-]+: 127\.0\.0\.1:/);
+      if (baseP.list.some((m) => !m.startsWith('127.0.0.1:'))) expect(overlayP.override).toBe(true);
+    }
+    // Positive control: the services that public traffic reaches really are overridden.
+    for (const name of ['api', 'web', 'hub-api', 'hub-web']) expect(ports(overlay, name).list.length).toBeGreaterThan(0);
+    expect(ports(base, 'api').list).toEqual(['4200:4200']);
+  });
+
+  it('keeps the same container port as docker-compose.yml for every overridden mapping', () => {
+    for (const name of ['api', 'web', 'hub-api', 'hub-web']) {
+      const container = (m: string) => m.split(':').pop();
+      expect(ports(overlay, name).list.map(container)).toEqual(ports(base, name).list.map(container));
+    }
+  });
+
+  it('requires the public web origin of both stacks (no empty default)', () => {
+    expect(environment(overlay, 'api').get('HOTEL_WEB_ORIGIN')).toMatch(/^\$\{HOTEL_WEB_ORIGIN:\?[^}]+\}$/);
+    expect(environment(overlay, 'hub-api').get('HUB_WEB_ORIGIN')).toMatch(/^\$\{HUB_WEB_ORIGIN:\?[^}]+\}$/);
+    // Staging file is untouched: it passes the variable with an empty default.
+    expect(environment(base, 'api').get('HOTEL_WEB_ORIGIN')).toBe('${HOTEL_WEB_ORIGIN:-}');
   });
 
   it('runs hotel-api as production, https only', () => {
