@@ -2,6 +2,7 @@
 // English; every other language reads English (as the portal does).
 
 import { pageLang } from './lang';
+import { GUEST_UNAVAILABLE } from './unavailable-text';
 
 export type BookingLang = 'sr' | 'en';
 
@@ -105,7 +106,7 @@ export const TEXT = {
       rate_limited: 'Previše pokušaja. Pokušajte ponovo za minut.',
       captcha_failed: 'Provera da niste robot nije uspela. Potvrdite je ponovo i pošaljite zahtev.',
       captcha_unavailable: 'Provera da niste robot trenutno ne radi. Pokušajte ponovo za nekoliko minuta.',
-      module_not_licensed: 'Online rezervacije trenutno nisu dostupne. Javite se hotelu telefonom ili e-poštom.',
+      module_not_licensed: GUEST_UNAVAILABLE.sr.booking,
       not_found: 'Ova stranica za rezervacije više ne važi. Javite se hotelu.',
       idempotency_key_reused: 'Ovaj zahtev je već poslat sa drugim podacima. Osvežite stranicu i pošaljite ga ponovo.',
       validation_failed: 'Proverite unete podatke.',
@@ -168,7 +169,7 @@ export const TEXT = {
       rate_limited: 'Too many attempts. Please try again in a minute.',
       captcha_failed: 'The check that you are not a robot failed. Please confirm it again and send the request.',
       captcha_unavailable: 'The check that you are not a robot is not working right now. Please try again in a few minutes.',
-      module_not_licensed: 'Online booking is not available right now. Please contact the hotel by phone or e-mail.',
+      module_not_licensed: GUEST_UNAVAILABLE.en.booking,
       not_found: 'This booking page is no longer valid. Please contact the hotel.',
       idempotency_key_reused: 'This request was already sent with other details. Please reload the page and send it again.',
       validation_failed: 'Please check what you entered.',
