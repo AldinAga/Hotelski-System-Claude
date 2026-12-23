@@ -269,15 +269,16 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
       await expect(insert(seed.unitIds[0], seed.unitIds[0])).rejects.toMatchObject({ constraint: 'stay_unit_move_distinct_units' });
       await client.query('ROLLBACK TO SAVEPOINT s');
       expect((await insert(seed.unitIds[0], seed.unitIds[1])).rowCount).toBe(1);
-      // The keys are composite (property_id, ...): the catalog names all three.
+      // The keys are composite (property_id, ...) plus the plain key to property; compared sorted so the collation of the catalog does not matter.
       const { rows: defs } = await client.query<{ def: string }>(
         `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'stay_unit_move'::regclass AND contype = 'f' ORDER BY 1`,
       );
-      expect(defs.map((d) => d.def)).toEqual([
+      expect(defs.map((d) => d.def).sort()).toEqual([
+        'FOREIGN KEY (property_id) REFERENCES property(id)',
         'FOREIGN KEY (property_id, from_unit_id) REFERENCES unit(property_id, id)',
         'FOREIGN KEY (property_id, stay_id) REFERENCES stay(property_id, id)',
         'FOREIGN KEY (property_id, to_unit_id) REFERENCES unit(property_id, id)',
-      ]);
+      ].sort());
     } finally {
       await client.query('ROLLBACK');
       client.release();
