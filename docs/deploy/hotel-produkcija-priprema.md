@@ -184,6 +184,21 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 - `DATABASE_URL` ili `HUB_DATABASE_URL` nosi lozinku koja se završava na `_dev` (`hotel_dev`, `hotel_hub_dev`);
 - `HOTEL_WEB_ORIGIN` / `HUB_WEB_ORIGIN` je prazan, ima `http`, zvezdicu, putanju ili nije lista origin-a (isto pravilo kao CSRF u `http.ts`, uz obavezan https).
 
+Tajne i tokeni: `HOTEL_SECRET_KEY` mora biti kanonski base64url od tačno 32 bajta (isto pravilo kao `SecretBox.fromEnv`) i ne sme biti
+ponovljen znak ni konstantni bajtovi. `HUB_INTERNAL_TOKEN` i `HUB_CENTRAL_ADMIN_TOKEN` ne smeju biti poznata probna vrednost
+(`changeme`, `secret`, `password`, `test`, `dev`, `example`, `replace`, `todo`, `xxx`...) ni ponovljen znak; `HUB_INTERNAL_TOKEN` ima
+najmanje 24 znaka (preporuka 32 nasumična bajta). Za token Admin Panela format nije poznat, pa nema donje granice dužine.
+`HUB_PAYMENT_MOCK_SECRET` mora biti prazan. Poruke imenuju promenljivu, nikad vrednost.
+
+Šta nije pokriveno i zašto:
+- `HOTEL_PUBLISHER_TOKEN` i `REDIS_URL` servisi ne čitaju (koristi ih samo skripta `publish-manifest.mjs`), pa ih guard ne gleda.
+- Koren poverenja: guard već odbija svaki ključ van `PRODUCTION_ROOT_PUBLIC_KEYS` (api i hub); negativne kontrole su generisani
+  staging i test koren u `production-guard.spec.ts`. Koren iz `fake-central-admin` nije posebno nabrojan; važi isto pravilo.
+- `hotel-web` i `hub-web` (Next) nemaju guard. Adrese API-ja upisuju se pri `next build` (`HOTEL_API_URL`, `HUB_API_URL`, Docker mreža),
+  pa se u toku rada ne mogu proveriti; test nad `docker-compose.yml` i `Dockerfile` drži da ostanu na imenima Docker mreže.
+  Pokretanje web-a sa pogrešnom adresom portova brani `HOTEL_BIND_ADDR` iz dopune.
+- Hosted stack (`infrastructure/hosted`) već nema dev podrazumevanih vrednosti (`:?` za sve tajne); `hosted-compose.test.mjs` to drži.
+
 Kad je `HUB_PUBLIC_URL` zadat, `HUB_WEB_ORIGIN` mora sadržati njegov origin (porede se parsirani origin-i, ne stringovi); inače portal gosta dobija 403 pri prijavi dolaska. Poruka imenuje obe promenljive.
 
 Session kolačić hotel-api-ja je u produkciji uvek `Secure` (`HOTEL_ENV=production`), bez obzira na `X-Forwarded-Proto`.
