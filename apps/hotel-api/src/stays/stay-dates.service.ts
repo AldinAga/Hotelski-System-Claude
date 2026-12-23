@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
+import type { CardLinkCancel } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
 import { BusinessDayService } from '../business-day/business-day.service';
 import { AuditService } from '../common/audit.service';
@@ -7,6 +9,7 @@ import { DomainError } from '../common/domain-error';
 import { asBody, isExclusionViolation, isUuid, requireDate } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { HubOutbox } from '../hub-link/hub-outbox.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { MAX_STAY_NIGHTS, validateStayDates, type StayDatesReason } from '../reservations/stay-dates';
 import {
@@ -95,6 +98,7 @@ export class StayDatesService {
     private readonly days: BusinessDayService,
     private readonly inventory: InventoryService,
     private readonly reservations: ReservationsService,
+    private readonly hub: HubOutbox,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -203,9 +207,9 @@ export class StayDatesService {
         }
 
         // A card link fixes its amount when issued, so an open one would ask the guest for the old amount (after a
-        // shortening: too much). Void it here; the front desk issues a new one. A paid link is never touched.
-        // shortcut: the hub keeps the old link's page (the protocol cannot withdraw a link); a payment made there
-        // is still posted by payment.result. Upgrade when the protocol gets card_link.cancel.
+        // shortening: too much). Void it here and withdraw it at the hub (card_link.cancel, the link's own stream, so
+        // after its create); the front desk issues a new one. A paid link is never touched. A payment the hub took
+        // before the cancel reached it still arrives as payment.result and is posted.
         const now = this.clock().toISOString();
         const { rows: voided } = await tx.execute<{ id: string; stay_id: string; amount_minor: string }>(sql`
           UPDATE card_link SET status = 'expired', decided_at = ${now}::timestamptz
@@ -222,6 +226,13 @@ export class StayDatesService {
             before: { status: 'pending' },
             after: { status: 'expired', reason: 'stay_dates_changed', stayId: l.stay_id, amountMinor: Number(l.amount_minor) },
           });
+          const cancel: CardLinkCancel = {
+            id: randomUUID(),
+            type: 'card_link.cancel',
+            at: now,
+            payload: { linkId: l.id, reason: 'stay_dates_changed' },
+          };
+          await this.hub.enqueue(tx, propertyId, cancel);
         }
 
         const next = r.version + 1;
