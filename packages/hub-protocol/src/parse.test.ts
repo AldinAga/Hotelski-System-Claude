@@ -225,10 +225,12 @@ describe('hub protocol parsers', () => {
       expect([reason, protocolError(() => parseHotelToHub(m)).field]).toEqual([reason, 'payload.reason']);
     }
     expect(protocolError(() => parseHubToHotel(clone(base))).field).toBe('type');
-    // Mutation (reasoned, not run): leave 'reservation_cancelled' out of the reason list: this parse throws.
-    const byCancel = clone(base);
-    byCancel.payload.reason = 'reservation_cancelled';
-    expect(parseHotelToHub(clone(byCancel))).toEqual(byCancel);
+    // Mutation (reasoned, not run): leave 'reservation_cancelled' or 'no_show' out of the reason list: its parse throws.
+    for (const reason of ['reservation_cancelled', 'no_show']) {
+      const other = clone(base);
+      other.payload.reason = reason;
+      expect([reason, parseHotelToHub(clone(other))]).toEqual([reason, other]);
+    }
   });
 
   it('ack and nack frames', () => {
