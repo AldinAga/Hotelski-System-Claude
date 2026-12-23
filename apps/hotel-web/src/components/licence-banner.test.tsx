@@ -179,7 +179,13 @@ describe('LicenceBanner', () => {
     ['unknown_key', 'Licenca nije ispravna: ključ kojim je potpisana nije poznat ovoj instalaciji. Obratite se podršci.'],
     ['expired_keyset', 'Licenca se ne može proveriti: isteklo je poverenje u skup ključeva, a noviji nije stigao. Proverite vezu sa Centralnim adminom ili se obratite podršci.'],
     ['wrong_product', 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.'],
-    ['clock_rollback', 'Licenca nije ispravna: sat na serveru je pomeren unazad. Proverite vreme na serveru.'],
+    ['clock_rollback', 'Sat na serveru je pomeren unazad, pa je licenca zaključana. Proverite datum i vreme na serveru. Licenca se otključava kad sat bude ispravan ili kad stigne nova licenca (do sat vremena).'],
+    ['bad_signature', 'Licenca nije ispravna: potpis licence ne odgovara. Obratite se podršci.'],
+    ['bad_format', 'Licenca nije ispravna: zapis licence je oštećen. Obratite se podršci.'],
+    ['wrong_installation', 'Licenca nije ispravna: izdata je za drugu instalaciju. Obratite se podršci.'],
+    ['stale_revision', 'Licenca nije ispravna: instalacija je već videla noviju licencu od ove. Obratite se podršci.'],
+    ['bad_dates', 'Licenca nije ispravna: datumi u licenci nisu ispravni. Obratite se podršci.'],
+    ['memory_corrupt', 'Licenca se ne može proveriti: sačuvano stanje provere je oštećeno. Obratite se podršci.'],
     ['licensing_not_configured', 'Licenciranje na serveru nije podešeno. Obratite se podršci.'],
     ['signature_invalid', 'Licenca nije ispravna. Obratite se podršci.'],
     [undefined, 'Licenca nije ispravna. Obratite se podršci.'],
@@ -235,7 +241,7 @@ describe('LicenceBanner', () => {
     // Codes as RenewalError in hotel-api licence.service.ts.
     it.each([
       ['not_renewed', 'Centralni admin nije izdao novu licencu (pretplata nije produžena).'],
-      ['invalid_licence', 'nova licenca nije prošla proveru potpisa i nije prihvaćena.'],
+      ['invalid_licence', 'Nova licenca nije prošla proveru i nije prihvaćena; važi prethodna. Obratite se podršci.'],
       // fetchLicence's ParentRefusal: refused, with the backoff's next attempt.
       ['refused', 'Centralni admin je odbio zahtev.'],
     ])('a failed fetch (%s) names its reason and the next check', async (error, reason) => {

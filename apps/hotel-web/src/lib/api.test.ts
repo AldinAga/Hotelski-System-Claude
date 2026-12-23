@@ -144,6 +144,10 @@ describe('messageFor', () => {
     );
     for (const code of codes) expect(MESSAGES[code], code).toBeTruthy();
     expect(messageFor(new ApiError(403, 'module_not_licensed', 'server text', { module: 'hotel.b2b', action: 'company.view' }))).toBe(
+      'Modul „Firme i agencije“ nije uključen u licencu. Za uključivanje se obratite podršci.',
+    );
+    // A module the screen has no name for keeps the plain sentence.
+    expect(messageFor(new ApiError(403, 'module_not_licensed', 'server text', { module: 'hotel.x', action: 'x.view' }))).toBe(
       'Ovaj modul nije uključen u licencu.',
     );
   });

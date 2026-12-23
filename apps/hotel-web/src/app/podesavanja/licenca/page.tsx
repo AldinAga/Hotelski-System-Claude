@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { isRevoked, isRevokedHardLock, isSuspended, licenceSentence } from '@/components/licence-banner';
 import { ApiError, api } from '@/lib/api';
 import { formatDate, formatDateTime } from '@/lib/format';
+import { renewalFailureText } from '@/lib/licence-texts';
 import { LIMIT_NAMES, MODULE_NAMES, messageFor, ownEntry, telemetryRefusalText } from '@/lib/messages';
 import type { LicenceDetails } from '@/lib/types';
 
@@ -90,7 +91,7 @@ export default function LicencePage() {
       })
       .catch((err: unknown) => {
         if (!live) return;
-        if (err instanceof ApiError && err.status === 403) setForbidden(true);
+        if (err instanceof ApiError && err.status === 403 && err.code === 'forbidden_role') setForbidden(true);
         else setError(messageFor(err));
       });
     return () => {
@@ -158,6 +159,11 @@ export default function LicencePage() {
               <p>{`Poslednja veza sa Centralnim adminom: ${formatDateTime(details.lastContactAt)}`}</p>
             ) : (
               <p>Instalacija još nije razgovarala sa Centralnim adminom.</p>
+            )}
+            {details.renewal && !details.renewal.ok && (
+              <p role="status" aria-label="Upozorenje o obnovi licence" className="warn">
+                {renewalFailureText(details.renewal).trim()}
+              </p>
             )}
             {stale && (
               <p role="status" aria-label="Upozorenje o vezi" className="warn">

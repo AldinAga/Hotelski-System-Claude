@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
 import { HARD_LOCK_TEXT, REVOKED_HARD_LOCK_TEXT, REVOKED_TEXT, SAFE_MODE_TEXT, SUSPENDED_HARD_LOCK_TEXT, SUSPENDED_TEXT } from '@/components/licence-banner';
+import { INVALID_LICENCE_REASONS, RENEWAL_ERRORS } from '@/lib/licence-texts';
 import type { LicenceDetails } from '@/lib/types';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import SettingsLayout from '../layout';
@@ -218,6 +219,10 @@ describe('Licenca: the state sentence is the banner sentence', () => {
     ['NOT_ACTIVATED', null, null, 'Instalacija još nije aktivirana. Prvo unesite aktivacioni kod iz Centralnog admina.'],
     ['INVALID', 'wrong_product', null, 'Licenca nije ispravna: izdata je za drugi proizvod. Obratite se podršci.'],
     ['INVALID', 'something_new', null, 'Licenca nije ispravna. Obratite se podršci.'],
+    ['INVALID', 'clock_rollback', null, INVALID_LICENCE_REASONS.clock_rollback],
+    ['INVALID', 'bad_signature', null, INVALID_LICENCE_REASONS.bad_signature],
+    ['INVALID', 'wrong_installation', null, INVALID_LICENCE_REASONS.wrong_installation],
+    ['INVALID', 'memory_corrupt', null, INVALID_LICENCE_REASONS.memory_corrupt],
   ] as const)('%s / %s / %s', async (state, reason, expiryMode, sentence) => {
     setup({ body: { ...DETAILS, state, reason, expiryMode } });
     await open();
@@ -385,6 +390,33 @@ describe('Licenca: states and roles', () => {
     expect(await screen.findByText('Licencu vide vlasnik i menadžer.')).toBeInTheDocument();
     expect(screen.queryByText('Instalacija')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Licenca: the last failed renewal', () => {
+  it.each(['unavailable', 'refused', 'not_renewed', 'invalid_licence'] as const)('%s is explained in Serbian with the next check', async (error) => {
+    setup({
+      body: { ...DETAILS, state: 'EXPIRED', renewal: { lastAttemptAt: '2026-12-08T10:00:00Z', ok: false, error, nextAttemptAt: '2026-12-08T10:10:00Z' } },
+    });
+    await open();
+    const warning = screen.getByRole('status', { name: 'Upozorenje o obnovi licence' });
+    expect(warning).toHaveTextContent(`Poslednja provera licence 8.12.2026 11:00 nije uspela: ${RENEWAL_ERRORS[error]} Sledeća provera oko 8.12.2026 11:10.`);
+    expect(warning.textContent).not.toMatch(/invalid_licence|not_renewed/);
+  });
+
+  it('nothing is shown without a failed attempt', async () => {
+    setup({ body: { ...DETAILS, renewal: { lastAttemptAt: '2026-12-08T10:00:00Z', ok: true } } });
+    await open();
+    expect(screen.queryByRole('status', { name: 'Upozorenje o obnovi licence' })).toBeNull();
+  });
+});
+
+describe('Licenca: a licence refusal is not a role refusal', () => {
+  it('403 licence_suspended shows the suspension sentence, not "vide vlasnik i menadžer"', async () => {
+    setup(apiError(403, 'licence_suspended'));
+    render(<LicencePage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pretplata je suspendovana ili otkazana. Obratite se podršci.');
+    expect(screen.queryByText('Licencu vide vlasnik i menadžer.')).toBeNull();
   });
 });
 

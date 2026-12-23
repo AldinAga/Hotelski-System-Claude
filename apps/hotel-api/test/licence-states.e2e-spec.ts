@@ -1,3 +1,4 @@
+import request from 'supertest';
 import { SAFE_MODE_ALLOWED, SUSPENDED_STILL_ALLOWED } from '../src/licensing/safe-mode';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LICENSING_CONFIG } from '../src/licensing/licensing.config';
@@ -434,6 +435,31 @@ describe('licence states across every route (e2e)', () => {
       await licence.reload();
       expect(await code()).not.toBe('licence_revoked');
       expect((await fd.get('/licence', fd.owner)).body.subscriptionStatus).toBe('active');
+    });
+  });
+
+  // Routes with no session (the cleaner's token link, the POS till) answer a licence refusal with the code only:
+  // they must not learn that the subscription is suspended. A signed-in user gets the status for the screen.
+  describe('the refusal explains itself only to a signed-in user', () => {
+    const NO_ID = '00000000-0000-4000-8000-000000000000';
+
+    it.each(['suspended', 'cancelled'] as const)('hard_lock + %s: public and POS routes give only module and action, the session route also licenceStatus', async (status) => {
+      await suspended(fd, 'hard_lock', status);
+      const server = fd.app.getHttpServer();
+
+      const cleaner = await request(server).get('/public/cleaning/no-such-token');
+      // Neither cleaner.task.view nor pos.charge is in SUSPENDED_STILL_ALLOWED, so the guard answers licence_suspended
+      // before the resolver; that refusal never carried details beyond module and action.
+      expect([cleaner.status, cleaner.body.code]).toEqual([403, 'licence_suspended']);
+      expect(cleaner.body.details).toEqual({ module: 'hotel.housekeeping', action: 'cleaner.task.view' });
+
+      const pos = await request(server).post('/pos/charges').send({});
+      expect([pos.status, pos.body.code]).toEqual([403, 'licence_suspended']);
+      expect(pos.body.details).toEqual({ module: 'hotel.pos_link', action: 'pos.charge' });
+
+      const desk = await fd.post(`/stays/${NO_ID}/check-out`, { version: 1 });
+      expect([desk.status, desk.body.code]).toEqual([403, 'expired_hard_lock']);
+      expect(desk.body.details).toMatchObject({ licenceStatus: status });
     });
   });
 
