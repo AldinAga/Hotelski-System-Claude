@@ -26,7 +26,7 @@ describe('AppShell', () => {
     mockFetch(licence('EXPIRED'));
     render(<AppShell>sadržaj</AppShell>);
     // The banner proves the licence answer has arrived.
-    await screen.findByRole('alert');
+    await screen.findByRole('status');
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Nova rezervacija' })).toBeNull());
     expect(screen.getByText('Nova rezervacija')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('link', { name: 'Kalendar' })).toHaveAttribute('href', '/kalendar');

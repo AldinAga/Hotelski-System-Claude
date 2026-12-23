@@ -3,6 +3,7 @@
 // guest whose language is missing reads English, then whatever there is.
 
 import { pageLang } from './lang';
+import { GUEST_UNAVAILABLE } from './unavailable-text';
 
 export type PortalLang = 'sr' | 'en';
 
@@ -65,7 +66,7 @@ export const TEXT = {
     invalid: 'Proverite unete podatke.',
     tooMany: (n: number) => `Rezervacija je za najviše ${n} gostiju.`,
     gone: 'Ovaj link više ne važi. Javite se hotelu.',
-    unavailable: 'Plaćanje i prijava trenutno nisu dostupni. Javite se hotelu.',
+    unavailable: GUEST_UNAVAILABLE.sr.portal,
     busy: 'Previše pokušaja. Pokušajte ponovo za minut.',
     failed: 'Slanje nije uspelo. Pokušajte ponovo.',
   },
@@ -94,7 +95,7 @@ export const TEXT = {
     invalid: 'Please check what you entered.',
     tooMany: (n: number) => `The reservation is for at most ${n} guests.`,
     gone: 'This link is no longer valid. Please contact the hotel.',
-    unavailable: 'Payment and check-in are not available right now. Please contact the hotel.',
+    unavailable: GUEST_UNAVAILABLE.en.portal,
     busy: 'Too many attempts. Please try again in a minute.',
     failed: 'Sending failed. Please try again.',
   },

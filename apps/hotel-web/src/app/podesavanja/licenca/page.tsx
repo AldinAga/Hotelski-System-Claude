@@ -161,17 +161,20 @@ export default function LicencePage() {
               <p>Instalacija još nije razgovarala sa Centralnim adminom.</p>
             )}
             {details.renewal && !details.renewal.ok && (
-              <p role="status" aria-label="Upozorenje o obnovi licence" className="warn">
+              // A group, not a live region, so this page has no live region of its own (the one-live-region rule). The
+              // banner announces a failed renewal only in some states; for revoked, INVALID and a VALID licence without
+              // a warning it does not, so this text is then read only by whoever reaches it.
+              <p role="group" aria-label="Upozorenje o obnovi licence" className="warn">
                 {renewalFailureText(details.renewal).trim()}
               </p>
             )}
             {stale && (
-              <p role="status" aria-label="Upozorenje o vezi" className="warn">
+              <p role="group" aria-label="Upozorenje o vezi" className="warn">
                 Poslednja veza je starija od 24 sata. Proverite da server ima pristup Centralnom adminu.
               </p>
             )}
             {details.telemetryRefusal && (
-              <p role="status" aria-label="Upozorenje o izveštajima" className="warn">
+              <p role="group" aria-label="Upozorenje o izveštajima" className="warn">
                 {`${telemetryRefusalText(details.telemetryRefusal.code)} Od ${formatDateTime(details.telemetryRefusal.since)}. Licenca se i dalje obnavlja, ali podaci o radu ne stižu. Javite se administratoru servera.`}
               </p>
             )}

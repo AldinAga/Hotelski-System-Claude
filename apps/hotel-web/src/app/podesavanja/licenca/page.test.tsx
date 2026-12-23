@@ -104,7 +104,7 @@ describe('Licenca: the details', () => {
     setup({ body: { ...DETAILS, lastContactAt: '2026-12-07T11:00:00Z' } });
     await open();
     expect(screen.getByText('Poslednja veza sa Centralnim adminom: 7.12.2026 12:00')).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'Upozorenje o vezi' })).toHaveTextContent(
+    expect(screen.getByRole('group', { name: 'Upozorenje o vezi' })).toHaveTextContent(
       'Poslednja veza je starija od 24 sata. Proverite da server ima pristup Centralnom adminu.',
     );
   });
@@ -112,13 +112,13 @@ describe('Licenca: the details', () => {
   it('no warning at exactly 24 hours', async () => {
     setup({ body: { ...DETAILS, lastContactAt: '2026-12-07T12:00:00Z' } });
     await open();
-    expect(screen.queryByRole('status', { name: 'Upozorenje o vezi' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Upozorenje o vezi' })).toBeNull();
   });
 
   it('says on this page, in Serbian, why the centre refuses the usage report, and that the licence is unaffected', async () => {
     setup({ body: { ...DETAILS, telemetryRefusal: { code: 'unknown_field', since: '2026-12-08T09:00:00Z' } } });
     await open();
-    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    const warning = screen.getByRole('group', { name: 'Upozorenje o izveštajima' });
     expect(warning).toHaveTextContent('Centralni admin je stariji i ne zna nova polja');
     expect(warning).not.toHaveTextContent('unknown_field');
     expect(warning).toHaveTextContent('Licenca se i dalje obnavlja');
@@ -137,7 +137,7 @@ describe('Licenca: the details', () => {
     await open();
     expect(within(screen.getByRole('list', { name: 'Moduli' })).getByRole('listitem').textContent).toBe(key);
     expect(within(screen.getByRole('table')).getAllByRole('cell')[0].textContent).toBe(key);
-    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    const warning = screen.getByRole('group', { name: 'Upozorenje o izveštajima' });
     expect(warning).toHaveTextContent(`Centralni admin je odbio telemetriju (šifra: ${key})`);
     expect(warning).not.toHaveTextContent(/function|native code|object Object/);
   });
@@ -147,7 +147,7 @@ describe('Licenca: the details', () => {
     const code = `novi_kod <b>ana@primer.test</b>${'x'.repeat(80)}`;
     setup({ body: { ...DETAILS, telemetryRefusal: { code, since: '2026-12-08T09:00:00Z' } } });
     await open();
-    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    const warning = screen.getByRole('group', { name: 'Upozorenje o izveštajima' });
     expect(warning).toHaveTextContent('Centralni admin je odbio telemetriju (šifra: novi_kod??b?ana?primer.test??b?xxxx');
     expect(warning).not.toHaveTextContent(/[<>@]|x{40}/);
     expect(warning).toHaveTextContent('Licenca se i dalje obnavlja');
@@ -160,7 +160,7 @@ describe('Licenca: the details', () => {
   ])('the confirmed code %s is shown in Serbian', async (code, text) => {
     setup({ body: { ...DETAILS, telemetryRefusal: { code, since: '2026-12-08T09:00:00Z' } } });
     await open();
-    const warning = screen.getByRole('status', { name: 'Upozorenje o izveštajima' });
+    const warning = screen.getByRole('group', { name: 'Upozorenje o izveštajima' });
     expect(warning).toHaveTextContent(text);
     expect(warning).not.toHaveTextContent(code);
   });
@@ -168,7 +168,7 @@ describe('Licenca: the details', () => {
   it('no such warning while the centre takes the report', async () => {
     setup();
     await open();
-    expect(screen.queryByRole('status', { name: 'Upozorenje o izveštajima' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Upozorenje o izveštajima' })).toBeNull();
   });
 
   it('shows a new version with its notes and who applies it', async () => {
@@ -399,15 +399,33 @@ describe('Licenca: the last failed renewal', () => {
       body: { ...DETAILS, state: 'EXPIRED', renewal: { lastAttemptAt: '2026-12-08T10:00:00Z', ok: false, error, nextAttemptAt: '2026-12-08T10:10:00Z' } },
     });
     await open();
-    const warning = screen.getByRole('status', { name: 'Upozorenje o obnovi licence' });
+    const warning = screen.getByRole('group', { name: 'Upozorenje o obnovi licence' });
     expect(warning).toHaveTextContent(`Poslednja provera licence 8.12.2026 11:00 nije uspela: ${RENEWAL_ERRORS[error]} Sledeća provera oko 8.12.2026 11:10.`);
     expect(warning.textContent).not.toMatch(/invalid_licence|not_renewed/);
+  });
+
+  // Mutation: give any of the three warnings role="status" again -> the screen announces them on top of the banner and this fails.
+  it('the screen adds no live region of its own at load, even with every warning showing (the banner is the one)', async () => {
+    setup({
+      body: {
+        ...DETAILS,
+        state: 'EXPIRED',
+        lastContactAt: '2026-12-01T10:00:00Z',
+        renewal: { lastAttemptAt: '2026-12-08T10:00:00Z', ok: false, error: 'unavailable' },
+        telemetryRefusal: { code: 'unknown_field', since: '2026-12-08T09:00:00Z' },
+      },
+    });
+    await open();
+    for (const name of ['Upozorenje o obnovi licence', 'Upozorenje o vezi', 'Upozorenje o izveštajima']) {
+      expect(screen.getByRole('group', { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('main').querySelectorAll('[role="status"], [role="alert"], [aria-live]')).toHaveLength(0);
   });
 
   it('nothing is shown without a failed attempt', async () => {
     setup({ body: { ...DETAILS, renewal: { lastAttemptAt: '2026-12-08T10:00:00Z', ok: true } } });
     await open();
-    expect(screen.queryByRole('status', { name: 'Upozorenje o obnovi licence' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Upozorenje o obnovi licence' })).toBeNull();
   });
 });
 

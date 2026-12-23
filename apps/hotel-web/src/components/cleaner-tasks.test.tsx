@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
+import { CLEANER_UNAVAILABLE } from '@/lib/licence-texts';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
 import { CleanerTasksPage } from './cleaner-tasks';
 
@@ -87,6 +88,31 @@ describe('CleanerTasksPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
     await waitFor(() => expect(screen.queryByText('Soba 1')).toBeNull());
     expect(posts(calls)).toHaveLength(2);
+  });
+
+  // Mutation: drop the isLicenceRefusal branch in messageOf -> the cleaner reads the staff text ("Obratite se podršci") and this fails.
+  it('a licence refusal of "done" tells the cleaner to ask the front desk, in one alert, and the task stays', async () => {
+    mockFetch({
+      [`GET ${PATH}`]: { body: TASKS },
+      [`POST ${PATH}/tasks/t1/done`]: apiError(403, 'safe_mode_blocked'),
+    });
+    render(<CleanerTasksPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(CLEANER_UNAVAILABLE);
+    expect(alert).not.toHaveTextContent(/licenc|podršci|režim/i);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByText('Soba 1')).toBeInTheDocument();
+  });
+
+  it('a licence refusal of the list says the same, whichever code the guard used', async () => {
+    for (const code of ['licence_suspended', 'expired_hard_lock', 'module_not_licensed']) {
+      mockFetch({ [`GET ${PATH}`]: apiError(403, code) });
+      const { unmount } = render(<CleanerTasksPage token={TOKEN} />);
+      expect(await screen.findByRole('alert')).toHaveTextContent(CLEANER_UNAVAILABLE);
+      unmount();
+    }
   });
 
   it('a lost response and a retry: the 404 on "done" with the task gone from the list reads as done', async () => {

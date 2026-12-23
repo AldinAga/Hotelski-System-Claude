@@ -1,6 +1,8 @@
 // Texts and formatting of the card payment pages (Task 14), Serbian (Latin)
 // and English. The language is the link's, chosen by the hotel.
 
+import { GUEST_UNAVAILABLE } from '@/lib/unavailable-text';
+
 export type PayLang = 'sr' | 'en';
 
 export const payLang = (language: string): PayLang => (language === 'sr' ? 'sr' : 'en');
@@ -39,7 +41,7 @@ export const PAY_TEXT = {
     paid: 'Uplata je primljena. Hvala vam.',
     failed: 'Plaćanje nije uspelo. Za novi link javite se hotelu.',
     expired: 'Link je istekao. Za novi link javite se hotelu.',
-    unavailable: 'Plaćanje i prijava trenutno nisu dostupni. Javite se hotelu.',
+    unavailable: GUEST_UNAVAILABLE.sr.portal,
     mockTitle: 'Probni platni servis',
     mockNote: 'Ovo je probna stranica. Kartica se ne unosi i novac se ne skida.',
     mockPay: 'Simuliraj uspešnu uplatu',
@@ -55,7 +57,7 @@ export const PAY_TEXT = {
     paid: 'Your payment has been received. Thank you.',
     failed: 'The payment did not go through. Please contact the hotel for a new link.',
     expired: 'This link has expired. Please contact the hotel for a new link.',
-    unavailable: 'Payment and check-in are not available right now. Please contact the hotel.',
+    unavailable: GUEST_UNAVAILABLE.en.portal,
     mockTitle: 'Test payment provider',
     mockNote: 'This is a test page. No card is entered and no money is taken.',
     mockPay: 'Simulate a successful payment',

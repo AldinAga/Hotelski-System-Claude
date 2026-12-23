@@ -30,7 +30,22 @@ export const REVOKED_TEXT =
 export const REVOKED_HARD_LOCK_TEXT =
   'Instalacija je opozvana i sistem je zaključan: ne rade ni pregled ni bilo koja radnja, ni odjava ni naplata. Obratite se podršci.';
 
-export const INVALID_LICENCE_GENERIC = 'Licenca nije ispravna. Obratite se podršci.';
+/** The 403 codes of the licence guard (hotel-api licence.guard.ts): whatever the reason, a cleaner reads CLEANER_UNAVAILABLE. */
+export const LICENCE_REFUSALS: ReadonlySet<string> = new Set([
+  'safe_mode_blocked',
+  'expired_hard_lock',
+  'licence_suspended',
+  'licence_revoked',
+  'invalid_license',
+  'not_activated',
+  'module_not_licensed',
+  'route_not_classified',
+]);
+
+/** The cleaner's link has no session and no role: she is told to ask the front desk, never anything about the licence. */
+export const CLEANER_UNAVAILABLE = 'Čišćenje trenutno nije dostupno. Javite se recepciji.';
+
+export const INVALID_LICENCE_GENERIC ='Licenca nije ispravna. Obratite se podršci.';
 
 /**
  * Why an INVALID licence is invalid: the reasons of the licensing library (InvalidReason) and the local ones of
