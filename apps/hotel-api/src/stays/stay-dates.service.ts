@@ -2,10 +2,13 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { BusinessDayService } from '../business-day/business-day.service';
 import { AuditService } from '../common/audit.service';
+import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
 import { asBody, isExclusionViolation, isUuid, requireDate } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { HubOutbox } from '../hub-link/hub-outbox.service';
+import { voidPendingCardLinks } from '../online-payments/void-card-links';
 import { InventoryService } from '../inventory/inventory.service';
 import { MAX_STAY_NIGHTS, validateStayDates, type StayDatesReason } from '../reservations/stay-dates';
 import {
@@ -26,6 +29,8 @@ import { addDays, daysOf } from './stay-lifecycle.service';
 //   2. the unit row FOR UPDATE (a stay with a unit), before its block and overlap checks;
 //   3-4. the scope advisory lock and the inventory_day rows, through InventoryService.take,
 //      the nights of one stay in day order.
+//   5. the card_link rows of the reservation (the voiding UPDATE), after the reservation: payment.result and link
+//      issuing take reservation, then card_link, in the same order (a reversed order deadlocks).
 // No folio lock: the command only reads folio lines (posted nights).
 //
 // The preview is a GET and writes nothing: no lockOpen, no inventory_day rows, no audit.
@@ -94,6 +99,8 @@ export class StayDatesService {
     private readonly days: BusinessDayService,
     private readonly inventory: InventoryService,
     private readonly reservations: ReservationsService,
+    private readonly hub: HubOutbox,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   /** What change would do now, without doing it: reads only. A missing arrival or departure keeps the stay's own. */
@@ -200,6 +207,15 @@ export class StayDatesService {
             )}`);
         }
 
+        // A card link fixes its amount when issued, so an open one would ask the guest for the old amount (after a
+        // shortening: too much). Void it here and withdraw it at the hub (card_link.cancel); the front desk issues a
+        // new one. The reservation row is held FOR UPDATE above (lock order: reservation, then card_link).
+        await voidPendingCardLinks(
+          tx,
+          { audit: this.audit, hub: this.hub },
+          { propertyId, reservationId: r.id, actorUserId: actor.id, reason: 'stay_dates_changed', now: this.clock().toISOString() },
+        );
+
         const next = r.version + 1;
         await tx.execute(sql`UPDATE reservation SET version = ${next} WHERE id = ${r.id} AND property_id = ${propertyId}`);
         await this.audit.record(tx, {
@@ -276,12 +292,14 @@ export class StayDatesService {
     const add = rangesOf(added);
     const remove = rangesOf(removed);
 
-    // shortcut: each added run is priced as a stay of its own, so a plan's discount for long stays
-    // (7 or 30 nights) counts only the added nights; upgrade when the owner wants whole-stay discounts.
+    // The plan's long-stay discount (7 or 30 nights) follows the length of the whole new stay, as when booking;
+    // only the added nights are priced now, the agreed ones keep their price (so they are not re-discounted).
     const scope = scopeOfStay(s);
     const nightsToAdd: Array<{ night: string; priceMinor: number }> = [];
     for (const range of add) {
-      const priced = await this.reservations.quoteNights(tx, propertyId, s.rate_plan_id, scope, range.from, range.to);
+      const priced = await this.reservations.quoteNights(
+        tx, propertyId, s.rate_plan_id, scope, range.from, range.to, undefined, newDays.length,
+      );
       nightsToAdd.push(...priced.map((n) => ({ night: n.day, priceMinor: n.priceMinor })));
     }
 

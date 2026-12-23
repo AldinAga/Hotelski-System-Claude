@@ -13,6 +13,8 @@ export interface QuoteInput {
   discount7Pct: number;
   discount30Pct: number;
   currency: 'RSD';
+  /** Length of the whole stay when `nights` is only a part of it (nights added later); default: nights.length. */
+  stayNights?: number;
 }
 
 export type QuoteResult =
@@ -55,8 +57,8 @@ export function quoteStay(input: QuoteInput): QuoteResult {
     }
   }
 
-  const pct =
-    nights.length >= MONTH_STAY_NIGHTS ? discount30Pct : nights.length >= LONG_STAY_NIGHTS ? discount7Pct : 0;
+  const length = input.stayNights ?? nights.length;
+  const pct = length >= MONTH_STAY_NIGHTS ? discount30Pct : length >= LONG_STAY_NIGHTS ? discount7Pct : 0;
   const priced = nights.map((n) => ({
     day: n.day,
     price: multiply(fromMinor(n.priceMinor as number, currency), (100 - pct) / 100),

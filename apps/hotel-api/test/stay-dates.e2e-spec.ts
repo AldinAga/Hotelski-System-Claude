@@ -236,6 +236,33 @@ describe('change the dates of a stay (e2e)', () => {
     expect(ledger).toEqual(nights);
   });
 
+  // The long-stay discount follows the length of the WHOLE stay, as when booking (quoteStay); the nights already
+  // agreed keep their price. Mutation: price each added run on its own (the old code) and the added nights of the
+  // first two cases come out at 1_000_000 instead of the discounted price; ignoring the whole length in the
+  // 6-night case is covered by the third case staying undiscounted.
+  it.each([
+    ['7', '2026-11-10', '2026-11-15', '2026-11-17', 5, 900_000], // 5 -> 7 nights: 10% on the two added nights
+    ['30', '2026-11-10', '2026-12-08', '2026-12-10', 28, 800_000], // 28 -> 30 nights: 20% on the two added nights
+  ])('extending past the %s-night threshold prices the added nights by the whole stay; the agreed nights keep their price', async (_t, arrival, departure, newDeparture, oldCount, discounted) => {
+    const b = await expected(arrival, departure);
+    await fd.sql(`UPDATE rate_plan SET discount_7_pct = 10, discount_30_pct = 20 WHERE id = $1`, [planId]);
+    const res = await change(b.stayId, { arrival, departure: newDeparture, version: b.version });
+    expect(res.status).toBe(200);
+    const nights = await fd.stayNights(b.stayId);
+    expect(nights).toHaveLength(oldCount + 2);
+    expect(nights.slice(0, oldCount).every((n) => n.priceMinor === 1_000_000)).toBe(true);
+    expect(nights.slice(oldCount).map((n) => n.priceMinor)).toEqual([discounted, discounted]);
+    expect(res.body.deltaMinor).toBe(2 * discounted);
+  });
+
+  it('extending to a stay below the threshold (5 -> 6 nights) adds a night at the plain price', async () => {
+    const b = await expected('2026-11-10', '2026-11-15');
+    await fd.sql(`UPDATE rate_plan SET discount_7_pct = 10, discount_30_pct = 20 WHERE id = $1`, [planId]);
+    const res = await change(b.stayId, { arrival: '2026-11-10', departure: '2026-11-16', version: b.version });
+    expect(res.status).toBe(200);
+    expect((await fd.stayNights(b.stayId)).map((n) => n.priceMinor)).toEqual(Array(6).fill(1_000_000));
+  });
+
   it('the preview shows what the change then does, and writes nothing', async () => {
     const s = await inHouse('2026-11-02', '2026-11-04');
     const before = await snapshot(s.stayId);

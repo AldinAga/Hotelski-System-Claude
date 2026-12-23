@@ -5,7 +5,7 @@ import { htmlLang } from '@/lib/lang';
 import { BUTTON_STYLE, formatAmount, PAGE_STYLE, PAY_TEXT, payLang, safeReturn } from '../payment-text';
 
 interface MockView {
-  status: 'pending' | 'paid' | 'failed' | 'expired';
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'cancelled';
   amountMinor: number;
   reservationNumber: string;
   language: string;

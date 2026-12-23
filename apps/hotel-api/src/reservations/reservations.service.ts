@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
+import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
 import {
   asBody,
@@ -15,6 +16,8 @@ import {
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { GuestPortalService } from '../guest-portal/guest-portal.service';
+import { HubOutbox } from '../hub-link/hub-outbox.service';
+import { voidPendingCardLinks } from '../online-payments/void-card-links';
 import { parseGuestInput, stayGuestsOf, type StayGuestView } from '../guests/guests.service';
 import { B2B_MODULE, lockAssignableCompany } from '../companies/companies.service';
 import { InventoryService, scopeFor, scopeOrder, type Scope } from '../inventory/inventory.service';
@@ -328,6 +331,8 @@ export class ReservationsService {
     private readonly outbox: OutboxService,
     private readonly licence: LicenceService,
     private readonly portal: GuestPortalService,
+    private readonly hub: HubOutbox,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   // ---- book ----
@@ -556,7 +561,8 @@ export class ReservationsService {
   /**
    * The nights [arrival, departure) priced on the plan today, as book stores them; the first night that
    * cannot be sold is 422 (closed or price_missing). `stay` is the index of the stay in a request, for the details.
-   * Prices the given range on its own, so a plan's discount by stay length counts only these nights.
+   * The plan's discount by stay length follows `stayNights` (the whole stay, when this range is only the nights
+   * added to it), by default the length of the range.
    */
   async quoteNights(
     tx: Tx,
@@ -566,8 +572,9 @@ export class ReservationsService {
     arrival: string,
     departure: string,
     stay?: number,
+    stayNights?: number,
   ): Promise<Array<{ day: string; priceMinor: number }>> {
-    const q = await this.rates.quote(tx, propertyId, ratePlanId, scope, arrival, departure);
+    const q = await this.rates.quote(tx, propertyId, ratePlanId, scope, arrival, departure, stayNights);
     if (!q.ok) {
       const message = q.reason === 'closed' ? `Noć ${q.day} je zatvorena za prodaju.` : `Nema cene za noć ${q.day}.`;
       throw new DomainError(q.reason, message, 422, { day: q.day, ...(stay === undefined ? {} : { stay }) });
@@ -592,7 +599,7 @@ export class ReservationsService {
   }
 
   /** 409 unit_blocked when a block of the unit overlaps [arrival, departure). Call with the unit row locked. */
-  private async assertNotBlocked(
+  async assertNotBlocked(
     tx: Tx,
     propertyId: string,
     unitId: string,
@@ -657,6 +664,13 @@ export class ReservationsService {
         before: { status: r.status, version: r.version },
         after: { status: 'cancelled', version: next, stays: live.map((s) => s.id) },
       });
+      // Pending card links: no one should pay a cancelled reservation. The reservation row is locked above, so the
+      // lock order is reservation, then card_link (as change-dates and payment.result take them).
+      await voidPendingCardLinks(
+        tx,
+        { audit: this.audit, hub: this.hub },
+        { propertyId, reservationId: id, actorUserId: actor.id, reason: 'reservation_cancelled', now: this.clock().toISOString() },
+      );
       // Last, after every lock cancel takes: confirmations that have not gone out are closed (Ruling 40).
       await this.outbox.closeConfirmations(tx, propertyId, id);
       // The guest portal link stops working and the hub drops the portal (portal.revoke, Task 15).
@@ -700,6 +714,10 @@ export class ReservationsService {
           throw new DomainError('stay_not_assignable', 'Boravku se ne može dodeliti jedinica u ovom stanju.', 409, {
             status: s.status,
           });
+        }
+        // A guest in the house changes unit through POST /stays/:id/move-unit, which keeps the history and the cleaning.
+        if (s.status === 'in_house') {
+          throw new DomainError('stay_in_house_use_move', 'Gost je u kući; premestite ga radnjom „Premesti”.', 409, { status: s.status });
         }
         const { rows: units } = await tx.execute<UnitRow>(
           sql`SELECT id, unit_type_id, active FROM unit WHERE id = ${unit} AND property_id = ${propertyId} FOR UPDATE`,

@@ -138,8 +138,11 @@ S GET /reservations/:id
 B POST /reservations/:id/company
 B POST /reservations/:id/cancel
 B POST /stays/:id/assign-unit
+B POST /stays/:id/move-unit
 B POST /documents/:id/sef
 S GET /documents/:id/sef
+B GET /stays/:id/change-dates-preview
+B POST /stays/:id/change-dates
 B POST /stays/:id/check-in
 S GET /stays/:id/check-out-preview
 S POST /stays/:id/check-out

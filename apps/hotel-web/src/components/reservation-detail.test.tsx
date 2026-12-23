@@ -222,6 +222,66 @@ describe('ReservationDetail', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('Jedinica je već zauzeta u tom periodu.');
     });
 
+    // Mutation check: sending an in-house move to assign-unit again (the old code) fails the first two tests
+    // (wrong URL, the 409 stay_in_house_use_move text instead of the move-unit one); sending an expected stay
+    // to move-unit fails the third.
+    describe('guest in the house uses move-unit', () => {
+      const inHouse = { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], unitId: U101.id, status: 'in_house' }] };
+
+      it('calls move-unit (not assign-unit) with unitId and version, then reads the page again', async () => {
+        const calls = mockFetch(
+          moveRoutes(inHouse, {
+            'POST /api/stays/s1/move-unit': {
+              body: { stayId: 's1', fromUnitId: U101.id, toUnitId: U102.id, effectiveDay: '2026-10-28', version: 3, targetCleanliness: 'clean' },
+            },
+          }),
+        );
+        const user = userEvent.setup();
+        render(<ReservationDetail id={RES} />);
+        const item = await stayItem();
+        await user.selectOptions(within(item).getByRole('combobox', { name: 'Jedinica' }), U102.id);
+        await user.click(within(item).getByRole('button', { name: 'Premesti' }));
+        await vi.waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+        const posts = calls.filter((c) => c.method === 'POST');
+        expect(posts).toEqual([{ method: 'POST', url: '/api/stays/s1/move-unit', body: { unitId: U102.id, version: 2 } }]);
+        expect(await screen.findByRole('status')).toHaveTextContent('Boravak je premešten na jedinicu Soba 102.');
+        expect(calls.filter((c) => c.url === `/api/reservations/${RES}`)).toHaveLength(2);
+      });
+
+      it('shows a 409 business error in the alert, in Serbian', async () => {
+        mockFetch(moveRoutes(inHouse, { 'POST /api/stays/s1/move-unit': apiError(409, 'unit_taken') }));
+        const user = userEvent.setup();
+        render(<ReservationDetail id={RES} />);
+        const item = await stayItem();
+        await user.selectOptions(within(item).getByRole('combobox', { name: 'Jedinica' }), U102.id);
+        await user.click(within(item).getByRole('button', { name: 'Premesti' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Jedinica je već zauzeta u tom periodu.');
+      });
+
+      it('stay_not_in_house reads as a move refusal, not as a check-out hint', async () => {
+        mockFetch(moveRoutes(inHouse, { 'POST /api/stays/s1/move-unit': apiError(409, 'stay_not_in_house', 'x', { status: 'checked_out' }) }));
+        const user = userEvent.setup();
+        render(<ReservationDetail id={RES} />);
+        const item = await stayItem();
+        await user.selectOptions(within(item).getByRole('combobox', { name: 'Jedinica' }), U102.id);
+        await user.click(within(item).getByRole('button', { name: 'Premesti' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Jedinica se menja samo prijavljenom gostu. Osvežite prikaz.');
+      });
+    });
+
+    it('an expected stay with a unit still uses assign-unit', async () => {
+      const calls = mockFetch(
+        moveRoutes(assigned, { 'POST /api/stays/s1/assign-unit': { body: { stayId: 's1', unitId: U102.id, version: 3 } } }),
+      );
+      const user = userEvent.setup();
+      render(<ReservationDetail id={RES} />);
+      const item = await stayItem();
+      await user.selectOptions(within(item).getByRole('combobox', { name: 'Jedinica' }), U102.id);
+      await user.click(within(item).getByRole('button', { name: 'Premesti' }));
+      await vi.waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+      expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual(['/api/stays/s1/assign-unit']);
+    });
+
     it('no unit select for a stay without a type, a cancelled stay, or a cancelled reservation', async () => {
       const untyped = { ...RESERVATION.stays[0], id: 's2', unitTypeId: null, unitId: U301.id, arrival: '2026-11-10', departure: '2026-11-11' };
       const cancelledStay = { ...RESERVATION.stays[0], id: 's3', unitId: U101.id, status: 'cancelled', arrival: '2026-11-12', departure: '2026-11-13' };

@@ -114,6 +114,8 @@ export const MESSAGES: Record<string, string> = {
   unit_taken: 'Jedinica je već zauzeta u tom periodu.',
   unit_blocked: 'Jedinica je blokirana u tom periodu.',
   unit_type_mismatch: 'Jedinica nije rezervisanog tipa.',
+  unit_unchanged: 'Gost je već u toj jedinici.',
+  stay_in_house_use_move: 'Gost je u kući; premestite ga radnjom „Premesti”.',
   reservation_not_found: 'Rezervacija ne postoji. Osvežite stranicu.',
   reservation_not_cancellable: 'Rezervacija se ne može otkazati u ovom stanju.',
   stay_not_found: 'Boravak ne postoji. Osvežite stranicu.',

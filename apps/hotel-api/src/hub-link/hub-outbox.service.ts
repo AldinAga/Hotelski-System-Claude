@@ -20,6 +20,7 @@ export function streamOf(msg: HotelToHub): string {
     case 'request.outcome':
       return `request:${msg.payload.requestId}`;
     case 'card_link.create':
+    case 'card_link.cancel':
       return `card_link:${msg.payload.linkId}`;
     case 'portal.invite':
     case 'portal.revoke':
