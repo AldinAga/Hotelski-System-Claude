@@ -44,6 +44,7 @@ describe('payment page /placanje/[token]', () => {
     expect(screen.getByRole('main')).toHaveAttribute('lang', 'en');
   });
 
+  // Mutation (reasoned, not run): drop `cancelled` from PAY_TEXT: t[link.status] is undefined, the pay button shows, both checks fail.
   it('a link the hotel withdrew (cancelled) says so, in both languages, and has no pay button', async () => {
     hubAnswers(200, { ...LINK, status: 'cancelled' });
     render(await page());

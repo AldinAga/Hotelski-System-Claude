@@ -300,7 +300,8 @@ describe('card payments (e2e)', () => {
   });
 
   // card_link.cancel: the installation withdraws a pending link whose amount no longer fits the stay.
-  // Mutations that make these fail (read the failing assertion):
+  // The message's own licence gate is the channel's (sync.gateway.spec.ts, licence-lifecycle upgrade 403); here the
+  // page and start of a cancelled link. Mutations that should make these fail (reasoned, not yet run):
   //  - the handler does nothing: "cancels" fails (status stays pending, start redirects to the mock);
   //  - drop `AND status = 'pending'` from its UPDATE: "a paid link" fails (paid becomes cancelled);
   //  - drop `tenant_id = ...` from its UPDATE: "tenant B" fails (A's link with the same linkId is cancelled too);

@@ -14,6 +14,7 @@ import { NOW, startFrontDesk, type FrontDesk } from './front-desk';
 //    the new link is 409 card_link_pending);
 //  - drop `AND status = 'pending'` from it: "a paid link" fails (the paid link becomes expired);
 //  - drop `AND reservation_id = ...` from it: "another reservation's link" fails;
+// card_link.cancel (reasoned from the assertions, not yet run):
 //  - remove the card_link.cancel enqueue (or send it on another stream): the %s cases fail on the outbox row;
 //  - enqueue it outside the voided rows (e.g. for every link of the reservation): "a paid link" fails.
 
