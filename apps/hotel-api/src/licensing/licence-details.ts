@@ -1,5 +1,5 @@
 import type { UpdateTarget } from './heartbeat-payload';
-import type { LicenceSnapshot, LicenceState } from './licence.service';
+import type { LicenceSnapshot, LicenceState, RenewalStatus } from './licence.service';
 
 /** The limit keys the hotel can count itself; every other limit has used = null. */
 export type MeasuredLimit = 'rooms' | 'users';
@@ -22,6 +22,8 @@ export interface LicenceDetails {
   update: { version: string; channel: string; notes: string | null } | null;
   /** The centre refuses the full heartbeat body (422): the licence renews, usage data does not arrive. null while it is taken. */
   telemetryRefusal: { code: string; since: string } | null;
+  /** The last attempt to get a new licence when it failed (since the API started); left out otherwise. The screen explains why. */
+  renewal?: RenewalStatus;
 }
 
 export function buildLicenceDetails(input: {
@@ -50,5 +52,6 @@ export function buildLicenceDetails(input: {
     lastContactAt: input.lastContactAt ? input.lastContactAt.toISOString() : null,
     update: target ? { version: target.version, channel: target.channel, notes: target.notes } : null,
     telemetryRefusal: input.telemetryRefusal,
+    ...(snapshot.renewal && !snapshot.renewal.ok ? { renewal: snapshot.renewal } : {}),
   };
 }

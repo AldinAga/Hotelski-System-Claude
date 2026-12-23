@@ -78,22 +78,32 @@ const STATES: Record<string, LicenseEvaluation | null> = {
   'not activated': null,
 };
 
-function guardFor(evaluation: LicenseEvaluation | null, revoked = false): LicenceGuard {
-  const licence = { evaluation: () => evaluation, isRevoked: () => revoked } as unknown as LicenceService;
+function guardFor(evaluation: LicenseEvaluation | null, revoked = false, snapshotReason?: string): LicenceGuard {
+  const licence = {
+    evaluation: () => evaluation,
+    isRevoked: () => revoked,
+    snapshot: () => ({ reason: snapshotReason }),
+  } as unknown as LicenceService;
   return new LicenceGuard(new Reflector(), licence);
 }
 
-/** 'allow' or the 403 code the guard answered with. */
-function decide(evaluation: LicenseEvaluation | null, cls: new () => object, method: string, revoked = false): string {
+/** The 403 the guard throws, or null when it lets the route through. */
+function refusal(evaluation: LicenseEvaluation | null, cls: new () => object, method: string, revoked = false, snapshotReason?: string): DomainError | null {
   const handler = (cls.prototype as Record<string, () => void>)[method];
   const ctx = new ExecutionContextHost([{}, {}], cls as never, handler);
   ctx.setType('http');
   try {
-    return guardFor(evaluation, revoked).canActivate(ctx) === true ? 'allow' : 'returned false';
+    guardFor(evaluation, revoked, snapshotReason).canActivate(ctx);
+    return null;
   } catch (err) {
-    if (err instanceof DomainError && err.status === 403) return err.code;
+    if (err instanceof DomainError && err.status === 403) return err;
     throw err;
   }
+}
+
+/** 'allow' or the 403 code the guard answered with. */
+function decide(evaluation: LicenseEvaluation | null, cls: new () => object, method: string, revoked = false): string {
+  return refusal(evaluation, cls, method, revoked)?.code ?? 'allow';
 }
 
 describe('LicenceGuard', () => {
@@ -196,6 +206,57 @@ describe('LicenceGuard', () => {
     expect(caught).toBeInstanceOf(DomainError);
     expect(caught).toMatchObject({ code: 'safe_mode_blocked', status: 403, details: { module: 'hotel.core', action: 'reservation.create' } });
     expect((caught as DomainError).message).toMatch(/siguran režim|sigurnom režimu/i);
+  });
+
+  // The recepcija screens turn these details into the sentence for the person at the desk.
+  describe('details that explain the refusal', () => {
+    it('INVALID: the real reason of the snapshot, not the placeholder of the synthesised evaluation', () => {
+      const placeholder: LicenseEvaluation = { state: 'INVALID', reason: 'bad_format' };
+      expect(refusal(placeholder, Reservations, 'view', false, 'clock_rollback')?.details).toEqual({
+        module: 'hotel.core',
+        action: 'reservation.view',
+        reason: 'clock_rollback',
+      });
+      expect(refusal(placeholder, Reservations, 'view')?.details).toEqual({ module: 'hotel.core', action: 'reservation.view' });
+    });
+
+    it.each(['suspended', 'cancelled'] as const)('hard_lock + %s: the in-house refusal names the status', (status) => {
+      const evaluation: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: status, expiry_mode: 'hard_lock' }), memory };
+      const denied = refusal(evaluation, InHouse, 'checkOut');
+      expect(denied?.code).toBe('expired_hard_lock');
+      expect(denied?.details).toMatchObject({ licenceStatus: status });
+    });
+
+    it('hard_lock + revoked names the revocation; a plain expiry names nothing', () => {
+      const hardLock: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ expiry_mode: 'hard_lock' }), memory };
+      expect(refusal(hardLock, InHouse, 'checkOut', true)?.details).toMatchObject({ licenceStatus: 'revoked' });
+      expect(refusal(hardLock, InHouse, 'checkOut')?.details).toEqual({ module: 'hotel.core', action: 'stay.check_out' });
+      expect(refusal(STATES['EXPIRED safe_mode'], Reservations, 'create')?.details).toEqual({ module: 'hotel.core', action: 'reservation.create' });
+    });
+
+    it('every refusal the guard can throw has its own sentence, none is the generic fallback', () => {
+      const cases: Array<[LicenseEvaluation | null, new () => object, string, boolean?]> = [
+        [null, Reservations, 'view'],
+        [STATES.INVALID, Reservations, 'view'],
+        [STATES.VALID, Reservations, 'channelView'],
+        [STATES['EXPIRED safe_mode'], Reservations, 'create'],
+        [STATES['EXPIRED hard_lock'], Reservations, 'view'],
+        [STATES.VALID, Reservations, 'view', true],
+        [{ state: 'EXPIRED', payload: payload({ subscription_status: 'suspended' }), memory }, Reservations, 'view'],
+        [STATES.VALID, Reservations, 'unannotated'],
+      ];
+      const seen = new Set<string>();
+      for (const [evaluation, cls, method, revoked] of cases) {
+        const denied = refusal(evaluation, cls, method, revoked);
+        expect(denied).not.toBeNull();
+        expect(denied!.message).not.toBe('Pristup nije dozvoljen licencom.');
+        expect(denied!.message).not.toBe(denied!.code);
+        seen.add(denied!.code);
+      }
+      expect([...seen].sort()).toEqual(
+        ['expired_hard_lock', 'invalid_license', 'licence_revoked', 'licence_suspended', 'module_not_licensed', 'not_activated', 'route_not_classified', 'safe_mode_blocked'],
+      );
+    });
   });
 
   it('@Unlicensed routes pass in every state, including not activated and INVALID', () => {

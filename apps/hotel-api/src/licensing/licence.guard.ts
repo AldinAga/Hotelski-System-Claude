@@ -1,20 +1,22 @@
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { createAccessResolver } from '@platform/licensing';
+import { createAccessResolver, type LicenseEvaluation } from '@platform/licensing';
 import { DomainError } from '../common/domain-error';
 import { LicenceService } from './licence.service';
 import { LICENSED_ACTION, UNLICENSED, type LicensedActionMeta } from './licensed-action';
 import { LOCKING_SUBSCRIPTION_STATUSES, SAFE_MODE_ALLOWED, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 const MESSAGES: Record<string, string> = {
-  not_activated: 'Instalacija još nije aktivirana.',
+  not_activated: 'Instalacija još nije aktivirana. Prvo unesite aktivacioni kod iz Centralnog admina.',
+  // details.reason says why (clock_rollback, bad_signature, ...); the recepcija screens turn it into a sentence.
   invalid_license: 'Licenca nije ispravna. Obratite se podršci.',
   module_not_licensed: 'Ovaj modul nije uključen u licencu.',
-  safe_mode_blocked: 'Licenca je istekla; u sigurnom režimu ova radnja nije dozvoljena.',
-  expired_hard_lock: 'Licenca je istekla.',
+  safe_mode_blocked: 'Licenca je istekla. U sigurnom režimu ova radnja nije dozvoljena; pregled, odjava gostiju, naplata, računi i zatvaranje dana i dalje rade.',
+  // details.licenceStatus says when the lock is really a suspended, cancelled or revoked licence.
+  expired_hard_lock: 'Licenca je istekla i sistem je zaključan. Obratite se podršci.',
   licence_suspended: 'Pretplata je suspendovana ili otkazana. Obratite se podršci.',
   licence_revoked: 'Instalacija je opozvana. Obratite se podršci.',
-  route_not_classified: 'Ova ruta nije razvrstana za licencu.',
+  route_not_classified: 'Ova radnja nije razvrstana za licencu. Obratite se podršci.',
 };
 
 function deny(code: string, details?: Record<string, unknown>): DomainError {
@@ -64,7 +66,22 @@ export class LicenceGuard implements CanActivate {
       throw deny('licence_suspended', { module, action });
     }
     const decision = this.resolve(evaluation, { module, action });
-    if (!decision.allowed) throw deny(decision.reason, { module, action });
+    if (!decision.allowed) throw deny(decision.reason, { module, action, ...this.why(decision.reason, evaluation) });
     return true;
+  }
+
+  /** Extra details only for display: why the licence is invalid, or what really locks an expired hard_lock licence. */
+  private why(reason: string, evaluation: LicenseEvaluation): Record<string, string> {
+    if (reason === 'invalid_license') {
+      // The synthesised INVALID of local refusals carries a placeholder; the snapshot has the real reason.
+      const real = this.licence.snapshot().reason;
+      return real ? { reason: real } : {};
+    }
+    if (reason !== 'expired_hard_lock' && reason !== 'safe_mode_blocked') return {};
+    if (this.licence.isRevoked()) return { licenceStatus: 'revoked' };
+    if (evaluation.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status)) {
+      return { licenceStatus: evaluation.payload.subscription_status };
+    }
+    return {};
   }
 }
