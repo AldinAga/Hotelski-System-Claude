@@ -39,6 +39,21 @@ services:
       HUB_PAYMENT_MOCK_SECRET: ''
       HUB_WEB_ORIGIN: ${HUB_WEB_ORIGIN:?HUB_WEB_ORIGIN must be set in production (public https origin of the hub)}
       HOTEL_BIND_ADDR: ${HOTEL_BIND_ADDR:?HOTEL_BIND_ADDR must be set to 127.0.0.1 in production}
+  # web and hub-web have no guard of their own. Compose stops without HOTEL_BIND_ADDR (:?), and their start command
+  # refuses any value but 127.0.0.1: it stays up doing nothing (Up (unhealthy), no crash-loop, no Container Manager mail).
+  # Compose replaces `command`, it does not append, so this works on Compose 2.20.
+  web:
+    environment:
+      HOTEL_BIND_ADDR: ${HOTEL_BIND_ADDR:?HOTEL_BIND_ADDR must be set to 127.0.0.1 in production}
+    command:
+      - sh
+      - -c
+      - '[ "$$HOTEL_BIND_ADDR" = 127.0.0.1 ] || { echo "HOTEL_BIND_ADDR must be 127.0.0.1 in production; start refused" >&2; exec sleep 2147483647; }; exec node node_modules/next/dist/bin/next start -p 3000 -H 0.0.0.0'
   hub-web:
     environment:
       HUB_ENV: production
+      HOTEL_BIND_ADDR: ${HOTEL_BIND_ADDR:?HOTEL_BIND_ADDR must be set to 127.0.0.1 in production}
+    command:
+      - sh
+      - -c
+      - '[ "$$HOTEL_BIND_ADDR" = 127.0.0.1 ] || { echo "HOTEL_BIND_ADDR must be 127.0.0.1 in production; start refused" >&2; exec sleep 2147483647; }; exec node node_modules/next/dist/bin/next start -p 3000 -H 0.0.0.0'
