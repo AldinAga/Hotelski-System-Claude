@@ -55,6 +55,19 @@ describe('CardLinkButton', () => {
     expect(screen.getByRole('button', { name: 'Pošalji novi link' })).toBeInTheDocument();
   });
 
+  // Mutation: drop link_voided from CARD_LINK_TEXT and the paid line prints "undefined" instead of the warning.
+  it('a payment on a link voided by a date change tells the front desk to check the folio', async () => {
+    mockFetch({
+      ...licence(['hotel.card_payments']),
+      'GET /api/reservations/r1/card-links': { body: [{ ...LINK, status: 'paid', paymentId: 'p1', problem: 'link_voided' }] },
+    });
+    render(<CardLinkButton reservationId="r1" reservation={RES} />);
+    const line = await screen.findByRole('status');
+    expect(line).toHaveTextContent('Plaćeno karticom: 20.000,00 RSD.');
+    expect(line).toHaveTextContent('poništen posle promene datuma');
+    expect(line).not.toHaveTextContent('undefined');
+  });
+
   it('a paid link for a cancelled reservation says so, and offers no new link', async () => {
     mockFetch({
       ...licence(['hotel.card_payments']),
