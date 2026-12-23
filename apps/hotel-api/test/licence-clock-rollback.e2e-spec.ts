@@ -115,6 +115,57 @@ describe.each(AHEAD)('clock set $days days ahead ($name) and back, then a newer 
   });
 });
 
+// When does a locked hotel ask for the licence? runHeartbeat (licence.service.ts) calls GET /v1/license only when
+// the heartbeat announces a higher revision, when the licence is past half its span (renewalDue), or while revoked.
+// It never asks because the licence is old: the Admin Panel's re-sign of a licence older than about an hour happens
+// inside GET /v1/license, which the hotel does not reach by age. These specs pin that real behaviour.
+describe('a locked hotel asks for the licence by revision or half span, not by age (e2e)', () => {
+  let fd: FrontDesk;
+
+  beforeEach(async () => {
+    fd = await startFrontDesk();
+  });
+  afterEach(() => fd.close());
+
+  const licenceFetches = () => fd.fake.requests.filter((r) => r.path.startsWith('/v1/license')).length;
+
+  it.each([
+    { name: 'a licence issued just now', ageMs: 0 },
+    { name: 'a licence issued two hours ago', ageMs: 2 * 3_600_000 },
+  ])('$name: the heartbeat under the lock makes no GET /v1/license and the lock stays', async ({ ageMs }) => {
+    if (ageMs > 0) fd.fake.setNow(new Date(Date.now() - ageMs)); // the licence is issued on the Admin Panel's clock
+    await aheadThenBack(fd, 20);
+    fd.fake.setNow(null);
+    const before = licenceFetches();
+    const service = fd.app.get(LicenceService);
+    await service.heartbeat();
+    await service.idle();
+    expect(licenceFetches()).toBe(before);
+    expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+  });
+
+  it('past half the span (15 of 30 days) the heartbeat asks, the Admin Panel renews, and the lock ends (also after a restart)', async () => {
+    await fd.reset();
+    fd.shiftLicence(20 * DAY_MS);
+    expect((await licence(fd)).state).toBe('VALID');
+    await settle(fd);
+    // The clock goes back to day 16: below the watermark of day 20, but past half the span. Both clocks agree on day 16.
+    fd.shiftLicence(16 * DAY_MS);
+    fd.fake.setNow(new Date(Date.now() + 16 * DAY_MS));
+    expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+
+    const before = licenceFetches();
+    const service = fd.app.get(LicenceService);
+    await service.heartbeat();
+    await service.idle();
+    expect(licenceFetches()).toBe(before + 1);
+    expect(await licence(fd)).toMatchObject({ state: 'VALID' });
+    const restarted = await restart(fd);
+    expect(restarted.snapshot().state).toBe('VALID');
+    await restarted.idle();
+  });
+});
+
 // The Admin Panel re-signs a licence and keeps its term (keepTerm): the same valid_until and grace_until, but
 // always a new issued_at (license-issuer.ts) and a higher revision. The library ends the watermark for a later
 // issued_at, so the installation opens again, also after a restart.
