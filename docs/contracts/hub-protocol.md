@@ -185,11 +185,15 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
   prebacuje link koji čeka uplatu u `expired` (iznos više ne odgovara boravku) i stavlja `card_link.cancel` u
   sanduče, u tok tog linka, pa stiže tek posle ACK-a za njegov `card_link.create`. Hub link tog tenanta
   (`tenant_id` iz kredencijala, `link_id` iz poruke) prebacuje iz `pending` u `cancelled` (migracija huba `0013`).
-  Stranica tada prikazuje „Hotel je povukao ovaj link.", `start` je `409 link_cancelled`, a povratni poziv za
-  takav link je `400` bez uplate (u log huba kao greška, povraćaj ručno). Licenca se proverava pre statusa, kao i
-  ranije (istekla: `403 module_not_licensed`, bez licence `404`). Plaćen, neuspeo ili istekao link ostaje kakav je,
-  ponovljena poruka i nepoznat link ne menjaju ništa; sve to je ACK. Hub ne šalje `payment.result` za povlačenje.
-  Uplata koju je hub primio pre povlačenja već je poslata kao `payment.result` `paid` i instalacija je knjiži.
+  Povlačenje zatvara samo nove pokušaje: stranica prikazuje „Hotel je povukao ovaj link.", a `start` je
+  `409 link_cancelled`. Naplata se nikad ne gubi: gost koji je već bio kod provajdera kad je povlačenje stiglo
+  plaća normalno. Hub prima `paid` povratni poziv za `cancelled` link pre isteka, link prelazi u `paid` i šalje se
+  `payment.result` `paid` (ponovljen poziv sa istom referencom je 200 bez nove poruke). Instalacija tu uplatu knjiži
+  sa oznakom `link_voided`. Važi isto pravilo isteka kao za svaki link: `paid` posle `expires_at` se ne plaća (400,
+  greška u logu huba, povraćaj ručno), a `failed` za povučen link je 400 bez promene. Licenca se proverava pre
+  statusa, kao i ranije (istekla: `403 module_not_licensed`, bez licence `404`). Plaćen, neuspeo ili istekao link
+  ostaje kakav je, ponovljena poruka i nepoznat link ne menjaju ništa; sve to je ACK. Hub ne šalje `payment.result`
+  za samo povlačenje.
 - Kompatibilnost: verzija protokola (`PROTOCOL_VERSION`) se ne šalje i nema pregovora o mogućnostima. Hub koji ne
   zna `card_link.cancel` odgovara NACK `invalid_message` (polje `type`). NACK je konačan: poruka ostaje u sandučetu
   kao neuspela (recepcija je vidi), tok linka se ne blokira, ostali tokovi idu dalje. Link na takvom hubu ostaje

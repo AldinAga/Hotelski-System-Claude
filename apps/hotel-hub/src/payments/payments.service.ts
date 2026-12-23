@@ -62,7 +62,7 @@ function minor(raw: string): number {
  * Card payment links (plan Task 14, preflight N14).
  *
  * - card_link.create from an installation stores the link (token sha256 only);
- *   card_link.cancel withdraws it while pending (then no page start, no callback pays it).
+ *   card_link.cancel withdraws it while pending (then no new start; a payment already at the provider is still taken).
  * - The guest's page reads and starts a link by its token; the tenant is the
  *   token's row. Only a tenant active with hotel.card_payments gets a page.
  * - The provider's callback is the only way to `paid`: signature first, then
@@ -102,6 +102,7 @@ export class PaymentsService {
    * Handler of card_link.cancel. Only a pending link of this tenant is cancelled (no payment.result: the installation
    * already treats it as over). Paid, failed, expired, already cancelled or unknown: nothing changes, and the message
    * is acked; a paid link's payment.result went out when it was paid. The row lock orders it with a callback.
+   * A cancel closes new attempts only (page, start); a payment already under way is still taken by callback().
    */
   async cancelLink(tx: Tx, tenantId: string, msg: CardLinkCancel): Promise<void> {
     const p = msg.payload;
@@ -167,10 +168,14 @@ export class PaymentsService {
       // Money taken for a link the hub will not pay is refunded by hand: the log is the only trace (refs only, no token).
       const refused = (why: string) =>
         this.log.error(`payment link ${l.id} (link ${l.link_id}): paid callback ${v.providerRef} ${why}; not paid, refund by hand`);
-      if (l.status !== 'pending') {
+      // Cancelled while the guest was already at the provider: the money is taken, so the link is paid and the
+      // installation posts it (flagged link_voided there). Only a paid callback, and only before the expiry (N14).
+      const takenAfterCancel = l.status === 'cancelled' && v.status === 'paid' && !l.expired;
+      if (l.status !== 'pending' && !takenAfterCancel) {
         if (v.status === 'paid') refused(`for the ${l.status} link${l.provider_ref ? ` (${l.provider_ref})` : ''}`);
         throw invalidCallback();
       }
+      if (takenAfterCancel) this.log.warn(`payment link ${l.id} (link ${l.link_id}): paid ${v.providerRef} after card_link.cancel; reported as paid`);
       // A callback after the expiry never pays (preflight N14): the link expires, keeps the provider's ref, and the installation hears it.
       if (l.expired && v.status === 'paid') refused('after the expiry');
       await this.decide(tx, l, l.expired ? 'expired' : v.status, v.providerRef);
