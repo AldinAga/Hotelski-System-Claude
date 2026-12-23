@@ -448,11 +448,13 @@ describe('licence states across every route (e2e)', () => {
       const server = fd.app.getHttpServer();
 
       const cleaner = await request(server).get('/public/cleaning/no-such-token');
-      expect([cleaner.status, cleaner.body.code]).toEqual([403, 'expired_hard_lock']);
+      // Neither cleaner.task.view nor pos.charge is in SUSPENDED_STILL_ALLOWED, so the guard answers licence_suspended
+      // before the resolver; that refusal never carried details beyond module and action.
+      expect([cleaner.status, cleaner.body.code]).toEqual([403, 'licence_suspended']);
       expect(cleaner.body.details).toEqual({ module: 'hotel.housekeeping', action: 'cleaner.task.view' });
 
       const pos = await request(server).post('/pos/charges').send({});
-      expect([pos.status, pos.body.code]).toEqual([403, 'expired_hard_lock']);
+      expect([pos.status, pos.body.code]).toEqual([403, 'licence_suspended']);
       expect(pos.body.details).toEqual({ module: 'hotel.pos_link', action: 'pos.charge' });
 
       const desk = await fd.post(`/stays/${NO_ID}/check-out`, { version: 1 });
