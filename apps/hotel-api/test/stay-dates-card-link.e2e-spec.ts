@@ -13,7 +13,9 @@ import { NOW, startFrontDesk, type FrontDesk } from './front-desk';
 //  - remove the card_link UPDATE in StayDatesService.change: "voids" and "frees the slot" fail (status stays pending,
 //    the new link is 409 card_link_pending);
 //  - drop `AND status = 'pending'` from it: "a paid link" fails (the paid link becomes expired);
-//  - drop `AND reservation_id = ...` from it: "another reservation's link" fails.
+//  - drop `AND reservation_id = ...` from it: "another reservation's link" fails;
+//  - remove the card_link.cancel enqueue (or send it on another stream): the %s cases fail on the outbox row;
+//  - enqueue it outside the voided rows (e.g. for every link of the reservation): "a paid link" fails.
 
 const MODULES = ['hotel.core', 'hotel.folio', 'hotel.card_payments'];
 
@@ -47,6 +49,11 @@ describe('change-dates and the pending card link (e2e)', () => {
     fd.sql<{ id: string; reservation_id: string; status: string; amount_minor: string; decided_at: string | null; payment_id: string | null }>(
       `SELECT id, reservation_id, status, amount_minor, decided_at, payment_id FROM card_link ORDER BY created_at`,
     );
+  const outbox = (type: string) =>
+    fd.sql<{ property_id: string; stream: string; payload: Record<string, unknown> }>(
+      `SELECT property_id, stream, payload FROM hub_outbox WHERE type = $1 ORDER BY created_at`,
+      [type],
+    );
   const voidAudits = () =>
     fd.sql<{ entity_id: string; before: Record<string, unknown>; after: Record<string, unknown>; actor_user_id: string | null }>(
       `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY created_at`,
@@ -78,6 +85,11 @@ describe('change-dates and the pending card link (e2e)', () => {
       });
       expect(audits[0].actor_user_id).not.toBeNull();
 
+      // The hub hears it in the same transaction, on the link's own stream (after its card_link.create).
+      expect(await outbox('card_link.cancel')).toEqual([
+        { property_id: propertyId, stream: `card_link:${open.body.id}`, payload: { linkId: open.body.id, reason: 'stay_dates_changed' } },
+      ]);
+
       // frees the slot: a new link is allowed and carries the amount owed after the change.
       const fresh = await link(b.reservationId);
       expect([fresh.status, fresh.body.amountMinor]).toEqual([201, newDue]);
@@ -105,6 +117,9 @@ describe('change-dates and the pending card link (e2e)', () => {
     expect(res.status).toBe(200);
     expect(await links()).toEqual([paid]);
     expect(await voidAudits()).toHaveLength(0);
+    // Nothing for the hub to withdraw; the create row proves the outbox is the one this link wrote to.
+    expect((await outbox('card_link.create')).map((r) => r.payload.linkId)).toEqual([open.body.id]);
+    expect(await outbox('card_link.cancel')).toEqual([]);
   });
 
   it("another reservation's open link is not touched", async () => {
@@ -118,6 +133,7 @@ describe('change-dates and the pending card link (e2e)', () => {
     expect(res.status).toBe(200);
     const byReservation = Object.fromEntries((await links()).map((l) => [l.reservation_id, l.status]));
     expect(byReservation).toEqual({ [mine.reservationId]: 'expired', [other.reservationId]: 'pending' });
+    expect((await outbox('card_link.cancel')).map((r) => r.payload.linkId)).toEqual([mineLink.body.id]);
   });
 
   it("another property's stay is 404 and its pending link stays pending", async () => {

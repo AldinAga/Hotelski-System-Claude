@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { type INestApplication, Logger } from '@nestjs/common';
-import type { CardLinkCreate } from '@hotel/hub-protocol';
+import type { CardLinkCancel, CardLinkCreate } from '@hotel/hub-protocol';
 import request from 'supertest';
 import { DB, type Db } from '../src/db/tokens';
 import { LICENCE_CACHE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
@@ -296,6 +296,105 @@ describe('card payments (e2e)', () => {
       await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [old.ref]);
       expect((await request(server()).get(`/v1/payments/links/${old.token}`).expect(200)).body.status).toBe('expired');
       await request(server()).post(`/v1/payments/links/${old.token}/start`).expect(409);
+    });
+  });
+
+  // card_link.cancel: the installation withdraws a pending link whose amount no longer fits the stay.
+  // Mutations that make these fail (read the failing assertion):
+  //  - the handler does nothing: "cancels" fails (status stays pending, start redirects to the mock);
+  //  - drop `AND status = 'pending'` from its UPDATE: "a paid link" fails (paid becomes cancelled);
+  //  - drop `tenant_id = ...` from its UPDATE: "tenant B" fails (A's link with the same linkId is cancelled too);
+  //  - start() checks the status before the licence (or byToken skips grants()): "licence" fails (409 instead of 403/404);
+  //  - the callback accepts a non-pending link: "cancels" fails (the paid callback pays the cancelled link).
+  describe('card_link.cancel', () => {
+    async function cancel(tenantId: string, linkId: string): Promise<void> {
+      const msg: CardLinkCancel = { id: randomUUID(), type: 'card_link.cancel', at: new Date().toISOString(), payload: { linkId, reason: 'stay_dates_changed' } };
+      await db.transaction((tx) => app.get(SyncHandlers).get('card_link.cancel')!(tx, tenantId, msg));
+    }
+    const decidedAt = async (ref: string) => (await q<{ decided_at: Date | null }>('SELECT decided_at FROM payment_link WHERE id = $1', [ref]))[0].decided_at;
+
+    it('cancels a pending link: the page says so, start is 409 link_cancelled, a later paid callback never pays it, no result', async () => {
+      const t = await tenant('hotel-a');
+      const l = await link(t);
+      // Control: before the cancel the link starts.
+      await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(200);
+
+      await cancel(t, l.linkId);
+      expect(await statusOf(l.ref)).toBe('cancelled');
+      expect(await decidedAt(l.ref)).not.toBeNull();
+      expect((await request(server()).get(`/v1/payments/links/${l.token}`).expect(200)).body).toMatchObject({ status: 'cancelled', amountMinor: AMOUNT });
+      expect((await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(409)).body.code).toBe('link_cancelled');
+
+      // The guest was already on the provider's page: the money is refused (refund by hand, from the log).
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        const cb = paid(l.ref);
+        expect((await callback(cb.headers, cb.rawBody).expect(400)).body.code).toBe('invalid_callback');
+        expect(errors.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(new RegExp(`${l.ref}.*${l.linkId}.*mock-ok.*cancelled link`))]);
+      } finally {
+        errors.mockRestore();
+      }
+      expect(await statusOf(l.ref)).toBe('cancelled');
+      expect(await results()).toEqual([]);
+      // The expiry job leaves it alone.
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [l.ref]);
+      expect(await app.get(PaymentsService).expireDue()).toBe(0);
+      expect(await results()).toEqual([]);
+    });
+
+    it('a paid link is never cancelled (stays paid, one result); a repeated cancel and an unknown link change nothing', async () => {
+      const t = await tenant('hotel-a');
+      const l = await link(t);
+      const cb = paid(l.ref);
+      await callback(cb.headers, cb.rawBody).expect(200);
+      const [{ decided_at: paidAt }] = await q<{ decided_at: Date }>('SELECT decided_at FROM payment_link WHERE id = $1', [l.ref]);
+      await cancel(t, l.linkId);
+      await cancel(t, l.linkId);
+      expect(await statusOf(l.ref)).toBe('paid');
+      expect(await decidedAt(l.ref)).toEqual(paidAt);
+      expect((await results()).map((r) => r.payload.payload.status)).toEqual(['paid']);
+
+      const other = await link(t);
+      await cancel(t, other.linkId);
+      const [{ decided_at: cancelledAt }] = await q<{ decided_at: Date }>('SELECT decided_at FROM payment_link WHERE id = $1', [other.ref]);
+      await cancel(t, other.linkId);
+      expect([await statusOf(other.ref), await decidedAt(other.ref)]).toEqual(['cancelled', cancelledAt]);
+
+      await expect(cancel(t, randomUUID())).resolves.toBeUndefined();
+      expect(await q('SELECT 1 FROM payment_link WHERE tenant_id = $1', [t])).toHaveLength(2);
+    });
+
+    it("tenant B's cancel never touches tenant A's link, even with the same linkId", async () => {
+      const a = await tenant('hotel-a');
+      const b = await tenant('hotel-b');
+      const linkId = randomUUID();
+      const la = await link(a, { linkId });
+      const lb = await link(b, { linkId });
+      await cancel(b, linkId);
+      expect([await statusOf(la.ref), await statusOf(lb.ref)]).toEqual(['pending', 'cancelled']);
+      await request(server()).post(`/v1/payments/links/${la.token}/start`).expect(200);
+    });
+
+    it.each([
+      ['expired', 200, 403, 'module_not_licensed'],
+      ['suspended', 404, 404, 'not_found'],
+    ])('licence %s: a cancelled link answers as the licence says first (no fail-open, no link_cancelled leak)', async (status, pageStatus, startStatus, startCode) => {
+      const t = await tenant('hotel-a');
+      const [{ client_id }] = await q<{ client_id: string }>('SELECT client_id FROM tenant WHERE id = $1', [t]);
+      const l = await link(t);
+      await request(server()).get(`/v1/payments/links/${l.token}`).expect(200);
+      await cancel(t, l.linkId);
+      fake.setAnswer(client_id, { status, modules: [], limits: {}, currentPeriodEnd: '2026-12-01T00:00:00.000Z', graceUntil: '2026-12-08T00:00:00.000Z' });
+      await new Promise((r) => setTimeout(r, 5));
+      const licence = app.get(TenantLicenceService);
+      licence.now = () => Date.now() + LICENCE_CACHE_MS + 1_000;
+      try {
+        const page = await request(server()).get(`/v1/payments/links/${l.token}`).expect(pageStatus);
+        if (status === 'expired') expect(page.body).toMatchObject({ status: 'cancelled', licence: 'expired' });
+        expect((await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(startStatus)).body.code).toBe(startCode);
+      } finally {
+        licence.now = Date.now;
+      }
     });
   });
 

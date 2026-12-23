@@ -44,6 +44,16 @@ describe('payment page /placanje/[token]', () => {
     expect(screen.getByRole('main')).toHaveAttribute('lang', 'en');
   });
 
+  it('a link the hotel withdrew (cancelled) says so, in both languages, and has no pay button', async () => {
+    hubAnswers(200, { ...LINK, status: 'cancelled' });
+    render(await page());
+    expect(screen.getByRole('status')).toHaveTextContent('Hotel je povukao ovaj link. Za novi link javite se hotelu.');
+    expect(screen.queryByRole('button', { name: 'Plati karticom' })).toBeNull();
+    hubAnswers(200, { ...LINK, status: 'cancelled', language: 'en' });
+    render(await page());
+    expect(screen.getByText('The hotel has withdrawn this link. Please contact the hotel for a new link.')).toBeInTheDocument();
+  });
+
   it('after a real licence expiry a pending link is shown with a notice and no pay button', async () => {
     hubAnswers(200, { ...LINK, licence: 'expired' });
     render(await page());
