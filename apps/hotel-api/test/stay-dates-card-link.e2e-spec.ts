@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PaymentResult } from '@hotel/hub-protocol';
-import { DB } from '../src/db/tokens';
+import { DB, type Db } from '../src/db/tokens';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
@@ -57,7 +57,7 @@ describe('change-dates and the pending card link (e2e)', () => {
     );
   const voidAudits = () =>
     fd.sql<{ entity_id: string; before: Record<string, unknown>; after: Record<string, unknown>; actor_user_id: string | null }>(
-      `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY created_at`,
+      `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY at, id`,
     );
 
   /** payment.result `paid` through the installation's own handler, as the hub link calls it (its own transaction). */
@@ -70,7 +70,7 @@ describe('change-dates and the pending card link (e2e)', () => {
     };
     const handler = fd.app.get(HubInboundRegistry).get('payment.result');
     if (!handler) throw new Error('no payment.result handler is registered');
-    return fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+    return fd.app.get<Db>(DB).transaction((tx) => handler(tx, propertyId, msg));
   }
   const payments = () => fd.sql<{ id: string; method: string; amount_minor: string }>(`SELECT id, method, amount_minor FROM payment`);
 
@@ -123,7 +123,7 @@ describe('change-dates and the pending card link (e2e)', () => {
     };
     const handler = fd.app.get(HubInboundRegistry).get('payment.result');
     if (!handler) throw new Error('no payment.result handler is registered');
-    await fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+    await fd.app.get<Db>(DB).transaction((tx) => handler(tx, propertyId, msg));
     const [paid] = await links();
     expect([paid.status, paid.amount_minor]).toEqual(['paid', '2000000']);
     expect(paid.payment_id).not.toBeNull();

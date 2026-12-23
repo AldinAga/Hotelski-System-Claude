@@ -95,6 +95,21 @@ export class HousekeepingService {
       ON CONFLICT (property_id, stay_id) WHERE kind = 'checkout' AND status = 'open' DO NOTHING`);
   }
 
+  /**
+   * After an in-house guest moved out of `unitId`: the unit becomes dirty and an open manual task of the stay exists
+   * for it. Not a 'checkout' task: the one-open-checkout-per-stay index would make the later check-out skip the task
+   * of the unit the guest leaves then. Does nothing without hotel.housekeeping, so the move works the same without it.
+   */
+  async onUnitVacated(tx: Tx, input: { propertyId: string; stayId: string; unitId: string }): Promise<void> {
+    if (!this.licence.isModuleEnabled(HOUSEKEEPING_MODULE)) return;
+    const { propertyId, stayId, unitId } = input;
+    const createdOn = await this.today(tx, propertyId);
+    await tx.execute(sql`UPDATE unit SET cleanliness = 'dirty' WHERE id = ${unitId} AND property_id = ${propertyId}`);
+    await tx.execute(sql`
+      INSERT INTO housekeeping_task (property_id, unit_id, stay_id, kind, created_on)
+      VALUES (${propertyId}, ${unitId}, ${stayId}, 'manual', ${createdOn}::date)`);
+  }
+
   async setCleanliness(unitId: string, body: unknown, actor: AuthUser): Promise<{ unitId: string; cleanliness: Cleanliness }> {
     if (!isUuid(unitId)) throw unitNotFound();
     const status = requireOneOf(asBody(body), 'status', CLEANLINESS);

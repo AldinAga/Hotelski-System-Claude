@@ -11,6 +11,8 @@ import { StayDatesController } from './stay-dates.controller';
 import { StayDatesService } from './stay-dates.service';
 import { StayLifecycleController } from './stay-lifecycle.controller';
 import { StayLifecycleService } from './stay-lifecycle.service';
+import { StayUnitMoveController } from './stay-unit-move.controller';
+import { StayUnitMoveService } from './stay-unit-move.service';
 
 // Check-in and check-out (Task 5): the business day (lockOpen), the folio,
 // the primary guest and, for an early departure, the inventory.
@@ -18,8 +20,8 @@ import { StayLifecycleService } from './stay-lifecycle.service';
 // and withdraws a voided card link at the hub (HubOutbox, card_link.cancel).
 @Module({
   imports: [BusinessDayModule, FolioModule, GuestPortalModule, GuestsModule, HousekeepingModule, HubLinkModule, InventoryModule, ReservationsModule],
-  controllers: [StayLifecycleController, StayDatesController],
-  providers: [StayLifecycleService, StayDatesService],
+  controllers: [StayLifecycleController, StayDatesController, StayUnitMoveController],
+  providers: [StayLifecycleService, StayDatesService, StayUnitMoveService],
   exports: [StayLifecycleService],
 })
 export class StaysModule {}

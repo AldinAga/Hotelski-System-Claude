@@ -599,7 +599,7 @@ export class ReservationsService {
   }
 
   /** 409 unit_blocked when a block of the unit overlaps [arrival, departure). Call with the unit row locked. */
-  private async assertNotBlocked(
+  async assertNotBlocked(
     tx: Tx,
     propertyId: string,
     unitId: string,
@@ -714,6 +714,10 @@ export class ReservationsService {
           throw new DomainError('stay_not_assignable', 'Boravku se ne može dodeliti jedinica u ovom stanju.', 409, {
             status: s.status,
           });
+        }
+        // A guest in the house changes unit through POST /stays/:id/move-unit, which keeps the history and the cleaning.
+        if (s.status === 'in_house') {
+          throw new DomainError('stay_in_house_use_move', 'Gost je u kući; premestite ga radnjom „Premesti”.', 409, { status: s.status });
         }
         const { rows: units } = await tx.execute<UnitRow>(
           sql`SELECT id, unit_type_id, active FROM unit WHERE id = ${unit} AND property_id = ${propertyId} FOR UPDATE`,
