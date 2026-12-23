@@ -133,8 +133,9 @@ describe('a revoked installation across the application (e2e)', () => {
     const reading200 = ['GET /guests', 'GET /units', 'GET /rate-plans', 'GET /business-day', 'GET /reservations/:id', 'GET /stays/:id/folio'];
     const readAll = async (): Promise<Record<string, Answer>> => {
       const out: Record<string, Answer> = {};
-      // The role guard runs before the licence guard: /cleaners is for owner and manager, so it is read as the manager.
-      for (const [key, path] of Object.entries(reads)) out[key] = answer(await fd.get(path, key === 'GET /cleaners' ? fd.manager : undefined));
+      // The role guard runs before the licence guard: /cleaners and /hub/status are for owner and manager, so they are read as the manager.
+      const asManager = new Set(['GET /cleaners', 'GET /hub/status']);
+      for (const [key, path] of Object.entries(reads)) out[key] = answer(await fd.get(path, asManager.has(key) ? fd.manager : undefined));
       return out;
     };
     // New work, with payloads that succeed on a licensed hotel.
@@ -434,7 +435,7 @@ describe('a revoked installation across the application (e2e)', () => {
       // Setup is finished in this hotel, so the setup routes answer 410 setup_done: the setup answer, not the licence's.
       expect([open['GET /setup/status'].status, open['GET /setup/status'].body.code]).toEqual([410, 'setup_done']);
       expect(open['GET /licence'].body).toMatchObject({ activated: true, state: 'VALID', subscriptionStatus: 'revoked' });
-      expect(open['GET /licence/details'].body.snapshot).toMatchObject({ state: 'VALID', subscriptionStatus: 'revoked' });
+      expect(open['GET /licence/details'].body).toMatchObject({ state: 'VALID', subscriptionStatus: 'revoked' });
     });
   });
 
