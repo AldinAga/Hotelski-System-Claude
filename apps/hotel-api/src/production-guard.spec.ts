@@ -306,6 +306,39 @@ describe('assertProductionConfig: HOTEL_WEB_ORIGIN', () => {
   });
 });
 
+describe('assertProductionConfig: weak HOTEL_SECRET_KEY', () => {
+  // Built at run time (secret scanners). Each is well-formed base64url of 32 bytes unless the case says otherwise.
+  const constant = (byte: number) => Buffer.alloc(32, byte).toString('base64url');
+  // 'Q' (010000) keeps the last character canonical, so this is a valid 32-byte key that is one repeated character.
+  const repeatedText = 'Q'.repeat(43);
+
+  it.each([
+    ['all-zero bytes', constant(0)],
+    ['all-0xff bytes', constant(255)],
+    ['one repeated character', repeatedText],
+  ])('refuses %s, names the variable and prints no value', (_name, value) => {
+    const env = { ...productionEnv(), HOTEL_SECRET_KEY: value };
+    expect(check(env)).toThrow(/HOTEL_SECRET_KEY je slab/);
+    expect(messageOf(env)).not.toContain(value);
+  });
+
+  it.each([
+    ['too short', randomBytes(16).toString('base64url')],
+    ['not base64url', `${randomBytes(30).toString('base64url')}!!!!`],
+    ['a placeholder word', ['change', 'me'].join('-')],
+    ['standard base64 with padding', randomBytes(32).toString('base64')],
+  ])('refuses a key that is %s without printing it', (_name, value) => {
+    const env = { ...productionEnv(), HOTEL_SECRET_KEY: value };
+    expect(check(env)).toThrow(/HOTEL_SECRET_KEY nije ispravan/);
+    expect(messageOf(env)).not.toContain(value);
+  });
+
+  it('accepts a random 32-byte key, and the same weak values outside production', () => {
+    expect(check({ ...productionEnv(), HOTEL_SECRET_KEY: randomBytes(32).toString('base64url') })).not.toThrow();
+    for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, HOTEL_SECRET_KEY: constant(0) })).not.toThrow();
+  });
+});
+
 describe('assertProductionConfig: HOTEL_BIND_ADDR', () => {
   it.each(['0.0.0.0', '192.168.1.199', '::', 'localhost'])('refuses %s in production, naming the variable', (value) => {
     expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: value })).toThrow(/HOTEL_BIND_ADDR mora biti 127\.0\.0\.1/);

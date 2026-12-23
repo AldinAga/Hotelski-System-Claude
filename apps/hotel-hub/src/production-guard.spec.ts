@@ -298,6 +298,47 @@ describe('assertHubProductionConfig: HUB_PUBLIC_URL against HUB_WEB_ORIGIN', () 
   });
 });
 
+describe('assertHubProductionConfig: weak tokens and the mock payment secret', () => {
+  // Built at run time (secret scanners).
+  const placeholders = [['change', 'me'].join('-'), 'x'.repeat(40), ['my', 'secret'].join('_'), 'DEV', ['test', 'token'].join('-')];
+
+  it.each(['HUB_INTERNAL_TOKEN', 'HUB_CENTRAL_ADMIN_TOKEN'])('refuses a placeholder or repeated %s, naming it and printing no value', (name) => {
+    for (const value of placeholders) {
+      const env = { ...productionEnv(), [name]: value };
+      expect(check(env)).toThrow(new RegExp(`${name} je slab`));
+      expect(messageOf(env)).not.toContain(value);
+    }
+  });
+
+  it('refuses a HUB_INTERNAL_TOKEN shorter than 24 characters, but only that token', () => {
+    const short = randomBytes(8).toString('base64url');
+    const env = { ...productionEnv(), HUB_INTERNAL_TOKEN: short };
+    expect(check(env)).toThrow(/HUB_INTERNAL_TOKEN je prekratak/);
+    expect(messageOf(env)).not.toContain(short);
+    // The Admin Panel token has no format this repo knows; only placeholders and repeats are refused.
+    expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: short })).not.toThrow();
+  });
+
+  it('refuses a non-empty HUB_PAYMENT_MOCK_SECRET in production, without printing it', () => {
+    const secret = randomBytes(12).toString('base64url');
+    const env = { ...productionEnv(), HUB_PAYMENT_MOCK_SECRET: secret };
+    expect(check(env)).toThrow(/HUB_PAYMENT_MOCK_SECRET mora biti prazan/);
+    expect(messageOf(env)).not.toContain(secret);
+    expect(check({ ...productionEnv(), HUB_PAYMENT_MOCK_SECRET: '' })).not.toThrow();
+  });
+
+  it('lets the same values pass in staging and development', () => {
+    for (const mode of ['staging', 'development']) {
+      const env = { ...stagingEnv(), HUB_ENV: mode, HUB_INTERNAL_TOKEN: 'x', HUB_CENTRAL_ADMIN_TOKEN: placeholders[0], HUB_PAYMENT_MOCK_SECRET: 'x' };
+      expect(check(env)).not.toThrow();
+    }
+  });
+
+  it('accepts random tokens in production', () => {
+    expect(check({ ...productionEnv(), HUB_INTERNAL_TOKEN: randomBytes(32).toString('base64url'), HUB_CENTRAL_ADMIN_TOKEN: randomBytes(24).toString('base64url') })).not.toThrow();
+  });
+});
+
 describe('assertHubProductionConfig: HOTEL_BIND_ADDR', () => {
   it.each(['0.0.0.0', '192.168.1.199', '::', 'localhost'])('refuses %s in production, naming the variable', (value) => {
     expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: value })).toThrow(/HOTEL_BIND_ADDR mora biti 127\.0\.0\.1/);
