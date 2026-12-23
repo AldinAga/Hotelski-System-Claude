@@ -51,7 +51,7 @@ describe('no-show at the close of the day and the pending card links (e2e)', () 
     );
   const voidAudits = () =>
     fd.sql<{ entity_id: string; before: Record<string, unknown>; after: Record<string, unknown> }>(
-      `SELECT entity_id, before, after FROM audit_log WHERE action = 'card_link.expired' ORDER BY created_at`,
+      `SELECT entity_id, before, after FROM audit_log WHERE action = 'card_link.expired' ORDER BY id`,
     );
   async function paid(linkId: string, amountMinor: number): Promise<void> {
     const msg: PaymentResult = {
