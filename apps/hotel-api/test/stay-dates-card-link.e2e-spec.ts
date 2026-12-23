@@ -52,6 +52,20 @@ describe('change-dates and the pending card link (e2e)', () => {
       `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY created_at`,
     );
 
+  /** payment.result `paid` through the installation's own handler, as the hub link calls it (its own transaction). */
+  function deliver(linkId: string, amountMinor: number): Promise<void> {
+    const msg: PaymentResult = {
+      id: randomUUID(),
+      type: 'payment.result',
+      at: NOW.toISOString(),
+      payload: { linkId, status: 'paid', amountMinor, providerRef: 'mock-7f3a', at: NOW.toISOString() },
+    };
+    const handler = fd.app.get(HubInboundRegistry).get('payment.result');
+    if (!handler) throw new Error('no payment.result handler is registered');
+    return fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+  }
+  const payments = () => fd.sql<{ id: string; method: string; amount_minor: string }>(`SELECT id, method, amount_minor FROM payment`);
+
   it.each([
     ['extension', '2026-11-10', '2026-11-12', '2026-11-14', 2_000_000, 4_000_000],
     ['shortening', '2026-11-10', '2026-11-13', '2026-11-11', 3_000_000, 1_000_000],
@@ -105,6 +119,26 @@ describe('change-dates and the pending card link (e2e)', () => {
     expect(res.status).toBe(200);
     expect(await links()).toEqual([paid]);
     expect(await voidAudits()).toHaveLength(0);
+  });
+
+  // The hub cannot withdraw a link, so the guest can still pay a voided one (also after a later card_link.cancel, with
+  // the payment already in flight). The money is posted, never dropped, and the front desk sees why the amount may be off.
+  // Mutation: in CardLinksService.onResult drop the `link_voided` branch of `problem` and problem stays null.
+  it('a payment on a voided link is posted (not lost) and flagged link_voided for the front desk', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    expect((await change(b.stayId, { arrival: '2026-11-10', departure: '2026-11-11', version: b.version })).status).toBe(200);
+    expect((await links())[0].status).toBe('expired');
+
+    await deliver(open.body.id, 2_000_000); // the hub still charged the old amount
+
+    const posted = await payments();
+    expect(posted).toEqual([expect.objectContaining({ method: 'card_link', amount_minor: '2000000' })]);
+    const [row] = await links();
+    expect([row.status, row.payment_id]).toEqual(['paid', posted[0].id]);
+    expect(await fd.sql(`SELECT problem FROM card_link WHERE id = $1`, [open.body.id])).toEqual([{ problem: 'link_voided' }]);
+    const list = await fd.get(`/reservations/${b.reservationId}/card-links`);
+    expect(list.body).toEqual([expect.objectContaining({ id: open.body.id, status: 'paid', problem: 'link_voided' })]);
   });
 
   it("another reservation's open link is not touched", async () => {
