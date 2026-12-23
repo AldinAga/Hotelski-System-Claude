@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { PRODUCTION_ROOT_PUBLIC_KEYS as SHARED_ROOT_KEYS } from '@hotel/hub-protocol';
 import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { assertProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, weakSecretReason } from './production-guard';
@@ -275,7 +277,9 @@ describe('assertProductionConfig: dev switches', () => {
   it('accepts a real captcha key pair and a random database password in production', () => {
     const real = ['0x4', randomBytes(10).toString('hex')].join('');
     expect(check({ ...productionEnv(), TURNSTILE_SITE_KEY: real, TURNSTILE_SECRET_KEY: real, DATABASE_URL: realUrl })).not.toThrow();
-    expect(check({ ...productionEnv(), DATABASE_URL: 'not a url' })).not.toThrow();
+    // An unreadable URL is refused in production (the guard cannot see its host) and left alone elsewhere.
+    expect(check({ ...productionEnv(), DATABASE_URL: 'not a url' })).toThrow(/nije moguće proveriti adresu baze/);
+    for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, DATABASE_URL: 'not a url' })).not.toThrow();
   });
 });
 
@@ -352,26 +356,139 @@ describe('weakSecretReason (api copy): each rule on its own', () => {
     }
   });
 
-  it('(b) a whole placeholder word in a value of at most 4 words; mutation: delete the words rule or drop the word limit', () => {
-    expect(weakSecretReason(['qwerty', 'secret', 'zzzzzz'].join('-'))).toBe('probna vrednost');
+  // Placeholder words count only when they cover at least 40% of the letters and digits.
+  it('(b) placeholder words covering most of the value; mutation: delete the coverage rule', () => {
     expect(weakSecretReason(['your', 'secret', 'internal', 'token'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['your', 'token', 'here'].join('_'))).toBe('probna vrednost');
+    expect(weakSecretReason(['my', 'secret'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['dev', 'token'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(`secret-${'Q'.repeat(6)}`)).toBe('probna vrednost'); // 6 of 12 = 50%
+  });
+
+  it('(b3) a placeholder word that covers too little is not enough; mutation: lower the threshold to "any word" (the old rule)', () => {
+    expect(weakSecretReason(`secret-${'Q'.repeat(20)}`)).toBeNull(); // 6 of 26 = 23%
+    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull(); // a word inside a longer word is not a word
     expect(weakSecretReason(['a1b2c3', 'd4e5f6', 'dev', 'g7h8i9', 'j0k1l2'].join('-'))).toBeNull();
-    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull();
   });
 
   it('(b2) the whole value without separators; mutation: delete the PLACEHOLDER_WORDS.has(whole value) test', () => {
     expect(weakSecretReason(['pass', 'word'].join('_'))).toBe('probna vrednost');
   });
 
-  // Same probability argument as in the hub spec: a random token has whole placeholder words with probability ~1e-6.
-  it('does not raise a false alarm on 1000 random 32-byte base64url keys, and HOTEL_SECRET_KEY goes through the same rule', () => {
+  // A key that looks random but holds whole placeholder words ('xxx', 'dev') between dashes, four words in all: the
+  // old rule (any listed word in a value of up to 4 words) refused it, which could stop a production start with a
+  // legitimate random key. Mutation: bring the old rule back. 43 characters, the last one canonical ('Q'), so it is a
+  // valid 32-byte key and the guard reaches the weakness check.
+  it('a random-looking key with short placeholder words inside passes (deterministic regression for the old word rule)', () => {
+    const key = `xxx-${'k3Fq9ZxLm2Rt7VbNc1'}-dev-${'Yw5HsJd8Gp4UaE3Q'}`;
+    expect(key).toHaveLength(43);
+    expect(weakSecretReason(key)).toBeNull();
+    expect(check({ ...productionEnv(), HOTEL_SECRET_KEY: key })).not.toThrow();
+  });
+
+  // Extra, not the proof: with the coverage rule a random 43-character token would need 17 or more characters made of
+  // whole placeholder words (7-9 letters each, between dashes), about 1e-30, so 1000 keys cannot fail by chance.
+  it('does not raise a false alarm on 1000 random 32-byte base64url keys', () => {
     for (let i = 0; i < 1000; i++) expect(weakSecretReason(randomBytes(32).toString('base64url'))).toBeNull();
-    // A well-formed 32-byte key (so the format check passes) whose text is a placeholder shape: refused as weak, by the word rule only.
-    const wordKey = `dev-${'Q'.repeat(39)}`;
+  });
+
+  it('HOTEL_SECRET_KEY goes through the same rule: a placeholder-heavy but well-formed key is refused as weak', () => {
+    // Mutation: delete the weakSecretReason call for the key. 'secret-token-your-here-' + 20 Q: 19 of 39 letters (49%), 43 characters.
+    const wordKey = `secret-token-your-here-${'Q'.repeat(20)}`;
     expect(wordKey).toHaveLength(43);
     const env = { ...productionEnv(), HOTEL_SECRET_KEY: wordKey };
     expect(check(env)).toThrow(/HOTEL_SECRET_KEY je slab/);
     expect(messageOf(env)).not.toContain(wordKey);
+  });
+});
+
+describe('assertProductionConfig: local or test database', () => {
+  const pw = randomBytes(12).toString('base64url');
+  const url = (host: string, db = 'hotel') => `postgres://hotel:${pw}@${host}/${db}`;
+  const bad = (reason: RegExp) => new RegExp(`DATABASE_URL nije za produkciju: ${reason.source}`);
+
+  it.each([
+    ['localhost', url('localhost:5442')],
+    ['LOCALHOST in capitals', url('LOCALHOST:5432')],
+    ['127.0.0.1', url('127.0.0.1:5432')],
+    ['another 127.x address', url('127.1.2.3:5432')],
+    ['[::1]', url('[::1]:5432')],
+    ['0.0.0.0', url('0.0.0.0:5432')],
+    ['a *.localhost name', url('db.localhost:5432')],
+  ])('refuses %s as the host in production: names the variable and the reason, prints no part of the URL', (_n, value) => {
+    const env = { ...productionEnv(), DATABASE_URL: value };
+    expect(check(env)).toThrow(bad(/lokalna adresa/));
+    const message = messageOf(env);
+    for (const part of [pw, value, new URL(value).host]) expect(message).not.toContain(part);
+  });
+
+  it.each([
+    ['hotel_test_3', url('db:5432', 'hotel_test_3')],
+    ['hotel_migrate_test', url('db:5432', 'hotel_migrate_test')],
+    // No word "test" in the name, so only the gh<run>_<attempt>_ rule can refuse it. Mutation: delete that regex.
+    ['a CI prefix', url('db:5432', 'gh123456_1_hotel')],
+    ['TEST in capitals', url('db:5432', 'Hotel_TEST')],
+  ])('refuses the test database name %s in production without printing it', (_n, value) => {
+    const env = { ...productionEnv(), DATABASE_URL: value };
+    expect(check(env)).toThrow(bad(/test baza/));
+    expect(messageOf(env)).not.toContain(new URL(value).pathname.slice(1));
+  });
+
+  it('accepts the hosts and database names production really uses (NAS compose, hotel-env.sh, hosted stack)', () => {
+    for (const value of [url('hotel-postgres-claude:5432'), url('postgres:5432'), url('db.internal.example.com:5432', 'hotel'), url('hotel-postgres-claude:5432', 'latest_hotel')]) {
+      expect(check({ ...productionEnv(), DATABASE_URL: value })).not.toThrow();
+    }
+  });
+
+  it('reads the real host names from hotel-env.sh and the hosted compose: both pass in production', () => {
+    const root = resolve(__dirname, '../../..');
+    const script = readFileSync(resolve(root, 'infrastructure/nas/hotel-env.sh'), 'utf8');
+    const hosted = readFileSync(resolve(root, 'infrastructure/hosted/docker-compose.hosted.yml'), 'utf8');
+    const nasHost = /@(hotel-postgres-claude):5432/.exec(script)?.[1];
+    const hostedHost = /DATABASE_URL: postgres:\/\/hotel:\$\{[^}]+\}@([a-z0-9-]+):5432\/(\w+)/.exec(hosted);
+    expect(nasHost).toBe('hotel-postgres-claude'); // positive control: the pattern found the line
+    expect(hostedHost?.[1]).toBe('postgres');
+    expect(check({ ...productionEnv(), DATABASE_URL: url(`${nasHost}:5432`) })).not.toThrow();
+    expect(check({ ...productionEnv(), DATABASE_URL: url(`${hostedHost?.[1]}:5432`, hostedHost?.[2]) })).not.toThrow();
+  });
+
+  it('does not apply in staging and development, and the real staging configuration still starts', () => {
+    for (const mode of ['staging', 'development']) {
+      for (const value of [url('localhost:5442'), url('db:5432', 'hotel_test_1')]) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, DATABASE_URL: value })).not.toThrow();
+    }
+    // docker-compose.yml + hotel-env.sh on the NAS: HOTEL_ENV=staging, DATABASE_URL on hotel-postgres-claude.
+    expect(check({ ...stagingEnv(), DATABASE_URL: url('hotel-postgres-claude:5432') })).not.toThrow();
+  });
+
+  // Mutation for each: use url.hostname only (the pre-review code), or delete the empty-host test, or return null from the catch.
+  it.each([
+    ['?host= overriding a service host', `postgres://hotel:${pw}@db:5432/hotel?host=${['127', '0', '0', '1'].join('.')}`, /lokalna adresa/],
+    ['?host= with a socket directory', `postgres://hotel:${pw}@db:5432/hotel?host=/var/run/postgresql`, /lokalna adresa/],
+    ['?host= with [::1] written without brackets', `postgres://hotel:${pw}@db:5432/hotel?host=::1`, /lokalna adresa/],
+    ['an empty host (PGHOST or local)', 'postgres:///hotel', /bez adrese/],
+    ['an empty ?host= over a service host', `postgres://hotel:${pw}@db:5432/hotel?host=`, /bez adrese/],
+    ['credentials and no host (unreadable for URL)', `postgres://hotel:${pw}@/hotel`, /nije moguće proveriti adresu baze/],
+    ['not a URL at all', 'not a url', /nije moguće proveriti adresu baze/],
+    ['hostaddr', `postgres://hotel:${pw}@db:5432/hotel?hostaddr=10.0.0.1`, /menja adresu ili bazu/],
+    ['service', `postgres://hotel:${pw}@db:5432/hotel?service=x`, /menja adresu ili bazu/],
+    ['dbname overriding the path', `postgres://hotel:${pw}@db:5432/hotel?dbname=hotel_test`, /menja adresu ili bazu/],
+    ['database overriding the path', `postgres://hotel:${pw}@db:5432/hotel?database=x`, /menja adresu ili bazu/],
+  ])('refuses %s in production, naming the variable, printing nothing of the URL', (_n, value, reason) => {
+    const env = { ...productionEnv(), DATABASE_URL: value };
+    expect(check(env)).toThrow(/DATABASE_URL nije za produkciju/);
+    expect(check(env)).toThrow(reason);
+    const message = messageOf(env);
+    expect(message).not.toContain(pw);
+    expect(message).not.toContain(value);
+  });
+
+  it('the same shapes pass outside production, and a service host with query-free URL still passes', () => {
+    for (const mode of ['staging', 'development']) {
+      for (const value of [`postgres://hotel:${pw}@db:5432/hotel?host=/var/run/postgresql`, 'postgres:///hotel', 'not a url']) {
+        expect(check({ ...stagingEnv(), HOTEL_ENV: mode, DATABASE_URL: value })).not.toThrow();
+      }
+    }
+    expect(check({ ...productionEnv(), DATABASE_URL: `postgres://hotel:${pw}@hotel-postgres-claude:5432/hotel?sslmode=disable` })).not.toThrow();
   });
 });
 

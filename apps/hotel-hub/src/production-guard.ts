@@ -25,15 +25,20 @@ const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
 const MIN_INTERNAL_TOKEN = 24;
 const ADMIN_SERVICE_TOKEN = /^pk_[A-Za-z0-9_-]{43}$/;
 const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token', 'your', 'here', 'insert', 'fixme', 'sample', 'demo']);
-/** A placeholder word counts only in a value of at most this many words (a random base64url token rarely has whole words between dashes). */
-const MAX_PLACEHOLDER_WORDS = 4;
+/**
+ * Placeholder words count only when they make up this share of the value's letters and digits. A random base64url token
+ * can hold a short word between '-' or '_' by chance (~1e-5 per token), but never 40% of itself (below 1e-30).
+ */
+const MIN_PLACEHOLDER_COVERAGE = 0.4;
 
 /** Why a secret is a known placeholder or one repeated character, or null. Never returns the value. */
 export function weakSecretReason(value: string): string | null {
   const v = value.trim().toLowerCase();
   if (/^(.)\1*$/.test(v)) return 'ponovljen znak';
   const words = v.split(/[^a-z0-9]+/).filter(Boolean);
-  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || (words.length <= MAX_PLACEHOLDER_WORDS && words.some((w) => PLACEHOLDER_WORDS.has(w)))) return 'probna vrednost';
+  const alnum = v.replace(/[^a-z0-9]/g, '');
+  const covered = words.filter((w) => PLACEHOLDER_WORDS.has(w)).reduce((n, w) => n + w.length, 0);
+  if (PLACEHOLDER_WORDS.has(alnum) || (alnum.length > 0 && covered / alnum.length >= MIN_PLACEHOLDER_COVERAGE)) return 'probna vrednost';
   if (/change[-_ ]?me|replace[-_ ]?me|placeholder/.test(v)) return 'probna vrednost';
   return null;
 }
@@ -62,6 +67,36 @@ function webOriginProblem(raw: string | undefined): string | null {
   return null;
 }
 
+/** What makes a database URL unfit for production, or null. Never returns any part of the URL. */
+const UNCHECKABLE_DB = 'nije moguće proveriti adresu baze (URL se ne može pročitati)';
+function localOrTestDatabase(raw: string | undefined): string | null {
+  if (!raw?.trim()) return null;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return UNCHECKABLE_DB; // e.g. postgres://user:pw@/db: pg may accept it, but its host cannot be seen here
+  }
+  // pg reads these query parameters as connection settings that replace the URL's own host or database.
+  for (const key of ['hostaddr', 'service', 'dbname', 'database']) {
+    if (url.searchParams.has(key)) return 'parametar u URL-u menja adresu ili bazu (hostaddr, service, dbname, database nisu dozvoljeni)';
+  }
+  // Effective host as pg takes it: the last ?host= wins over the authority; empty means PGHOST or local.
+  const hosts = (url.searchParams.getAll('host').pop() ?? url.hostname).split(',').map((h) => h.trim().toLowerCase().replace(/\.$/, '').replace(/^\[(.*)\]$/, '$1'));
+  if (hosts.some((h) => h === '')) return 'bez adrese (driver bi uzeo PGHOST ili lokalnu adresu)';
+  if (hosts.some((h) => h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::' || h === '0.0.0.0' || h.startsWith('127.') || h.startsWith('/'))) {
+    return 'lokalna adresa';
+  }
+  let db = '';
+  try {
+    db = decodeURIComponent(url.pathname.replace(/^\//, '')).toLowerCase();
+  } catch {
+    return UNCHECKABLE_DB;
+  }
+  // CI names: hotel_test_N, hotel_migrate_N, and gh<run>_<attempt>_ prefixes (HOTEL_TEST_DB_PREFIX).
+  if (db.split(/[^a-z0-9]+/).includes('test') || /^gh\d+_\d+_/.test(db)) return 'test baza';
+  return null;
+}
 /** True for a database URL whose password is a dev default (hotel_hub_dev); never returns the value. */
 function usesDevDbPassword(raw: string | undefined): boolean {
   if (!raw?.trim()) return false;
@@ -229,6 +264,8 @@ export function assertHubProductionConfig(
       problems.push('HUB_WEB_ORIGIN ne sadrži origin iz HUB_PUBLIC_URL (portal gosta bi dobio 403 pri prijavi dolaska); dodajte javni origin huba u HUB_WEB_ORIGIN');
     }
   }
+  const dbWhy = localOrTestDatabase(env.HUB_DATABASE_URL);
+  if (dbWhy) problems.push(`HUB_DATABASE_URL nije za produkciju: ${dbWhy} (produkcija koristi bazu na imenu servisa, ne test ni lokalnu bazu)`);
   if (usesDevDbPassword(env.HUB_DATABASE_URL)) {
     problems.push('HUB_DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }
