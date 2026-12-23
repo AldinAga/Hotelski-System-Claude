@@ -4,7 +4,14 @@
 
 import { type AriDelta, ariDeltaPayload } from './ari';
 import { fail, frame, type Obj, obj, str } from './envelope';
-import { type CardLinkCreate, cardLinkCreatePayload, type PaymentResult, paymentResultPayload } from './payments';
+import {
+  type CardLinkCancel,
+  cardLinkCancelPayload,
+  type CardLinkCreate,
+  cardLinkCreatePayload,
+  type PaymentResult,
+  paymentResultPayload,
+} from './payments';
 import {
   type PortalCheckin,
   portalCheckinPayload,
@@ -19,7 +26,7 @@ import { type SitePublish, sitePublishPayload, type SiteRollback, siteRollbackPa
 
 export { PROTOCOL_VERSION, ProtocolError, parseReply, type Ack, type Envelope, type Localized, type Nack } from './envelope';
 export type { AriDay, AriDelta } from './ari';
-export type { CardLinkCreate, PaymentResult } from './payments';
+export type { CardLinkCancel, CardLinkCreate, PaymentResult } from './payments';
 export type { CheckinGuest, PortalCheckin, PortalInvite, PortalRevoke } from './portal';
 export type { RequestNew, RequestOutcome } from './requests';
 export { PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, pinnedRootKeys } from './production-root';
@@ -42,7 +49,16 @@ export {
 } from './site';
 
 /** Messages an installation sends to the hub. */
-export type HotelToHub = AriDelta | PublicSettingsMsg | RequestOutcome | SitePublish | SiteRollback | CardLinkCreate | PortalInvite | PortalRevoke;
+export type HotelToHub =
+  | AriDelta
+  | PublicSettingsMsg
+  | RequestOutcome
+  | SitePublish
+  | SiteRollback
+  | CardLinkCreate
+  | CardLinkCancel
+  | PortalInvite
+  | PortalRevoke;
 /** Messages the hub sends to an installation. */
 export type HubToHotel = RequestNew | PaymentResult | PortalCheckin;
 
@@ -55,6 +71,7 @@ const HOTEL_TO_HUB: Record<HotelToHub['type'], PayloadReader> = {
   'site.publish': sitePublishPayload,
   'site.rollback': siteRollbackPayload,
   'card_link.create': cardLinkCreatePayload,
+  'card_link.cancel': cardLinkCancelPayload,
   'portal.invite': portalInvitePayload,
   'portal.revoke': portalRevokePayload,
 };
