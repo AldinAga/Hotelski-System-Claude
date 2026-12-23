@@ -548,14 +548,31 @@ export class ReservationsService {
   private async priceStays(tx: Tx, propertyId: string, plan: StayPlan[]): Promise<PricedStay[]> {
     const priced: PricedStay[] = [];
     for (const p of plan) {
-      const q = await this.rates.quote(tx, propertyId, p.s.ratePlanId, p.scope, p.s.arrival, p.s.departure);
-      if (!q.ok) {
-        const message = q.reason === 'closed' ? `Noć ${q.day} je zatvorena za prodaju.` : `Nema cene za noć ${q.day}.`;
-        throw new DomainError(q.reason, message, 422, { day: q.day, stay: p.i });
-      }
-      priced.push({ ...p, nights: q.nights.map((n) => ({ day: n.day, priceMinor: n.price.amount_minor })) });
+      priced.push({ ...p, nights: await this.quoteNights(tx, propertyId, p.s.ratePlanId, p.scope, p.s.arrival, p.s.departure, p.i) });
     }
     return priced;
+  }
+
+  /**
+   * The nights [arrival, departure) priced on the plan today, as book stores them; the first night that
+   * cannot be sold is 422 (closed or price_missing). `stay` is the index of the stay in a request, for the details.
+   * Prices the given range on its own, so a plan's discount by stay length counts only these nights.
+   */
+  async quoteNights(
+    tx: Tx,
+    propertyId: string,
+    ratePlanId: string,
+    scope: Scope,
+    arrival: string,
+    departure: string,
+    stay?: number,
+  ): Promise<Array<{ day: string; priceMinor: number }>> {
+    const q = await this.rates.quote(tx, propertyId, ratePlanId, scope, arrival, departure);
+    if (!q.ok) {
+      const message = q.reason === 'closed' ? `Noć ${q.day} je zatvorena za prodaju.` : `Nema cene za noć ${q.day}.`;
+      throw new DomainError(q.reason, message, 422, { day: q.day, ...(stay === undefined ? {} : { stay }) });
+    }
+    return q.nights.map((n) => ({ day: n.day, priceMinor: n.price.amount_minor }));
   }
 
   async findExternal(tx: Tx, propertyId: string, data: { channel?: string; externalId?: string }): Promise<BookResult | null> {

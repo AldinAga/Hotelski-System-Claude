@@ -144,7 +144,25 @@ export interface FrontDesk {
   raceUnderHeldDay<T>(n: number, fire: () => Array<PromiseLike<T>>): Promise<T[]>;
   /** A query on the test database (outside the app). */
   sql<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<T[]>;
+  /** The agreed nights of a stay, by day: what stay_night holds (not what an API answered). */
+  stayNights(stayId: string): Promise<Array<{ day: string; priceMinor: number }>>;
+  /**
+   * Warms PropertyContext (GET /business-day), drops property_singleton, inserts a second property with one unit
+   * type, one unit, one guest, one reservation and one in-house stay (raw SQL), runs `fn`, and in `finally` deletes
+   * every row it made and recreates the index (same pattern as gallery.e2e-spec.ts).
+   */
+  withForeignProperty<T>(fn: (foreign: ForeignProperty) => Promise<T>): Promise<T>;
   close(): Promise<void>;
+}
+
+/** A second property that exists only inside FrontDesk.withForeignProperty. Its stay is in house, 2026-11-02..04, 2 nights of 777. */
+export interface ForeignProperty {
+  propertyId: string;
+  stayId: string;
+  reservationId: string;
+  unitId: string;
+  typeId: string;
+  version: number;
 }
 
 export const DEFAULT_HOLDER = { firstName: 'Petar', lastName: 'Petrović', email: 'petar@example.com' };
@@ -322,6 +340,67 @@ export async function startFrontDesk(opts: { poolMax?: number; mail?: MailTransp
 
     async sql<T>(text: string, params?: unknown[]) {
       return (await ta.testDb.pool.query(text, params)).rows as T[];
+    },
+
+    async stayNights(stayId) {
+      const rows = await fd.sql<{ day: string; price_minor: string }>(
+        `SELECT day::text AS day, price_minor::text AS price_minor FROM stay_night WHERE stay_id = $1 ORDER BY day`,
+        [stayId],
+      );
+      return rows.map((r) => ({ day: r.day, priceMinor: Number(r.price_minor) }));
+    },
+
+    async withForeignProperty<T>(fn: (foreign: ForeignProperty) => Promise<T>): Promise<T> {
+      // PropertyContext takes the first row without ORDER BY and caches it: warm it before a second row exists.
+      const warm = await fd.get('/business-day');
+      if (warm.status !== 200) throw new Error(`front-desk: GET /business-day ${warm.status}`);
+      await app.get(PropertyContext).id();
+      await fd.sql(`DROP INDEX property_singleton`);
+      let other: string | undefined;
+      try {
+        const one = async (text: string, params: unknown[]) => (await fd.sql<{ id: string }>(text, params))[0].id;
+        other = await one(`INSERT INTO property (name) VALUES ('Drugi objekat') RETURNING id`, []);
+        const p = other;
+        const guest = await one(`INSERT INTO guest (property_id, first_name, last_name) VALUES ($1, 'Tuđ', 'Gost') RETURNING id`, [p]);
+        const plan = await one(`INSERT INTO rate_plan (property_id, code, name) VALUES ($1, 'BAR', '{"sr":"Tuđ"}') RETURNING id`, [p]);
+        const typeId = await one(`INSERT INTO unit_type (property_id, code, name, capacity) VALUES ($1, 'T', '{"sr":"Tuđ tip"}', 2) RETURNING id`, [p]);
+        const unitId = await one(`INSERT INTO unit (property_id, name, unit_type_id) VALUES ($1, 'Tuđa jedinica', $2) RETURNING id`, [p, typeId]);
+        const reservationId = await one(
+          `INSERT INTO reservation (property_id, number, source, holder_guest_id, status)
+           VALUES ($1, 'R-2026-999999', 'front_desk', $2, 'confirmed') RETURNING id`,
+          [p, guest],
+        );
+        const stayId = await one(
+          `INSERT INTO stay (property_id, reservation_id, unit_type_id, unit_id, arrival, departure, adults, children, rate_plan_id, status)
+           VALUES ($1, $2, $3, $4, '2026-11-02', '2026-11-04', 2, 0, $5, 'in_house') RETURNING id`,
+          [p, reservationId, typeId, unitId, plan],
+        );
+        await fd.sql(
+          `INSERT INTO stay_night (stay_id, property_id, day, price_minor, rate_plan_id)
+           VALUES ($1, $2, '2026-11-02', 777, $3), ($1, $2, '2026-11-03', 777, $3)`,
+          [stayId, p, plan],
+        );
+        await fd.sql(
+          `INSERT INTO inventory_day (property_id, scope_kind, scope_id, day, total, sold, blocked)
+           VALUES ($1, 'unit_type', $2, '2026-11-02', 1, 1, 0), ($1, 'unit_type', $2, '2026-11-03', 1, 1, 0)`,
+          [p, typeId],
+        );
+        const [{ version }] = await fd.sql<{ version: number }>(`SELECT version FROM reservation WHERE id = $1`, [reservationId]);
+        return await fn({ propertyId: p, stayId, reservationId, unitId, typeId, version });
+      } finally {
+        try {
+          if (other) {
+            for (const table of ['stay_unit_move', 'stay_guest', 'stay_night', 'folio', 'stay', 'reservation', 'guest', 'unit_block', 'inventory_day', 'unit', 'unit_type', 'rate_plan']) {
+              // stay_unit_move comes with a later task: skip a table that does not exist yet.
+              if (table === 'stay_unit_move' && !(await fd.sql(`SELECT to_regclass('stay_unit_move') AS t`))[0]?.['t']) continue;
+              await fd.sql(`DELETE FROM ${table} WHERE property_id = $1`, [other]);
+            }
+            await fd.sql(`DELETE FROM property WHERE id = $1`, [other]);
+          }
+        } finally {
+          await fd.sql(`CREATE UNIQUE INDEX IF NOT EXISTS property_singleton ON property ((true))`);
+        }
+      }
     },
 
     async close() {
