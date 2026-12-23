@@ -30,6 +30,8 @@ import { addDays, daysOf } from './stay-lifecycle.service';
 //   2. the unit row FOR UPDATE (a stay with a unit), before its block and overlap checks;
 //   3-4. the scope advisory lock and the inventory_day rows, through InventoryService.take,
 //      the nights of one stay in day order.
+//   5. the card_link rows of the reservation (the voiding UPDATE), after the reservation: payment.result and link
+//      issuing take reservation, then card_link, in the same order (a reversed order deadlocks).
 // No folio lock: the command only reads folio lines (posted nights).
 //
 // The preview is a GET and writes nothing: no lockOpen, no inventory_day rows, no audit.
@@ -214,7 +216,6 @@ export class StayDatesService {
         const { rows: voided } = await tx.execute<{ id: string; stay_id: string; amount_minor: string }>(sql`
           UPDATE card_link SET status = 'expired', decided_at = ${now}::timestamptz
            WHERE property_id = ${propertyId} AND reservation_id = ${r.id} AND status = 'pending'
-             AND expires_at > ${now}::timestamptz
           RETURNING id, stay_id, amount_minor::text AS amount_minor`);
         for (const l of voided) {
           await this.audit.record(tx, {

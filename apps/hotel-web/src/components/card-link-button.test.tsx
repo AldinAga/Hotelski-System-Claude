@@ -55,6 +55,19 @@ describe('CardLinkButton', () => {
     expect(screen.getByRole('button', { name: 'Pošalji novi link' })).toBeInTheDocument();
   });
 
+  // Mutation: drop link_voided from CARD_LINK_TEXT and the paid line prints "undefined" instead of the warning.
+  it('a payment on a link voided by a date change tells the front desk to check the folio', async () => {
+    mockFetch({
+      ...licence(['hotel.card_payments']),
+      'GET /api/reservations/r1/card-links': { body: [{ ...LINK, status: 'paid', paymentId: 'p1', problem: 'link_voided' }] },
+    });
+    render(<CardLinkButton reservationId="r1" reservation={RES} />);
+    const line = await screen.findByRole('status');
+    expect(line).toHaveTextContent('Plaćeno karticom: 20.000,00 RSD.');
+    expect(line).toHaveTextContent('poništen posle promene datuma');
+    expect(line).not.toHaveTextContent('undefined');
+  });
+
   it('a paid link for a cancelled reservation says so, and offers no new link', async () => {
     mockFetch({
       ...licence(['hotel.card_payments']),
@@ -63,6 +76,41 @@ describe('CardLinkButton', () => {
     render(<CardLinkButton reservationId="r1" reservation={RES} />);
     expect(await screen.findByRole('status')).toHaveTextContent('Plaćeno karticom: 20.000,00 RSD. Uplata za otkazanu rezervaciju.');
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  // Mutation: render the problem only for the latest link (the old `latest?.status === 'paid'` line alone) and the old
+  // link's warning disappears as soon as a new link is sent.
+  it('a new pending link does not hide the problem of an older paid link', async () => {
+    mockFetch({
+      ...licence(['hotel.card_payments']),
+      'GET /api/reservations/r1/card-links': {
+        body: [
+          { ...LINK, id: 'l2', createdAt: '2026-11-03T08:00:00Z' },
+          { ...LINK, id: 'l1', status: 'paid', paymentId: 'p1', problem: 'link_voided', amountMinor: 1_500_000 },
+        ],
+      },
+    });
+    render(<CardLinkButton reservationId="r1" reservation={RES} />);
+    const lines = await screen.findAllByRole('status');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toHaveTextContent(/Link je poslat gostu i čeka uplatu \(20\.000,00 RSD/);
+    expect(lines[1]).toHaveTextContent('Plaćeno karticom: 15.000,00 RSD.');
+    expect(lines[1]).toHaveTextContent('poništen posle promene datuma');
+  });
+
+  it('a paid link without a problem adds no warning line, and "undefined" is never printed', async () => {
+    mockFetch({
+      ...licence(['hotel.card_payments']),
+      'GET /api/reservations/r1/card-links': {
+        body: [
+          { ...LINK, id: 'l2' },
+          { ...LINK, id: 'l1', status: 'paid', paymentId: 'p1', problem: null },
+        ],
+      },
+    });
+    const { container } = render(<CardLinkButton reservationId="r1" reservation={RES} />);
+    expect(await screen.findAllByRole('status')).toHaveLength(1);
+    expect(container).not.toHaveTextContent('undefined');
   });
 
   it('no link yet: the send button; without hotel.card_payments nothing and no request', async () => {

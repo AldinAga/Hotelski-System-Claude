@@ -745,7 +745,9 @@ export class FolioService {
   /**
    * A card payment the hub reported paid, posted as method card_link in the
    * caller's transaction (the payment.result handler of OnlinePaymentsService,
-   * after it locked its card_link row). By analogy with chargeFromPos the key
+   * after it locked the business day, the reservation and then its card_link row;
+   * the folio comes after the card_link row, as in change-dates and link issuing,
+   * which also take the reservation before card_link). By analogy with chargeFromPos the key
    * is the link id: the same link again returns the first payment's id, never
    * a second payment. Posted on a stay in any status (money taken for a
    * cancelled reservation is still recorded). Returns null, posting nothing,

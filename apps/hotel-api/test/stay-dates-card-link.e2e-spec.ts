@@ -60,6 +60,20 @@ describe('change-dates and the pending card link (e2e)', () => {
       `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY created_at`,
     );
 
+  /** payment.result `paid` through the installation's own handler, as the hub link calls it (its own transaction). */
+  function deliver(linkId: string, amountMinor: number): Promise<void> {
+    const msg: PaymentResult = {
+      id: randomUUID(),
+      type: 'payment.result',
+      at: NOW.toISOString(),
+      payload: { linkId, status: 'paid', amountMinor, providerRef: 'mock-7f3a', at: NOW.toISOString() },
+    };
+    const handler = fd.app.get(HubInboundRegistry).get('payment.result');
+    if (!handler) throw new Error('no payment.result handler is registered');
+    return fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+  }
+  const payments = () => fd.sql<{ id: string; method: string; amount_minor: string }>(`SELECT id, method, amount_minor FROM payment`);
+
   it.each([
     ['extension', '2026-11-10', '2026-11-12', '2026-11-14', 2_000_000, 4_000_000],
     ['shortening', '2026-11-10', '2026-11-13', '2026-11-11', 3_000_000, 1_000_000],
@@ -121,6 +135,145 @@ describe('change-dates and the pending card link (e2e)', () => {
     // Nothing for the hub to withdraw; the create row proves the outbox is the one this link wrote to.
     expect((await outbox('card_link.create')).map((r) => r.payload.linkId)).toEqual([open.body.id]);
     expect(await outbox('card_link.cancel')).toEqual([]);
+  });
+
+  // The hub cannot withdraw a link, so the guest can still pay a voided one (also after a later card_link.cancel, with
+  // the payment already in flight). The money is posted, never dropped, and the front desk sees why the amount may be off.
+  // Mutation: in CardLinksService.onResult drop the `link_voided` branch of `problem` and problem stays null.
+  it('a payment on a voided link is posted (not lost) and flagged link_voided for the front desk', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    expect((await change(b.stayId, { arrival: '2026-11-10', departure: '2026-11-11', version: b.version })).status).toBe(200);
+    expect((await links())[0].status).toBe('expired');
+
+    await deliver(open.body.id, 2_000_000); // the hub still charged the old amount
+
+    const posted = await payments();
+    expect(posted).toEqual([expect.objectContaining({ method: 'card_link', amount_minor: '2000000' })]);
+    const [row] = await links();
+    expect([row.status, row.payment_id]).toEqual(['paid', posted[0].id]);
+    expect(await fd.sql(`SELECT problem FROM card_link WHERE id = $1`, [open.body.id])).toEqual([{ problem: 'link_voided' }]);
+    const list = await fd.get(`/reservations/${b.reservationId}/card-links`);
+    expect(list.body).toEqual([expect.objectContaining({ id: open.body.id, status: 'paid', problem: 'link_voided' })]);
+  });
+
+  // A link whose deadline has passed but whose status is still pending (the hub's expired has not arrived) can still be
+  // paid late at the hub, so it is voided too, and the late payment is flagged.
+  // Mutation: put `AND expires_at > now` back into the voiding UPDATE of StayDatesService.change: the link stays
+  // pending, and the late payment is posted with problem null.
+  it('a pending link past its deadline is voided by change-dates too, and its late payment is flagged link_voided', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    await fd.sql(`UPDATE card_link SET expires_at = $2::timestamptz WHERE id = $1`, [open.body.id, new Date(NOW.getTime() - 3_600_000).toISOString()]);
+    expect((await links())[0].status).toBe('pending');
+
+    expect((await change(b.stayId, { arrival: '2026-11-10', departure: '2026-11-11', version: b.version })).status).toBe(200);
+    expect((await links())[0].status).toBe('expired');
+    expect(await voidAudits()).toHaveLength(1);
+
+    await deliver(open.body.id, 2_000_000);
+    expect(await payments()).toHaveLength(1);
+    expect(await fd.sql(`SELECT status, problem FROM card_link WHERE id = $1`, [open.body.id])).toEqual([{ status: 'paid', problem: 'link_voided' }]);
+  });
+
+  // Lock order of everything that touches a reservation's card link: business day, reservation, card_link, folio.
+  // change-dates and link issuing take the reservation before card_link, so payment.result must too; the other
+  // way round they deadlock (Postgres aborts one of them).
+  // Mutation: in CardLinksService.onResult lock the card_link row before the reservation (the old order) and the
+  // NOWAIT probe below fails with 55P03 (the waiting payment.result already holds the link); the race test then
+  // fails with "deadlock detected" whenever the two interleave.
+  it('payment.result takes the reservation before the card_link row: while it waits for the reservation the link is not locked', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    const pool = fd.ta.testDb.pool;
+    const holder = await pool.connect();
+    const probe = await pool.connect();
+    let done: Promise<void> | null = null;
+    try {
+      await holder.query('BEGIN');
+      const { rows: me } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await holder.query('SELECT 1 FROM reservation WHERE id = $1 FOR UPDATE', [b.reservationId]);
+      done = deliver(open.body.id, 2_000_000);
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        const [{ waiting }] = await fd.sql<{ waiting: number }>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1`,
+          [me[0].pid],
+        );
+        if (waiting >= 1) break;
+        if (Date.now() > deadline) throw new Error('payment.result never waited for the reservation');
+        await new Promise<void>((r) => setTimeout(r, 20));
+      }
+      await probe.query('BEGIN');
+      let linkFree = true;
+      try {
+        await probe.query('SELECT 1 FROM card_link WHERE id = $1 FOR UPDATE NOWAIT', [open.body.id]);
+      } catch (err) {
+        if ((err as { code?: string }).code !== '55P03') throw err;
+        linkFree = false;
+      }
+      await probe.query('ROLLBACK');
+      expect(linkFree).toBe(true);
+    } finally {
+      await holder.query('COMMIT');
+      holder.release();
+      probe.release();
+      await done;
+    }
+    expect(await payments()).toHaveLength(1);
+  });
+
+  it('change-dates and payment.result for the same link, started together: both finish, no deadlock, one payment', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    const outcomes = await fd.raceUnderHeldDay<number | string>(2, () => [
+      change(b.stayId, { arrival: '2026-11-10', departure: '2026-11-11', version: b.version }).then((r) => r.status),
+      deliver(open.body.id, 2_000_000).then(
+        () => 200,
+        (err: unknown) => String(err),
+      ),
+    ]);
+    expect(outcomes).toEqual([200, 200]);
+    expect(await payments()).toHaveLength(1);
+    const [row] = await links();
+    expect(row.status).toBe('paid');
+    // Either order is possible; the outcome of each is fixed: change first, the payment is flagged; payment first, it is not.
+    const [{ problem }] = await fd.sql<{ problem: string | null }>(`SELECT problem FROM card_link WHERE id = $1`, [open.body.id]);
+    expect(['link_voided', null]).toContain(problem);
+  });
+
+  // A link issued while a date change commits must carry the amount after the change. The reservation lock is held by
+  // a transaction that shortens the stay (what change-dates does), the link request waits for it, the shortening
+  // commits, and only then may the amount owed be summed. Expectations are constants, not read from the link.
+  // Mutation: put the nights/paid sums back into the SELECT ... FOR UPDATE of createIn (one statement, one snapshot
+  // from before the wait): the link then asks for 2_000_000 although 1_000_000 is owed.
+  it('a link issued while a date change commits asks for the amount after the change, never the old one', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12'); // 2 nights, 2_000_000
+    const holder = await fd.ta.testDb.pool.connect();
+    let issued: Promise<{ status: number; body: { amountMinor: number } }> | null = null;
+    try {
+      await holder.query('BEGIN');
+      const { rows: me } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await holder.query('SELECT 1 FROM reservation WHERE id = $1 FOR UPDATE', [b.reservationId]);
+      issued = Promise.resolve(link(b.reservationId)).then((r) => ({ status: r.status, body: r.body }));
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        const [{ waiting }] = await fd.sql<{ waiting: number }>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1`,
+          [me[0].pid],
+        );
+        if (waiting >= 1) break;
+        if (Date.now() > deadline) throw new Error('the link request never waited for the reservation');
+        await new Promise<void>((r) => setTimeout(r, 20));
+      }
+      await holder.query(`DELETE FROM stay_night WHERE stay_id = $1 AND day = '2026-11-11'`, [b.stayId]);
+    } finally {
+      await holder.query('COMMIT');
+      holder.release();
+    }
+    const res = await issued!;
+    expect([res.status, res.body.amountMinor]).toEqual([201, 1_000_000]);
+    expect((await links()).map((l) => [l.status, l.amount_minor])).toEqual([['pending', '1000000']]);
   });
 
   it("another reservation's open link is not touched", async () => {
