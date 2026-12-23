@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
+import { DAY_MS, NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
 // Moving an in-house guest to another unit of the same type (POST /stays/:id/move-unit).
 // Every expectation is read from the database (stay, stay_unit_move, inventory_day, unit, housekeeping_task,
@@ -221,6 +221,9 @@ describe('move an in-house guest to another unit (e2e)', () => {
   it('two moves on one day, A to B to C: two rows in order, stay.unit_id is C, version + 2', async () => {
     const s = await inHouse('2026-11-02', '2026-11-05');
     const first = await move(s.stayId, { unitId: unitIds[1], version: s.version });
+    // moves() orders by moved_at; the harness clock stands still, so two moves would share one moved_at and the id (random uuid) would decide the order.
+    // Mutation: remove this line and the test fails about every other run.
+    fd.setNow(new Date(NOW.getTime() + 1000));
     const second = await move(s.stayId, { unitId: unitIds[2], version: first.body.version });
     expect([first.status, second.status]).toEqual([200, 200]);
     expect((await moves(s.stayId)).map((m) => [m.from_unit_id, m.to_unit_id, m.effective_day])).toEqual([
