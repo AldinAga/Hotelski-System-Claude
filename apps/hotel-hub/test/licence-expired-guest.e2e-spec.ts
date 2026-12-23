@@ -14,8 +14,9 @@ import { createTestApp } from './app';
 import type { TestDb } from './db';
 import { type FakeCentralAdmin, HUB_TOKEN, startFakeCentralAdmin } from './fake-central-admin';
 
-// What a GUEST can do after a real expiry of the hotel's licence (a signed `expired` answer), with the guest's own
-// requests: read what exists, and nothing else, and nothing is written. licensed-routes.e2e-spec.ts and
+// What a GUEST can do after a real expiry of the hotel's licence (a signed `expired` answer), and after a suspended or
+// `none` answer (the second test), with the guest's own requests: read what exists after an expiry, and nothing else, and
+// nothing is written. licensed-routes.e2e-spec.ts and
 // licence-lifecycle.e2e-spec.ts already pin the status of every guest route in every state, but they send `{}` to
 // the writes (a 403 before the body is read) and never look at the database. Here the writes carry bodies that
 // WOULD succeed (they do, after the renewal at the end), and every table is compared before and after.
@@ -43,7 +44,7 @@ const dayIn = (days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-describe('the guest side after the hotel licence expired (hub e2e)', () => {
+describe('the guest side after the hotel licence expired, was suspended or ended (hub e2e)', () => {
   let app: INestApplication;
   let db: TestDb;
   let fake: FakeCentralAdmin;
@@ -200,6 +201,52 @@ describe('the guest side after the hotel licence expired (hub e2e)', () => {
       const res = await a.send();
       if (!(res.status === 403 && res.body?.code === 'module_not_licensed')) wrong.push(`${a.label}: ${res.status} ${res.body?.code ?? ''}`);
     }
+    expect(wrong).toEqual([]);
+    expect(changed(before, await fingerprint())).toEqual([]);
+  });
+
+  // A suspended or `none` tenant is not an expiry: nothing is served, reads too (the portal and the payment page are
+  // 404, the site is not available), and the actions are refused before anything is stored. licensed-routes.e2e-spec.ts
+  // and licence-lifecycle.e2e-spec.ts show those answers with `{}` bodies; here the bodies are the ones that succeed
+  // when the licence is active (and do, in the renewal test below), and every table is compared before and after.
+  // Mutations: grants() in PortalService.find, PaymentsService.byToken or SitesService.resolve accepting a suspended or
+  // none answer for a 'read' (the portal, the payment page or the site answer 200 / available true, and the check-in or
+  // payment start answer 403 instead of 404); TenantModuleGuard letting the booking routes through; the booking
+  // request, the check-in or the payment start written before the licence is looked at (a table in the fingerprint changes).
+  it.each([
+    ['suspended', { status: 'suspended', modules: [], limits: {} }],
+    ['none', { status: 'none', modules: [], limits: {} }],
+  ])('after a %s answer: nothing is read, every action is refused with a body that succeeds when active, and no table changes', async (_name, closed) => {
+    // Active first: the control that the reads and the routes below exist and are served.
+    await answer(active);
+    for (const [label, send] of reads()) expect([label, (await send()).status]).toEqual([label, 200]);
+
+    await answer(closed);
+    const before = await fingerprint();
+    expect(before.payment_link).toMatch(/^1 rows/); // the link the guest asks for exists, so a 404 is the licence
+    expect(before.public_request).toMatch(/^0 rows/); // no request yet, so a stored one would show
+
+    const wrong: string[] = [];
+    const refused: Record<string, [number, string]> = {
+      'GET /v1/public/:publicKey/config': [403, 'module_not_licensed'],
+      'GET /v1/public/:publicKey/availability': [403, 'module_not_licensed'],
+      'POST /v1/public/:publicKey/requests': [403, 'module_not_licensed'],
+      'POST /v1/portal/:token/checkin': [404, 'not_found'],
+      'POST /v1/payments/links/:token/start': [404, 'not_found'],
+    };
+    expect(actions().map((a) => a.label).sort()).toEqual(Object.keys(refused).sort()); // every action of the guest is asked
+    for (const a of actions()) {
+      const res = await a.send();
+      const [status, code] = refused[a.label];
+      if (!(res.status === status && res.body?.code === code)) wrong.push(`${a.label}: wanted ${status} ${code}, got ${res.status} ${res.body?.code ?? ''}`);
+    }
+    const portal = await http().get(`/v1/portal/${portalToken}`);
+    const pay = await http().get(`/v1/payments/links/${payToken}`);
+    for (const [label, res] of [['GET /v1/portal/:token', portal], ['GET /v1/payments/links/:token', pay]] as const) {
+      if (!(res.status === 404 && res.body?.code === 'not_found')) wrong.push(`${label}: wanted 404 not_found, got ${res.status} ${res.body?.code ?? ''}`);
+    }
+    const site = await http().get(`/v1/sites/resolve?slug=${SLUG}`).set('authorization', `Bearer ${INTERNAL}`);
+    if (!(site.status === 200 && site.body.available === false)) wrong.push(`GET /v1/sites/resolve: wanted 200 available=false, got ${site.status} ${site.body?.available}`);
     expect(wrong).toEqual([]);
     expect(changed(before, await fingerprint())).toEqual([]);
   });
