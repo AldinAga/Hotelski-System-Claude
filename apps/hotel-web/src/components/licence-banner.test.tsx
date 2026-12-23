@@ -31,6 +31,23 @@ afterEach(() => {
 });
 
 describe('LicenceBanner', () => {
+  // Mutation: put role="alert" back on any of these banners -> it is an alert next to the alert of a refused action and this fails.
+  it.each([
+    ['EXPIRED safe_mode', { state: 'EXPIRED', expiryMode: 'safe_mode' }],
+    ['EXPIRED hard_lock', { state: 'EXPIRED', expiryMode: 'hard_lock' }],
+    ['suspended', { state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'suspended' }],
+    ['revoked', { state: 'VALID', subscriptionStatus: 'revoked' }],
+    ['INVALID', { state: 'INVALID', reason: 'bad_signature' }],
+    ['NOT_ACTIVATED', { state: 'NOT_ACTIVATED' }],
+    ['last day', { state: 'VALID', validUntil: UNTIL, daysLeft: 1, expiryWarning: 1 }],
+  ])('%s is one polite status, never an alert (an alert is for a refused action)', async (_name, licence) => {
+    mockFetch({ 'GET /api/licence': { body: { ...BASE, ...licence } }, 'GET /api/auth/me': { body: { role: 'owner' } } });
+    const { container } = render(<LicenceBanner />);
+    await screen.findByRole('status');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(container.querySelectorAll('[role="status"], [role="alert"], [aria-live]')).toHaveLength(1);
+  });
+
   describe('after expiry: what still works depends on the expiry mode', () => {
     it('EXPIRED safe_mode names what works (check-out, payment, documents, day close) and what does not', async () => {
       mockFetch({
@@ -38,7 +55,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'receptionist' } },
       });
       render(<LicenceBanner />);
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('status');
       expect(alert).toHaveTextContent(SAFE_MODE_TEXT);
       expect(alert).toHaveTextContent('odjava gostiju, naplata, izdavanje računa i zatvaranje dana rade');
       expect(alert).not.toHaveTextContent('zaključan');
@@ -51,7 +68,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'manager' } },
       });
       render(<LicenceBanner />);
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('status');
       expect(alert).toHaveTextContent(HARD_LOCK_TEXT);
       expect(alert).not.toHaveTextContent('sigurnom režimu');
       await waitFor(() => expect(alert).toHaveTextContent(RENEW));
@@ -103,7 +120,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'owner' } },
       });
       render(<LicenceBanner />);
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('status');
       expect(alert).toHaveTextContent(SUSPENDED_TEXT);
       expect(alert).toHaveTextContent('na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti');
       expect(alert).not.toHaveTextContent('mogu da se odjave');
@@ -116,7 +133,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'owner' } },
       });
       render(<LicenceBanner />);
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('status');
       expect(alert).toHaveTextContent(SUSPENDED_HARD_LOCK_TEXT);
       expect(alert).not.toHaveTextContent('mogu da se odjave');
       expect(alert).not.toHaveTextContent(SAFE_MODE_TEXT);
@@ -128,7 +145,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'owner' } },
       });
       const first = render(<LicenceBanner />);
-      expect(await screen.findByRole('alert')).toHaveTextContent(SAFE_MODE_TEXT);
+      expect(await screen.findByRole('status')).toHaveTextContent(SAFE_MODE_TEXT);
       first.unmount();
 
       const calls = mockFetch({
@@ -147,7 +164,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'owner' } },
       });
       render(<LicenceBanner />);
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('status');
       expect(alert).toHaveTextContent(REVOKED_TEXT);
       expect(alert).toHaveTextContent('na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti');
       expect(alert).not.toHaveTextContent('mogu da se odjave');
@@ -160,7 +177,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'owner' } },
       });
       render(<LicenceBanner />);
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('status');
       expect(alert).toHaveTextContent(REVOKED_HARD_LOCK_TEXT);
       expect(alert).not.toHaveTextContent('mogu da se odjave');
     });
@@ -171,7 +188,7 @@ describe('LicenceBanner', () => {
         'GET /api/auth/me': { body: { role: 'owner' } },
       });
       render(<LicenceBanner />);
-      expect(await screen.findByRole('alert')).toHaveTextContent(REVOKED_TEXT);
+      expect(await screen.findByRole('status')).toHaveTextContent(REVOKED_TEXT);
     });
   });
 
@@ -195,7 +212,7 @@ describe('LicenceBanner', () => {
   ])('INVALID with reason %s says what is wrong', async (reason, text) => {
     mockFetch({ 'GET /api/licence': { body: { ...BASE, state: 'INVALID', reason } } });
     render(<LicenceBanner />);
-    expect(await screen.findByRole('alert')).toHaveTextContent(text);
+    expect(await screen.findByRole('status')).toHaveTextContent(text);
   });
 
   it('never mentions the last contact: that line is only on the licence page', async () => {
@@ -233,7 +250,7 @@ describe('LicenceBanner', () => {
         },
       });
       render(<LicenceBanner />);
-      expect(await screen.findByRole('alert')).toHaveTextContent(
+      expect(await screen.findByRole('status')).toHaveTextContent(
         'Poslednja provera licence 21.12.2026 10:00 nije uspela: Centralni admin nije bio dostupan. Sledeća provera oko 21.12.2026 10:10.',
       );
     });
@@ -289,7 +306,7 @@ describe('LicenceBanner', () => {
         },
       });
       render(<LicenceBanner />);
-      expect(await screen.findByRole('alert')).not.toHaveTextContent('Poslednja provera');
+      expect(await screen.findByRole('status')).not.toHaveTextContent('Poslednja provera');
     });
   });
 
@@ -326,11 +343,11 @@ describe('LicenceBanner', () => {
       expect(status).not.toHaveTextContent(TELL);
     });
 
-    it('last day: "less than 24 hours" with the time, an alert that cannot be hidden', async () => {
+    it('last day: "less than 24 hours" with the time, a status that cannot be hidden', async () => {
       warn(1, 1, 'manager');
       window.localStorage.setItem(DISMISS_KEY, `1:${dayInZone(new Date())}`);
       render(<LicenceBanner />);
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('status');
       expect(alert).toHaveTextContent('Licenca ističe za manje od 24 sata (31.12.2026 11:00).');
       expect(alert).not.toHaveTextContent('1 dan');
       await waitFor(() => expect(alert).toHaveTextContent(RENEW));
@@ -424,7 +441,7 @@ describe('LicenceBanner', () => {
       expect(index).toBeGreaterThanOrEqual(0);
       const tick = setIntervalSpy.mock.calls[index][0] as () => void;
       act(() => tick());
-      expect(await screen.findByRole('alert')).toHaveTextContent(SAFE_MODE_TEXT);
+      expect(await screen.findByRole('status')).toHaveTextContent(SAFE_MODE_TEXT);
       expect(licenceCalls(calls)).toBe(2);
       const handle = setIntervalSpy.mock.results[index].value;
       unmount();
@@ -439,7 +456,7 @@ describe('LicenceBanner', () => {
       act(() => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
-      expect(await screen.findByRole('alert')).toHaveTextContent(SAFE_MODE_TEXT);
+      expect(await screen.findByRole('status')).toHaveTextContent(SAFE_MODE_TEXT);
     });
 
     it('a tab that turns hidden does not ask', async () => {

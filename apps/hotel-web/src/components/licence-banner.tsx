@@ -115,7 +115,8 @@ function LastAttempt({ renewal }: { renewal: LicenceSnapshot['renewal'] }) {
  * asked again every 5 minutes and when the tab becomes visible: 14, 7 and 1 day
  * before expiry a warning (the first two can be hidden until the next day, the
  * last one cannot), in GRACE until when everything still works, when EXPIRED
- * what still works. Each says who has to act.
+ * what still works. Each says who has to act. Every state is a polite status: role="alert" belongs to the
+ * refusal of an action on the screen, so the banner never doubles it.
  */
 export function LicenceBanner() {
   const [licence, setLicence] = useState<LicenceSnapshot | null>(null);
@@ -159,7 +160,7 @@ export function LicenceBanner() {
   // Revoked installation: the signed licence may still be valid, so this comes before its state.
   if (isRevoked(licence)) {
     return (
-      <div role="alert" className="banner expired">
+      <div role="status" className="banner expired">
         {licenceSentence(licence)}
       </div>
     );
@@ -171,7 +172,7 @@ export function LicenceBanner() {
       const text = expiresIn(licence.daysLeft, licence.validUntil);
       if (warning === 1) {
         return (
-          <div role="alert" className="banner expired">
+          <div role="status" className="banner expired">
             {text}
             <WhatToDo />
             <LastAttempt renewal={licence.renewal} />
@@ -216,7 +217,7 @@ export function LicenceBanner() {
       );
     case 'EXPIRED':
       return (
-        <div role="alert" className="banner expired">
+        <div role="status" className="banner expired">
           {licenceSentence(licence)}
           <WhatToDo />
           <LastAttempt renewal={licence.renewal} />
@@ -224,13 +225,13 @@ export function LicenceBanner() {
       );
     case 'INVALID':
       return (
-        <div role="alert" className="banner expired">
+        <div role="status" className="banner expired">
           {licenceSentence(licence)}
         </div>
       );
     case 'NOT_ACTIVATED':
       return (
-        <div role="alert" className="banner expired">
+        <div role="status" className="banner expired">
           {MESSAGES.not_activated}
         </div>
       );
