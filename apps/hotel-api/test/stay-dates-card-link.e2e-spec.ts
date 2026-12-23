@@ -207,6 +207,40 @@ describe('change-dates and the pending card link (e2e)', () => {
     expect(['link_voided', null]).toContain(problem);
   });
 
+  // A link issued while a date change commits must carry the amount after the change. The reservation lock is held by
+  // a transaction that shortens the stay (what change-dates does), the link request waits for it, the shortening
+  // commits, and only then may the amount owed be summed. Expectations are constants, not read from the link.
+  // Mutation: put the nights/paid sums back into the SELECT ... FOR UPDATE of createIn (one statement, one snapshot
+  // from before the wait): the link then asks for 2_000_000 although 1_000_000 is owed.
+  it('a link issued while a date change commits asks for the amount after the change, never the old one', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12'); // 2 nights, 2_000_000
+    const holder = await fd.ta.testDb.pool.connect();
+    let issued: Promise<{ status: number; body: { amountMinor: number } }> | null = null;
+    try {
+      await holder.query('BEGIN');
+      const { rows: me } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await holder.query('SELECT 1 FROM reservation WHERE id = $1 FOR UPDATE', [b.reservationId]);
+      issued = Promise.resolve(link(b.reservationId)).then((r) => ({ status: r.status, body: r.body }));
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        const [{ waiting }] = await fd.sql<{ waiting: number }>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1`,
+          [me[0].pid],
+        );
+        if (waiting >= 1) break;
+        if (Date.now() > deadline) throw new Error('the link request never waited for the reservation');
+        await new Promise<void>((r) => setTimeout(r, 20));
+      }
+      await holder.query(`DELETE FROM stay_night WHERE stay_id = $1 AND day = '2026-11-11'`, [b.stayId]);
+    } finally {
+      await holder.query('COMMIT');
+      holder.release();
+    }
+    const res = await issued!;
+    expect([res.status, res.body.amountMinor]).toEqual([201, 1_000_000]);
+    expect((await links()).map((l) => [l.status, l.amount_minor])).toEqual([['pending', '1000000']]);
+  });
+
   it("another reservation's open link is not touched", async () => {
     const mine = await fd.bookStay(target, '2026-11-10', '2026-11-12');
     const other = await fd.bookStay(second, '2026-11-10', '2026-11-12');
