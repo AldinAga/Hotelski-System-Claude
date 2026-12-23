@@ -252,4 +252,36 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
       client.release();
     }
   });
+
+  it('0035: stay_unit_move exists and is empty after the migration of 1a data; a move between two units is accepted, the same unit twice is not', async () => {
+    const { rows: count } = await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM stay_unit_move`);
+    expect(count[0].n).toBe(0);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const insert = (from: string, to: string) =>
+        client.query(
+          `INSERT INTO stay_unit_move (property_id, stay_id, from_unit_id, to_unit_id, effective_day, moved_at)
+           VALUES ($1, $2, $3, $4, '2026-11-02', '2026-11-02T08:00:00Z')`,
+          [seed.propertyId, seed.pastStayId, from, to],
+        );
+      await client.query('SAVEPOINT s');
+      await expect(insert(seed.unitIds[0], seed.unitIds[0])).rejects.toMatchObject({ constraint: 'stay_unit_move_distinct_units' });
+      await client.query('ROLLBACK TO SAVEPOINT s');
+      expect((await insert(seed.unitIds[0], seed.unitIds[1])).rowCount).toBe(1);
+      // The keys are composite (property_id, ...) plus the plain key to property; compared sorted so the collation of the catalog does not matter.
+      const { rows: defs } = await client.query<{ def: string }>(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'stay_unit_move'::regclass AND contype = 'f' ORDER BY 1`,
+      );
+      expect(defs.map((d) => d.def).sort()).toEqual([
+        'FOREIGN KEY (property_id) REFERENCES property(id)',
+        'FOREIGN KEY (property_id, from_unit_id) REFERENCES unit(property_id, id)',
+        'FOREIGN KEY (property_id, stay_id) REFERENCES stay(property_id, id)',
+        'FOREIGN KEY (property_id, to_unit_id) REFERENCES unit(property_id, id)',
+      ].sort());
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
 });
