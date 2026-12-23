@@ -8,6 +8,7 @@ import request from 'supertest';
 import WebSocket from 'ws';
 import { DB } from '../src/db/tokens';
 import { CentralAdminClient } from '../src/licensing/central-admin.client';
+import { PortalRateLimit } from '../src/portal/portal.controller';
 import { RateLimiter } from '../src/public-api/rate-limit';
 import { LICENCE_CACHE_MS, TenantLicenceService } from '../src/licensing/tenant-licence.service';
 import { SyncService } from '../src/sync/sync.service';
@@ -191,9 +192,11 @@ describe('the lifecycle of a tenant licence on the hub (e2e)', () => {
    * the reads say `licence: 'expired'`. Everything else is as licensed-routes.e2e-spec.ts pins it.
    */
   async function routes(kind: Kind): Promise<void> {
-    // The public routes allow 5 requests a minute per (ip, key) in real time; this spec calls POST /requests about ten
-    // times within one real minute (the hub clock moves, the limiter's does not), so each call starts a fresh window.
+    // The public routes allow 5 requests a minute per (ip, key) and the portal 10 check-ins per ip, in real time; this
+    // spec calls those routes about ten times within one real minute (the hub clock moves, the limiters' do not), so
+    // every round starts with fresh windows. These are the only two limiters in the hub (grep "clear(): void").
     app.get(RateLimiter).clear();
+    app.get(PortalRateLimit).clear();
     const http = () => request(app.getHttpServer());
     const bearer = { authorization: `Bearer ${INTERNAL}` };
     const A = kind === 'active';
