@@ -92,6 +92,23 @@ describe('ReservationDetail', () => {
     );
   });
 
+  // Suspended subscription: reservation.view, unit.view and business_day.view are locked (licence_suspended).
+  it('a suspended subscription shows its message instead of a blank page or a raw error', async () => {
+    mockFetch(
+      routes('EXPIRED', {
+        [`GET /api/reservations/${RES}`]: apiError(403, 'licence_suspended'),
+        'GET /api/unit-types': apiError(403, 'licence_suspended'),
+        'GET /api/units': apiError(403, 'licence_suspended'),
+        'GET /api/business-day': apiError(403, 'licence_suspended'),
+      }),
+    );
+    render(<ReservationDetail id={RES} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Pretplata je suspendovana ili otkazana. Obratite se podršci.');
+    expect(alert).not.toHaveTextContent(/licence_suspended|403/);
+    expect(screen.queryByText('Učitavanje…')).toBeNull();
+  });
+
   it('a one-night stay reads "1 noć", a longer one "6 noći"', async () => {
     const oneNight = { ...RESERVATION.stays[0], id: 's2', arrival: '2026-11-10', departure: '2026-11-11', totalMinor: 1_000_000 };
     mockFetch(

@@ -149,6 +149,17 @@ describe('Poslovni dan: the open day', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Došlo je do greške. Pokušajte ponovo.');
     expect(screen.queryByRole('button', { name: /^Zatvori dan/ })).toBeNull();
   });
+
+  // Suspended subscription: the read of the open day is locked (business_day.view is not in SUSPENDED_STILL_ALLOWED),
+  // so the screen says why in words and offers no close it could not show; docs/contracts/admin-panel.md.
+  it('a suspended subscription locks the read: the message, no raw error, no close button', async () => {
+    setup([VIEW], { 'GET /api/business-day': apiError(403, 'licence_suspended') }, 'EXPIRED');
+    render(<BusinessDayPage />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Pretplata je suspendovana ili otkazana. Obratite se podršci.');
+    expect(alert).not.toHaveTextContent(/licence_suspended|403/);
+    expect(screen.queryByRole('button', { name: /^Zatvori dan/ })).toBeNull();
+  });
 });
 
 describe('Poslovni dan: blockers and when closing is possible', () => {

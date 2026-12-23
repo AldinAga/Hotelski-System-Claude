@@ -13,6 +13,7 @@ export class PublicCleanerController {
   constructor(private readonly cleaning: PublicCleanerService) {}
 
   @Get()
+  @LicensedAction('hotel.housekeeping', 'cleaner.task.view')
   @Header('Cache-Control', 'no-store')
   tasks(@Param('token') token: string): Promise<{ cleaner: string; tasks: CleanerTaskView[] }> {
     return this.cleaning.openTasks(token);

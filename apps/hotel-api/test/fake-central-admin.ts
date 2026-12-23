@@ -451,6 +451,8 @@ export async function startFakeCentralAdmin(): Promise<FakeCentralAdmin> {
       if (!inst) return refuse(res, 401, 'request_unauthenticated', 'Potpis zahteva nije ispravan.');
 
       if (rec.method === 'GET' && url.pathname === '/v1/license') {
+        // The real guard answers a revoked installation on every signed route, the licence fetch included.
+        if (forcedRefusal) return refuse(res, forcedRefusal.status, forcedRefusal.code, 'Forced by the test.');
         if (licenceFault === 'unavailable') return send(res, 503, { code: 'unavailable', message: 'down' });
         // refreshDue: the only place a lease is renewed.
         const p = inst.envelope.payload;

@@ -115,6 +115,7 @@ describe('GET /licence/details (e2e)', () => {
       validUntil: record.envelope.payload.valid_until,
       graceUntil: record.envelope.payload.grace_until,
       expiryMode: record.envelope.payload.expiry_mode,
+      subscriptionStatus: record.envelope.payload.subscription_status,
       modules: ['hotel.core'],
       limits: [
         { key: 'rooms', limit: 5, used: 3 },
@@ -209,6 +210,7 @@ describe('GET /licence/details (e2e)', () => {
       validUntil: null,
       graceUntil: null,
       expiryMode: null,
+      subscriptionStatus: null,
       modules: [],
       limits: [],
       lastContactAt: null,
@@ -268,6 +270,7 @@ describe('GET /licence/details (e2e)', () => {
       validUntil: payload.valid_until,
       graceUntil: payload.grace_until,
       expiryMode: 'safe_mode',
+      subscriptionStatus: payload.subscription_status,
       daysLeft,
       expiryWarning: expiryWarningFor(daysLeft),
     };

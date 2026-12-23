@@ -5,7 +5,7 @@ import { DomainError } from '../common/domain-error';
 import { LicenceGuard } from './licence.guard';
 import type { LicenceService } from './licence.service';
 import { LicensedAction, Unlicensed } from './licensed-action';
-import { SAFE_MODE_ALLOWED } from './safe-mode';
+import { SAFE_MODE_ALLOWED, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 // Routes as a controller would declare them.
 class Reservations {
@@ -23,6 +23,20 @@ class Reservations {
   open(): void {}
 
   unannotated(): void {}
+}
+
+class InHouse {
+  @LicensedAction('hotel.core', 'stay.check_out')
+  checkOut(): void {}
+}
+
+// The cleaners controller: the class action is cleaner.manage, rotate and deactivate override it.
+@LicensedAction('hotel.core', 'cleaner.manage')
+class Cleaners {
+  create(): void {}
+
+  @LicensedAction('hotel.core', 'cleaner.link.revoke')
+  rotate(): void {}
 }
 
 @Unlicensed()
@@ -64,18 +78,18 @@ const STATES: Record<string, LicenseEvaluation | null> = {
   'not activated': null,
 };
 
-function guardFor(evaluation: LicenseEvaluation | null): LicenceGuard {
-  const licence = { evaluation: () => evaluation } as unknown as LicenceService;
+function guardFor(evaluation: LicenseEvaluation | null, revoked = false): LicenceGuard {
+  const licence = { evaluation: () => evaluation, isRevoked: () => revoked } as unknown as LicenceService;
   return new LicenceGuard(new Reflector(), licence);
 }
 
 /** 'allow' or the 403 code the guard answered with. */
-function decide(evaluation: LicenseEvaluation | null, cls: new () => object, method: string): string {
+function decide(evaluation: LicenseEvaluation | null, cls: new () => object, method: string, revoked = false): string {
   const handler = (cls.prototype as Record<string, () => void>)[method];
   const ctx = new ExecutionContextHost([{}, {}], cls as never, handler);
   ctx.setType('http');
   try {
-    return guardFor(evaluation).canActivate(ctx) === true ? 'allow' : 'returned false';
+    return guardFor(evaluation, revoked).canActivate(ctx) === true ? 'allow' : 'returned false';
   } catch (err) {
     if (err instanceof DomainError && err.status === 403) return err.code;
     throw err;
@@ -106,6 +120,59 @@ describe('LicenceGuard', () => {
     const expired = STATES['EXPIRED safe_mode'];
     expect(decide(expired, Reservations, 'view')).toBe('allow');
     expect(decide(expired, Reservations, 'create')).toBe('safe_mode_blocked');
+  });
+
+  // A suspended or cancelled subscription evaluates as EXPIRED but is not an expiry: reading is locked too.
+  // Only the in-house actions (SUSPENDED_STILL_ALLOWED) keep their old answer, whatever the expiry_mode says.
+  it.each(['suspended', 'cancelled'] as const)('%s subscription: reading and changes are 403 licence_suspended, in-house actions keep working', (status) => {
+    for (const expiry_mode of ['safe_mode', 'hard_lock'] as const) {
+      const evaluation: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: status, expiry_mode }), memory };
+      expect(decide(evaluation, Reservations, 'view')).toBe('licence_suspended');
+      expect(decide(evaluation, Reservations, 'create')).toBe('licence_suspended');
+      expect(decide(evaluation, Reservations, 'open')).toBe('allow');
+      expect(decide(evaluation, InHouse, 'checkOut')).toBe(expiry_mode === 'safe_mode' ? 'allow' : 'expired_hard_lock');
+    }
+  });
+
+  // Revoked by the Admin Panel: the signed licence itself may still say VALID, the stored revocation locks it.
+  it('revoked: reading and changes are 403 licence_revoked even on a VALID licence, @Unlicensed and in-house actions as when suspended', () => {
+    const valid = STATES.VALID;
+    expect(decide(valid, Reservations, 'view', true)).toBe('licence_revoked');
+    expect(decide(valid, Reservations, 'create', true)).toBe('licence_revoked');
+    expect(decide(valid, Reservations, 'open', true)).toBe('allow');
+    expect(decide(valid, InHouse, 'checkOut', true)).toBe('allow');
+    const hardLock: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ expiry_mode: 'hard_lock' }), memory };
+    expect(decide(hardLock, InHouse, 'checkOut', true)).toBe('expired_hard_lock');
+    expect(decide(valid, Reservations, 'view', false)).toBe('allow');
+  });
+
+  it('an ordinary expiry and past_due are not a suspension: reading stays in safe mode', () => {
+    const expired: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: 'active' }), memory };
+    expect(decide(expired, Reservations, 'view')).toBe('allow');
+    const pastDue: LicenseEvaluation = { state: 'VALID', payload: payload({ subscription_status: 'past_due' }), memory };
+    expect(decide(pastDue, Reservations, 'view')).toBe('allow');
+  });
+
+  // The public cleaner link stays readable after a real expiry, so cutting it off must too; issuing a link must not.
+  it.each([
+    ['VALID', 'allow', 'allow'],
+    ['EXPIRED safe_mode', 'safe_mode_blocked', 'allow'],
+    ['EXPIRED hard_lock', 'expired_hard_lock', 'expired_hard_lock'],
+  ])('%s: cleaner.manage %s, cleaner.link.revoke %s', (state, manage, revoke) => {
+    expect(decide(STATES[state], Cleaners, 'create')).toBe(manage);
+    expect(decide(STATES[state], Cleaners, 'rotate')).toBe(revoke);
+  });
+
+  it('a suspended subscription keeps the cleaner link revocation locked too (hard)', () => {
+    for (const expiry_mode of ['safe_mode', 'hard_lock'] as const) {
+      const evaluation: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: 'suspended', expiry_mode }), memory };
+      expect(decide(evaluation, Cleaners, 'rotate')).toBe('licence_suspended');
+    }
+  });
+
+  it('SUSPENDED_STILL_ALLOWED is only the in-house actions and a subset of SAFE_MODE_ALLOWED', () => {
+    expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual(['business_day.close', 'folio.document', 'folio.pay', 'stay.check_out']);
+    for (const action of SUSPENDED_STILL_ALLOWED) expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
   });
 
   it('module not in the licence: 403 module_not_licensed even in safe mode', () => {
@@ -148,12 +215,16 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view and the three read-only report actions', () => {
+  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links) and cleaner.link.revoke', () => {
     expect([...SAFE_MODE_ALLOWED].sort()).toEqual(
       [
         'business_day.close',
         'business_day.view',
         'calendar.view',
+        'card_link.view',
+        'cleaner.link.revoke',
+        'cleaner.task.view',
+        'cleaner.view',
         'company.view',
         'folio.document',
         'folio.pay',
@@ -161,12 +232,14 @@ describe('LicenceGuard', () => {
         'gallery.view',
         'guest.view',
         'hk.view',
+        'hub.view',
         'ical.view',
         'ips.view',
         'legal_profile.view',
         'maint.view',
         'message.view',
         'portal.view',
+        'pos.device.view',
         'rate.view',
         'report.occupancy',
         'report.revenue',
@@ -178,10 +251,11 @@ describe('LicenceGuard', () => {
         'stay.check_out',
         'unit.view',
         'user.view',
+        'widget.view',
       ],
     );
     // Changes that are not legal or operational necessities stay out (plan Task 3; phase 3: request.decide is blocked).
-    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'maint.manage', 'company.manage', 'invoice.issue', 'sef.submit', 'hub.manage', 'request.decide', 'widget.manage', 'gallery.manage', 'site.edit', 'site.publish', 'card_link.create', 'portal.manage', 'ical.refresh', 'ical.manage', 'ical.convert']) {
+    for (const action of ['stay.check_in', 'guest.manage', 'folio.charge', 'folio.correct', 'settings.manage', 'legal_profile.manage', 'message.resend', 'hk.update', 'maint.manage', 'company.manage', 'invoice.issue', 'sef.submit', 'hub.manage', 'request.decide', 'widget.manage', 'gallery.manage', 'site.edit', 'site.publish', 'card_link.create', 'portal.manage', 'ical.refresh', 'ical.manage', 'ical.convert', 'cleaner.manage', 'cleaner.task', 'pos.device.manage', 'pos.charge', 'pos.in_house']) {
       expect(SAFE_MODE_ALLOWED.has(action)).toBe(false);
     }
   });

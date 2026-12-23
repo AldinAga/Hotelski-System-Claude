@@ -23,9 +23,11 @@ export interface LicenceRecord {
   updatedAt: Date;
   /** The last 200 of the Centralni admin to a heartbeat; null before the first. */
   lastContactAt: Date | null;
+  /** When the centre said installation_revoked; null while it has not. */
+  revokedAt: Date | null;
 }
 
-export type ActivationRecord = Omit<LicenceRecord, 'updatedAt' | 'lastContactAt'>;
+export type ActivationRecord = Omit<LicenceRecord, 'updatedAt' | 'lastContactAt' | 'revokedAt'>;
 
 /** What the update lane keeps between beats and restarts (H7, H20). */
 export interface UpdateState {
@@ -71,7 +73,15 @@ export class LicenceStore {
       memory: row.memory as VerifierMemory,
       updatedAt: row.updatedAt,
       lastContactAt: row.lastContactAt,
+      revokedAt: row.revokedAt,
     };
+  }
+
+  /** Remembers the revocation; the earliest time is kept. */
+  async markRevoked(at: Date): Promise<void> {
+    await this.db
+      .update(installationLicence)
+      .set({ revokedAt: sql`coalesce(${installationLicence.revokedAt}, ${at.toISOString()}::timestamptz)` });
   }
 
   /** Inserts the row; a row already there is 409 already_activated. */
@@ -94,12 +104,12 @@ export class LicenceStore {
   /**
    * Replaces licence and memory together, unless the stored licence has a
    * higher revision (a slower concurrent refresh must not roll it back).
-   * Returns whether the row was written.
+   * A new signed licence also lifts a revocation (revoked_at). Returns whether the row was written.
    */
   async saveLicence(envelope: LicenseEnvelope, memory: VerifierMemory): Promise<boolean> {
     const rows = await this.db
       .update(installationLicence)
-      .set({ envelope, memory, updatedAt: sql`now()` })
+      .set({ envelope, memory, revokedAt: null, updatedAt: sql`now()` })
       .where(sql`(${installationLicence.envelope} -> 'payload' ->> 'revision')::bigint <= ${envelope.payload.revision}`)
       .returning({ id: installationLicence.singleton });
     return rows.length > 0;

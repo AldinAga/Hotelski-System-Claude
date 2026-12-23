@@ -101,6 +101,7 @@ describe('LicenceService', () => {
       validUntil: record!.envelope.payload.valid_until,
       graceUntil: record!.envelope.payload.grace_until,
       expiryMode: 'hard_lock',
+      subscriptionStatus: record!.envelope.payload.subscription_status,
       daysLeft: 30,
       expiryWarning: null,
     });
@@ -269,6 +270,57 @@ describe('LicenceService', () => {
         lastAttemptAt: new Date(half + MIN).toISOString(),
         ok: false,
         error: 'unavailable',
+      });
+    });
+
+    describe('revocation (403 installation_revoked)', () => {
+      const revokedAt = async () =>
+        (await t.pool.query<{ revoked_at: Date | null }>('SELECT revoked_at FROM installation_licence')).rows[0].revoked_at;
+
+      it('another 403 code does not revoke, and does not lift an existing revocation', async () => {
+        const { half } = await activated();
+        at(half + MIN);
+        fake.setRefusal({ status: 403, code: 'forbidden_something' });
+        await service.heartbeat();
+        expect(service.isRevoked()).toBe(false);
+        expect(await revokedAt()).toBeNull();
+
+        fake.setRefusal({ status: 403, code: 'installation_revoked' });
+        at(half + 2 * MIN);
+        await service.heartbeat();
+        expect(service.isRevoked()).toBe(true);
+        const stored = await revokedAt();
+        expect(stored).not.toBeNull();
+
+        fake.setRefusal({ status: 403, code: 'forbidden_something' });
+        at(half + 3 * MIN);
+        await service.heartbeat();
+        expect(service.isRevoked()).toBe(true);
+        expect((await revokedAt())?.getTime()).toBe(stored!.getTime());
+        expect(service.snapshot().subscriptionStatus).toBe('revoked');
+      });
+
+      it('the fetch that lifts a revocation is not held back by an earlier failed fetch backoff', async () => {
+        const { half } = await activated();
+        // A failed fetch starts the 5 minute backoff.
+        fake.setLicenceFault('unavailable');
+        at(half + MIN);
+        await service.heartbeat();
+        expect(requestsTo('/v1/license')).toHaveLength(1);
+
+        fake.setLicenceFault(null);
+        fake.setRefusal({ status: 403, code: 'installation_revoked' });
+        at(half + 2 * MIN);
+        await service.heartbeat();
+        expect(service.isRevoked()).toBe(true);
+
+        // The centre answers again, one minute later, still inside the backoff: the new licence is fetched at once.
+        fake.setRefusal(null);
+        at(half + 3 * MIN);
+        await service.heartbeat();
+        expect(requestsTo('/v1/license')).toHaveLength(2);
+        expect(service.isRevoked()).toBe(false);
+        expect(await revokedAt()).toBeNull();
       });
     });
   });

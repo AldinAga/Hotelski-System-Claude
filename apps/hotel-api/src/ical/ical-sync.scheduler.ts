@@ -193,6 +193,8 @@ export class IcalSyncScheduler implements OnModuleDestroy {
 
   /** Whether the licence allows pulling at all: the same resolver as the route guard, for the job and the manual refresh. */
   private pullsAllowed(): boolean {
+    // A revoked installation still evaluates VALID (the signed licence is untouched), so the guard's rule is not enough.
+    if (this.licence.isRevoked()) return false;
     const evaluation = this.licence.evaluation();
     const decision = evaluation ? this.resolve(evaluation, { module: ICAL_MODULE, action: 'ical.refresh' }) : null;
     return decision !== null && decision.allowed;

@@ -23,6 +23,7 @@ export class PosDevicesController {
   }
 
   @Get()
+  @LicensedAction(POS_LINK_MODULE, 'pos.device.view')
   list(): Promise<PosDeviceView[]> {
     return this.pos.listDevices();
   }

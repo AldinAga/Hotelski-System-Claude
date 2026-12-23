@@ -50,4 +50,29 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'report.occupancy',
   'report.revenue',
   'report.tax',
+  // Real expiry only (owner decision 22.12.2026, "reading stays after expiry"): the lists of the settings screens and
+  // the cleaner's own task list are read only; the matching *.manage, cleaner.task (done), card_link.create stay blocked.
+  'cleaner.view',
+  'cleaner.task.view',
+  'hub.view',
+  'pos.device.view',
+  'widget.view',
+  'card_link.view',
+  // Real expiry only: the public cleaner link stays readable (cleaner.task.view), so the owner must be able to cut it
+  // off. Only the routes that rotate or deactivate a token; issuing a link and every other change stay blocked.
+  'cleaner.link.revoke',
 ]);
+
+// A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"
+// does not apply). Only what the guest already in the house needs is left as it was, until the owner decides
+// otherwise (docs/contracts/admin-panel.md, open question): check-out, payment, documents and closing the day.
+// These still go through the normal resolver, so the licence's own expiry_mode and modules apply to them.
+export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
+  'stay.check_out',
+  'folio.pay',
+  'folio.document',
+  'business_day.close',
+]);
+
+/** subscription_status values that lock the licence whatever its dates (the library evaluates them as EXPIRED). */
+export const LOCKING_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set(['suspended', 'cancelled']);

@@ -199,7 +199,7 @@ export class PublicCleanerService {
   }
 
   async openTasks(token: string): Promise<{ cleaner: string; tasks: CleanerTaskView[] }> {
-    this.requireModule();
+    this.requireModule(true);
     const cleaner = await this.resolve(token);
     if (!cleaner) throw notFound();
     const propertyId = await this.property.id();
@@ -256,9 +256,13 @@ export class PublicCleanerService {
     });
   }
 
-  /** The route guard already refuses an unlicensed module; this keeps the service closed on its own. */
-  private requireModule(): void {
-    if (!this.licence.isModuleEnabled(HOUSEKEEPING_MODULE)) {
+  /**
+   * The route guard already refuses an unlicensed module; this keeps the service closed on its own. Reading
+   * (`readOnly`) also works after expiry (the guard has let cleaner.task.view through); changes need VALID or GRACE.
+   */
+  private requireModule(readOnly = false): void {
+    const ok = readOnly ? this.licence.licenceIncludes(HOUSEKEEPING_MODULE) : this.licence.isModuleEnabled(HOUSEKEEPING_MODULE);
+    if (!ok) {
       throw new DomainError('module_not_licensed', 'Ovaj modul nije uključen u licencu.', 403);
     }
   }

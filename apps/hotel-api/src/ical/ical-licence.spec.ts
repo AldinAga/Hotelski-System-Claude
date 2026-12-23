@@ -70,7 +70,7 @@ const expired = (modules: string[], over: Partial<LicensePayload> = {}): License
 const INVALID: LicenseEvaluation = { state: 'INVALID', reason: 'bad_signature' };
 
 function decide(evaluation: LicenseEvaluation | null, cls: Controller, method: string): string {
-  const licence = { evaluation: () => evaluation } as unknown as LicenceService;
+  const licence = { evaluation: () => evaluation, isRevoked: () => false } as unknown as LicenceService;
   const ctx = new ExecutionContextHost([{}, {}], cls as never, handlerOf(cls, method));
   ctx.setType('http');
   try {
@@ -101,11 +101,11 @@ describe('iCal routes and the licence (owner decisions 3 and 4)', () => {
       expect(decide(state(s, WITHOUT), cls, method)).toBe('module_not_licensed');
       expect(decide(state(s, WITH), cls, method)).toBe('allow');
     }
-    // Expired, and a suspended or cancelled subscription (the signed licence evaluates to EXPIRED): safe mode keeps
-    // only the reading routes, hard lock none; a licence without the module is refused first.
-    for (const e of [expired(WITH), expired(WITH, { subscription_status: 'suspended' })]) {
-      expect(decide(e, cls, method)).toBe(action === 'ical.view' ? 'allow' : 'safe_mode_blocked');
-    }
+    // A real expiry: safe mode keeps only the reading routes, hard lock none; a licence without the module is refused first.
+    expect(decide(expired(WITH), cls, method)).toBe(action === 'ical.view' ? 'allow' : 'safe_mode_blocked');
+    // A suspended or cancelled subscription (the signed licence evaluates to EXPIRED) is not an expiry: it locks reading too.
+    expect(decide(expired(WITH, { subscription_status: 'suspended' }), cls, method)).toBe('licence_suspended');
+    expect(decide(expired(WITH, { subscription_status: 'cancelled' }), cls, method)).toBe('licence_suspended');
     expect(decide(expired(WITHOUT), cls, method)).toBe('module_not_licensed');
     expect(decide(expired(WITH, { expiry_mode: 'hard_lock' }), cls, method)).toBe('expired_hard_lock');
   });
@@ -115,7 +115,7 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
   const NOW = new Date('2026-12-20T10:00:00Z');
   const ZERO = { pulled: 0, reconciled: 0, exported: 0 };
 
-  function build(evaluation: LicenseEvaluation | null) {
+  function build(evaluation: LicenseEvaluation | null, revoked = false) {
     const dbCall = jest.fn();
     const propertyId = jest.fn().mockRejectedValue(new DomainError('property_missing', 'x', 409));
     const scheduler = new IcalSyncScheduler(
@@ -123,7 +123,7 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
       () => NOW,
       {} as never,
       { id: propertyId } as never,
-      { evaluation: () => evaluation } as never,
+      { evaluation: () => evaluation, isRevoked: () => revoked } as never,
       {} as never,
       {} as never,
       {} as never,
@@ -132,25 +132,28 @@ describe('IcalSyncScheduler licence check (owner decisions 3 and 4)', () => {
     return { scheduler, dbCall, propertyId };
   }
 
-  const refused: Array<[string, LicenseEvaluation | null]> = [
-    ['not activated', null],
-    ['invalid', INVALID],
-    ['no hotel.channels (valid)', state('VALID', WITHOUT)],
-    ['no hotel.channels (grace)', state('GRACE', WITHOUT)],
-    ['expired, safe mode', expired(WITH)],
-    ['expired, hard lock', expired(WITH, { expiry_mode: 'hard_lock' })],
-    ['suspended subscription', expired(WITH, { subscription_status: 'suspended' })],
+  // The third value is "revoked": a revoked installation still evaluates VALID, only isRevoked() says no. Every row
+  // carries all three values: jest.each hands the callback a trailing done() when a row is shorter than its parameters.
+  const refused: Array<[string, LicenseEvaluation | null, boolean]> = [
+    ['revoked installation (signed licence still VALID with hotel.channels)', state('VALID', WITH), true],
+    ['not activated', null, false],
+    ['invalid', INVALID, false],
+    ['no hotel.channels (valid)', state('VALID', WITHOUT), false],
+    ['no hotel.channels (grace)', state('GRACE', WITHOUT), false],
+    ['expired, safe mode', expired(WITH), false],
+    ['expired, hard lock', expired(WITH, { expiry_mode: 'hard_lock' }), false],
+    ['suspended subscription', expired(WITH, { subscription_status: 'suspended' }), false],
   ];
 
-  it.each(refused)('%s: the job does not even look for the property, nothing is pulled or written', async (_name, evaluation) => {
-    const { scheduler, dbCall, propertyId } = build(evaluation);
+  it.each(refused)('%s: the job does not even look for the property, nothing is pulled or written', async (_name, evaluation, revoked) => {
+    const { scheduler, dbCall, propertyId } = build(evaluation, revoked);
     expect(await scheduler.runOnce(NOW)).toEqual(ZERO);
     expect(propertyId).not.toHaveBeenCalled();
     expect(dbCall).not.toHaveBeenCalled();
   });
 
-  it.each(refused)('%s: the manual refresh is refused with 403 licence_expired_refresh before any lookup', async (_name, evaluation) => {
-    const { scheduler, dbCall, propertyId } = build(evaluation);
+  it.each(refused)('%s: the manual refresh is refused with 403 licence_expired_refresh before any lookup', async (_name, evaluation, revoked) => {
+    const { scheduler, dbCall, propertyId } = build(evaluation, revoked);
     await expect(scheduler.refreshNow('3f0c7f4e-1b1d-4c43-9a49-7d2f4d3b6a10')).rejects.toMatchObject({
       code: 'licence_expired_refresh',
       status: 403,

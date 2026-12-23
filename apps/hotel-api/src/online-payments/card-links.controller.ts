@@ -6,16 +6,14 @@ import { LicensedAction } from '../licensing/licensed-action';
 import { CARD_PAYMENTS, CardLinksService, type CardLinkView } from './card-links.service';
 
 // Module hotel.card_payments, the front desk (owner, manager, receptionist).
-// The list carries card_link.create too: the plan's action list (Task 16 pins
-// it) has no view action for this module, so the status is not readable in
-// safe mode, where sending is blocked as well.
+// The list is card_link.view (readable after expiry, owner decision); sending is card_link.create and is blocked.
 @Controller('reservations/:id')
 @Roles('owner', 'manager', 'receptionist')
 export class CardLinksController {
   constructor(private readonly links: CardLinksService) {}
 
   @Get('card-links')
-  @LicensedAction(CARD_PAYMENTS, 'card_link.create')
+  @LicensedAction(CARD_PAYMENTS, 'card_link.view')
   list(@Param('id') id: string): Promise<CardLinkView[]> {
     return this.links.list(id);
   }

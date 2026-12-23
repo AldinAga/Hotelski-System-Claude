@@ -58,7 +58,7 @@ export class OnlineSettingsController {
   constructor(private readonly widget: WidgetSettingsService) {}
 
   @Get()
-  @LicensedAction(BOOKING_ENGINE, 'widget.manage')
+  @LicensedAction(BOOKING_ENGINE, 'widget.view')
   get(): Promise<OnlineSettings> {
     return this.widget.get();
   }

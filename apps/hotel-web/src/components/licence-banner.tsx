@@ -17,6 +17,8 @@ export interface LicenceSnapshot {
   graceUntil?: string;
   /** safe_mode: after graceUntil a short list of actions stays (safe-mode.ts in hotel-api); hard_lock: none. */
   expiryMode?: string;
+  /** suspended and cancelled lock reading too (hotel-api licence.guard.ts); the other values change nothing here. */
+  subscriptionStatus?: string | null;
   /** VALID only: whole days until validUntil, rounded up. */
   daysLeft?: number;
   /** VALID only: 14, 7 or 1 once that many days (or fewer) are left; null before. */
@@ -38,6 +40,38 @@ export const SAFE_MODE_TEXT =
 // hard_lock: the guard refuses every licensed route; only sign-in and this notice work.
 export const HARD_LOCK_TEXT =
   'Licenca je istekla i sistem je zaključan: ne rade ni pregled ni bilo koja radnja, osim prijave i ovog obaveštenja.';
+// Suspended or cancelled subscription: not an expiry, so viewing is locked too. With safe_mode only the guests already in
+// the house can still be checked out, paid, documented and the day closed (SUSPENDED_STILL_ALLOWED in hotel-api
+// safe-mode.ts); with hard_lock the guard refuses those as well (expired_hard_lock).
+export const SUSPENDED_TEXT =
+  'Pretplata je suspendovana ili otkazana. Pregled i nove radnje ne rade. Odjava, naplata i zatvaranje dana su na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti dok se pretplata ne obnovi. Obratite se podršci.';
+export const SUSPENDED_HARD_LOCK_TEXT =
+  'Pretplata je suspendovana ili otkazana i sistem je zaključan: ne rade ni pregled ni bilo koja radnja, ni odjava ni naplata. Obratite se podršci.';
+
+// Revoked installation (hotel-api reports subscriptionStatus "revoked"): locked like a suspended subscription, whatever
+// the signed licence says, until the Admin Panel issues a new licence.
+export const REVOKED_TEXT =
+  'Instalacija je opozvana. Pregled i nove radnje ne rade. Odjava, naplata i zatvaranje dana su na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti dok se licenca ne obnovi. Obratite se podršci.';
+
+export const REVOKED_HARD_LOCK_TEXT =
+  'Instalacija je opozvana i sistem je zaključan: ne rade ni pregled ni bilo koja radnja, ni odjava ni naplata. Obratite se podršci.';
+
+export function isRevoked(licence: { subscriptionStatus?: string | null }): boolean {
+  return licence.subscriptionStatus === 'revoked';
+}
+
+/**
+ * Revoked and also expired in hard_lock: the guard then refuses even the in-house actions (expired_hard_lock).
+ * A revoked licence that is still VALID or GRACE keeps them whatever its expiry mode says (licence.guard.ts).
+ */
+export function isRevokedHardLock(licence: { state: string; expiryMode?: string | null; subscriptionStatus?: string | null }): boolean {
+  return isRevoked(licence) && licence.state === 'EXPIRED' && licence.expiryMode !== 'safe_mode';
+}
+
+/** True for a subscription the Admin Panel suspended or cancelled (the licence then evaluates as EXPIRED). */
+export function isSuspended(licence: { state: string; subscriptionStatus?: string | null }): boolean {
+  return licence.state === 'EXPIRED' && (licence.subscriptionStatus === 'suspended' || licence.subscriptionStatus === 'cancelled');
+}
 const GRACE_THEN_SAFE =
   'a zatim prelazi u siguran režim: pregled, odjava, naplata, računi i zatvaranje dana i dalje rade, a nove rezervacije, prijave gostiju i zaduženja ne.';
 const GRACE_THEN_LOCK = 'a zatim se zaključava: neće raditi ni pregled ni bilo koja radnja.';
@@ -140,6 +174,14 @@ export function LicenceBanner() {
   }, [justHidden]);
 
   if (!licence) return null;
+  // Revoked installation: the signed licence may still be valid, so this comes before its state.
+  if (isRevoked(licence)) {
+    return (
+      <div role="alert" className="banner expired">
+        {licenceSentence(licence)}
+      </div>
+    );
+  }
   switch (licence.state) {
     case 'VALID': {
       const warning = licence.expiryWarning;
@@ -220,8 +262,11 @@ export function licenceSentence(licence: {
   state: LicenceSnapshot['state'];
   graceUntil?: string | null;
   expiryMode?: string | null;
+  subscriptionStatus?: string | null;
   reason?: string | null;
 }): string {
+  if (isRevoked(licence)) return isRevokedHardLock(licence) ? REVOKED_HARD_LOCK_TEXT : REVOKED_TEXT;
+  if (isSuspended(licence)) return licence.expiryMode === 'safe_mode' ? SUSPENDED_TEXT : SUSPENDED_HARD_LOCK_TEXT;
   const safeMode = licence.expiryMode === 'safe_mode';
   switch (licence.state) {
     case 'GRACE': {

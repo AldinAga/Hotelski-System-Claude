@@ -47,6 +47,8 @@ export const MESSAGES: Record<string, string> = {
   safe_mode_blocked:
     'Licenca je istekla. U sigurnom režimu ova radnja nije dozvoljena; pregled, odjava gostiju, naplata, računi i zatvaranje dana i dalje rade.',
   expired_hard_lock: 'Licenca je istekla. Obratite se podršci.',
+  licence_suspended: 'Pretplata je suspendovana ili otkazana. Obratite se podršci.',
+  licence_revoked: 'Instalacija je opozvana. Obratite se podršci.',
   invalid_license: 'Licenca nije ispravna. Obratite se podršci.',
   module_not_licensed: 'Ovaj modul nije uključen u licencu.',
   route_not_classified: 'Ova radnja nije razvrstana za licencu. Obratite se podršci.',
