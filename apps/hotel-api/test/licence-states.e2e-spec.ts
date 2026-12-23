@@ -46,6 +46,7 @@ S POST /business-day/close
 S GET /business-days
 S GET /business-days/:day
 S GET /calendar
+S GET /front-desk/board
 S GET /companies
 S GET /companies/:id
 B POST /companies
