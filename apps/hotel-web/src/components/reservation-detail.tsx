@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, send } from '@/lib/api';
+import { api, ApiError, send } from '@/lib/api';
 import { formatDate, formatDay, formatRsd, nightsBetween, nightsLabel } from '@/lib/format';
 import { messageFor } from '@/lib/messages';
 import {
@@ -87,20 +87,29 @@ export function ReservationDetail({ id }: { id: string }) {
     }
   }
 
-  /** POST /stays/:id/assign-unit with the version this screen read; the page is read again either way. */
-  async function moveStay(stayId: string, unitId: string, assigned: boolean) {
+  /**
+   * A guest in the house moves through POST /stays/:id/move-unit (assign-unit refuses it with 409
+   * stay_in_house_use_move); every other stay uses assign-unit. Both take the version this screen
+   * read, and the page is read again either way.
+   */
+  async function moveStay(stayId: string, unitId: string, assigned: boolean, inHouse: boolean) {
     if (!r) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await api(`/stays/${stayId}/assign-unit`, send('POST', { unitId, version: r.version }));
+      await api(`/stays/${stayId}/${inHouse ? 'move-unit' : 'assign-unit'}`, send('POST', { unitId, version: r.version }));
       const name = names.units.get(unitId)?.name ?? '';
       setNotice(assigned ? `Boravak je premešten na jedinicu ${name}.` : `Boravku je dodeljena jedinica ${name}.`);
     } catch (err) {
       // version_conflict, unit_taken, unit_blocked, …: the dictionary message,
       // then the current state (new version, where the stay really is).
-      setError(messageFor(err));
+      // The dictionary's stay_not_in_house is worded for check-out, so a refused move gets its own text.
+      setError(
+        inHouse && err instanceof ApiError && err.code === 'stay_not_in_house'
+          ? 'Jedinica se menja samo prijavljenom gostu. Osvežite prikaz.'
+          : messageFor(err),
+      );
     } finally {
       await load().catch(() => undefined);
       setBusy(false);
@@ -190,7 +199,7 @@ export function ReservationDetail({ id }: { id: string }) {
                         (u) => u.unitTypeId === s.unitTypeId && (u.active || u.id === s.unitId),
                       )}
                       disabled={busy || readOnly}
-                      onMove={(unitId) => void moveStay(s.id, unitId, s.unitId !== null)}
+                      onMove={(unitId) => void moveStay(s.id, unitId, s.unitId !== null, s.status === 'in_house')}
                     />
                   )}
                   <StayActions
