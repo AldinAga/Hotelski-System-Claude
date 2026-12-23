@@ -185,9 +185,12 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 - `HOTEL_WEB_ORIGIN` / `HUB_WEB_ORIGIN` je prazan, ima `http`, zvezdicu, putanju ili nije lista origin-a (isto pravilo kao CSRF u `http.ts`, uz obavezan https).
 
 Tajne i tokeni: `HOTEL_SECRET_KEY` mora biti kanonski base64url od tačno 32 bajta (isto pravilo kao `SecretBox.fromEnv`) i ne sme biti
-ponovljen znak ni konstantni bajtovi. `HUB_INTERNAL_TOKEN` i `HUB_CENTRAL_ADMIN_TOKEN` ne smeju biti poznata probna vrednost
-(`changeme`, `secret`, `password`, `test`, `dev`, `example`, `replace`, `todo`, `xxx`...) ni ponovljen znak; `HUB_INTERNAL_TOKEN` ima
-najmanje 24 znaka (preporuka 32 nasumična bajta). Za token Admin Panela format nije poznat, pa nema donje granice dužine.
+ponovljen znak ni konstantni bajtovi. `HUB_INTERNAL_TOKEN` (i `HOTEL_SECRET_KEY`) ne sme biti ponovljen znak ni poznata probna vrednost:
+cela reč (`changeme`, `secret`, `password`, `test`, `dev`, `your`, `here`, `insert`, `token`...) u vrednosti od najviše 4 reči razdvojenih
+`-`, `_` ili razmakom, ili `change-me`, `replace-me`, `placeholder` bilo gde. `HUB_INTERNAL_TOKEN` ima najmanje 24 znaka (preporuka 32 nasumična
+bajta). Nasumičan base64url token retko ima cele reči između crtica (verovatnoća oko 1e-6 po tokenu; test proverava 1000 tokena).
+`HUB_CENTRAL_ADMIN_TOKEN` mora biti oblika servisnog tokena Admin Panela, `pk_` i još 43 znaka base64url (regex je kopiran iz
+`service-token.guard.ts` Admin Panela, ne uvozi se), a deo posle `pk_` ne sme biti ponovljen znak.
 `HUB_PAYMENT_MOCK_SECRET` mora biti prazan. Poruke imenuju promenljivu, nikad vrednost.
 
 Šta nije pokriveno i zašto:
