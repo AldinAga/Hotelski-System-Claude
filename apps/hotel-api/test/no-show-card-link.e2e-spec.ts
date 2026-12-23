@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PaymentResult } from '@hotel/hub-protocol';
-import { DB } from '../src/db/tokens';
+import { DB, type Db } from '../src/db/tokens';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { DEFAULT_HOLDER, NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
@@ -62,7 +62,7 @@ describe('no-show at the close of the day and the pending card links (e2e)', () 
     };
     const handler = fd.app.get(HubInboundRegistry).get('payment.result');
     if (!handler) throw new Error('no payment.result handler is registered');
-    await fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+    await fd.app.get<Db>(DB).transaction((tx) => handler(tx, propertyId, msg));
   }
 
   it('voids the pending link of the no-show stay: expired, audit no_show, card_link.cancel on its stream', async () => {
