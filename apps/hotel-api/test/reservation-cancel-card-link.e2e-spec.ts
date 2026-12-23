@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PaymentResult } from '@hotel/hub-protocol';
-import { DB } from '../src/db/tokens';
+import { DB, type Db } from '../src/db/tokens';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
@@ -50,7 +50,7 @@ describe('reservation cancel and its pending card links (e2e)', () => {
     );
   const voidAudits = () =>
     fd.sql<{ entity_id: string; before: Record<string, unknown>; after: Record<string, unknown>; actor_user_id: string | null }>(
-      `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY created_at`,
+      `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY at, id`,
     );
 
   it('voids the pending link: expired with a decision time, audit with the reason, card_link.cancel on its stream', async () => {
@@ -84,7 +84,7 @@ describe('reservation cancel and its pending card links (e2e)', () => {
     };
     const handler = fd.app.get(HubInboundRegistry).get('payment.result');
     if (!handler) throw new Error('no payment.result handler is registered');
-    await fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+    await fd.app.get<Db>(DB).transaction((tx) => handler(tx, propertyId, msg));
     expect(await statusOf(open.body.id)).toBe('paid');
 
     const res = await cancel(b.reservationId);

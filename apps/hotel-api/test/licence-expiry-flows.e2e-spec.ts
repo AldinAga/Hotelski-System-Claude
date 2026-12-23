@@ -1,3 +1,5 @@
+import { LicenceService } from '../src/licensing/licence.service';
+import { changedTables, fingerprint } from './db-fingerprint';
 import { DAY_MS, DEFAULT_HOLDER, startFrontDesk, type FrontDesk } from './front-desk';
 
 // The route-by-route table (licence-states.e2e-spec.ts) only proves the guard lets a request in or refuses it.
@@ -11,6 +13,10 @@ describe('an expired licence in a running hotel (e2e)', () => {
 
   beforeAll(async () => {
     fd = await startFrontDesk();
+  });
+  afterEach(() => {
+    // The fake Admin Panel is shared; a suspension must not reach the next test.
+    fd.fake.setLicence({ subscription_status: 'active' });
   });
   afterAll(() => fd.close());
 
@@ -134,5 +140,114 @@ describe('an expired licence in a running hotel (e2e)', () => {
     // The screen that says why still answers.
     expect((await fd.get('/health')).status).toBe(200);
     expect((await fd.get('/licence')).body).toMatchObject({ state: 'EXPIRED', expiryMode: 'hard_lock' });
+  });
+
+  // A suspended subscription is not an expiry: reading is locked too (licence_suspended), and only the four in-house
+  // actions keep what they had, decided by the expiry_mode (SUSPENDED_STILL_ALLOWED; open question for the owner in
+  // docs/contracts/admin-panel.md). licence-states.e2e-spec.ts pins the codes with zero ids; licence-lifecycle step 3
+  // sends empty bodies. Here the requests are real work on a house, as licence-revoked.e2e-spec.ts does for a revocation.
+  describe('a suspended subscription', () => {
+    /** The Admin Panel suspends the subscription; the next heartbeat brings the signed lease. */
+    async function suspend(): Promise<void> {
+      fd.fake.setLicence({ subscription_status: 'suspended' });
+      const licence = fd.app.get(LicenceService);
+      await licence.heartbeat();
+      await licence.idle();
+      expect((await fd.get('/licence')).body).toMatchObject({ state: 'EXPIRED', subscriptionStatus: 'suspended' });
+    }
+    const answer = (res: { status: number; body: { code?: string } }) => [res.status, res.body.code];
+
+    // Mutations: LOCKING_SUBSCRIPTION_STATUSES emptied (reading answers 200 and the sales answer safe_mode_blocked);
+    // SUSPENDED_STILL_ALLOWED losing check-out, folio.pay or folio.document (that request becomes licence_suspended);
+    // a handler that writes before the guard answers (counts change).
+    it('safe_mode: reading and new work are 403 licence_suspended and write nothing; check-out, payment and the document still work', async () => {
+      // Not prepaid: check-out needs a zero balance, so the guest settles exactly what the preview says.
+      const guest = await house({ expiry_mode: 'safe_mode' }, '2026-11-03', false);
+      const incoming = await fd.bookStay({ typeId, planId, unitId: unitIds[1] }, '2026-11-02', '2026-11-03');
+      // Control: before the suspension the same reads are plain 200s, so the refusal below is the licence.
+      for (const path of ['/guests', `/stays/${guest.stayId}/folio`]) expect([path, (await fd.get(path)).status]).toEqual([path, 200]);
+      await suspend();
+      const before = (await counts())[0];
+      const quiet = await fingerprint(fd);
+      expect(Object.keys(quiet).length).toBeGreaterThan(30); // not vacuous: the whole schema was read
+
+      const refused = {
+        'GET /guests': await fd.get('/guests'),
+        'GET /stays/:id/folio': await fd.get(`/stays/${guest.stayId}/folio`),
+        'GET /business-day': await fd.get('/business-day'),
+        'POST /reservations': await fd.post('/reservations', {
+          source: 'front_desk',
+          holder: DEFAULT_HOLDER,
+          stays: [{ unitTypeId: typeId, arrival: '2026-11-05', departure: '2026-11-06', adults: 2, children: 0, ratePlanId: planId }],
+        }),
+        'POST /stays/:id/check-in': await fd.post(`/stays/${incoming.stayId}/check-in`, { version: incoming.version }),
+        'POST /stays/:id/folio/charges': await fd.post(`/stays/${guest.stayId}/folio/charges`, { kind: 'service', description: 'Mini bar', amountMinor: 5_000, key: 'chg-suspended-0001' }),
+        'POST /guests': await fd.post('/guests', { firstName: 'Ana', lastName: 'Anić' }),
+      };
+      expect(Object.fromEntries(Object.entries(refused).map(([route, res]) => [route, answer(res)]))).toEqual(
+        Object.fromEntries(Object.keys(refused).map((route) => [route, [403, 'licence_suspended']])),
+      );
+      expect((await counts())[0]).toEqual(before);
+      expect(changedTables(quiet, await fingerprint(fd))).toEqual([]);
+      expect(await stayStatus(incoming.stayId)).toBe('expected');
+
+      const preview = await fd.get(`/stays/${guest.stayId}/check-out-preview`);
+      expect(preview.status).toBe(200);
+      const due = preview.body.balanceMinor as number;
+      expect(due).toBeGreaterThan(0);
+      expect((await fd.post(`/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: due, key: 'pay-suspended-0002' })).status).toBe(201);
+      const receipt = await fd.post(`/stays/${guest.stayId}/folio/documents`, { kind: 'receipt', key: 'doc-suspended-0001' });
+      expect(receipt.status).toBe(201);
+      // An issued document is a folio.view read: locked, as for a revocation.
+      expect(answer(await fd.get(`/folio-documents/${receipt.body.id}`))).toEqual([403, 'licence_suspended']);
+      expect((await counts())[0].payments).toBe(before.payments + 1);
+      expect((await fd.post(`/stays/${guest.stayId}/check-out`, { version: guest.version })).status).toBe(200);
+      expect(await stayStatus(guest.stayId)).not.toBe('in_house');
+    });
+
+    // Mutations: business_day.close leaving SUSPENDED_STILL_ALLOWED (the close answers licence_suspended and no night is
+    // posted); business_day.view entering it (the day becomes readable under a suspension).
+    it('safe_mode: the day closes and posts the night of the guest who stays, though the day cannot be read', async () => {
+      const guest = await house({ expiry_mode: 'safe_mode' }, '2026-11-04');
+      expect((await fd.get('/business-day')).status).toBe(200); // control: readable until the suspension
+      await suspend();
+      const before = (await counts())[0];
+      expect(answer(await fd.get('/business-day'))).toEqual([403, 'licence_suspended']);
+      expect((await fd.post('/business-day/close', { day: '2026-11-02' })).status).toBe(200);
+      expect((await counts())[0].lines).toBeGreaterThan(before.lines);
+      expect(await stayStatus(guest.stayId)).toBe('in_house');
+    });
+
+    // Mutations: the guard returning before the resolver for the four actions (they would work in hard_lock); the
+    // suspended branch answering licence_suspended for them (the code would not be expired_hard_lock).
+    it('hard_lock: the four in-house actions are 403 expired_hard_lock, everything else licence_suspended, and the house stays as it was', async () => {
+      const guest = await house({ expiry_mode: 'hard_lock' }, '2026-11-03');
+      // Control: the licence is active, so the preview is a plain 200 and the refusal below is the licence.
+      expect((await fd.get(`/stays/${guest.stayId}/check-out-preview`)).status).toBe(200);
+      await suspend();
+      const before = (await counts())[0];
+      const quiet = await fingerprint(fd);
+      const statusBefore = await stayStatus(guest.stayId);
+
+      const lockedByMode = {
+        'GET /stays/:id/check-out-preview': await fd.get(`/stays/${guest.stayId}/check-out-preview`),
+        'POST /stays/:id/folio/payments': await fd.post(`/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: 5_000, key: 'pay-suspended-0003' }),
+        'POST /stays/:id/folio/documents': await fd.post(`/stays/${guest.stayId}/folio/documents`, { kind: 'receipt', key: 'doc-suspended-0002' }),
+        'POST /stays/:id/check-out': await fd.post(`/stays/${guest.stayId}/check-out`, { version: guest.version }),
+        'POST /business-day/close': await fd.post('/business-day/close', { day: '2026-11-02' }),
+      };
+      expect(Object.fromEntries(Object.entries(lockedByMode).map(([route, res]) => [route, answer(res)]))).toEqual(
+        Object.fromEntries(Object.keys(lockedByMode).map((route) => [route, [403, 'expired_hard_lock']])),
+      );
+      expect(lockedByMode['POST /stays/:id/check-out'].body.details).toMatchObject({ licenceStatus: 'suspended' });
+      expect(answer(await fd.get('/guests'))).toEqual([403, 'licence_suspended']);
+      expect(answer(await fd.post('/guests', { firstName: 'Ana', lastName: 'Anić' }))).toEqual([403, 'licence_suspended']);
+      expect((await counts())[0]).toEqual(before);
+      expect(changedTables(quiet, await fingerprint(fd))).toEqual([]);
+      expect(await stayStatus(guest.stayId)).toBe(statusBefore);
+      // The screens that say why still answer.
+      expect((await fd.get('/health')).status).toBe(200);
+      expect((await fd.get('/licence')).body).toMatchObject({ state: 'EXPIRED', expiryMode: 'hard_lock', subscriptionStatus: 'suspended' });
+    });
   });
 });

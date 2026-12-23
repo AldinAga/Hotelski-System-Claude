@@ -17,6 +17,11 @@ import { DAY_MS, DEFAULT_HOLDER, startFrontDesk, type FrontDesk } from './front-
 //
 // Not in this table, by design of safe-mode.ts: payments, refunds, documents, check-out and closing the day are
 // allowed after expiry in safe_mode (licence-expiry-flows.e2e-spec.ts), and the cleaner's rotate/deactivate too.
+//
+// The same house and the same requests are also run against a SUSPENDED subscription and a REVOKED installation, in both
+// expiry modes (licence-states.e2e-spec.ts has those states with empty bodies and zero ids only; licence-revoked has five
+// requests and four row counts). Every row is a class B route, so the refusal is licence_suspended or licence_revoked in
+// either mode, and the way out is a signed active licence (suspended) or a signed 200 licence from the Admin Panel (revoked).
 
 jest.setTimeout(300_000);
 
@@ -45,13 +50,23 @@ interface Row {
 }
 
 describe.each([
-  ['safe_mode', 'safe_mode_blocked'],
-  ['hard_lock', 'expired_hard_lock'],
-] as const)('changes after the licence expired, expiry_mode %s (e2e)', (expiryMode, refusal) => {
+  ['expired', 'safe_mode', 'safe_mode_blocked'],
+  ['expired', 'hard_lock', 'expired_hard_lock'],
+  ['suspended', 'safe_mode', 'licence_suspended'],
+  ['suspended', 'hard_lock', 'licence_suspended'],
+  ['revoked', 'safe_mode', 'licence_revoked'],
+  ['revoked', 'hard_lock', 'licence_revoked'],
+] as const)('changes after the licence is %s, expiry_mode %s (e2e)', (lock, expiryMode, refusal) => {
   let fd: FrontDesk;
 
   beforeAll(async () => {
     fd = await startFrontDesk();
+  });
+  afterEach(() => {
+    // The fake Admin Panel is shared by the tests of this block and a reset activates through it.
+    fd.fake.setLicence({ subscription_status: 'active' });
+    fd.fake.setRefusal(null);
+    fd.fake.setDown(false);
   });
   afterAll(() => fd.close());
 
@@ -131,17 +146,48 @@ describe.each([
     ];
   }
 
+  /** The licence goes into the state of this block: past its end, suspended by the Admin Panel, or revoked (then restarted, the Admin Panel down). */
   async function expire(): Promise<void> {
-    fd.shiftLicence(400 * DAY_MS);
-    expect((await fd.get('/licence')).body).toMatchObject({ state: 'EXPIRED', expiryMode });
-    await fd.app.get(LicenceService).idle();
+    const licence = fd.app.get(LicenceService);
+    if (lock === 'expired') {
+      fd.shiftLicence(400 * DAY_MS);
+      expect((await fd.get('/licence')).body).toMatchObject({ state: 'EXPIRED', expiryMode });
+    } else if (lock === 'suspended') {
+      fd.fake.setLicence({ subscription_status: 'suspended' });
+      await licence.heartbeat();
+      await licence.idle();
+      expect((await fd.get('/licence')).body).toMatchObject({ state: 'EXPIRED', subscriptionStatus: 'suspended', expiryMode });
+    } else {
+      fd.fake.setRefusal({ status: 403, code: 'installation_revoked' });
+      await licence.heartbeat();
+      await licence.idle();
+      await licence.reload();
+      fd.fake.setRefusal(null);
+      fd.fake.setDown(true);
+      await licence.heartbeat();
+      await licence.idle();
+      // The signed licence still says VALID; only the stored revocation locks.
+      expect((await fd.get('/licence')).body).toMatchObject({ state: 'VALID', subscriptionStatus: 'revoked', expiryMode });
+    }
+    await licence.idle();
   }
 
-  /** The Admin Panel signs a new licence with its clock caught up; the heartbeat takes it over (as licence-lifecycle step 8). */
+  /**
+   * The way out of the state of this block, with no restart. Expired: the Admin Panel signs a new licence with its clock
+   * caught up (as licence-lifecycle step 8). Suspended: a signed active licence. Revoked: the Admin Panel answers again
+   * and the signed 200 licence it sends lifts the revocation (licence-revoked.e2e-spec.ts).
+   */
   async function renew(): Promise<void> {
     await later();
-    fd.fake.setNow(new Date(Date.now() + 400 * DAY_MS));
-    fd.fake.setLicence({});
+    if (lock === 'expired') {
+      fd.fake.setNow(new Date(Date.now() + 400 * DAY_MS));
+      fd.fake.setLicence({});
+    } else if (lock === 'suspended') {
+      fd.fake.setLicence({ subscription_status: 'active' });
+    } else {
+      fd.fake.setRefusal(null);
+      fd.fake.setDown(false);
+    }
     const licence = fd.app.get(LicenceService);
     await licence.heartbeat();
     await licence.idle();
@@ -150,6 +196,9 @@ describe.each([
   // Mutations: a handler that writes before the guard's answer is used (the audit line, an idempotency row, a counter);
   // a route that checks the licence after its write; SAFE_MODE_ALLOWED gaining one of these actions (the request
   // answers 2xx and "wrote" lists it); the guard not applying to a route that authenticates itself (the POS till).
+  // Suspended and revoked: removing the LOCKING_SUBSCRIPTION_STATUSES branch or the isRevoked() branch of LicenceGuard
+  // (a suspended licence would answer safe_mode_blocked or expired_hard_lock, a revoked one would be let in), or a row's
+  // route losing its LicensedAction (the request answers 2xx and "wrote" names its table).
   it('every change is refused with the code of the mode, and not one table changes', async () => {
     const rows = await build();
     await expire();
