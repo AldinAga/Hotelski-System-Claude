@@ -39,7 +39,7 @@ services:
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-https://admin.ald1n.com}
       HOTEL_ROOT_KEYSET: ${HOTEL_ROOT_KEYSET:?set HOTEL_ROOT_KEYSET (output of GET /v1/keys)}
       HOTEL_SECRET_KEY: ${HOTEL_SECRET_KEY:?set HOTEL_SECRET_KEY (32 random bytes, base64url)}
-      HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:-}
+      HOTEL_WEB_ORIGIN: ${HOTEL_WEB_ORIGIN:?set HOTEL_WEB_ORIGIN (public https origin of the reception site)}
       # A crash that ends the process is written here and reported at the next start; the volume keeps it
       # when `docker compose up -d` recreates the container after an image update.
       HOTEL_CRASH_SPOOL_DIR: /var/lib/hotel-spool

@@ -32,6 +32,9 @@ nothing with other clients. The repo deploys nothing: the operator runs these st
   `HOTEL_ROOT_KEYSET` holds only the production root keys and `HOTEL_SECRET_KEY` is set. A refused start keeps the
   container up with `/health` 503 and the reason in `docker compose … logs api`. Until the owner adds the production
   root keys to `PRODUCTION_ROOT_PUBLIC_KEYS`, every hosted start is refused on purpose.
+- `HOTEL_WEB_ORIGIN` is required: the public https origin of the reception site, e.g. `https://recepcija.hotel.rs`
+  (a comma-separated list is allowed; no http, wildcard or path). Compose refuses to start without it, and the
+  guard refuses any value that is not a list of https origins.
 - Several clients on one VPS need different `HOTEL_API_PORT` and `HOTEL_WEB_PORT`.
 - Updating is manual: set the new `HOTEL_IMAGE` and run `up -d` again. Take a copy of the volume first.
   The volume `hotel-<slug>-spool` holds crash reports written while the process was dying; it survives the

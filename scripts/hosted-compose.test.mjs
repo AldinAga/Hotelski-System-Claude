@@ -54,6 +54,14 @@ test('secrets have no default value and are required', () => {
   }
 });
 
+test('HOTEL_WEB_ORIGIN is required (the production guard refuses an empty one), in the compose file, env example and README', () => {
+  const uses = code.split('\n').filter((l) => l.includes('${HOTEL_WEB_ORIGIN'));
+  assert.ok(uses.length >= 1, 'HOTEL_WEB_ORIGIN is not passed to the api');
+  for (const l of uses) assert.ok(l.includes('${HOTEL_WEB_ORIGIN:?') && !l.includes('${HOTEL_WEB_ORIGIN:-'), `must be required: ${l.trim()}`);
+  assert.match(env, /REQUIRED\.[^\n]*https origin/);
+  assert.match(readme, /`HOTEL_WEB_ORIGIN` is required/);
+});
+
 test('isolation: no container_name, no external network, volumes carry the slug, no device agent', () => {
   assert.ok(!/container_name:/.test(code), 'container_name would collide across clients');
   assert.ok(!/external:\s*true/.test(code));
