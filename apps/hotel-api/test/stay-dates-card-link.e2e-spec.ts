@@ -49,7 +49,7 @@ describe('change-dates and the pending card link (e2e)', () => {
     );
   const voidAudits = () =>
     fd.sql<{ entity_id: string; before: Record<string, unknown>; after: Record<string, unknown>; actor_user_id: string | null }>(
-      `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY created_at`,
+      `SELECT entity_id, before, after, actor_user_id FROM audit_log WHERE action = 'card_link.expired' ORDER BY at, id`,
     );
 
   /** payment.result `paid` through the installation's own handler, as the hub link calls it (its own transaction). */
