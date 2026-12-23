@@ -23,14 +23,17 @@ const MODES = ['production', 'staging', 'development'] as const;
 const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
 
 const MIN_INTERNAL_TOKEN = 24;
-const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token']);
+const ADMIN_SERVICE_TOKEN = /^pk_[A-Za-z0-9_-]{43}$/;
+const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token', 'your', 'here', 'insert', 'fixme', 'sample', 'demo']);
+/** A placeholder word counts only in a value of at most this many words (a random base64url token rarely has whole words between dashes). */
+const MAX_PLACEHOLDER_WORDS = 4;
 
 /** Why a secret is a known placeholder or one repeated character, or null. Never returns the value. */
-function weakSecretReason(value: string): string | null {
+export function weakSecretReason(value: string): string | null {
   const v = value.trim().toLowerCase();
   if (/^(.)\1*$/.test(v)) return 'ponovljen znak';
   const words = v.split(/[^a-z0-9]+/).filter(Boolean);
-  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || words.some((w) => PLACEHOLDER_WORDS.has(w) && words.length <= 3)) return 'probna vrednost';
+  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || (words.length <= MAX_PLACEHOLDER_WORDS && words.some((w) => PLACEHOLDER_WORDS.has(w)))) return 'probna vrednost';
   if (/change[-_ ]?me|replace[-_ ]?me|placeholder/.test(v)) return 'probna vrednost';
   return null;
 }
@@ -174,6 +177,13 @@ export function assertHubProductionConfig(
     const value = env[name]?.trim() ?? '';
     if (!value) {
       problems.push(`${name} nije postavljen (${why})`);
+    } else if (name === 'HUB_CENTRAL_ADMIN_TOKEN') {
+      // Admin Panel service token: pk_ + 43 base64url characters (its service-token.guard.ts); copied, not imported.
+      if (!ADMIN_SERVICE_TOKEN.test(value)) {
+        problems.push(`${name} nije servisni token Admin Panela (oblik pk_ i još 43 znaka base64url)`);
+      } else if (weakSecretReason(value.slice(3))) {
+        problems.push(`${name} je slab token (ponovljen znak ili poznata probna vrednost)`);
+      }
     } else if (weakSecretReason(value)) {
       problems.push(`${name} je slab ili probni token (ponovljen znak ili poznata probna vrednost)`);
     } else if (name === 'HUB_INTERNAL_TOKEN' && value.length < MIN_INTERNAL_TOKEN) {
