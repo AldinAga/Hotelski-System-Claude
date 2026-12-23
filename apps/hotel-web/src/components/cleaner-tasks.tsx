@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, publicApi, send } from '@/lib/api';
 import { formatDay } from '@/lib/format';
+import { CLEANER_UNAVAILABLE, LICENCE_REFUSALS } from '@/lib/licence-texts';
 import { MESSAGES, messageFor } from '@/lib/messages';
 import type { CleanerTasks } from '@/lib/types';
 import { EntryPortal } from './entry-portal';
@@ -13,7 +14,8 @@ type Task = CleanerTasks['tasks'][number];
 const isGone = (err: unknown) => err instanceof ApiError && err.status === 404;
 const DONE_NOTICE = 'Zadatak je označen kao završen.';
 const CHECK_FAILED = 'Nismo uspeli da proverimo zadatak. Proverite vezu i pokušajte ponovo.';
-const messageOf =(err: unknown) => (isGone(err) ? MESSAGES.not_found : messageFor(err));
+const isLicenceRefusal = (err: unknown) => err instanceof ApiError && err.status === 403 && LICENCE_REFUSALS.has(err.code);
+const messageOf = (err: unknown) => (isGone(err) ? MESSAGES.not_found : isLicenceRefusal(err) ? CLEANER_UNAVAILABLE : messageFor(err));
 
 function TaskCard({
   token,
