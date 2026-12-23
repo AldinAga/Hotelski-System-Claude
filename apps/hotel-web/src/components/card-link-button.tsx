@@ -72,6 +72,14 @@ export function CardLinkButton({ reservationId, reservation }: { reservationId: 
           {T.paid}: {formatRsd(latest.amountMinor)}.{latest.problem ? ` ${T[latest.problem]}` : ''}
         </p>
       )}
+      {/* A paid link with a problem stays on screen after a newer link was sent: the new one is payable, the old money is not settled. */}
+      {(links ?? [])
+        .filter((l) => l !== first && l.status === 'paid' && l.problem)
+        .map((l) => (
+          <p key={l.id} role="status">
+            {T.paid}: {formatRsd(l.amountMinor)}. {T[l.problem!]}
+          </p>
+        ))}
       {latest && failed && (
         <p role="status">
           {T[latest.status as 'failed' | 'expired']} {T.noGuarantee}
