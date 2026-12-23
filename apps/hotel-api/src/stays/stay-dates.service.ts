@@ -212,7 +212,6 @@ export class StayDatesService {
         const { rows: voided } = await tx.execute<{ id: string; stay_id: string; amount_minor: string }>(sql`
           UPDATE card_link SET status = 'expired', decided_at = ${now}::timestamptz
            WHERE property_id = ${propertyId} AND reservation_id = ${r.id} AND status = 'pending'
-             AND expires_at > ${now}::timestamptz
           RETURNING id, stay_id, amount_minor::text AS amount_minor`);
         for (const l of voided) {
           await this.audit.record(tx, {
