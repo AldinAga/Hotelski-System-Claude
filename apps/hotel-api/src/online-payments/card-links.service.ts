@@ -32,9 +32,10 @@ export interface CardLinkView {
   paymentId: string | null;
   /**
    * A paid link the front desk must look at: reservation_cancelled (no automatic refund), folio_closed
-   * (not posted) or amount_mismatch (the hub reported another amount; not posted).
+   * (not posted), amount_mismatch (the hub reported another amount; not posted) or link_voided (the link was
+   * voided when the stay's dates changed, yet the guest paid it: posted, the amount may not match what is now owed).
    */
-  problem: 'reservation_cancelled' | 'folio_closed' | 'amount_mismatch' | null;
+  problem: 'reservation_cancelled' | 'folio_closed' | 'amount_mismatch' | 'link_voided' | null;
 }
 
 type LinkRow = {
@@ -313,7 +314,8 @@ export class CardLinksService implements OnModuleInit {
       }
       // Posted whatever the link's state here: the money was taken. Idempotent by the link id.
       const paymentId = await this.folio.payFromHub(tx, propertyId, l.stay_id, { key: l.id, amountMinor, reference: p.providerRef });
-      const problem = paymentId === null ? 'folio_closed' : l.reservation_status === 'cancelled' ? 'reservation_cancelled' : null;
+      const problem: CardLinkView['problem'] =
+        paymentId === null ? 'folio_closed' : l.reservation_status === 'cancelled' ? 'reservation_cancelled' : l.status === 'expired' ? 'link_voided' : null;
       await tx.execute(sql`
         UPDATE card_link SET status = 'paid', payment_id = ${paymentId}::uuid, provider_ref = ${p.providerRef}, problem = ${problem},
                              decided_at = coalesce(decided_at, ${now}::timestamptz)
