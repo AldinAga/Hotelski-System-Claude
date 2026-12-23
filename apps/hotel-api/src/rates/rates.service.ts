@@ -309,6 +309,7 @@ export class RatesService {
     scope: Scope,
     arrival: string,
     departure: string,
+    stayNights?: number,
   ): Promise<QuoteResult> {
     const { from, to } = rangeOf(arrival, departure);
     if (!isUuid(ratePlanId)) throw planNotFound();
@@ -332,7 +333,7 @@ export class RatesService {
       priceMinor: priceFrom(r.price_minor),
       closed: r.closed ?? false,
     }));
-    return quoteStay({ nights, discount7Pct: plan.discount7Pct, discount30Pct: plan.discount30Pct, currency: CURRENCY });
+    return quoteStay({ nights, discount7Pct: plan.discount7Pct, discount30Pct: plan.discount30Pct, currency: CURRENCY, stayNights });
   }
 
   /**

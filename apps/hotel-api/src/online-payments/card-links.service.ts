@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { CardLinkCreate, PaymentResult } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
+import { BusinessDayService } from '../business-day/business-day.service';
 import { AuditService } from '../common/audit.service';
 import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
@@ -32,9 +33,10 @@ export interface CardLinkView {
   paymentId: string | null;
   /**
    * A paid link the front desk must look at: reservation_cancelled (no automatic refund), folio_closed
-   * (not posted) or amount_mismatch (the hub reported another amount; not posted).
+   * (not posted), amount_mismatch (the hub reported another amount; not posted) or link_voided (the link was
+   * voided when the stay's dates changed, yet the guest paid it: posted, the amount may not match what is now owed).
    */
-  problem: 'reservation_cancelled' | 'folio_closed' | 'amount_mismatch' | null;
+  problem: 'reservation_cancelled' | 'folio_closed' | 'amount_mismatch' | 'link_voided' | null;
 }
 
 type LinkRow = {
@@ -101,6 +103,7 @@ export class CardLinksService implements OnModuleInit {
     private readonly mail: OutboxService,
     private readonly hub: HubOutbox,
     private readonly registry: HubInboundRegistry,
+    private readonly days: BusinessDayService,
   ) {}
 
   onModuleInit(): void {
@@ -164,22 +167,24 @@ export class CardLinksService implements OnModuleInit {
       last_name: string;
       email: string | null;
       language: string;
-      nights: string;
-      paid: string;
     }>(sql`
-      SELECT r.number, r.status, g.first_name, g.last_name, g.email::text AS email, g.language,
-             (SELECT coalesce(sum(n.price_minor), 0) FROM stay_night n
-                JOIN stay s ON s.id = n.stay_id AND s.property_id = n.property_id
-               WHERE s.reservation_id = r.id AND s.property_id = r.property_id)::text AS nights,
-             (SELECT coalesce(sum(pm.amount_minor), 0) FROM payment pm
-                JOIN folio f ON f.id = pm.folio_id AND f.property_id = pm.property_id
-               WHERE f.reservation_id = r.id AND f.property_id = r.property_id)::text AS paid
+      SELECT r.number, r.status, g.first_name, g.last_name, g.email::text AS email, g.language
         FROM reservation r
         JOIN guest g ON g.id = r.holder_guest_id AND g.property_id = r.property_id
        WHERE r.id = ${reservationId} AND r.property_id = ${propertyId}
          FOR UPDATE OF r`);
-    const r = res[0];
-    if (!r) throw reservationNotFound();
+    if (!res[0]) throw reservationNotFound();
+    // What is owed is summed in a statement of its own, after the lock: sub-selects of the locking statement would
+    // read the snapshot from before the wait and miss a date change that committed meanwhile (change-dates holds
+    // this row). Lock order: reservation, then card_link (the same in change-dates and payment.result).
+    const { rows: sums } = await tx.execute<{ nights: string; paid: string }>(sql`
+      SELECT (SELECT coalesce(sum(n.price_minor), 0) FROM stay_night n
+                JOIN stay s ON s.id = n.stay_id AND s.property_id = n.property_id
+               WHERE s.reservation_id = ${reservationId} AND s.property_id = ${propertyId})::text AS nights,
+             (SELECT coalesce(sum(pm.amount_minor), 0) FROM payment pm
+                JOIN folio f ON f.id = pm.folio_id AND f.property_id = pm.property_id
+               WHERE f.reservation_id = ${reservationId} AND f.property_id = ${propertyId})::text AS paid`);
+    const r = { ...res[0], ...sums[0] };
 
     const { rows: prev } = await tx.execute<{ id: string; request_hash: string }>(sql`
       SELECT id, request_hash FROM card_link WHERE property_id = ${propertyId} AND idempotency_key = ${p.key}`);
@@ -279,6 +284,16 @@ export class CardLinksService implements OnModuleInit {
   /** The handler of payment.result, in the transaction that records the message. Never throws for content. */
   async onResult(tx: Tx, propertyId: string, msg: PaymentResult): Promise<void> {
     const p = msg.payload;
+    // Lock order, the same in change-dates and createIn: business day (share), reservation, card_link row, folio.
+    // Reversed (card_link first, as before) this deadlocks with a change-dates that holds the reservation and
+    // voids the link. So the reservation is found without a lock, locked, and only then the link row.
+    const { rows: peek } = await tx.execute<{ reservation_id: string }>(
+      sql`SELECT reservation_id FROM card_link WHERE property_id = ${propertyId} AND id = ${p.linkId}`,
+    );
+    if (peek[0]) {
+      if (p.status === 'paid') await this.days.lockOpen(tx, propertyId, 'share');
+      await tx.execute(sql`SELECT 1 FROM reservation WHERE id = ${peek[0].reservation_id} AND property_id = ${propertyId} FOR SHARE`);
+    }
     const { rows } = await tx.execute<{ id: string; stay_id: string; status: CardLinkStatus; amount_minor: string; reservation_status: string }>(sql`
       SELECT cl.id, cl.stay_id, cl.status, cl.amount_minor::text AS amount_minor, r.status AS reservation_status
         FROM card_link cl
@@ -313,7 +328,8 @@ export class CardLinksService implements OnModuleInit {
       }
       // Posted whatever the link's state here: the money was taken. Idempotent by the link id.
       const paymentId = await this.folio.payFromHub(tx, propertyId, l.stay_id, { key: l.id, amountMinor, reference: p.providerRef });
-      const problem = paymentId === null ? 'folio_closed' : l.reservation_status === 'cancelled' ? 'reservation_cancelled' : null;
+      const problem: CardLinkView['problem'] =
+        paymentId === null ? 'folio_closed' : l.reservation_status === 'cancelled' ? 'reservation_cancelled' : l.status === 'expired' ? 'link_voided' : null;
       await tx.execute(sql`
         UPDATE card_link SET status = 'paid', payment_id = ${paymentId}::uuid, provider_ref = ${p.providerRef}, problem = ${problem},
                              decided_at = coalesce(decided_at, ${now}::timestamptz)
