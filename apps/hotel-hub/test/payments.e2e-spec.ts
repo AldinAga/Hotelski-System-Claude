@@ -306,7 +306,7 @@ describe('card payments (e2e)', () => {
   //  - drop `AND status = 'pending'` from its UPDATE: "a paid link" fails (paid becomes cancelled);
   //  - drop `tenant_id = ...` from its UPDATE: "tenant B" fails (A's link with the same linkId is cancelled too);
   //  - start() checks the status before the licence (or byToken skips grants()): "licence" fails (409 instead of 403/404);
-  //  - the callback accepts a non-pending link: "cancels" fails (the paid callback pays the cancelled link).
+  //  - the callback pays a cancelled link past its expiry: the expiry rule (preflight N14) holds for it too, see below.
   describe('card_link.cancel', () => {
     async function cancel(tenantId: string, linkId: string): Promise<void> {
       const msg: CardLinkCancel = { id: randomUUID(), type: 'card_link.cancel', at: new Date().toISOString(), payload: { linkId, reason: 'stay_dates_changed' } };
@@ -314,7 +314,7 @@ describe('card payments (e2e)', () => {
     }
     const decidedAt = async (ref: string) => (await q<{ decided_at: Date | null }>('SELECT decided_at FROM payment_link WHERE id = $1', [ref]))[0].decided_at;
 
-    it('cancels a pending link: the page says so, start is 409 link_cancelled, a later paid callback never pays it, no result', async () => {
+    it('cancels a pending link: the page says so, start is 409 link_cancelled, no result, the expiry job leaves it alone', async () => {
       const t = await tenant('hotel-a');
       const l = await link(t);
       // Control: before the cancel the link starts.
@@ -325,8 +325,55 @@ describe('card payments (e2e)', () => {
       expect(await decidedAt(l.ref)).not.toBeNull();
       expect((await request(server()).get(`/v1/payments/links/${l.token}`).expect(200)).body).toMatchObject({ status: 'cancelled', amountMinor: AMOUNT });
       expect((await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(409)).body.code).toBe('link_cancelled');
+      expect(await results()).toEqual([]);
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [l.ref]);
+      expect(await app.get(PaymentsService).expireDue()).toBe(0);
+      expect(await results()).toEqual([]);
+    });
 
-      // The guest was already on the provider's page: the money is refused (refund by hand, from the log).
+    // Never money without a posting: the guest was already at the provider when the cancel arrived. The installation
+    // posts that paid flagged link_voided (apps/hotel-api/test/stay-dates-card-link.e2e-spec.ts, "a payment on a voided link").
+    // Mutation (reasoned, not run): drop the cancelled-paid branch in callback(): 400 instead of 200, status stays
+    // cancelled, no payment.result. Accepting any callback on a cancelled link: the failed one below pays nothing but
+    // answers 200 instead of 400.
+    it('a paid callback after the cancel is still taken: the link is paid, the installation hears paid once (idempotent by the provider ref)', async () => {
+      const t = await tenant('hotel-a');
+      const l = await link(t);
+      await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(200);
+      await cancel(t, l.linkId);
+      expect((await request(server()).post(`/v1/payments/links/${l.token}/start`).expect(409)).body.code).toBe('link_cancelled');
+
+      const declined = mock.signedCallback({ ref: l.ref, status: 'failed', amountMinor: AMOUNT, providerRef: 'mock-declined' });
+      expect((await callback(declined.headers, declined.rawBody).expect(400)).body.code).toBe('invalid_callback');
+      expect(await statusOf(l.ref)).toBe('cancelled');
+
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        const cb = paid(l.ref);
+        await callback(cb.headers, cb.rawBody).expect(200);
+        await callback(cb.headers, cb.rawBody).expect(200);
+        // Nothing to refund by hand: no error log.
+        expect(errors).not.toHaveBeenCalled();
+        const other = paid(l.ref, AMOUNT, 'mock-second');
+        await callback(other.headers, other.rawBody).expect(400);
+      } finally {
+        errors.mockRestore();
+      }
+      expect(await statusOf(l.ref)).toBe('paid');
+      expect((await results()).map((r) => [r.tenant_id, r.payload.payload])).toEqual([
+        [t, { linkId: l.linkId, status: 'paid', amountMinor: AMOUNT, providerRef: 'mock-ok', at: expect.any(String) }],
+      ]);
+      expect((await request(server()).get(`/v1/payments/links/${l.token}`).expect(200)).body.status).toBe('paid');
+      // A cancel repeated after the payment changes nothing.
+      await cancel(t, l.linkId);
+      expect(await statusOf(l.ref)).toBe('paid');
+    });
+
+    it('the expiry rule (preflight N14) holds for a cancelled link too: a paid callback past its expiry is refused and logged', async () => {
+      const t = await tenant('hotel-a');
+      const l = await link(t);
+      await cancel(t, l.linkId);
+      await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [l.ref]);
       const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       try {
         const cb = paid(l.ref);
@@ -336,10 +383,6 @@ describe('card payments (e2e)', () => {
         errors.mockRestore();
       }
       expect(await statusOf(l.ref)).toBe('cancelled');
-      expect(await results()).toEqual([]);
-      // The expiry job leaves it alone.
-      await q(`UPDATE payment_link SET expires_at = now() - interval '1 minute' WHERE id = $1`, [l.ref]);
-      expect(await app.get(PaymentsService).expireDue()).toBe(0);
       expect(await results()).toEqual([]);
     });
 
