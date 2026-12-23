@@ -72,12 +72,12 @@ const stayNotInHouse = (status: string) =>
 const DAY_MS = 86_400_000;
 
 /** YYYY-MM-DD plus `n` calendar days (UTC arithmetic, no time zone involved). */
-function addDays(day: string, n: number): string {
+export function addDays(day: string, n: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 }
 
 /** Every day of [from, to). */
-function daysOf(from: string, to: string): string[] {
+export function daysOf(from: string, to: string): string[] {
   const out: string[] = [];
   for (let d = from; d < to; d = addDays(d, 1)) out.push(d);
   return out;
