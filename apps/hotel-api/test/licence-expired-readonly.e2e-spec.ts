@@ -163,7 +163,8 @@ describe('an expired licence: reads write nothing (e2e)', () => {
     // Without the two site reads that seed the default site on first use: they are the finding of the next test, which
     // pins what they do; leaving them here would make this one red for a reason it is not about.
     const gets = served.filter((r) => r.method === 'GET' && !SITE_SEEDING_READS.includes(r.key));
-    expect(gets.length).toBeGreaterThan(50);
+    // 50 GET routes are served once the two seeding reads are left out; a floor, so a sweep that silently shrinks fails.
+    expect(gets.length).toBeGreaterThanOrEqual(50);
     const sweep: string[] = [];
     for (const r of gets) {
       const res = await get(concretePath(r.path));
