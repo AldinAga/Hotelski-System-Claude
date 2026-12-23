@@ -168,7 +168,10 @@ describe('when a heartbeat asks for the licence (e2e)', () => {
 
   it.each([
     { name: 'the same issued_at', shiftMs: 0 },
-    { name: 'an older issued_at', shiftMs: -3_600_000 },
+    // Not an hour: the fake's signing key k2 is active from 59 minutes before the fake started. A licence issued before
+    // that is unknown_key, which makes the hotel refresh the keys, and the fake's second rotation then retires k2
+    // before the held licence was issued. That is the fake's key history, not the clock rollback under test.
+    { name: 'an older issued_at', shiftMs: -30 * 60_000 },
   ])('clock_rollback, a licence with $name does not open it; the heartbeat keeps asking, by the backoff', async ({ shiftMs }) => {
     await aheadThenBack(fd, 20);
     const { issued_at } = (await stored(fd)).envelope.payload;
