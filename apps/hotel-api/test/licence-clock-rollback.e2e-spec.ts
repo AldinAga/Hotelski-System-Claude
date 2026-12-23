@@ -115,14 +115,13 @@ describe.each(AHEAD)('clock set $days days ahead ($name) and back, then a newer 
   });
 });
 
-// The Admin Panel re-signs a licence without changing its term: same issued_at, valid_until and grace_until, a
-// higher revision (the fake cannot repeat a revision; a heartbeat fetches a licence only for a higher one). The
-// right behaviour is the same as above. The library ends the watermark only for a LATER issued_at, so this is
-// expected to fail until the installation (or the Admin Panel) handles it.
+// The Admin Panel re-signs a licence and keeps its term (keepTerm): the same valid_until and grace_until, but
+// always a new issued_at (license-issuer.ts) and a higher revision. The library ends the watermark for a later
+// issued_at, so the installation opens again, also after a restart.
 describe('clock set 20 days ahead and back, then the same term re-signed (e2e)', () => {
   let fd: FrontDesk;
 
-  // A fresh app per test: the fake keeps a licence patch (issued_at) for every later activation.
+  // A fresh app per test: the fake keeps a licence patch (the term) for every later activation.
   beforeEach(async () => {
     fd = await startFrontDesk();
   });
@@ -132,15 +131,18 @@ describe('clock set 20 days ahead and back, then the same term re-signed (e2e)',
     await aheadThenBack(fd, 20);
     expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
     const { issued_at, valid_until, grace_until } = (await stored(fd)).envelope.payload;
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
-    fd.fake.setLicence({ issued_at, valid_until, grace_until });
+    await new Promise<void>((resolve) => setTimeout(resolve, 20)); // the new issued_at must be later in milliseconds
+    fd.fake.setLicence({ valid_until, grace_until });
+    return issued_at;
   }
 
   it('(d) the installation opens again', async () => {
-    await lockedThenResigned();
+    const oldIssued = await lockedThenResigned();
     const service = fd.app.get(LicenceService);
     await service.heartbeat();
     await service.idle();
+    const after = (await stored(fd)).envelope.payload;
+    expect(Date.parse(after.issued_at)).toBeGreaterThan(Date.parse(oldIssued));
     expect(await licence(fd)).toMatchObject({ state: 'VALID' });
     expect(await reading(fd)).toEqual([200, null]);
   });
