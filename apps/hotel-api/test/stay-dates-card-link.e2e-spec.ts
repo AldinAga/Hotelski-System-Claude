@@ -141,6 +141,72 @@ describe('change-dates and the pending card link (e2e)', () => {
     expect(list.body).toEqual([expect.objectContaining({ id: open.body.id, status: 'paid', problem: 'link_voided' })]);
   });
 
+  // Lock order of everything that touches a reservation's card link: business day, reservation, card_link, folio.
+  // change-dates and link issuing take the reservation before card_link, so payment.result must too; the other
+  // way round they deadlock (Postgres aborts one of them).
+  // Mutation: in CardLinksService.onResult lock the card_link row before the reservation (the old order) and the
+  // NOWAIT probe below fails with 55P03 (the waiting payment.result already holds the link); the race test then
+  // fails with "deadlock detected" whenever the two interleave.
+  it('payment.result takes the reservation before the card_link row: while it waits for the reservation the link is not locked', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    const pool = fd.ta.testDb.pool;
+    const holder = await pool.connect();
+    const probe = await pool.connect();
+    let done: Promise<void> | null = null;
+    try {
+      await holder.query('BEGIN');
+      const { rows: me } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await holder.query('SELECT 1 FROM reservation WHERE id = $1 FOR UPDATE', [b.reservationId]);
+      done = deliver(open.body.id, 2_000_000);
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        const [{ waiting }] = await fd.sql<{ waiting: number }>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1`,
+          [me[0].pid],
+        );
+        if (waiting >= 1) break;
+        if (Date.now() > deadline) throw new Error('payment.result never waited for the reservation');
+        await new Promise<void>((r) => setTimeout(r, 20));
+      }
+      await probe.query('BEGIN');
+      let linkFree = true;
+      try {
+        await probe.query('SELECT 1 FROM card_link WHERE id = $1 FOR UPDATE NOWAIT', [open.body.id]);
+      } catch (err) {
+        if ((err as { code?: string }).code !== '55P03') throw err;
+        linkFree = false;
+      }
+      await probe.query('ROLLBACK');
+      expect(linkFree).toBe(true);
+    } finally {
+      await holder.query('COMMIT');
+      holder.release();
+      probe.release();
+      await done;
+    }
+    expect(await payments()).toHaveLength(1);
+  });
+
+  it('change-dates and payment.result for the same link, started together: both finish, no deadlock, one payment', async () => {
+    const b = await fd.bookStay(target, '2026-11-10', '2026-11-12');
+    const open = await link(b.reservationId);
+    const outcomes = await fd.raceUnderHeldDay<number | string>(2, () => [
+      change(b.stayId, { arrival: '2026-11-10', departure: '2026-11-11', version: b.version }).then((r) => r.status),
+      deliver(open.body.id, 2_000_000).then(
+        () => 200,
+        (err: unknown) => String(err),
+      ),
+    ]);
+    expect(outcomes).toEqual([200, 200]);
+    expect(await payments()).toHaveLength(1);
+    const [row] = await links();
+    expect(row.status).toBe('paid');
+    // Either order is possible; the outcome of each is fixed: change first, the payment is flagged; payment first, it is not.
+    const [{ problem }] = await fd.sql<{ problem: string | null }>(`SELECT problem FROM card_link WHERE id = $1`, [open.body.id]);
+    expect(['link_voided', null]).toContain(problem);
+  });
+
   it("another reservation's open link is not touched", async () => {
     const mine = await fd.bookStay(target, '2026-11-10', '2026-11-12');
     const other = await fd.bookStay(second, '2026-11-10', '2026-11-12');
