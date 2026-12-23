@@ -195,7 +195,7 @@ describe('the lifecycle of a tenant licence on the hub (e2e)', () => {
     // times within one real minute (the hub clock moves, the limiter's does not), so each call starts a fresh window.
     app.get(RateLimiter).clear();
     const http = () => request(app.getHttpServer());
-    const bearer ={ authorization: `Bearer ${INTERNAL}` };
+    const bearer = { authorization: `Bearer ${INTERNAL}` };
     const A = kind === 'active';
     const E = kind === 'expired';
     const refused = 'module_not_licensed';
