@@ -141,9 +141,13 @@ describe('when a heartbeat asks for the licence (e2e)', () => {
     { name: 'a licence issued just now', ageMs: 0, freshnessMs: 0 },
     { name: 'a licence issued two hours ago', ageMs: 2 * 3_600_000, freshnessMs: 3_600_000 },
   ])('clock_rollback, $name: the heartbeat asks, the Admin Panel signs it again, the lock ends (also after a restart)', async ({ ageMs, freshnessMs }) => {
-    if (ageMs > 0) fd.fake.setNow(new Date(Date.now() - ageMs)); // the licence is issued on the Admin Panel's clock
+    // Activation needs a licence issued after its signing key became active, so the licence is activated fresh and
+    // ages afterwards: both clocks move ahead by ageMs together (still far below the watermark of day 20, so locked).
     await aheadThenBack(fd, 20);
-    fd.fake.setNow(null);
+    if (ageMs > 0) {
+      fd.shiftLicence(ageMs);
+      fd.fake.setNow(new Date(Date.now() + ageMs));
+    }
     fd.fake.setFreshness(freshnessMs);
     expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
     await later(20); // the new issued_at must be later in milliseconds
