@@ -7,6 +7,8 @@ import { DomainError } from '../common/domain-error';
 import { asBody, isExclusionViolation, isUuid, requireDate } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { HubOutbox } from '../hub-link/hub-outbox.service';
+import { voidPendingCardLinks } from '../online-payments/void-card-links';
 import { InventoryService } from '../inventory/inventory.service';
 import { MAX_STAY_NIGHTS, validateStayDates, type StayDatesReason } from '../reservations/stay-dates';
 import {
@@ -97,6 +99,7 @@ export class StayDatesService {
     private readonly days: BusinessDayService,
     private readonly inventory: InventoryService,
     private readonly reservations: ReservationsService,
+    private readonly hub: HubOutbox,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -205,25 +208,13 @@ export class StayDatesService {
         }
 
         // A card link fixes its amount when issued, so an open one would ask the guest for the old amount (after a
-        // shortening: too much). Void it here; the front desk issues a new one. A paid link is never touched.
-        // shortcut: the hub keeps the old link's page (the protocol cannot withdraw a link); a payment made there
-        // is still posted by payment.result. Upgrade when the protocol gets card_link.cancel.
-        const now = this.clock().toISOString();
-        const { rows: voided } = await tx.execute<{ id: string; stay_id: string; amount_minor: string }>(sql`
-          UPDATE card_link SET status = 'expired', decided_at = ${now}::timestamptz
-           WHERE property_id = ${propertyId} AND reservation_id = ${r.id} AND status = 'pending'
-          RETURNING id, stay_id, amount_minor::text AS amount_minor`);
-        for (const l of voided) {
-          await this.audit.record(tx, {
-            propertyId,
-            actorUserId: actor.id,
-            action: 'card_link.expired',
-            entity: 'card_link',
-            entityId: l.id,
-            before: { status: 'pending' },
-            after: { status: 'expired', reason: 'stay_dates_changed', stayId: l.stay_id, amountMinor: Number(l.amount_minor) },
-          });
-        }
+        // shortening: too much). Void it here and withdraw it at the hub (card_link.cancel); the front desk issues a
+        // new one. The reservation row is held FOR UPDATE above (lock order: reservation, then card_link).
+        await voidPendingCardLinks(
+          tx,
+          { audit: this.audit, hub: this.hub },
+          { propertyId, reservationId: r.id, actorUserId: actor.id, reason: 'stay_dates_changed', now: this.clock().toISOString() },
+        );
 
         const next = r.version + 1;
         await tx.execute(sql`UPDATE reservation SET version = ${next} WHERE id = ${r.id} AND property_id = ${propertyId}`);

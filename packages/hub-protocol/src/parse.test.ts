@@ -48,7 +48,7 @@ describe('hub protocol parsers', () => {
 
   it('there is one valid and one invalid fixture of every message type, named after it', () => {
     const all = [...HOTEL_TO_HUB_TYPES, ...HUB_TO_HOTEL_TYPES].sort();
-    expect(all).toHaveLength(11);
+    expect(all).toHaveLength(12);
     expect(valid.map((f) => f.message.type).sort()).toEqual(all);
     expect(invalid.map((f) => f.message.type).sort()).toEqual(all);
     for (const f of [...valid, ...invalid]) expect(f.file).toBe(`${f.message.type}.json`);
@@ -208,6 +208,27 @@ describe('hub protocol parsers', () => {
     const empty = clone(base);
     empty.payload.propertyName = ' ';
     expect(protocolError(() => parseHotelToHub(empty)).field).toBe('payload.propertyName');
+  });
+
+  // Mutations: linkId read with str() instead of uuid(); reason not checked against the list. Each fails one line below.
+  it('card_link.cancel names the link by its uuid and one known reason; it is hotel → hub only', () => {
+    const base = valid.find((f) => f.message.type === 'card_link.cancel')!.message;
+    expect(parseHotelToHub(clone(base))).toEqual(base);
+    for (const linkId of ['R-2026-000123', '', null, 42]) {
+      const m = clone(base);
+      m.payload.linkId = linkId;
+      expect([linkId, protocolError(() => parseHotelToHub(m)).field]).toEqual([linkId, 'payload.linkId']);
+    }
+    for (const reason of [undefined, '', 'STAY_DATES_CHANGED', 'guest_asked']) {
+      const m = clone(base);
+      m.payload.reason = reason;
+      expect([reason, protocolError(() => parseHotelToHub(m)).field]).toEqual([reason, 'payload.reason']);
+    }
+    expect(protocolError(() => parseHubToHotel(clone(base))).field).toBe('type');
+    // Mutation (reasoned, not run): leave 'reservation_cancelled' out of the reason list: this parse throws.
+    const byCancel = clone(base);
+    byCancel.payload.reason = 'reservation_cancelled';
+    expect(parseHotelToHub(clone(byCancel))).toEqual(byCancel);
   });
 
   it('ack and nack frames', () => {

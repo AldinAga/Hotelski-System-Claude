@@ -5,7 +5,7 @@ import { htmlLang } from '@/lib/lang';
 import { BUTTON_STYLE, formatAmount, formatUntil, PAGE_STYLE, PAY_TEXT, payLang } from '../payment-text';
 
 interface PaymentLinkView {
-  status: 'pending' | 'paid' | 'failed' | 'expired';
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'cancelled';
   amountMinor: number;
   currency: 'RSD';
   reservationNumber: string;
@@ -40,8 +40,10 @@ export default async function PaymentPage({ params }: { params: Promise<{ token:
     try {
       ({ redirectUrl } = await hubFetch<{ redirectUrl: string }>(`/v1/payments/links/${encodeURIComponent(token)}/start`, { method: 'POST' }));
     } catch (err) {
-      // The licence expired after the page loaded: back to the page, which now shows the notice instead of the button.
-      if (err instanceof HubApiError && err.code === 'module_not_licensed') redirect(`/placanje/${encodeURIComponent(token)}`);
+      // The licence expired or the hotel withdrew the link after the page loaded: back to the page, which now shows why.
+      if (err instanceof HubApiError && (err.code === 'module_not_licensed' || err.code === 'link_cancelled')) {
+        redirect(`/placanje/${encodeURIComponent(token)}`);
+      }
       throw err;
     }
     redirect(redirectUrl);

@@ -130,6 +130,9 @@ describe('hub link helpers', () => {
     expect(streamOf(m('site.rollback', {}))).toBe('site');
     expect(streamOf(m('request.outcome', { requestId: 'r1' }))).toBe('request:r1');
     expect(streamOf(m('card_link.create', { linkId: 'l1' }))).toBe('card_link:l1');
+    // The cancel waits for its create's ack: it can never reach the hub first.
+    // Mutation (reasoned, not run): give card_link.cancel its own stream (e.g. `card_link_cancel:`): this line fails.
+    expect(streamOf(m('card_link.cancel', { linkId: 'l1' }))).toBe('card_link:l1');
     expect(streamOf(m('portal.invite', { portalId: 'p1' }))).toBe('portal:p1');
     expect(streamOf(m('portal.revoke', { portalId: 'p1' }))).toBe('portal:p1');
   });

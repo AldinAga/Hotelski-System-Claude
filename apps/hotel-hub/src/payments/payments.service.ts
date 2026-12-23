@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { CardLinkCreate, PaymentResult } from '@hotel/hub-protocol';
+import type { CardLinkCancel, CardLinkCreate, PaymentResult } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { DomainError } from '../domain-error';
@@ -14,8 +14,8 @@ export const CARD_PAYMENTS = 'hotel.card_payments';
 
 /** What the payment page shows. No card data exists here, ever. */
 export interface PaymentLinkView {
-  /** `expired` also for a pending link past its expiry the job has not reached yet. */
-  status: 'pending' | 'paid' | 'failed' | 'expired';
+  /** `expired` also for a pending link past its expiry the job has not reached yet; `cancelled`: the installation withdrew it. */
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'cancelled';
   amountMinor: number;
   currency: 'RSD';
   reservationNumber: string;
@@ -61,7 +61,8 @@ function minor(raw: string): number {
 /**
  * Card payment links (plan Task 14, preflight N14).
  *
- * - card_link.create from an installation stores the link (token sha256 only).
+ * - card_link.create from an installation stores the link (token sha256 only);
+ *   card_link.cancel withdraws it while pending (then no new start; a payment already at the provider is still taken).
  * - The guest's page reads and starts a link by its token; the tenant is the
  *   token's row. Only a tenant active with hotel.card_payments gets a page.
  * - The provider's callback is the only way to `paid`: signature first, then
@@ -97,6 +98,26 @@ export class PaymentsService {
     if (same.length === 0) throw new NackError('token_taken', 'payload.tokenHash');
   }
 
+  /**
+   * Handler of card_link.cancel. Only a pending link of this tenant is cancelled (no payment.result: the installation
+   * already treats it as over). Paid, failed, expired, already cancelled or unknown: nothing changes, and the message
+   * is acked; a paid link's payment.result went out when it was paid. The row lock orders it with a callback.
+   * A cancel closes new attempts only (page, start); a payment already under way is still taken by callback().
+   */
+  async cancelLink(tx: Tx, tenantId: string, msg: CardLinkCancel): Promise<void> {
+    const p = msg.payload;
+    const { rows } = await tx.execute(sql`
+      UPDATE payment_link SET status = 'cancelled', decided_at = now()
+       WHERE tenant_id = ${tenantId} AND link_id = ${p.linkId} AND status = 'pending'
+      RETURNING id`);
+    if (rows.length > 0) return;
+    const { rows: kept } = await tx.execute<{ status: string }>(
+      sql`SELECT status FROM payment_link WHERE tenant_id = ${tenantId} AND link_id = ${p.linkId}`,
+    );
+    if (kept[0]?.status === 'paid') this.log.warn(`card_link.cancel ${msg.id}: link ${p.linkId} is already paid; unchanged`);
+    else if (!kept[0]) this.log.warn(`card_link.cancel ${msg.id}: no link ${p.linkId}; nothing to cancel`);
+  }
+
   async view(token: string): Promise<PaymentLinkView> {
     const { l, expired } = await this.byToken(token, 'read');
     return {
@@ -115,6 +136,7 @@ export class PaymentsService {
   async start(token: string): Promise<{ redirectUrl: string }> {
     const { l } = await this.byToken(token, 'write');
     if (!this.provider) throw new DomainError('payments_unavailable', 'Plaćanje karticom trenutno nije dostupno.', 503);
+    if (l.status === 'cancelled') throw new DomainError('link_cancelled', 'Hotel je povukao ovaj link. Za novi link javite se hotelu.', 409);
     if (l.status !== 'pending' || l.expired) throw new DomainError('link_not_payable', 'Ovaj link se više ne može platiti.', 409);
     const base = (process.env.HUB_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
     return this.provider.start({
@@ -146,10 +168,14 @@ export class PaymentsService {
       // Money taken for a link the hub will not pay is refunded by hand: the log is the only trace (refs only, no token).
       const refused = (why: string) =>
         this.log.error(`payment link ${l.id} (link ${l.link_id}): paid callback ${v.providerRef} ${why}; not paid, refund by hand`);
-      if (l.status !== 'pending') {
+      // Cancelled while the guest was already at the provider: the money is taken, so the link is paid and the
+      // installation posts it (flagged link_voided there). Only a paid callback, and only before the expiry (N14).
+      const takenAfterCancel = l.status === 'cancelled' && v.status === 'paid' && !l.expired;
+      if (l.status !== 'pending' && !takenAfterCancel) {
         if (v.status === 'paid') refused(`for the ${l.status} link${l.provider_ref ? ` (${l.provider_ref})` : ''}`);
         throw invalidCallback();
       }
+      if (takenAfterCancel) this.log.warn(`payment link ${l.id} (link ${l.link_id}): paid ${v.providerRef} after card_link.cancel; reported as paid`);
       // A callback after the expiry never pays (preflight N14): the link expires, keeps the provider's ref, and the installation hears it.
       if (l.expired && v.status === 'paid') refused('after the expiry');
       await this.decide(tx, l, l.expired ? 'expired' : v.status, v.providerRef);

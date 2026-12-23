@@ -10,7 +10,7 @@ import { PaymentsService } from './payments.service';
 
 export const EXPIRY_INTERVAL_MS = 5 * 60_000;
 
-// Card payments (plan Task 14): card_link.create from installations, the
+// Card payments (plan Task 14): card_link.create and .cancel from installations, the
 // guest's page, the provider's callback and the 5-minute expiry job.
 @Module({
   imports: [SyncModule, TenantsModule],
@@ -29,6 +29,8 @@ export class PaymentsModule implements OnModuleInit, OnApplicationBootstrap, OnM
 
   onModuleInit(): void {
     this.handlers.register('card_link.create', (tx, tenantId, msg) => this.payments.receiveLink(tx, tenantId, msg));
+    // Licence: like every message, only over a channel the gateway holds open for an active tenant; no own check.
+    this.handlers.register('card_link.cancel', (tx, tenantId, msg) => this.payments.cancelLink(tx, tenantId, msg));
   }
 
   onApplicationBootstrap(): void {

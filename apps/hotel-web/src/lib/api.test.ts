@@ -194,8 +194,10 @@ describe('messageFor', () => {
     }
     // A floor, so a broken pattern cannot pass with nothing found.
     expect(codes.size).toBeGreaterThanOrEqual(20);
-    // 'maintenance' is the block reason the maintenance service passes on, not an error code.
-    expect([...codes].filter((c) => c !== 'maintenance' && !MESSAGES[c])).toEqual([]);
+    // Not error codes: 'maintenance' is the block reason the maintenance service passes on; 'reservation_cancelled' is the reason
+    // of the card_link.cancel message the hotel sends the hub (it never reaches a screen).
+    const NOT_ERROR_CODES = new Set(['maintenance', 'reservation_cancelled']);
+    expect([...codes].filter((c) => !NOT_ERROR_CODES.has(c) && !MESSAGES[c])).toEqual([]);
   });
 
   it('covers every code of the folio and the documents, read from their two services', () => {
