@@ -400,7 +400,8 @@ describe('assertProductionConfig: local or test database', () => {
   it.each([
     ['hotel_test_3', url('db:5432', 'hotel_test_3')],
     ['hotel_migrate_test', url('db:5432', 'hotel_migrate_test')],
-    ['a CI prefix', url('db:5432', 'gh123456_1_hotel_test_1')],
+    // No word "test" in the name, so only the gh<run>_<attempt>_ rule can refuse it. Mutation: delete that regex.
+    ['a CI prefix', url('db:5432', 'gh123456_1_hotel')],
     ['TEST in capitals', url('db:5432', 'Hotel_TEST')],
   ])('refuses the test database name %s in production without printing it', (_n, value) => {
     const env = { ...productionEnv(), DATABASE_URL: value };
@@ -434,9 +435,35 @@ describe('assertProductionConfig: local or test database', () => {
     expect(check({ ...stagingEnv(), DATABASE_URL: url('hotel-postgres-claude:5432') })).not.toThrow();
   });
 
-  it('an unreadable URL is left to the database driver: no unnamed error from the guard', () => {
-    expect(check({ ...productionEnv(), DATABASE_URL: 'not a url' })).not.toThrow();
-    expect(check({ ...productionEnv(), DATABASE_URL: 'postgres://%zz@/%' })).not.toThrow();
+  // Mutation for each: use url.hostname only (the pre-review code), or delete the empty-host test, or return null from the catch.
+  it.each([
+    ['?host= overriding a service host', `postgres://hotel:${pw}@db:5432/hotel?host=${['127', '0', '0', '1'].join('.')}`, /lokalna adresa/],
+    ['?host= with a socket directory', `postgres://hotel:${pw}@db:5432/hotel?host=/var/run/postgresql`, /lokalna adresa/],
+    ['?host= with [::1] written without brackets', `postgres://hotel:${pw}@db:5432/hotel?host=::1`, /lokalna adresa/],
+    ['an empty host (PGHOST or local)', 'postgres:///hotel', /bez adrese/],
+    ['an empty ?host= over a service host', `postgres://hotel:${pw}@db:5432/hotel?host=`, /bez adrese/],
+    ['credentials and no host (unreadable for URL)', `postgres://hotel:${pw}@/hotel`, /nije moguće proveriti adresu baze/],
+    ['not a URL at all', 'not a url', /nije moguće proveriti adresu baze/],
+    ['hostaddr', `postgres://hotel:${pw}@db:5432/hotel?hostaddr=10.0.0.1`, /menja adresu ili bazu/],
+    ['service', `postgres://hotel:${pw}@db:5432/hotel?service=x`, /menja adresu ili bazu/],
+    ['dbname overriding the path', `postgres://hotel:${pw}@db:5432/hotel?dbname=hotel_test`, /menja adresu ili bazu/],
+    ['database overriding the path', `postgres://hotel:${pw}@db:5432/hotel?database=x`, /menja adresu ili bazu/],
+  ])('refuses %s in production, naming the variable, printing nothing of the URL', (_n, value, reason) => {
+    const env = { ...productionEnv(), DATABASE_URL: value };
+    expect(check(env)).toThrow(/DATABASE_URL nije za produkciju/);
+    expect(check(env)).toThrow(reason);
+    const message = messageOf(env);
+    expect(message).not.toContain(pw);
+    expect(message).not.toContain(value);
+  });
+
+  it('the same shapes pass outside production, and a service host with query-free URL still passes', () => {
+    for (const mode of ['staging', 'development']) {
+      for (const value of [`postgres://hotel:${pw}@db:5432/hotel?host=/var/run/postgresql`, 'postgres:///hotel', 'not a url']) {
+        expect(check({ ...stagingEnv(), HOTEL_ENV: mode, DATABASE_URL: value })).not.toThrow();
+      }
+    }
+    expect(check({ ...productionEnv(), DATABASE_URL: `postgres://hotel:${pw}@hotel-postgres-claude:5432/hotel?sslmode=disable` })).not.toThrow();
   });
 });
 

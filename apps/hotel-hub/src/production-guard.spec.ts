@@ -465,9 +465,32 @@ describe('assertHubProductionConfig: local or test database', () => {
     }
   });
 
-  it('an unreadable URL is left to the database driver: no unnamed error from the guard', () => {
-    expect(check({ ...productionEnv(), HUB_DATABASE_URL: 'not a url' })).not.toThrow();
-    expect(check({ ...productionEnv(), HUB_DATABASE_URL: 'postgres://%zz@/%' })).not.toThrow();
+  // Mutation for each: use url.hostname only (the pre-review code), or delete the empty-host test, or return null from the catch.
+  it.each([
+    ['?host= overriding a service host', `postgres://hotel_hub:${pw}@db:5443/hotel_hub?host=${['127', '0', '0', '1'].join('.')}`, /lokalna adresa/],
+    ['?host= with a socket directory', `postgres://hotel_hub:${pw}@db:5443/hotel_hub?host=/var/run/postgresql`, /lokalna adresa/],
+    ['an empty host (PGHOST or local)', 'postgres:///hotel_hub', /bez adrese/],
+    ['an empty ?host= over a service host', `postgres://hotel_hub:${pw}@db:5443/hotel_hub?host=`, /bez adrese/],
+    ['credentials and no host (unreadable for URL)', `postgres://hotel_hub:${pw}@/hotel_hub`, /nije moguće proveriti adresu baze/],
+    ['not a URL at all', 'not a url', /nije moguće proveriti adresu baze/],
+    ['hostaddr', `postgres://hotel_hub:${pw}@db:5443/hotel_hub?hostaddr=10.0.0.1`, /menja adresu ili bazu/],
+    ['dbname overriding the path', `postgres://hotel_hub:${pw}@db:5443/hotel_hub?dbname=hotel_hub_test`, /menja adresu ili bazu/],
+  ])('refuses %s in production, naming the variable, printing nothing of the URL', (_n, value, reason) => {
+    const env = { ...productionEnv(), HUB_DATABASE_URL: value };
+    expect(check(env)).toThrow(/HUB_DATABASE_URL nije za produkciju/);
+    expect(check(env)).toThrow(reason);
+    const message = messageOf(env);
+    expect(message).not.toContain(pw);
+    expect(message).not.toContain(value);
+  });
+
+  it('the same shapes pass outside production, and a service host still passes', () => {
+    for (const mode of ['staging', 'development']) {
+      for (const value of [`postgres://hotel_hub:${pw}@db:5443/hotel_hub?host=/var/run/postgresql`, 'postgres:///hotel_hub', 'not a url']) {
+        expect(check({ ...stagingEnv(), HUB_ENV: mode, HUB_DATABASE_URL: value })).not.toThrow();
+      }
+    }
+    expect(check({ ...productionEnv(), HUB_DATABASE_URL: `postgres://hotel_hub:${pw}@hotel-hub-postgres-claude:5432/hotel_hub?sslmode=disable` })).not.toThrow();
   });
 });
 

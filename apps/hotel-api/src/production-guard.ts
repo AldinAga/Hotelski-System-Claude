@@ -67,24 +67,31 @@ function webOriginProblem(raw: string | undefined): string | null {
   return null;
 }
 
-/** Why a database URL is not for production (loopback host, or a test database name), or null. Never returns any part of the URL. */
-function localOrTestDatabase(raw: string | undefined): 'lokalna adresa' | 'test baza' | null {
+/** What makes a database URL unfit for production, or null. Never returns any part of the URL. */
+const UNCHECKABLE_DB = 'nije moguće proveriti adresu baze (URL se ne može pročitati)';
+function localOrTestDatabase(raw: string | undefined): string | null {
   if (!raw?.trim()) return null;
   let url: URL;
   try {
     url = new URL(raw.trim());
   } catch {
-    return null; // pg decides; the message of an unreadable URL would not name anything useful either
+    return UNCHECKABLE_DB; // e.g. postgres://user:pw@/db: pg may accept it, but its host cannot be seen here
   }
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]' || host === '0.0.0.0' || /^127\./.test(host)) {
+  // pg reads these query parameters as connection settings that replace the URL's own host or database.
+  for (const key of ['hostaddr', 'service', 'dbname', 'database']) {
+    if (url.searchParams.has(key)) return 'parametar u URL-u menja adresu ili bazu (hostaddr, service, dbname, database nisu dozvoljeni)';
+  }
+  // Effective host as pg takes it: the last ?host= wins over the authority; empty means PGHOST or local.
+  const hosts = (url.searchParams.getAll('host').pop() ?? url.hostname).split(',').map((h) => h.trim().toLowerCase().replace(/\.$/, '').replace(/^\[(.*)\]$/, '$1'));
+  if (hosts.some((h) => h === '')) return 'bez adrese (driver bi uzeo PGHOST ili lokalnu adresu)';
+  if (hosts.some((h) => h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::' || h === '0.0.0.0' || h.startsWith('127.') || h.startsWith('/'))) {
     return 'lokalna adresa';
   }
   let db = '';
   try {
     db = decodeURIComponent(url.pathname.replace(/^\//, '')).toLowerCase();
   } catch {
-    return null;
+    return UNCHECKABLE_DB;
   }
   // CI names: hotel_test_N, hotel_migrate_N, and gh<run>_<attempt>_ prefixes (HOTEL_TEST_DB_PREFIX).
   if (db.split(/[^a-z0-9]+/).includes('test') || /^gh\d+_\d+_/.test(db)) return 'test baza';
