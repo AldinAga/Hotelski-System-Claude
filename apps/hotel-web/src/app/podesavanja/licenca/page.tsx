@@ -161,7 +161,9 @@ export default function LicencePage() {
               <p>Instalacija još nije razgovarala sa Centralnim adminom.</p>
             )}
             {details.renewal && !details.renewal.ok && (
-              // A group, not a live region: the banner above already announces the same failed renewal.
+              // A group, not a live region, so this page has no live region of its own (the one-live-region rule). The
+              // banner announces a failed renewal only in some states; for revoked, INVALID and a VALID licence without
+              // a warning it does not, so this text is then read only by whoever reaches it.
               <p role="group" aria-label="Upozorenje o obnovi licence" className="warn">
                 {renewalFailureText(details.renewal).trim()}
               </p>
