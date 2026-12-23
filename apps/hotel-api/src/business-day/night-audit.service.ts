@@ -8,7 +8,9 @@ import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { FolioNotOpen, FolioService, NightWithoutPrice } from '../folio/folio.service';
 import { GuestPortalService } from '../guest-portal/guest-portal.service';
+import { HubOutbox } from '../hub-link/hub-outbox.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { voidPendingCardLinks } from '../online-payments/void-card-links';
 import { rangeOf } from '../rates/rates.service';
 import { inventoryOrder, scopeOfStay, type Actor } from '../reservations/reservations.service';
 import { BusinessDayService } from './business-day.service';
@@ -172,6 +174,7 @@ export class NightAuditService {
     private readonly folio: FolioService,
     private readonly inventory: InventoryService,
     private readonly portal: GuestPortalService,
+    private readonly hub: HubOutbox,
   ) {}
 
   /** Closes the open business day `day` (YYYY-MM-DD); see the comment at the top. `actor` null: the scheduler. */
@@ -362,6 +365,21 @@ export class NightAuditService {
         UPDATE reservation SET status = ${status}, version = ${version} WHERE id = ${id} AND property_id = ${propertyId}`);
       // Guest portal: no stay left to come or in house revokes the link (a no-op without one).
       await this.portal.onReservationClosed(tx, propertyId, id);
+      // Pending card links of the no-show stays only: a link of another stay still serves a guest who may come.
+      // Locks held: the day, these reservations and their stays (steps 0-1a) and inventory; card_link comes after
+      // the reservation, as in cancel, change-dates and payment.result, and before the folio (step 6).
+      await voidPendingCardLinks(
+        tx,
+        { audit: this.audit, hub: this.hub },
+        {
+          propertyId,
+          reservationId: id,
+          stayIds: stays.filter((s) => s.reservation_id === id).map((s) => s.id),
+          actorUserId: actor?.id ?? null,
+          reason: 'no_show',
+          now: this.clock().toISOString(),
+        },
+      );
       outcome.set(id, { status, version });
     }
     for (const s of stays) {

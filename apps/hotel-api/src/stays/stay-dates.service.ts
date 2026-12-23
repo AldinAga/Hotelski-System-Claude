@@ -213,7 +213,7 @@ export class StayDatesService {
         await voidPendingCardLinks(
           tx,
           { audit: this.audit, hub: this.hub },
-          { propertyId, reservationId: r.id, actorUserId: actor.id, reason: 'stay_dates_changed', now: this.clock().toISOString() },
+          { propertyId, reservationId: r.id, stayIds: null, actorUserId: actor.id, reason: 'stay_dates_changed', now: this.clock().toISOString() },
         );
 
         const next = r.version + 1;

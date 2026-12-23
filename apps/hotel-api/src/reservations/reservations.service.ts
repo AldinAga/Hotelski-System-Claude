@@ -669,7 +669,7 @@ export class ReservationsService {
       await voidPendingCardLinks(
         tx,
         { audit: this.audit, hub: this.hub },
-        { propertyId, reservationId: id, actorUserId: actor.id, reason: 'reservation_cancelled', now: this.clock().toISOString() },
+        { propertyId, reservationId: id, stayIds: null, actorUserId: actor.id, reason: 'reservation_cancelled', now: this.clock().toISOString() },
       );
       // Last, after every lock cancel takes: confirmations that have not gone out are closed (Ruling 40).
       await this.outbox.closeConfirmations(tx, propertyId, id);

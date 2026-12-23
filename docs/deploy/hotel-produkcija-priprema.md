@@ -43,6 +43,11 @@ nikad se ne brišu pri deploy-u.
 - Pokretanje je uvek sa oba fajla:
   `docker compose -f docker-compose.yml -f docker-compose.production.yml --env-file <env> up -d --no-deps --wait api web hub-api hub-web`.
   Bez dopune oba servisa rade kao staging i preskaču sve provere.
+- Redosled ažuriranja: prvo hub (`hub-api`, `hub-web`), pa tek onda hotel (`api`, `web`). Hotel šalje hubu poruku
+  `card_link.cancel` (razlozi `stay_dates_changed`, `reservation_cancelled`, `no_show`); stari hub je ne poznaje i
+  odbija je sa `invalid_message`. Odbijena poruka je konačna: vidi se u izlaznom sandučetu, ostali tokovi se ne
+  blokiraju, ali link ostaje otvoren na starom hubu do isteka roka, pa gost može da plati stari iznos (uplata se
+  proknjiži sa oznakom `link_voided`).
 
 ## 2. Env šabloni po servisu (bez tajni)
 
