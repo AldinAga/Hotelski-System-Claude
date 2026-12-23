@@ -22,6 +22,19 @@ const MODES = ['production', 'staging', 'development'] as const;
 
 const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
 
+const MIN_INTERNAL_TOKEN = 24;
+const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token']);
+
+/** Why a secret is a known placeholder or one repeated character, or null. Never returns the value. */
+function weakSecretReason(value: string): string | null {
+  const v = value.trim().toLowerCase();
+  if (/^(.)\1*$/.test(v)) return 'ponovljen znak';
+  const words = v.split(/[^a-z0-9]+/).filter(Boolean);
+  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || words.some((w) => PLACEHOLDER_WORDS.has(w) && words.length <= 3)) return 'probna vrednost';
+  if (/change[-_ ]?me|replace[-_ ]?me|placeholder/.test(v)) return 'probna vrednost';
+  return null;
+}
+
 /**
  * Why a *_WEB_ORIGIN list is not fit for production, or null. Same shape as parseAllowedOrigins (src/http.ts):
  * comma-separated exact origins; production adds "not empty" and "https only". The text never carries the value.
@@ -158,7 +171,19 @@ export function assertHubProductionConfig(
   }
 
   for (const [name, why] of REQUIRED_SECRETS) {
-    if (!env[name]?.trim()) problems.push(`${name} nije postavljen (${why})`);
+    const value = env[name]?.trim() ?? '';
+    if (!value) {
+      problems.push(`${name} nije postavljen (${why})`);
+    } else if (weakSecretReason(value)) {
+      problems.push(`${name} je slab ili probni token (ponovljen znak ili poznata probna vrednost)`);
+    } else if (name === 'HUB_INTERNAL_TOKEN' && value.length < MIN_INTERNAL_TOKEN) {
+      // docs/deploy/hotel-produkcija-priprema.md: 32 random bytes, base64url (43 characters).
+      problems.push(`${name} je prekratak (najmanje ${MIN_INTERNAL_TOKEN} znakova; preporuka: 32 nasumična bajta, base64url)`);
+    }
+  }
+  // Only the mock provider reads it; a value left from staging means a test signature secret on a production hub.
+  if (env.HUB_PAYMENT_MOCK_SECRET?.trim()) {
+    problems.push('HUB_PAYMENT_MOCK_SECRET mora biti prazan u produkciji (tajna probnog provajdera plaćanja)');
   }
 
   // Cloudflare test keys (1x/2x/3x + zeros, in .env.example) always pass or always fail: no real captcha.

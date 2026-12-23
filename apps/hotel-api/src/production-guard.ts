@@ -1,5 +1,6 @@
 import { pinnedRootKeys, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS } from '@hotel/hub-protocol';
 import { parseRootKeySet } from './licensing/licensing.config';
+import { SecretBox } from './licensing/secret-box';
 
 // Produkcioni start hotel-api-ja (docs/produkcija-licenca.md). HOTEL_ENV je obavezan
 // i mora biti tačno production, staging ili development; prazan ili nepoznat odbija
@@ -20,6 +21,25 @@ export { PRODUCTION_ROOT_PUBLIC_KEYS };
 const MODES = ['production', 'staging', 'development'] as const;
 
 const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
+
+const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token']);
+
+/** Why a secret is a known placeholder or one repeated character, or null. Never returns the value. */
+function weakSecretReason(value: string): string | null {
+  const v = value.trim().toLowerCase();
+  if (/^(.)\1*$/.test(v)) return 'ponovljen znak';
+  // Whole value or a whole dash/underscore/dot/space-separated word: "change-me", "my_secret_value", "dev-token".
+  const words = v.split(/[^a-z0-9]+/).filter(Boolean);
+  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || words.some((w) => PLACEHOLDER_WORDS.has(w) && words.length <= 3)) return 'probna vrednost';
+  if (/change[-_ ]?me|replace[-_ ]?me|placeholder/.test(v)) return 'probna vrednost';
+  return null;
+}
+
+/** True when every byte of a base64url key is the same (all zeros, all 0xff ...). */
+function isConstantKey(b64url: string): boolean {
+  const bytes = Buffer.from(b64url, 'base64url');
+  return bytes.length > 0 && bytes.every((b) => b === bytes[0]);
+}
 
 /**
  * Why a *_WEB_ORIGIN list is not fit for production, or null. Same shape as parseAllowedOrigins (src/http.ts):
@@ -136,8 +156,13 @@ export function assertProductionConfig(
     }
   }
 
-  if (!env.HOTEL_SECRET_KEY?.trim()) {
+  const secretKey = env.HOTEL_SECRET_KEY?.trim() ?? '';
+  if (!secretKey) {
     problems.push('HOTEL_SECRET_KEY nije postavljen (bez njega aktivacija vraća 503)');
+  } else if (!SecretBox.fromEnv(secretKey)) {
+    problems.push('HOTEL_SECRET_KEY nije ispravan: mora biti kanonski base64url od tačno 32 bajta (licenciranje bi bilo nepodešeno)');
+  } else if (weakSecretReason(secretKey) || isConstantKey(secretKey)) {
+    problems.push('HOTEL_SECRET_KEY je slab ili probni ključ (ponovljeni znaci ili bajtovi, ili poznata probna vrednost); generišite nasumičan');
   }
 
   // Cloudflare test keys (1x/2x/3x + zeros, in .env.example) always pass or always fail: no real captcha.

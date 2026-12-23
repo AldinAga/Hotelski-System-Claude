@@ -190,6 +190,19 @@ describe('docker-compose.production.yml', () => {
     }
   });
 
+  // Next bakes the API address into the rewrites at `next build` (Dockerfile ARG) and hub-web reads HUB_API_URL at run
+  // time: both must stay on the Docker network, never localhost or a LAN address, since the overlay does not replace them.
+  it('web and hub-web reach their APIs by Docker network name (build default and run time), not localhost or a LAN address', () => {
+    const dockerfile = read('Dockerfile');
+    expect(/^ARG HOTEL_API_URL=(.+)$/m.exec(dockerfile)?.[1]).toBe('http://hotel-api-claude:4200');
+    expect(/^ARG HUB_API_URL=(.+)$/m.exec(dockerfile)?.[1]).toBe('http://hotel-hub-api-claude:4210');
+    expect(environment(base, 'web').get('HOTEL_API_URL')).toBe('http://hotel-api-claude:4200');
+    expect(environment(base, 'hub-web').get('HUB_API_URL')).toBe('http://hotel-hub-api-claude:4210');
+    for (const text of [overlay, dockerfile]) {
+      expect(text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l) && /(HOTEL|HUB)_API_URL/.test(l) && /localhost|127\.0\.0\.1|192\.168\./.test(l))).toEqual([]);
+    }
+  });
+
   it('stops compose when HOTEL_BIND_ADDR is missing, and hands it to the guards in api and hub-api', () => {
     for (const name of ['api', 'hub-api']) {
       expect(environment(overlay, name).get('HOTEL_BIND_ADDR')).toMatch(/^\$\{HOTEL_BIND_ADDR:\?[^}]+\}$/);
