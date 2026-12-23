@@ -28,12 +28,19 @@ describe('BackToTop (public hub pages)', () => {
     vi.restoreAllMocks();
   });
 
-  it('the label follows the page language; an unknown language gets English', () => {
-    const { unmount } = render(<BackToTop lang="sr" />);
-    expect(screen.getByLabelText('Nazad na vrh', { selector: 'button' })).toBeInTheDocument();
-    unmount();
-    render(<BackToTop lang="de" />);
-    expect(screen.getByLabelText('Back to top', { selector: 'button' })).toBeInTheDocument();
+  it('the label follows the page language (sr, en, de); any other language gets English', () => {
+    // Mutation check: drop `de` from LABELS in back-to-top.tsx and the German case fails.
+    for (const [lang, label] of [
+      ['sr', 'Nazad na vrh'],
+      ['en', 'Back to top'],
+      ['de', 'Zurück nach oben'],
+      ['fr', 'Back to top'],
+    ]) {
+      const { unmount } = render(<BackToTop lang={lang} />);
+      const button = screen.getByLabelText(label, { selector: 'button' });
+      expect(button).toHaveAttribute('title', label);
+      unmount();
+    }
   });
 
   it('stays hidden and out of the tab order until the page scrolls past the first screen', () => {

@@ -4,11 +4,13 @@ import { LicenceBanner } from './licence-banner';
 import { BusinessMenu, CompaniesMenu, HousekeepingMenu, IcalMenu, MaintenanceMenu, OnlineMenu, PosMenu, ReportsMenu } from './nav-links';
 import { NewReservationLink } from './new-reservation-link';
 import { SignOutButton } from './sign-out-button';
+import { SkipLink } from './skip-link';
 
 /** Top navigation, licence banner and back-to-top button of every signed-in screen. */
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <>
+      <SkipLink />
       <nav className="topnav" aria-label="Glavni meni">
         <a href="/kalendar">Kalendar</a>
         <NewReservationLink />

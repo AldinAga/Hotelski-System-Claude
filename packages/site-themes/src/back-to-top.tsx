@@ -5,7 +5,7 @@ import { BACK_TO_TOP_CSS } from './back-to-top-css';
 
 export { BACK_TO_TOP_CSS };
 
-const LABELS: Record<string, string> = { sr: 'Nazad na vrh', en: 'Back to top' };
+const LABELS: Record<string, string> = { sr: 'Nazad na vrh', en: 'Back to top', de: 'Zurück nach oben' };
 
 /**
  * Fixed bottom-right button of every public hub page. It appears once the page
