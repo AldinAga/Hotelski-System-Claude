@@ -184,7 +184,7 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 Session kolačić hotel-api-ja je u produkciji uvek `Secure` (`HOTEL_ENV=production`), bez obzira na `X-Forwarded-Proto`.
 
 `docker-compose.production.yml` dodatno zaustavlja compose kad `HOTEL_POSTGRES_PASSWORD`, `HOTEL_HUB_POSTGRES_PASSWORD`, `HOTEL_WEB_ORIGIN` ili `HUB_WEB_ORIGIN`
-nedostaje (bez podrazumevanih vrednosti), i vezuje portove api, web, hub-api i hub-web samo na `127.0.0.1` (`ports: !override`, traži Docker Compose 2.24.4 ili noviji). Poruke imenuju promenljivu, nikad vrednost.
+nedostaje (bez podrazumevanih vrednosti), i staje kad nedostaje `HOTEL_BIND_ADDR`. Osnovni `docker-compose.yml` veže portove api, web, hub-api i hub-web na `${HOTEL_BIND_ADDR:-0.0.0.0}` (staging bez promenljive: isto mapiranje kao pre); produkcija postavlja `HOTEL_BIND_ADDR=127.0.0.1`, a guard odbija svaku drugu vrednost. Ne koristi se `!override`, jer NAS ima Docker Compose 2.20.1, koji liste portova iz drugog fajla dodaje umesto da ih zameni. Poruke imenuju promenljivu, nikad vrednost.
 
 Fajlovi: `apps/hotel-api/src/production-guard.ts`, `apps/hotel-hub/src/production-guard.ts`.
 

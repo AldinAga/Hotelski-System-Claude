@@ -305,3 +305,18 @@ describe('assertProductionConfig: HOTEL_WEB_ORIGIN', () => {
     }
   });
 });
+
+describe('assertProductionConfig: HOTEL_BIND_ADDR', () => {
+  it.each(['0.0.0.0', '192.168.1.199', '::', 'localhost'])('refuses %s in production, naming the variable', (value) => {
+    expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: value })).toThrow(/HOTEL_BIND_ADDR mora biti 127\.0\.0\.1/);
+  });
+
+  it('accepts 127.0.0.1, and unset (no compose overlay, e.g. the hosted stack)', () => {
+    expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: '127.0.0.1' })).not.toThrow();
+    expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: undefined })).not.toThrow();
+  });
+
+  it('does not apply in staging and development', () => {
+    for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, HOTEL_BIND_ADDR: '0.0.0.0' })).not.toThrow();
+  });
+});

@@ -149,6 +149,12 @@ export function assertProductionConfig(
   if (env.HOTEL_SMOKE_PASSWORD?.trim()) {
     problems.push('HOTEL_SMOKE_PASSWORD ne sme biti u okruženju produkcionog servisa (lozinka za smoke skripte)');
   }
+  // Compose (docker-compose.production.yml) passes it in and refuses to start without it; unset here means no
+  // compose overlay (hosted stack binds on its own), so only a set value is judged.
+  const bind = env.HOTEL_BIND_ADDR?.trim() ?? '';
+  if (bind !== '' && bind !== '127.0.0.1') {
+    problems.push('HOTEL_BIND_ADDR mora biti 127.0.0.1 u produkciji (portovi se ne otvaraju na LAN; spolja ide samo reverse proxy)');
+  }
   const originProblem = webOriginProblem(env.HOTEL_WEB_ORIGIN);
   if (originProblem) problems.push(`HOTEL_WEB_ORIGIN ${originProblem}`);
   if (usesDevDbPassword(env.DATABASE_URL)) {

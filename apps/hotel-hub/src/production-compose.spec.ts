@@ -128,24 +128,33 @@ describe('docker-compose.production.yml', () => {
     expect(environment(base, 'hub-postgres').get('POSTGRES_PASSWORD')).toContain(':-');
   });
 
-  it('publishes every port on 127.0.0.1 only, so only the reverse proxy reaches the stack', () => {
-    for (const name of services(base)) {
-      const baseP = ports(base, name);
-      const overlayP = ports(overlay, name);
-      // Compose appends lists from a second file; only `!override` replaces the base list (which has 0.0.0.0 mappings).
-      const effective = overlayP.override ? overlayP.list : [...baseP.list, ...overlayP.list];
-      for (const mapping of effective) expect(`${name}: ${mapping}`).toMatch(/^[a-z-]+: 127\.0\.0\.1:/);
-      if (baseP.list.some((m) => !m.startsWith('127.0.0.1:'))) expect(overlayP.override).toBe(true);
-    }
-    // Positive control: the services that public traffic reaches really are overridden.
-    for (const name of ['api', 'web', 'hub-api', 'hub-web']) expect(ports(overlay, name).list.length).toBeGreaterThan(0);
-    expect(ports(base, 'api').list).toEqual(['4200:4200']);
+  // The NAS has Docker Compose 2.20.1: a second file APPENDS to a ports list (only `!override`/`!reset`, 2.24.4+,
+  // would replace it), so the overlay must not name ports; the address comes from one variable in the base file.
+  const BIND = '${HOTEL_BIND_ADDR:-0.0.0.0}:';
+
+  it('binds every published port to 127.0.0.1 or to HOTEL_BIND_ADDR; the staging default is the old all-interfaces mapping', () => {
+    const published = services(base).flatMap((name) => ports(base, name).list.map((m) => [name, m] as const));
+    expect(published.length).toBeGreaterThan(0);
+    for (const [name, mapping] of published) expect(`${name}: ${mapping}`).toMatch(/^[a-z-]+: (127\.0\.0\.1:|\$\{HOTEL_BIND_ADDR:-0\.0\.0\.0\}:)/);
+    // Positive control: the services public traffic reaches go through the variable, with the container ports they had.
+    const viaVariable = (name: string) => ports(base, name).list.map((m) => (m.startsWith(BIND) ? m.slice(BIND.length) : m));
+    expect(viaVariable('api')).toEqual(['4200:4200']);
+    expect(viaVariable('web')).toEqual(['4201:3000']);
+    expect(viaVariable('hub-api')).toEqual(['4210:4210']);
+    expect(viaVariable('hub-web')).toEqual(['4211:3000']);
   });
 
-  it('keeps the same container port as docker-compose.yml for every overridden mapping', () => {
-    for (const name of ['api', 'web', 'hub-api', 'hub-web']) {
-      const container = (m: string) => m.split(':').pop();
-      expect(ports(overlay, name).list.map(container)).toEqual(ports(base, name).list.map(container));
+  it('uses no Compose 2.24+ feature (!override, !reset, include) and does not redefine ports', () => {
+    for (const text of [overlay, base]) {
+      const live = text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
+      expect(live).not.toMatch(/!override|!reset|^include:/m);
+    }
+    for (const name of services(overlay)) expect(ports(overlay, name).list).toEqual([]);
+  });
+
+  it('stops compose when HOTEL_BIND_ADDR is missing, and hands it to the guards in api and hub-api', () => {
+    for (const name of ['api', 'hub-api']) {
+      expect(environment(overlay, name).get('HOTEL_BIND_ADDR')).toMatch(/^\$\{HOTEL_BIND_ADDR:\?[^}]+\}$/);
     }
   });
 

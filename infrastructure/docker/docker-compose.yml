@@ -104,7 +104,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:-}
     ports:
-      - '4200:4200'
+      - '${HOTEL_BIND_ADDR:-0.0.0.0}:4200:4200'
     # Gallery originals and their sizes (Task 7).
     volumes:
       - hotel-media-claude:/data/media
@@ -132,7 +132,7 @@ services:
       NODE_ENV: production
       HOTEL_API_URL: http://hotel-api-claude:4200
     ports:
-      - '4201:3000'
+      - '${HOTEL_BIND_ADDR:-0.0.0.0}:4201:3000'
     depends_on:
       api:
         condition: service_healthy
@@ -184,7 +184,7 @@ services:
       HUB_SMTP_PASSWORD: ${HUB_SMTP_PASSWORD:-}
       HUB_MAIL_FROM: ${HUB_MAIL_FROM:-}
     ports:
-      - '4210:4210'
+      - '${HOTEL_BIND_ADDR:-0.0.0.0}:4210:4210'
     volumes:
       - hotel-hub-media-claude:/data/media
     depends_on:
@@ -213,7 +213,7 @@ services:
       # Interne rute huba (/v1/sites/*) i /internal/revalidate ovde (Task 11); ista vrednost kao kod hub-api.
       HUB_INTERNAL_TOKEN: ${HUB_INTERNAL_TOKEN:-}
     ports:
-      - '4211:3000'
+      - '${HOTEL_BIND_ADDR:-0.0.0.0}:4211:3000'
     depends_on:
       hub-api:
         condition: service_healthy

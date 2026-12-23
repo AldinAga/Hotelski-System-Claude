@@ -167,6 +167,12 @@ export function assertHubProductionConfig(
       problems.push(`${name} je Cloudflare test ključ (uvek prolazi ili uvek pada); u produkciji ide pravi ključ ili nijedan`);
     }
   }
+  // Compose (docker-compose.production.yml) passes it in and refuses to start without it; unset here means no
+  // compose overlay (hosted stack binds on its own), so only a set value is judged.
+  const bind = env.HOTEL_BIND_ADDR?.trim() ?? '';
+  if (bind !== '' && bind !== '127.0.0.1') {
+    problems.push('HOTEL_BIND_ADDR mora biti 127.0.0.1 u produkciji (portovi se ne otvaraju na LAN; spolja ide samo reverse proxy)');
+  }
   const originProblem = webOriginProblem(env.HUB_WEB_ORIGIN);
   if (originProblem) problems.push(`HUB_WEB_ORIGIN ${originProblem}`);
   if (usesDevDbPassword(env.HUB_DATABASE_URL)) {
