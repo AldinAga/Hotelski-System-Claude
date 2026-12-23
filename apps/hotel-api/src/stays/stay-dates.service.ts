@@ -27,6 +27,8 @@ import { addDays, daysOf } from './stay-lifecycle.service';
 //   2. the unit row FOR UPDATE (a stay with a unit), before its block and overlap checks;
 //   3-4. the scope advisory lock and the inventory_day rows, through InventoryService.take,
 //      the nights of one stay in day order.
+//   5. the card_link rows of the reservation (the voiding UPDATE), after the reservation: payment.result and link
+//      issuing take reservation, then card_link, in the same order (a reversed order deadlocks).
 // No folio lock: the command only reads folio lines (posted nights).
 //
 // The preview is a GET and writes nothing: no lockOpen, no inventory_day rows, no audit.

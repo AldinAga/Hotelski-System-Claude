@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { CardLinkCreate, PaymentResult } from '@hotel/hub-protocol';
 import { sql } from 'drizzle-orm';
+import { BusinessDayService } from '../business-day/business-day.service';
 import { AuditService } from '../common/audit.service';
 import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
@@ -102,6 +103,7 @@ export class CardLinksService implements OnModuleInit {
     private readonly mail: OutboxService,
     private readonly hub: HubOutbox,
     private readonly registry: HubInboundRegistry,
+    private readonly days: BusinessDayService,
   ) {}
 
   onModuleInit(): void {
@@ -280,6 +282,16 @@ export class CardLinksService implements OnModuleInit {
   /** The handler of payment.result, in the transaction that records the message. Never throws for content. */
   async onResult(tx: Tx, propertyId: string, msg: PaymentResult): Promise<void> {
     const p = msg.payload;
+    // Lock order, the same in change-dates and createIn: business day (share), reservation, card_link row, folio.
+    // Reversed (card_link first, as before) this deadlocks with a change-dates that holds the reservation and
+    // voids the link. So the reservation is found without a lock, locked, and only then the link row.
+    const { rows: peek } = await tx.execute<{ reservation_id: string }>(
+      sql`SELECT reservation_id FROM card_link WHERE property_id = ${propertyId} AND id = ${p.linkId}`,
+    );
+    if (peek[0]) {
+      if (p.status === 'paid') await this.days.lockOpen(tx, propertyId, 'share');
+      await tx.execute(sql`SELECT 1 FROM reservation WHERE id = ${peek[0].reservation_id} AND property_id = ${propertyId} FOR SHARE`);
+    }
     const { rows } = await tx.execute<{ id: string; stay_id: string; status: CardLinkStatus; amount_minor: string; reservation_status: string }>(sql`
       SELECT cl.id, cl.stay_id, cl.status, cl.amount_minor::text AS amount_minor, r.status AS reservation_status
         FROM card_link cl
