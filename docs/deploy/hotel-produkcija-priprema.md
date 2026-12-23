@@ -35,8 +35,11 @@ nikad se ne brišu pri deploy-u.
   nema šta da radi (hosted stek ga nema). Pitanje 12.
 - Hub zove `hotel-hub-web` na `HUB_WEB_INTERNAL_URL` (`http://hotel-hub-web-claude:3000`) da obriše keš sajta.
   Ta ruta (`/internal/*`) ne sme izaći na internet (primer: `infrastructure/hub-vps/Caddyfile`).
-- Staging `api` i `hub-api` mapiraju `4200:4200` i `4210:4210` na sve adrese NAS-a. U produkciji bi trebalo
-  `127.0.0.1:...` iza proksija. Dopuna to danas ne menja. Pitanje 3.
+- Portove api, web, hub-api i hub-web veže `docker-compose.yml` na `${HOTEL_BIND_ADDR:-0.0.0.0}`. Staging bez promenljive
+  ostaje na svim adresama NAS-a, kao pre. Produkcija postavlja `HOTEL_BIND_ADDR=127.0.0.1` u env fajlu: dopuna je traži
+  (`:?`, compose staje bez nje), guard api-ja i huba odbija drugu vrednost, a `web` i `hub-web` (bez guard-a) pri startu
+  odbijaju drugu vrednost i ostaju `Up (unhealthy)`. Adresa mora biti `127.0.0.1`, nikad `0.0.0.0` ni LAN adresa, i za
+  `up --no-deps web` važi isto. Pitanje 3.
 - Pokretanje je uvek sa oba fajla:
   `docker compose -f docker-compose.yml -f docker-compose.production.yml --env-file <env> up -d --no-deps --wait api web hub-api hub-web`.
   Bez dopune oba servisa rade kao staging i preskaču sve provere.
