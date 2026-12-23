@@ -62,6 +62,29 @@ function webOriginProblem(raw: string | undefined): string | null {
   return null;
 }
 
+/** Why a database URL is not for production (loopback host, or a test database name), or null. Never returns any part of the URL. */
+function localOrTestDatabase(raw: string | undefined): 'lokalna adresa' | 'test baza' | null {
+  if (!raw?.trim()) return null;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null; // pg decides; the message of an unreadable URL would not name anything useful either
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]' || host === '0.0.0.0' || /^127\./.test(host)) {
+    return 'lokalna adresa';
+  }
+  let db = '';
+  try {
+    db = decodeURIComponent(url.pathname.replace(/^\//, '')).toLowerCase();
+  } catch {
+    return null;
+  }
+  // CI names: hotel_test_N, hotel_migrate_N, and gh<run>_<attempt>_ prefixes (HOTEL_TEST_DB_PREFIX).
+  if (db.split(/[^a-z0-9]+/).includes('test') || /^gh\d+_\d+_/.test(db)) return 'test baza';
+  return null;
+}
 /** True for a database URL whose password is a dev default (hotel_hub_dev); never returns the value. */
 function usesDevDbPassword(raw: string | undefined): boolean {
   if (!raw?.trim()) return false;
@@ -229,6 +252,8 @@ export function assertHubProductionConfig(
       problems.push('HUB_WEB_ORIGIN ne sadrži origin iz HUB_PUBLIC_URL (portal gosta bi dobio 403 pri prijavi dolaska); dodajte javni origin huba u HUB_WEB_ORIGIN');
     }
   }
+  const dbWhy = localOrTestDatabase(env.HUB_DATABASE_URL);
+  if (dbWhy) problems.push(`HUB_DATABASE_URL nije za produkciju: ${dbWhy} (produkcija koristi bazu na imenu servisa, ne test ni lokalnu bazu)`);
   if (usesDevDbPassword(env.HUB_DATABASE_URL)) {
     problems.push('HUB_DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }

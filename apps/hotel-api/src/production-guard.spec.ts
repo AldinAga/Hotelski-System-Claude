@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { PRODUCTION_ROOT_PUBLIC_KEYS as SHARED_ROOT_KEYS } from '@hotel/hub-protocol';
 import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { assertProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, weakSecretReason } from './production-guard';
@@ -372,6 +374,69 @@ describe('weakSecretReason (api copy): each rule on its own', () => {
     const env = { ...productionEnv(), HOTEL_SECRET_KEY: wordKey };
     expect(check(env)).toThrow(/HOTEL_SECRET_KEY je slab/);
     expect(messageOf(env)).not.toContain(wordKey);
+  });
+});
+
+describe('assertProductionConfig: local or test database', () => {
+  const pw = randomBytes(12).toString('base64url');
+  const url = (host: string, db = 'hotel') => `postgres://hotel:${pw}@${host}/${db}`;
+  const bad = (reason: RegExp) => new RegExp(`DATABASE_URL nije za produkciju: ${reason.source}`);
+
+  it.each([
+    ['localhost', url('localhost:5442')],
+    ['LOCALHOST in capitals', url('LOCALHOST:5432')],
+    ['127.0.0.1', url('127.0.0.1:5432')],
+    ['another 127.x address', url('127.1.2.3:5432')],
+    ['[::1]', url('[::1]:5432')],
+    ['0.0.0.0', url('0.0.0.0:5432')],
+    ['a *.localhost name', url('db.localhost:5432')],
+  ])('refuses %s as the host in production: names the variable and the reason, prints no part of the URL', (_n, value) => {
+    const env = { ...productionEnv(), DATABASE_URL: value };
+    expect(check(env)).toThrow(bad(/lokalna adresa/));
+    const message = messageOf(env);
+    for (const part of [pw, value, new URL(value).host]) expect(message).not.toContain(part);
+  });
+
+  it.each([
+    ['hotel_test_3', url('db:5432', 'hotel_test_3')],
+    ['hotel_migrate_test', url('db:5432', 'hotel_migrate_test')],
+    ['a CI prefix', url('db:5432', 'gh123456_1_hotel_test_1')],
+    ['TEST in capitals', url('db:5432', 'Hotel_TEST')],
+  ])('refuses the test database name %s in production without printing it', (_n, value) => {
+    const env = { ...productionEnv(), DATABASE_URL: value };
+    expect(check(env)).toThrow(bad(/test baza/));
+    expect(messageOf(env)).not.toContain(new URL(value).pathname.slice(1));
+  });
+
+  it('accepts the hosts and database names production really uses (NAS compose, hotel-env.sh, hosted stack)', () => {
+    for (const value of [url('hotel-postgres-claude:5432'), url('postgres:5432'), url('db.internal.example.com:5432', 'hotel'), url('hotel-postgres-claude:5432', 'latest_hotel')]) {
+      expect(check({ ...productionEnv(), DATABASE_URL: value })).not.toThrow();
+    }
+  });
+
+  it('reads the real host names from hotel-env.sh and the hosted compose: both pass in production', () => {
+    const root = resolve(__dirname, '../../..');
+    const script = readFileSync(resolve(root, 'infrastructure/nas/hotel-env.sh'), 'utf8');
+    const hosted = readFileSync(resolve(root, 'infrastructure/hosted/docker-compose.hosted.yml'), 'utf8');
+    const nasHost = /@(hotel-postgres-claude):5432/.exec(script)?.[1];
+    const hostedHost = /DATABASE_URL: postgres:\/\/hotel:\$\{[^}]+\}@([a-z0-9-]+):5432\/(\w+)/.exec(hosted);
+    expect(nasHost).toBe('hotel-postgres-claude'); // positive control: the pattern found the line
+    expect(hostedHost?.[1]).toBe('postgres');
+    expect(check({ ...productionEnv(), DATABASE_URL: url(`${nasHost}:5432`) })).not.toThrow();
+    expect(check({ ...productionEnv(), DATABASE_URL: url(`${hostedHost?.[1]}:5432`, hostedHost?.[2]) })).not.toThrow();
+  });
+
+  it('does not apply in staging and development, and the real staging configuration still starts', () => {
+    for (const mode of ['staging', 'development']) {
+      for (const value of [url('localhost:5442'), url('db:5432', 'hotel_test_1')]) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, DATABASE_URL: value })).not.toThrow();
+    }
+    // docker-compose.yml + hotel-env.sh on the NAS: HOTEL_ENV=staging, DATABASE_URL on hotel-postgres-claude.
+    expect(check({ ...stagingEnv(), DATABASE_URL: url('hotel-postgres-claude:5432') })).not.toThrow();
+  });
+
+  it('an unreadable URL is left to the database driver: no unnamed error from the guard', () => {
+    expect(check({ ...productionEnv(), DATABASE_URL: 'not a url' })).not.toThrow();
+    expect(check({ ...productionEnv(), DATABASE_URL: 'postgres://%zz@/%' })).not.toThrow();
   });
 });
 

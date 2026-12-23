@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { PRODUCTION_ROOT_PUBLIC_KEYS as SHARED_ROOT_KEYS } from '@hotel/hub-protocol';
 import { assertHubProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, weakSecretReason } from './production-guard';
@@ -422,6 +424,50 @@ describe('assertHubProductionConfig: HUB_CENTRAL_ADMIN_TOKEN format', () => {
   it('accepts a random pk_ token and does not apply in staging or development', () => {
     expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: adminToken() })).not.toThrow();
     for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HUB_ENV: mode, HUB_CENTRAL_ADMIN_TOKEN: 'abc123' })).not.toThrow();
+  });
+});
+
+describe('assertHubProductionConfig: local or test database', () => {
+  const pw = randomBytes(12).toString('base64url');
+  const url = (host: string, db = 'hotel_hub') => `postgres://hotel_hub:${pw}@${host}/${db}`;
+  const bad = (reason: string) => new RegExp(`HUB_DATABASE_URL nije za produkciju: ${reason}`);
+
+  it.each([
+    ['localhost', url('localhost:5443')],
+    ['127.0.0.1', url('127.0.0.1:5443')],
+    ['[::1]', url('[::1]:5443')],
+    ['0.0.0.0', url('0.0.0.0:5443')],
+  ])('refuses %s as the host in production: names the variable and the reason, prints no part of the URL', (_n, value) => {
+    const env = { ...productionEnv(), HUB_DATABASE_URL: value };
+    expect(check(env)).toThrow(bad('lokalna adresa'));
+    const message = messageOf(env);
+    for (const part of [pw, value, new URL(value).host]) expect(message).not.toContain(part);
+  });
+
+  it.each([
+    ['hotel_hub_test', url('db:5443', 'hotel_hub_test')],
+    ['a CI prefix', url('db:5443', 'gh123456_2_hotel_hub_1')],
+  ])('refuses the test database name %s in production without printing it', (_n, value) => {
+    const env = { ...productionEnv(), HUB_DATABASE_URL: value };
+    expect(check(env)).toThrow(bad('test baza'));
+    expect(messageOf(env)).not.toContain(new URL(value).pathname.slice(1));
+  });
+
+  it('accepts the host production really uses (hotel-env.sh), and does not apply in staging and development', () => {
+    const script = readFileSync(resolve(__dirname, '../../../infrastructure/nas/hotel-env.sh'), 'utf8');
+    const host = /@(hotel-hub-postgres-claude):5432/.exec(script)?.[1];
+    expect(host).toBe('hotel-hub-postgres-claude'); // positive control: the pattern found the line
+    expect(check({ ...productionEnv(), HUB_DATABASE_URL: url(`${host}:5432`) })).not.toThrow();
+    for (const mode of ['staging', 'development']) {
+      for (const value of [url('localhost:5443'), url('db:5443', 'hotel_hub_test'), url(`${host}:5432`)]) {
+        expect(check({ ...stagingEnv(), HUB_ENV: mode, HUB_DATABASE_URL: value })).not.toThrow();
+      }
+    }
+  });
+
+  it('an unreadable URL is left to the database driver: no unnamed error from the guard', () => {
+    expect(check({ ...productionEnv(), HUB_DATABASE_URL: 'not a url' })).not.toThrow();
+    expect(check({ ...productionEnv(), HUB_DATABASE_URL: 'postgres://%zz@/%' })).not.toThrow();
   });
 });
 
