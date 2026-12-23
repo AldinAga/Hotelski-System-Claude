@@ -115,11 +115,12 @@ describe.each(AHEAD)('clock set $days days ahead ($name) and back, then a newer 
   });
 });
 
-// When does a locked hotel ask for the licence? runHeartbeat (licence.service.ts) calls GET /v1/license only when
-// the heartbeat announces a higher revision, when the licence is past half its span (renewalDue), or while revoked.
-// It never asks because the licence is old: the Admin Panel's re-sign of a licence older than about an hour happens
-// inside GET /v1/license, which the hotel does not reach by age. These specs pin that real behaviour.
-describe('a locked hotel asks for the licence by revision or half span, not by age (e2e)', () => {
+// When does the hotel ask for the licence? runHeartbeat (licence.service.ts) calls GET /v1/license when the
+// heartbeat announces a higher revision, when the licence is past half its span (renewalDue), while revoked, and
+// while INVALID / clock_rollback: the Admin Panel signs a licence older than about an hour again inside that very
+// call (new issued_at, which is what ends the watermark), and the heartbeat does not announce it. Nothing else
+// makes it ask. The failed-fetch backoff (5, 10, 20, 40, then 60 minutes) holds in every case.
+describe('when a heartbeat asks for the licence (e2e)', () => {
   let fd: FrontDesk;
 
   beforeEach(async () => {
@@ -128,20 +129,115 @@ describe('a locked hotel asks for the licence by revision or half span, not by a
   afterEach(() => fd.close());
 
   const licenceFetches = () => fd.fake.requests.filter((r) => r.path.startsWith('/v1/license')).length;
-
-  it.each([
-    { name: 'a licence issued just now', ageMs: 0 },
-    { name: 'a licence issued two hours ago', ageMs: 2 * 3_600_000 },
-  ])('$name: the heartbeat under the lock makes no GET /v1/license and the lock stays', async ({ ageMs }) => {
-    if (ageMs > 0) fd.fake.setNow(new Date(Date.now() - ageMs)); // the licence is issued on the Admin Panel's clock
-    await aheadThenBack(fd, 20);
-    fd.fake.setNow(null);
-    const before = licenceFetches();
+  const beat = async () => {
     const service = fd.app.get(LicenceService);
     await service.heartbeat();
     await service.idle();
-    expect(licenceFetches()).toBe(before);
+  };
+  const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const MINUTE_MS = 60_000;
+
+  it.each([
+    { name: 'a licence issued just now', ageMs: 0, freshnessMs: 0 },
+    { name: 'a licence issued two hours ago', ageMs: 2 * 3_600_000, freshnessMs: 3_600_000 },
+  ])('clock_rollback, $name: the heartbeat asks, the Admin Panel signs it again, the lock ends (also after a restart)', async ({ ageMs, freshnessMs }) => {
+    if (ageMs > 0) fd.fake.setNow(new Date(Date.now() - ageMs)); // the licence is issued on the Admin Panel's clock
+    await aheadThenBack(fd, 20);
+    fd.fake.setNow(null);
+    fd.fake.setFreshness(freshnessMs);
     expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+    await later(20); // the new issued_at must be later in milliseconds
+
+    const before = licenceFetches();
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+    expect(await licence(fd)).toMatchObject({ state: 'VALID' });
+    expect(await reading(fd)).toEqual([200, null]);
+    const restarted = await restart(fd);
+    expect(restarted.snapshot().state).toBe('VALID');
+    await restarted.idle();
+
+    // Unlocked: the next beat asks for nothing again.
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+  });
+
+  it.each([
+    { name: 'the same issued_at', shiftMs: 0 },
+    { name: 'an older issued_at', shiftMs: -3_600_000 },
+  ])('clock_rollback, a licence with $name does not open it; the heartbeat keeps asking, by the backoff', async ({ shiftMs }) => {
+    await aheadThenBack(fd, 20);
+    const { issued_at } = (await stored(fd)).envelope.payload;
+    fd.fake.setLicence({ issued_at: new Date(Date.parse(issued_at) + shiftMs).toISOString() });
+
+    const before = licenceFetches();
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+    expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback', renewal: { ok: false, error: 'invalid_licence' } });
+    expect((await stored(fd)).envelope.payload.issued_at).toBe(issued_at);
+
+    await beat(); // inside the 5 minute backoff
+    expect(licenceFetches()).toBe(before + 1);
+    fd.shiftLicence(6 * MINUTE_MS); // the lock holds (the watermark is days ahead); the backoff is over
+    await beat();
+    expect(licenceFetches()).toBe(before + 2);
+    expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback' });
+  });
+
+  it('clock_rollback, nothing newer at the Admin Panel (304): asks once per backoff step, the lock stays', async () => {
+    await aheadThenBack(fd, 20);
+    const before = licenceFetches();
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+    expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'clock_rollback', renewal: { ok: false, error: 'not_renewed' } });
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+  });
+
+  it('VALID with nothing new: no GET /v1/license on any beat', async () => {
+    await fd.reset();
+    expect((await licence(fd)).state).toBe('VALID');
+    const before = licenceFetches();
+    await beat();
+    await beat();
+    expect(licenceFetches()).toBe(before);
+  });
+
+  it('INVALID for another reason (no trusted key set): no GET /v1/license on any beat', async () => {
+    await fd.reset();
+    const config = fd.app.get(LICENSING_CONFIG) as { rootKeySet: unknown };
+    const root = config.rootKeySet;
+    config.rootKeySet = null;
+    await fd.app.get(LicenceService).reload();
+    expect(await licence(fd)).toMatchObject({ state: 'INVALID', reason: 'licensing_not_configured' });
+    const before = licenceFetches();
+    await beat();
+    await beat();
+    config.rootKeySet = root;
+    expect(licenceFetches()).toBe(before);
+  });
+
+  it.each([
+    { name: 'GRACE', days: 33 },
+    { name: 'EXPIRED', days: 400 },
+  ])('$name (past half the span): one GET /v1/license, then none inside the backoff, as before', async ({ days }) => {
+    await fd.reset();
+    fd.shiftLicence(days * DAY_MS);
+    expect((await licence(fd)).state).not.toBe('VALID');
+    const before = licenceFetches();
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+  });
+
+  it('a higher revision announced: one GET /v1/license, the new licence is taken', async () => {
+    await fd.reset();
+    fd.fake.setLicence({ modules: ['hotel.core', 'hotel.folio', 'hotel.housekeeping'] });
+    const before = licenceFetches();
+    await beat();
+    expect(licenceFetches()).toBe(before + 1);
+    expect((await stored(fd)).envelope.payload.revision).toBe(2);
   });
 
   it('past half the span (15 of 30 days) the heartbeat asks, the Admin Panel renews, and the lock ends (also after a restart)', async () => {
