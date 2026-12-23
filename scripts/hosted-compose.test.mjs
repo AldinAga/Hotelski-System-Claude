@@ -62,6 +62,16 @@ test('HOTEL_WEB_ORIGIN is required (the production guard refuses an empty one), 
   assert.match(readme, /`HOTEL_WEB_ORIGIN` is required/);
 });
 
+test('no dev default anywhere: no *_dev password, and no variable named PASSWORD, SECRET, TOKEN or KEY has a :- default', () => {
+  assert.doesNotMatch(code, /hotel_dev|hotel_hub_dev|_dev\b/);
+  assert.doesNotMatch(live(env), /_dev\b/);
+  for (const l of code.split('\n')) {
+    for (const m of l.matchAll(/\$\{([A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN|KEY)[A-Z0-9_]*):-/g)) {
+      assert.fail(`${m[1]} must not have a default (use :?): ${l.trim()}`);
+    }
+  }
+});
+
 test('isolation: no container_name, no external network, volumes carry the slug, no device agent', () => {
   assert.ok(!/container_name:/.test(code), 'container_name would collide across clients');
   assert.ok(!/external:\s*true/.test(code));
