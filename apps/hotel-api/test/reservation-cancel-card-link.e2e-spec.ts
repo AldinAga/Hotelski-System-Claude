@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PaymentResult } from '@hotel/hub-protocol';
-import { DB } from '../src/db/tokens';
+import { DB, type Db } from '../src/db/tokens';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { NOW, startFrontDesk, type FrontDesk } from './front-desk';
 
@@ -84,7 +84,7 @@ describe('reservation cancel and its pending card links (e2e)', () => {
     };
     const handler = fd.app.get(HubInboundRegistry).get('payment.result');
     if (!handler) throw new Error('no payment.result handler is registered');
-    await fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+    await fd.app.get<Db>(DB).transaction((tx) => handler(tx, propertyId, msg));
     expect(await statusOf(open.body.id)).toBe('paid');
 
     const res = await cancel(b.reservationId);
