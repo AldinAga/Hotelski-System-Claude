@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CheckinForm } from './checkin-form';
 import { PORTAL_CSS } from './portal-css';
@@ -113,7 +113,9 @@ describe('CheckinForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send check-in' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Please check what you entered. Guest 1: Citizenship');
-    expect(alert).toHaveFocus();
+    // The focus is set in an effect after the alert renders: wait for it instead of reading it in the same tick.
+    // Mutation: remove the focus call in checkin-form.tsx -> this waits out the timeout and fails.
+    await waitFor(() => expect(alert).toHaveFocus());
   });
 
   it('every field has a label (no unlabeled input)', () => {
