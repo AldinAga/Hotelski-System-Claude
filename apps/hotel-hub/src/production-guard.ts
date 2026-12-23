@@ -22,6 +22,30 @@ const MODES = ['production', 'staging', 'development'] as const;
 
 const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
 
+/**
+ * Why a *_WEB_ORIGIN list is not fit for production, or null. Same shape as parseAllowedOrigins (src/http.ts):
+ * comma-separated exact origins; production adds "not empty" and "https only". The text never carries the value.
+ */
+function webOriginProblem(raw: string | undefined): string | null {
+  const list = (raw ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '');
+  if (list.length === 0) return 'nije postavljen (u produkciji mora navesti javni https origin, npr. https://hub.example.com)';
+  for (const item of list) {
+    if (item.includes('*')) return 'ne sme sadržati zvezdicu (samo tačni origin-i)';
+    let url: URL;
+    try {
+      url = new URL(item);
+    } catch {
+      return 'nije lista origin-a (stavka se ne može pročitati kao URL; zvezdica i slično nisu dozvoljeni)';
+    }
+    if (url.protocol !== 'https:') return 'mora sadržati samo https origin-e u produkciji';
+    if (url.origin !== item.replace(/\/+$/, '')) return 'mora sadržati samo origin-e oblika https://host[:port], bez putanje, upita ili korisnika';
+  }
+  return null;
+}
+
 /** True for a database URL whose password is a dev default (hotel_hub_dev); never returns the value. */
 function usesDevDbPassword(raw: string | undefined): boolean {
   if (!raw?.trim()) return false;
@@ -143,6 +167,8 @@ export function assertHubProductionConfig(
       problems.push(`${name} je Cloudflare test ključ (uvek prolazi ili uvek pada); u produkciji ide pravi ključ ili nijedan`);
     }
   }
+  const originProblem = webOriginProblem(env.HUB_WEB_ORIGIN);
+  if (originProblem) problems.push(`HUB_WEB_ORIGIN ${originProblem}`);
   if (usesDevDbPassword(env.HUB_DATABASE_URL)) {
     problems.push('HUB_DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }

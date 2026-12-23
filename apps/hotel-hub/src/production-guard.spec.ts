@@ -41,6 +41,7 @@ const productionEnv = (): Record<string, string | undefined> => ({
   HUB_ROOT_KEYSET: PROD_KEYSET,
   HUB_CENTRAL_ADMIN_TOKEN: ADMIN_TOKEN,
   HUB_INTERNAL_TOKEN: INTERNAL_TOKEN,
+  HUB_WEB_ORIGIN: 'https://hub.example.com',
 });
 
 const check = (env: Record<string, string | undefined>, pinned: readonly string[] = PINNED) => () => assertHubProductionConfig(env, pinned);
@@ -233,5 +234,32 @@ describe('assertHubProductionConfig: dev switches', () => {
   it('accepts a real captcha key and a random database password in production', () => {
     const real = ['0x4', randomBytes(10).toString('hex')].join('');
     expect(check({ ...productionEnv(), HUB_TURNSTILE_SITE_KEY: real, HUB_TURNSTILE_SECRET_KEY: real, HUB_DATABASE_URL: realUrl })).not.toThrow();
+  });
+});
+
+describe('assertHubProductionConfig: HUB_WEB_ORIGIN', () => {
+  it.each([
+    ['unset', undefined],
+    ['blank', '  , '],
+    ['http', 'http://hub.example.com'],
+    ['a wildcard', 'https://*.example.com'],
+    ['not a URL', 'hub.example.com'],
+    ['a path', 'https://hub.example.com/app'],
+    ['one good and one http origin', 'https://hub.example.com, http://other.example.com'],
+  ])('refuses %s in production, naming the variable', (_name, value) => {
+    const env = { ...productionEnv(), HUB_WEB_ORIGIN: value };
+    expect(check(env)).toThrow(/HUB_WEB_ORIGIN/);
+    if (value && value.trim().replace(/,/g, '') !== '') expect(messageOf(env)).not.toContain(value);
+  });
+
+  it('accepts a list of https origins, with a port and a trailing slash', () => {
+    expect(check({ ...productionEnv(), HUB_WEB_ORIGIN: 'https://a.example.com, https://b.example.com:8443/' })).not.toThrow();
+  });
+
+  it('does not apply in staging and development', () => {
+    for (const mode of ['staging', 'development']) {
+      expect(check({ ...stagingEnv(), HUB_ENV: mode, HUB_WEB_ORIGIN: undefined })).not.toThrow();
+      expect(check({ ...stagingEnv(), HUB_ENV: mode, HUB_WEB_ORIGIN: 'http://192.168.1.199:4211' })).not.toThrow();
+    }
   });
 });
