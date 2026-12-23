@@ -181,6 +181,8 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 - `DATABASE_URL` ili `HUB_DATABASE_URL` nosi lozinku koja se završava na `_dev` (`hotel_dev`, `hotel_hub_dev`);
 - `HOTEL_WEB_ORIGIN` / `HUB_WEB_ORIGIN` je prazan, ima `http`, zvezdicu, putanju ili nije lista origin-a (isto pravilo kao CSRF u `http.ts`, uz obavezan https).
 
+Kad je `HUB_PUBLIC_URL` zadat, `HUB_WEB_ORIGIN` mora sadržati njegov origin (porede se parsirani origin-i, ne stringovi); inače portal gosta dobija 403 pri prijavi dolaska. Poruka imenuje obe promenljive.
+
 Session kolačić hotel-api-ja je u produkciji uvek `Secure` (`HOTEL_ENV=production`), bez obzira na `X-Forwarded-Proto`.
 
 `docker-compose.production.yml` dodatno zaustavlja compose kad `HOTEL_POSTGRES_PASSWORD`, `HOTEL_HUB_POSTGRES_PASSWORD`, `HOTEL_WEB_ORIGIN` ili `HUB_WEB_ORIGIN`

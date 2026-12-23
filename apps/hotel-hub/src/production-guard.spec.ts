@@ -264,6 +264,40 @@ describe('assertHubProductionConfig: HUB_WEB_ORIGIN', () => {
   });
 });
 
+describe('assertHubProductionConfig: HUB_PUBLIC_URL against HUB_WEB_ORIGIN', () => {
+  const env = (publicUrl: string | undefined, origin: string) => ({ ...productionEnv(), HUB_PUBLIC_URL: publicUrl, HUB_WEB_ORIGIN: origin });
+
+  it('refuses a HUB_WEB_ORIGIN without the origin of HUB_PUBLIC_URL, naming both variables and no value', () => {
+    const e = env('https://hub.example.com', 'https://other.example.com');
+    expect(check(e)).toThrow(/HUB_WEB_ORIGIN ne sadrži origin iz HUB_PUBLIC_URL/);
+    const message = messageOf(e);
+    expect(message).not.toContain('hub.example.com');
+    expect(message).not.toContain('other.example.com');
+  });
+
+  it('compares parsed origins, not strings: path, slash, case and default port do not matter', () => {
+    expect(check(env('https://Hub.Example.com/b/x?y=1', 'https://hub.example.com'))).not.toThrow();
+    expect(check(env('https://hub.example.com/', 'https://hub.example.com/'))).not.toThrow();
+    expect(check(env('https://hub.example.com:443', 'https://hub.example.com'))).not.toThrow();
+    expect(check(env('https://hub.example.com', 'https://a.example.com, https://hub.example.com'))).not.toThrow();
+    // Same host, other port or scheme is another origin.
+    expect(check(env('https://hub.example.com:8443', 'https://hub.example.com'))).toThrow(/HUB_PUBLIC_URL/);
+    expect(check(env('http://hub.example.com', 'https://hub.example.com'))).toThrow(/HUB_PUBLIC_URL/);
+  });
+
+  it('checks nothing when HUB_PUBLIC_URL is unset or blank, and refuses one that is not a URL', () => {
+    expect(check(env(undefined, 'https://hub.example.com'))).not.toThrow();
+    expect(check(env('  ', 'https://hub.example.com'))).not.toThrow();
+    expect(check(env('not a url', 'https://hub.example.com'))).toThrow(/HUB_PUBLIC_URL nije ispravan URL/);
+  });
+
+  it('does not apply in staging and development', () => {
+    for (const mode of ['staging', 'development']) {
+      expect(check({ ...stagingEnv(), HUB_ENV: mode, HUB_PUBLIC_URL: 'http://192.168.1.199:4211', HUB_WEB_ORIGIN: 'http://other' })).not.toThrow();
+    }
+  });
+});
+
 describe('assertHubProductionConfig: HOTEL_BIND_ADDR', () => {
   it.each(['0.0.0.0', '192.168.1.199', '::', 'localhost'])('refuses %s in production, naming the variable', (value) => {
     expect(check({ ...productionEnv(), HOTEL_BIND_ADDR: value })).toThrow(/HOTEL_BIND_ADDR mora biti 127\.0\.0\.1/);

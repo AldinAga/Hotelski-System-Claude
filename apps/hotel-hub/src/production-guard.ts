@@ -175,6 +175,25 @@ export function assertHubProductionConfig(
   }
   const originProblem = webOriginProblem(env.HUB_WEB_ORIGIN);
   if (originProblem) problems.push(`HUB_WEB_ORIGIN ${originProblem}`);
+  // The guest portal posts from the HUB_PUBLIC_URL origin; if HUB_WEB_ORIGIN lacks it, check-in is 403 origin_refused.
+  // Checked only when HUB_PUBLIC_URL is set and HUB_WEB_ORIGIN is otherwise valid (no second message for the same cause).
+  const publicUrl = env.HUB_PUBLIC_URL?.trim() ?? '';
+  if (publicUrl !== '' && !originProblem) {
+    let publicOrigin: string | null = null;
+    try {
+      publicOrigin = new URL(publicUrl).origin;
+    } catch {
+      problems.push('HUB_PUBLIC_URL nije ispravan URL');
+    }
+    const allowed = (env.HUB_WEB_ORIGIN ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s !== '')
+      .map((s) => new URL(s).origin);
+    if (publicOrigin !== null && !allowed.includes(publicOrigin)) {
+      problems.push('HUB_WEB_ORIGIN ne sadrži origin iz HUB_PUBLIC_URL (portal gosta bi dobio 403 pri prijavi dolaska); dodajte javni origin huba u HUB_WEB_ORIGIN');
+    }
+  }
   if (usesDevDbPassword(env.HUB_DATABASE_URL)) {
     problems.push('HUB_DATABASE_URL nosi razvojnu lozinku baze (*_dev iz .env.example); produkcija traži nasumičnu');
   }
