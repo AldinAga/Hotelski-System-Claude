@@ -107,8 +107,10 @@ describe('front desk board (e2e)', () => {
     const before = (await board()).body as Board;
     expect(before.day).toBe('2026-11-02');
     expect(await fd.sql(`SELECT 1 FROM business_day`)).toEqual([]);
-    await fd.sql(`INSERT INTO business_day (property_id, day, status, opened_at) SELECT id, '2026-11-05'::date, 'open', now() FROM property`);
+    // Check-in opens the day of today (11-02); the board is read from the open day 11-05, so the open day moves after the check-in.
     const s = await inHouse('2026-11-02', '2026-11-05', 0);
+    await fd.sql(`UPDATE business_day SET status = 'closed', closed_at = now(), close_mode = 'manual', report = '{}' WHERE status = 'open'`);
+    await fd.sql(`INSERT INTO business_day (property_id, day, status, opened_at) SELECT id, '2026-11-05'::date, 'open', now() FROM property`);
     const open = (await board()).body as Board;
     expect(open.day).toBe('2026-11-05');
     expect(ids(open.departures)).toEqual([s.stayId]); // read from the open day 11-05, not from today 11-02
