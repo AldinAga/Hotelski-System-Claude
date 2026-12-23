@@ -185,7 +185,9 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 - `DATABASE_URL` ili `HUB_DATABASE_URL` pokazuje na lokalnu adresu (`localhost`, `*.localhost`, `127.x.x.x`, `[::1]`, `0.0.0.0`) ili na test bazu
   (ime sadrži reč `test`, npr. `hotel_test_3`, ili počinje CI prefiksom `gh<run>_<pokušaj>_`). Produkcija i hosted koriste ime servisa
   (`hotel-postgres-claude`, `hotel-hub-postgres-claude`, `postgres`), pa legitimna konfiguracija prolazi. URL koji se ne može pročitati
-  guard ne ocenjuje (to radi driver baze); poruka nikad ne sadrži ni deo URL-a;
+  guard u produkciji odbija („nije moguće proveriti adresu baze"). Odbija se i prazna adresa (`postgres:///baza`, `?host=`: driver bi uzeo `PGHOST`
+  ili lokalnu), a adresa se računa kao u driveru: poslednji `?host=` pobeđuje adresu iz URL-a (`?host=127.0.0.1`, direktorijum soketa). Parametri
+  `hostaddr`, `service`, `dbname` i `database` menjaju cilj ili bazu pa se odbijaju. Poruka nikad ne sadrži ni deo URL-a;
 - `HOTEL_WEB_ORIGIN` / `HUB_WEB_ORIGIN` je prazan, ima `http`, zvezdicu, putanju ili nije lista origin-a (isto pravilo kao CSRF u `http.ts`, uz obavezan https).
 
 Tajne i tokeni: `HOTEL_SECRET_KEY` mora biti kanonski base64url od tačno 32 bajta (isto pravilo kao `SecretBox.fromEnv`) i ne sme biti
