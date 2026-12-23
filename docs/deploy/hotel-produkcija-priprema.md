@@ -182,6 +182,10 @@ razlog u `docker logs`, bez vrednosti tajni) kad:
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `HUB_TURNSTILE_SITE_KEY` ili `HUB_TURNSTILE_SECRET_KEY` je Cloudflare test ključ (počinje sa `1x`, `2x` ili `3x` i nulama);
 - `HOTEL_SMOKE_PASSWORD` je postavljen u okruženju hotel-api-ja;
 - `DATABASE_URL` ili `HUB_DATABASE_URL` nosi lozinku koja se završava na `_dev` (`hotel_dev`, `hotel_hub_dev`);
+- `DATABASE_URL` ili `HUB_DATABASE_URL` pokazuje na lokalnu adresu (`localhost`, `*.localhost`, `127.x.x.x`, `[::1]`, `0.0.0.0`) ili na test bazu
+  (ime sadrži reč `test`, npr. `hotel_test_3`, ili počinje CI prefiksom `gh<run>_<pokušaj>_`). Produkcija i hosted koriste ime servisa
+  (`hotel-postgres-claude`, `hotel-hub-postgres-claude`, `postgres`), pa legitimna konfiguracija prolazi. URL koji se ne može pročitati
+  guard ne ocenjuje (to radi driver baze); poruka nikad ne sadrži ni deo URL-a;
 - `HOTEL_WEB_ORIGIN` / `HUB_WEB_ORIGIN` je prazan, ima `http`, zvezdicu, putanju ili nije lista origin-a (isto pravilo kao CSRF u `http.ts`, uz obavezan https).
 
 Tajne i tokeni: `HOTEL_SECRET_KEY` mora biti kanonski base64url od tačno 32 bajta (isto pravilo kao `SecretBox.fromEnv`) i ne sme biti
