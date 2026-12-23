@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { PRODUCTION_ROOT_PUBLIC_KEYS as SHARED_ROOT_KEYS } from '@hotel/hub-protocol';
 import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
-import { assertProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS } from './production-guard';
+import { assertProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, weakSecretReason } from './production-guard';
 
 // Two independent roots: "prod" stands for the Admin Panel's production root,
 // "staging" for the NAS staging root (or any test root). The guard must tell
@@ -336,6 +336,42 @@ describe('assertProductionConfig: weak HOTEL_SECRET_KEY', () => {
   it('accepts a random 32-byte key, and the same weak values outside production', () => {
     expect(check({ ...productionEnv(), HOTEL_SECRET_KEY: randomBytes(32).toString('base64url') })).not.toThrow();
     for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HOTEL_ENV: mode, HOTEL_SECRET_KEY: constant(0) })).not.toThrow();
+  });
+});
+
+// Each test names the mutation of weakSecretReason that turns it red.
+describe('weakSecretReason (api copy): each rule on its own', () => {
+  it('(c) repeated character; mutation: delete the /^(.)\\1*$/ line', () => {
+    expect(weakSecretReason('Q'.repeat(43))).toBe('ponovljen znak');
+    expect(weakSecretReason(randomBytes(32).toString('base64url'))).toBeNull();
+  });
+
+  it('(a) change-me / replace-me / placeholder anywhere; mutation: delete the regex line', () => {
+    for (const value of ['abcdef-change_me-ghijkl-mnopqr-stuvwx', 'abcdef-replace me-ghijkl-mnopqr-stuvwx', 'abcdef-ghijkl-mnopqr-stuvwx-placeholder1']) {
+      expect(weakSecretReason(value)).toBe('probna vrednost');
+    }
+  });
+
+  it('(b) a whole placeholder word in a value of at most 4 words; mutation: delete the words rule or drop the word limit', () => {
+    expect(weakSecretReason(['qwerty', 'secret', 'zzzzzz'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['your', 'secret', 'internal', 'token'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['a1b2c3', 'd4e5f6', 'dev', 'g7h8i9', 'j0k1l2'].join('-'))).toBeNull();
+    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull();
+  });
+
+  it('(b2) the whole value without separators; mutation: delete the PLACEHOLDER_WORDS.has(whole value) test', () => {
+    expect(weakSecretReason(['pass', 'word'].join('_'))).toBe('probna vrednost');
+  });
+
+  // Same probability argument as in the hub spec: a random token has whole placeholder words with probability ~1e-6.
+  it('does not raise a false alarm on 1000 random 32-byte base64url keys, and HOTEL_SECRET_KEY goes through the same rule', () => {
+    for (let i = 0; i < 1000; i++) expect(weakSecretReason(randomBytes(32).toString('base64url'))).toBeNull();
+    // A well-formed 32-byte key (so the format check passes) whose text is a placeholder shape: refused as weak, by the word rule only.
+    const wordKey = `dev-${'Q'.repeat(39)}`;
+    expect(wordKey).toHaveLength(43);
+    const env = { ...productionEnv(), HOTEL_SECRET_KEY: wordKey };
+    expect(check(env)).toThrow(/HOTEL_SECRET_KEY je slab/);
+    expect(messageOf(env)).not.toContain(wordKey);
   });
 });
 

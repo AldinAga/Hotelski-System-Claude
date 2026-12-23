@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { generateSigningKeyPair, signKeySet } from '@platform/licensing';
 import { PRODUCTION_ROOT_PUBLIC_KEYS as SHARED_ROOT_KEYS } from '@hotel/hub-protocol';
-import { assertHubProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS } from './production-guard';
+import { assertHubProductionConfig, PRODUCTION_CENTRAL_ADMIN_URL, PRODUCTION_ROOT_PUBLIC_KEYS, weakSecretReason } from './production-guard';
 
 // Two independent roots: "prod" stands for the Admin Panel's production root,
 // "staging" for the NAS staging root (or any test root). The guard must tell
@@ -23,7 +23,9 @@ const PROD_KEYSET = signedRoot([{ id: 'prod-1', pair: prod }]);
 const STAGING_KEYSET = signedRoot([{ id: 'staging-1', pair: staging }]);
 const PINNED = [prod.publicKey];
 // Built at run time: no secret-looking literal in a public repo.
-const ADMIN_TOKEN = randomBytes(24).toString('base64url');
+// Admin Panel service token shape: pk_ + 43 base64url characters.
+const adminToken = (): string => `pk_${randomBytes(32).toString('base64url')}`;
+const ADMIN_TOKEN = adminToken();
 const INTERNAL_TOKEN = randomBytes(32).toString('base64url');
 
 // What docker-compose.yml and hotel.env give hub-api on the NAS today (HUB_ENV is set by compose).
@@ -302,10 +304,24 @@ describe('assertHubProductionConfig: weak tokens and the mock payment secret', (
   // Built at run time (secret scanners).
   const placeholders = [['change', 'me'].join('-'), 'x'.repeat(40), ['my', 'secret'].join('_'), 'DEV', ['test', 'token'].join('-')];
 
-  it.each(['HUB_INTERNAL_TOKEN', 'HUB_CENTRAL_ADMIN_TOKEN'])('refuses a placeholder or repeated %s, naming it and printing no value', (name) => {
+  it('refuses a placeholder or repeated HUB_INTERNAL_TOKEN, naming it and printing no value', () => {
     for (const value of placeholders) {
-      const env = { ...productionEnv(), [name]: value };
-      expect(check(env)).toThrow(new RegExp(`${name} je slab`));
+      const env = { ...productionEnv(), HUB_INTERNAL_TOKEN: value };
+      expect(check(env)).toThrow(/HUB_INTERNAL_TOKEN je slab/);
+      expect(messageOf(env)).not.toContain(value);
+    }
+  });
+
+  it('refuses the placeholder shapes of review #67 (your-..., ..._here, my-..., insert-...)', () => {
+    const shapes = [
+      ['your', 'secret', 'internal', 'token'].join('-'),
+      ['your', 'token', 'here'].join('_'),
+      ['my', 'secret'].join('-'),
+      ['insert', 'internal', 'token', 'here'].join('-'),
+    ];
+    for (const value of shapes) {
+      const env = { ...productionEnv(), HUB_INTERNAL_TOKEN: value };
+      expect(check(env)).toThrow(/HUB_INTERNAL_TOKEN je slab/);
       expect(messageOf(env)).not.toContain(value);
     }
   });
@@ -315,8 +331,8 @@ describe('assertHubProductionConfig: weak tokens and the mock payment secret', (
     const env = { ...productionEnv(), HUB_INTERNAL_TOKEN: short };
     expect(check(env)).toThrow(/HUB_INTERNAL_TOKEN je prekratak/);
     expect(messageOf(env)).not.toContain(short);
-    // The Admin Panel token has no format this repo knows; only placeholders and repeats are refused.
-    expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: short })).not.toThrow();
+    // The length floor belongs to HUB_INTERNAL_TOKEN only; the Admin Panel token has its own format rule below.
+    expect(messageOf({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: short })).not.toMatch(/prekratak/);
   });
 
   it('refuses a non-empty HUB_PAYMENT_MOCK_SECRET in production, without printing it', () => {
@@ -335,7 +351,77 @@ describe('assertHubProductionConfig: weak tokens and the mock payment secret', (
   });
 
   it('accepts random tokens in production', () => {
-    expect(check({ ...productionEnv(), HUB_INTERNAL_TOKEN: randomBytes(32).toString('base64url'), HUB_CENTRAL_ADMIN_TOKEN: randomBytes(24).toString('base64url') })).not.toThrow();
+    expect(check({ ...productionEnv(), HUB_INTERNAL_TOKEN: randomBytes(32).toString('base64url'), HUB_CENTRAL_ADMIN_TOKEN: adminToken() })).not.toThrow();
+  });
+
+  // Probability argument: a random 43-character base64url token is refused only if it holds a whole placeholder word
+  // between '-' or '_' (each separator has probability 2/64 per character) AND that word is one of 20 short words;
+  // for a 3-letter word like "dev" that is about 1e-6 per token, for the longer ones far less. 1000 tokens: ~1e-3 overall.
+  it('does not raise a false alarm on 1000 random 32-byte base64url tokens', () => {
+    for (let i = 0; i < 1000; i++) {
+      expect(weakSecretReason(randomBytes(32).toString('base64url'))).toBeNull();
+    }
+  });
+});
+
+// Each test names the mutation of weakSecretReason that turns it red.
+describe('weakSecretReason: each rule on its own', () => {
+  it('(c) repeated character; mutation: delete the /^(.)\\1*$/ line', () => {
+    expect(weakSecretReason('Q'.repeat(43))).toBe('ponovljen znak');
+    expect(weakSecretReason('7'.repeat(30))).toBe('ponovljen znak');
+    expect(weakSecretReason(randomBytes(32).toString('base64url'))).toBeNull();
+  });
+
+  it('(a) change-me / replace-me / placeholder anywhere; mutation: delete the regex line', () => {
+    // Five words and none a placeholder word, so neither the word rule nor the whole-value rule can catch it.
+    for (const value of ['abcdef-change_me-ghijkl-mnopqr-stuvwx', 'abcdef-replace me-ghijkl-mnopqr-stuvwx', 'abcdef-ghijkl-mnopqr-stuvwx-placeholder1']) {
+      expect(weakSecretReason(value)).toBe('probna vrednost');
+    }
+  });
+
+  it('(b) a whole placeholder word in a value of at most 4 words; mutation: delete the words rule or drop the word limit', () => {
+    // 3 and 4 words, 'secret' / 'dev' as a whole word; no regex word and not the whole value.
+    expect(weakSecretReason(['qwerty', 'secret', 'zzzzzz'].join('-'))).toBe('probna vrednost');
+    expect(weakSecretReason(['a1b2c3', 'dev', 'd4e5f6', 'g7h8i9'].join('_'))).toBe('probna vrednost');
+    // 5 words: past the limit, so a random-looking token with a short word in it is not refused.
+    expect(weakSecretReason(['a1b2c3', 'd4e5f6', 'dev', 'g7h8i9', 'j0k1l2'].join('-'))).toBeNull();
+    // A word inside a longer word is not a word.
+    expect(weakSecretReason('a1b2c3-devices-d4e5f6')).toBeNull();
+  });
+
+  it('(b2) the whole value without separators; mutation: delete the PLACEHOLDER_WORDS.has(whole value) test', () => {
+    // "pass_word" has the words pass and word, neither on the list; only the joined value is "password".
+    expect(weakSecretReason(['pass', 'word'].join('_'))).toBe('probna vrednost');
+    expect(weakSecretReason(['Change', 'Me'].join(''))).toBe('probna vrednost');
+  });
+});
+
+describe('assertHubProductionConfig: HUB_CENTRAL_ADMIN_TOKEN format', () => {
+  const body = (n: number) => randomBytes(64).toString('base64url').slice(0, n);
+
+  // Mutation: delete the ADMIN_SERVICE_TOKEN test (any value then passes except placeholders).
+  it.each([
+    ['a short value', 'abc123'],
+    ['pk_ with 42 characters', `pk_${body(42)}`],
+    ['pk_ with 44 characters', `pk_${body(44)}`],
+    ['pk_ with a forbidden character', `pk_${body(42)}!`],
+    ['no pk_ prefix', body(46)],
+  ])('refuses %s, naming the variable and printing no value', (_name, value) => {
+    const env = { ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: value };
+    expect(check(env)).toThrow(/HUB_CENTRAL_ADMIN_TOKEN nije servisni token Admin Panela/);
+    expect(messageOf(env)).not.toContain(value);
+  });
+
+  // Mutation: delete the weakSecretReason(value.slice(3)) branch (the format alone lets pk_AAAA... through).
+  it('refuses a well-formed pk_ token that is one repeated character', () => {
+    const value = `pk_${'A'.repeat(43)}`;
+    expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: value })).toThrow(/HUB_CENTRAL_ADMIN_TOKEN je slab token/);
+    expect(messageOf({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: value })).not.toContain(value);
+  });
+
+  it('accepts a random pk_ token and does not apply in staging or development', () => {
+    expect(check({ ...productionEnv(), HUB_CENTRAL_ADMIN_TOKEN: adminToken() })).not.toThrow();
+    for (const mode of ['staging', 'development']) expect(check({ ...stagingEnv(), HUB_ENV: mode, HUB_CENTRAL_ADMIN_TOKEN: 'abc123' })).not.toThrow();
   });
 });
 

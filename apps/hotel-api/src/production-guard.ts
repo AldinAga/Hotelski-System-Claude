@@ -22,15 +22,17 @@ const MODES = ['production', 'staging', 'development'] as const;
 
 const CLOUDFLARE_TEST_KEY = /^[123]x0{4,}/;
 
-const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token']);
+const PLACEHOLDER_WORDS = new Set(['changeme', 'secret', 'password', 'passwd', 'test', 'dev', 'example', 'replace', 'replaceme', 'todo', 'xxx', 'none', 'null', 'undefined', 'default', 'token', 'your', 'here', 'insert', 'fixme', 'sample', 'demo']);
+/** A placeholder word counts only in a value of at most this many words (a random base64url token rarely has whole words between dashes). */
+const MAX_PLACEHOLDER_WORDS = 4;
 
 /** Why a secret is a known placeholder or one repeated character, or null. Never returns the value. */
-function weakSecretReason(value: string): string | null {
+export function weakSecretReason(value: string): string | null {
   const v = value.trim().toLowerCase();
   if (/^(.)\1*$/.test(v)) return 'ponovljen znak';
   // Whole value or a whole dash/underscore/dot/space-separated word: "change-me", "my_secret_value", "dev-token".
   const words = v.split(/[^a-z0-9]+/).filter(Boolean);
-  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || words.some((w) => PLACEHOLDER_WORDS.has(w) && words.length <= 3)) return 'probna vrednost';
+  if (PLACEHOLDER_WORDS.has(v.replace(/[^a-z0-9]/g, '')) || (words.length <= MAX_PLACEHOLDER_WORDS && words.some((w) => PLACEHOLDER_WORDS.has(w)))) return 'probna vrednost';
   if (/change[-_ ]?me|replace[-_ ]?me|placeholder/.test(v)) return 'probna vrednost';
   return null;
 }

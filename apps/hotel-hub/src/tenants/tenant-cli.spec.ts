@@ -22,7 +22,7 @@ const PROD_KEYSET = JSON.stringify(
 const productionKeysNoEnv = (): Record<string, string | undefined> => ({
   HUB_CENTRAL_ADMIN_URL: PRODUCTION_CENTRAL_ADMIN_URL,
   HUB_ROOT_KEYSET: PROD_KEYSET,
-  HUB_CENTRAL_ADMIN_TOKEN: randomBytes(24).toString('base64url'),
+  HUB_CENTRAL_ADMIN_TOKEN: `pk_${randomBytes(32).toString('base64url')}`,
   HUB_INTERNAL_TOKEN: randomBytes(32).toString('base64url'),
   HUB_WEB_ORIGIN: 'https://hub.example.com',
 });
