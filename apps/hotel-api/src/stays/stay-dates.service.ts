@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { BusinessDayService } from '../business-day/business-day.service';
 import { AuditService } from '../common/audit.service';
+import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
 import { asBody, isExclusionViolation, isUuid, requireDate } from '../common/input';
 import { PropertyContext } from '../common/property-context';
@@ -94,6 +95,7 @@ export class StayDatesService {
     private readonly days: BusinessDayService,
     private readonly inventory: InventoryService,
     private readonly reservations: ReservationsService,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   /** What change would do now, without doing it: reads only. A missing arrival or departure keeps the stay's own. */
@@ -198,6 +200,28 @@ export class StayDatesService {
               preview.nightsToAdd.map((n) => sql`(${stayId}, ${propertyId}, ${n.night}::date, ${n.priceMinor}, ${s.rate_plan_id})`),
               sql`, `,
             )}`);
+        }
+
+        // A card link fixes its amount when issued, so an open one would ask the guest for the old amount (after a
+        // shortening: too much). Void it here; the front desk issues a new one. A paid link is never touched.
+        // shortcut: the hub keeps the old link's page (the protocol cannot withdraw a link); a payment made there
+        // is still posted by payment.result. Upgrade when the protocol gets card_link.cancel.
+        const now = this.clock().toISOString();
+        const { rows: voided } = await tx.execute<{ id: string; stay_id: string; amount_minor: string }>(sql`
+          UPDATE card_link SET status = 'expired', decided_at = ${now}::timestamptz
+           WHERE property_id = ${propertyId} AND reservation_id = ${r.id} AND status = 'pending'
+             AND expires_at > ${now}::timestamptz
+          RETURNING id, stay_id, amount_minor::text AS amount_minor`);
+        for (const l of voided) {
+          await this.audit.record(tx, {
+            propertyId,
+            actorUserId: actor.id,
+            action: 'card_link.expired',
+            entity: 'card_link',
+            entityId: l.id,
+            before: { status: 'pending' },
+            after: { status: 'expired', reason: 'stay_dates_changed', stayId: l.stay_id, amountMinor: Number(l.amount_minor) },
+          });
         }
 
         const next = r.version + 1;
