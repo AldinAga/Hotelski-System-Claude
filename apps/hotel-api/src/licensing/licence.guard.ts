@@ -43,13 +43,15 @@ export class LicenceGuard implements CanActivate {
     const controller = context.getClass();
     for (const target of [handler, controller]) {
       const action = this.reflector.get<LicensedActionMeta | undefined>(LICENSED_ACTION, target);
-      if (action) return this.check(action);
+      // AuthGuard (registered first) sets req.user only for a live session; @Public, token and POS-till routes never get it,
+      // so they learn nothing about the licence beyond the code (no reason, no status).
+      if (action) return this.check(action, Boolean(context.switchToHttp().getRequest<{ user?: unknown } | undefined>()?.user));
       if (this.reflector.get<boolean | undefined>(UNLICENSED, target) === true) return true;
     }
     throw deny('route_not_classified');
   }
 
-  private check({ module, action }: LicensedActionMeta): true {
+  private check({ module, action }: LicensedActionMeta, signedIn: boolean): true {
     const evaluation = this.licence.evaluation();
     if (!evaluation) throw deny('not_activated', { module, action });
     // Revoked by the Admin Panel (stored, so also after a restart): locked like a suspended subscription, reading too,
@@ -66,7 +68,7 @@ export class LicenceGuard implements CanActivate {
       throw deny('licence_suspended', { module, action });
     }
     const decision = this.resolve(evaluation, { module, action });
-    if (!decision.allowed) throw deny(decision.reason, { module, action, ...this.why(decision.reason, evaluation) });
+    if (!decision.allowed) throw deny(decision.reason, { module, action, ...(signedIn ? this.why(decision.reason, evaluation) : {}) });
     return true;
   }
 

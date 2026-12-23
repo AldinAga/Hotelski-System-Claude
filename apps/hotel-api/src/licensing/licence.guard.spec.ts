@@ -88,9 +88,10 @@ function guardFor(evaluation: LicenseEvaluation | null, revoked = false, snapsho
 }
 
 /** The 403 the guard throws, or null when it lets the route through. */
-function refusal(evaluation: LicenseEvaluation | null, cls: new () => object, method: string, revoked = false, snapshotReason?: string): DomainError | null {
+function refusal(evaluation: LicenseEvaluation | null, cls: new () => object, method: string, revoked = false, snapshotReason?: string, signedIn = true): DomainError | null {
   const handler = (cls.prototype as Record<string, () => void>)[method];
-  const ctx = new ExecutionContextHost([{}, {}], cls as never, handler);
+  // AuthGuard sets req.user for a live session only; @Public, token and POS-till routes have none.
+  const ctx = new ExecutionContextHost([signedIn ? { user: { id: 'u1', role: 'receptionist' } } : {}, {}], cls as never, handler);
   ctx.setType('http');
   try {
     guardFor(evaluation, revoked, snapshotReason).canActivate(ctx);
@@ -232,6 +233,31 @@ describe('LicenceGuard', () => {
       expect(refusal(hardLock, InHouse, 'checkOut', true)?.details).toMatchObject({ licenceStatus: 'revoked' });
       expect(refusal(hardLock, InHouse, 'checkOut')?.details).toEqual({ module: 'hotel.core', action: 'stay.check_out' });
       expect(refusal(STATES['EXPIRED safe_mode'], Reservations, 'create')?.details).toEqual({ module: 'hotel.core', action: 'reservation.create' });
+    });
+
+    // Token links (the cleaner's page) and the POS till are @Public: no session, so the caller gets the code and the
+    // generic sentence only, never why the licence is locked.
+    it('a request without a session (public, token or POS till) never gets the reason or the status', () => {
+      const placeholder: LicenseEvaluation = { state: 'INVALID', reason: 'bad_format' };
+      const invalid = refusal(placeholder, Reservations, 'view', false, 'clock_rollback', false);
+      expect(invalid?.code).toBe('invalid_license');
+      expect(invalid?.details).toEqual({ module: 'hotel.core', action: 'reservation.view' });
+
+      for (const status of ['suspended', 'cancelled'] as const) {
+        const evaluation: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: status, expiry_mode: 'hard_lock' }), memory };
+        const denied = refusal(evaluation, InHouse, 'checkOut', false, undefined, false);
+        expect(denied?.code).toBe('expired_hard_lock');
+        expect(denied?.details).toEqual({ module: 'hotel.core', action: 'stay.check_out' });
+      }
+      const hardLock: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ expiry_mode: 'hard_lock' }), memory };
+      expect(refusal(hardLock, InHouse, 'checkOut', true, undefined, false)?.details).toEqual({ module: 'hotel.core', action: 'stay.check_out' });
+    });
+
+    it('a signed-in user gets them (same cases, session present)', () => {
+      const placeholder: LicenseEvaluation = { state: 'INVALID', reason: 'bad_format' };
+      expect(refusal(placeholder, Reservations, 'view', false, 'clock_rollback', true)?.details).toMatchObject({ reason: 'clock_rollback' });
+      const suspended: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ subscription_status: 'suspended', expiry_mode: 'hard_lock' }), memory };
+      expect(refusal(suspended, InHouse, 'checkOut', false, undefined, true)?.details).toMatchObject({ licenceStatus: 'suspended' });
     });
 
     it('every refusal the guard can throw has its own sentence, none is the generic fallback', () => {
