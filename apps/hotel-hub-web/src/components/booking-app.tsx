@@ -59,6 +59,11 @@ export function BookingApp({
   const [error, setError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const started = useRef(false);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  // A refusal takes the focus, so keyboard and screen reader users land on it (as in the request form).
+  useEffect(() => {
+    if (error) alertRef.current?.focus();
+  }, [error]);
   useEmbedHeight(embed);
 
   async function search(next: Stay) {
@@ -90,13 +95,11 @@ export function BookingApp({
   return (
     <>
       <BookingSearch lang={lang} maxGuests={config.maxGuests} initial={initial} busy={busy} onSearch={(s) => void search(s)} />
-      <div aria-live="polite">
-        {error && (
-          <p className="bk-error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
+      {error && (
+        <p className="bk-error" role="alert" tabIndex={-1} ref={alertRef}>
+          {error}
+        </p>
+      )}
       {stay && results && !type && <BookingResults lang={lang} config={config} stay={stay} results={results} onChoose={setChosen} />}
       {stay && type && (
         <BookingRequestForm
