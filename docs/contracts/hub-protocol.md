@@ -118,7 +118,7 @@ prvog pogrešnog polja (npr. `payload.days.0.date`).
 | instalacija → hub | `site.publish` | verzija sajta i ceo paket (`SitePackage`) |
 | instalacija → hub | `site.rollback` | povratak na raniju objavljenu verziju |
 | instalacija → hub | `card_link.create` | link za plaćanje karticom (hub dobija samo sha256 tokena) |
-| instalacija → hub | `card_link.cancel` | povlačenje linka koji čeka uplatu (`linkId`, `reason`: `stay_dates_changed` ili `reservation_cancelled`) |
+| instalacija → hub | `card_link.cancel` | povlačenje linka koji čeka uplatu (`linkId`, `reason`: `stay_dates_changed`, `reservation_cancelled` ili `no_show`) |
 | instalacija → hub | `portal.invite` | portal gosta za rezervaciju (hub dobija samo sha256 tokena) |
 | instalacija → hub | `portal.revoke` | gašenje portala |
 | hub → instalacija | `request.new` | novi zahtev gosta sa sajta ili widgeta |
@@ -183,7 +183,9 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
   (migracija `0030`), a recepcija uplatu proverava i evidentira ručno. Već plaćen link takav kasniji izveštaj ne menja.
 - Povlačenje linka (`card_link.cancel`): kad recepcija promeni datume boravka (`reason` `stay_dates_changed`,
   iznos više ne odgovara boravku) ili otkaže rezervaciju (`reservation_cancelled`), instalacija u istoj transakciji
-  prebacuje svaki link te rezervacije koji čeka uplatu u `expired` (audit `card_link.expired` sa razlogom) i stavlja `card_link.cancel` u
+  prebacuje svaki link te rezervacije koji čeka uplatu u `expired`. Zatvaranje dana radi isto za boravak koji postaje
+  no-show (`no_show`), ali samo za linkove tog boravka: link drugog boravka iste rezervacije i dalje važi za gosta koji
+  tek dolazi. Uz svaki takav link ide audit `card_link.expired` sa razlogom i `card_link.cancel` u
   sanduče, u tok tog linka, pa stiže tek posle ACK-a za njegov `card_link.create`. Hub link tog tenanta
   (`tenant_id` iz kredencijala, `link_id` iz poruke) prebacuje iz `pending` u `cancelled` (migracija huba `0013`).
   Povlačenje zatvara samo nove pokušaje: stranica prikazuje „Hotel je povukao ovaj link.", a `start` je
@@ -210,7 +212,7 @@ Novac je uvek u najmanjoj jedinici (`amountMinor`, para), ceo broj. Datumi dana 
 1. Adapter za servis (nova klasa i ime u `paymentProviderFrom`); form-urlencoded ili server–server potvrda menja samo adapter.
 2. Potpisani timestamp sa vremenskim prozorom; danas potpis važi dok stanje linka to dozvoljava.
 3. ID plaćanja (`payment_link.id`) jedinstven kod servisa, da dva klika na „Plati" ne otvore dve naplate.
-4. Povraćaj (protokol ga nema). Povlačenje linka postoji za promenu datuma i otkazanu rezervaciju (`card_link.cancel`).
+4. Povraćaj (protokol ga nema). Povlačenje linka postoji za promenu datuma, otkazanu rezervaciju i no-show (`card_link.cancel`).
 5. CSP za 3DS (`frame-src`, `form-action` tačno za domen servisa).
 6. Token gosta je u `returnUrl` i servis ga vidi; po potrebi kraći povratni ID.
 7. Dok nema poruke ni ekrana za povraćaj, novac za odbijen `paid` vraća se ručno, po logu huba.

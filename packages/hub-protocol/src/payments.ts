@@ -19,7 +19,7 @@ export type CardLinkCreate = Envelope<
 
 /**
  * Hotel → hub: withdraw a pending link (its fixed amount no longer fits the
- * stay, or the reservation was cancelled). The hub cancels it only while
+ * stay, the reservation was cancelled, or its stay became a no-show). The hub cancels it only while
  * pending; a paid link stays paid. On the
  * link's own stream, so it always follows its card_link.create.
  */
@@ -31,7 +31,7 @@ export type CardLinkCancel = Envelope<
   }
 >;
 
-export const CARD_LINK_CANCEL_REASONS = ['stay_dates_changed', 'reservation_cancelled'] as const;
+export const CARD_LINK_CANCEL_REASONS = ['stay_dates_changed', 'reservation_cancelled', 'no_show'] as const;
 export type CardLinkCancelReason = (typeof CARD_LINK_CANCEL_REASONS)[number];
 
 /** Hub → hotel: how the payment page ended. */
