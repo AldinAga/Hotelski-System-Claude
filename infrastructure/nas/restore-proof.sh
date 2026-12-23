@@ -65,7 +65,7 @@ if [ "$DRY" = 1 ]; then
   echo "  3. CREATE DATABASE $TMPDB (scratch, never the live name)"
   echo "  4. restore the copy into $TMPDB with psql (ON_ERROR_STOP)"
   echo "  5. compare row counts per table and schema_migrations (name, content_hash) with the live database (read only)"
-  echo "  6. DROP DATABASE $TMPDB and remove the temp dir, whatever the result"
+  echo "  6. drop only the scratch database $TMPDB and remove the temp dir, whatever the result"
   echo "  7. print PASS (exit 0) or FAIL (exit 1)"
   exit 0
 fi
