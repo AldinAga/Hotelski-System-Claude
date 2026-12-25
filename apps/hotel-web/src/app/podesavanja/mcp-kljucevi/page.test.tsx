@@ -129,6 +129,7 @@ describe('MCP ključevi: the list', () => {
     expect(await screen.findByText('Još nema ključeva.')).toBeInTheDocument();
   });
 
+  // Mutation: show err.message instead of messageFor(err) -> "poruka servera" appears and this fails.
   it('a failed read shows the dictionary text, not the server message', async () => {
     setup('owner', { 'GET /api/mcp-keys': apiError(500, 'unknown') });
     render(<McpKeysPage />);
@@ -256,7 +257,10 @@ describe('MCP ključevi: a new key', () => {
 
   // Mutation: drop the safe-mode note, or disable the list's revoke in safe mode -> this fails.
   it('in safe mode a new key is refused with the licence text, and the list and its revoke stay', async () => {
-    setup('owner', { 'POST /api/mcp-keys': apiError(403, 'safe_mode_blocked') });
+    setup('owner', {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'EXPIRED' } },
+      'POST /api/mcp-keys': apiError(403, 'safe_mode_blocked'),
+    });
     render(<McpKeysPage />);
     const form = await fillAndSubmit();
     expect(await within(form).findByRole('alert')).toHaveTextContent(
@@ -301,6 +305,7 @@ describe('MCP ključevi: revoke', () => {
     expect(writes(calls)).toEqual([]);
   });
 
+  // Mutation: remove mcp_key_not_found from MESSAGES (or close the dialog on failure) -> this fails.
   it('a refused revoke stays in the dialog with the dictionary text', async () => {
     setup('owner', { 'DELETE /api/mcp-keys/k1': apiError(404, 'mcp_key_not_found') });
     render(<McpKeysPage />);
@@ -316,6 +321,7 @@ describe('MCP ključevi: revoke', () => {
 describe('MCP ključevi: the scope texts', () => {
   // The oracle is docs/contracts/mcp-keys.md ("Talas 1", "Polja zatvorena ključu", wave 2), written out here, not
   // imported: changing the lists in the code without the contract fails this test.
+  // Mutation: drop or add an item in WRITE_OPEN or WRITE_CLOSED, or render the write option without them -> this fails.
   it('the write scope lists exactly the wave 1 changes and the closed actions', async () => {
     expect(WRITE_OPEN).toEqual([
       'tipove soba i jedinice',
@@ -330,13 +336,14 @@ describe('MCP ključevi: the scope texts', () => {
     setup();
     render(<McpKeysPage />);
     const form = await screen.findByRole('form', { name: 'Novi ključ' });
-    const open = within(form).getByRole('list', { name: 'Ključ za pisanje sme da menja' });
-    expect(within(open).getAllByRole('listitem').map((li) => li.textContent)).toEqual([...WRITE_OPEN]);
     const write = within(form).getByRole('radio', { name: 'Pisanje' });
-    expect(write).toHaveAccessibleDescription(/sme da menja samo/);
-    expect(write).toHaveAccessibleDescription(/Ne sme: naplate, uplate, povraćaje, zatvaranje dana, korisnike, licencu, podešavanja, fiskalizaciju\./);
+    const description = document.getElementById(write.getAttribute('aria-describedby') ?? '');
+    expect(description).not.toBeNull();
+    expect(within(description!).getAllByRole('listitem').map((li) => li.textContent)).toEqual([...WRITE_OPEN]);
+    expect(write).toHaveAccessibleDescription(/sme da menja samo/);    expect(write).toHaveAccessibleDescription(/Ne sme: naplate, uplate, povraćaje, zatvaranje dana, korisnike, licencu, podešavanja, fiskalizaciju\./);
   });
 
+  // Mutation: point the read radio at the write description (or reword READ_TEXT) -> the exact description fails.
   it('the read scope only reads, except secrets, tokens and the licence', async () => {
     setup();
     render(<McpKeysPage />);

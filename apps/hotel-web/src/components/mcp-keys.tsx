@@ -183,7 +183,7 @@ function CreateForm({ onCreated }: { onCreated: (name: string, secret: string) =
           </label>
           <div id="mcp-scope-write" className="help">
             <p>{WRITE_INTRO}</p>
-            <ul aria-label="Ključ za pisanje sme da menja">
+            <ul>
               {WRITE_OPEN.map((item) => (
                 <li key={item}>{item}</li>
               ))}
