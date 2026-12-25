@@ -202,7 +202,7 @@ vlasnik (istek, suspenzija i opoziv instalacije daju isti odgovor; test to prove
 | cene i cenovnici | POST | `/rate-plans` | `hotel.core` `rate.manage` |
 | cene i cenovnici | PATCH | `/rate-plans/:id` (i popusti `discount7Pct`, `discount30Pct`) | `hotel.core` `rate.manage` |
 | cene i cenovnici | PUT | `/rate-plans/:id/days` (cene po danima, sezone) | `hotel.core` `rate.manage` |
-| rezervacije | POST | `/reservations` | `hotel.core` `reservation.create` |
+| rezervacije | POST | `/reservations` (bez `companyId` i `guarantee`, vidi ispod) | `hotel.core` `reservation.create` |
 | rezervacije | POST | `/reservations/:id/cancel` | `hotel.core` `reservation.cancel` |
 | gosti | PATCH | `/guests/:id` (ime, e-adresa, telefon, jezik, napomena) | `hotel.core` `guest.manage` |
 | sadržaj sajta | POST | `/site/pages` | `hotel.website` `site.edit` |
@@ -229,6 +229,11 @@ a test drži tačno taj spisak. Nijedna ruta sa `@RejectApiKey` nije otvorena i 
 
 Popusti i promocije nemaju svoje rute: popust za 7 i 30 noći su polja cenovnika (`PATCH /rate-plans/:id`). Sezone su
 cene po danima (`PUT /rate-plans/:id/days`).
+
+**Polja zatvorena ključu.** `POST /reservations` sa ključem odbija telo koje sadrži polje `companyId` ili
+`guarantee`, i kad je vrednost `null`: 403 `api_key_field_closed` (`details.field`), pre bilo kakve izmene. Oba
+polja vode ka naplati (plaćanje na račun firme, faktura, garancija i link za plaćanje), pa idu u talas 2 sa
+uplatama. Isti zahtev sesijom radi kao pre. Provera je u `ReservationsController.book` (`KEY_CLOSED_BOOK_FIELDS`).
 
 Namerno zatvoreno u ovom talasu (u nedoumici zatvoreno):
 
@@ -261,5 +266,6 @@ iz `req.user`.
 Ostaje zatvoreno dok vlasnik ne odobri posebno, svaku rutu uz test: folio stavke i storno
 (`/stays/:id/folio/charges`, `/folio-lines/:id/reverse`), uplate i poništavanje uplata (`/stays/:id/folio/payments`,
 `/payments/:id/void`), povraćaji (`/stays/:id/folio/refunds`), nefiskalni računi (`/stays/:id/folio/documents`),
-zatvaranje dana (`/business-day/close`), `POST /reservations/quote`, prijava i odjava gosta, POS zaduženja. Sve što je
+zatvaranje dana (`/business-day/close`), `POST /reservations/quote`, polja `companyId` i `guarantee` pri pravljenju
+rezervacije, prijava i odjava gosta, POS zaduženja. Sve što je
 danas `@RejectApiKey` ostaje odbijeno i u talasu 2.
