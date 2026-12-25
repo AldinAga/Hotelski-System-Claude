@@ -200,11 +200,11 @@ vlasnik (istek, suspenzija i opoziv instalacije daju isti odgovor; test to prove
 | sobe i tipovi | PATCH | `/units/:id` (i deaktivacija, `active: false`) | `hotel.core` `unit.manage` |
 | status i čišćenje | PUT | `/units/:id/cleanliness` | `hotel.housekeeping` `hk.update` |
 | cene i cenovnici | POST | `/rate-plans` | `hotel.core` `rate.manage` |
-| cene i cenovnici | PATCH | `/rate-plans/:id` (i popusti `discount7Pct`, `discount30Pct`) | `hotel.core` `rate.manage` |
+| cene i cenovnici | PATCH | `/rate-plans/:id` (i popusti `discount7Pct`, `discount30Pct`; bez `board`) | `hotel.core` `rate.manage` |
 | cene i cenovnici | PUT | `/rate-plans/:id/days` (cene po danima, sezone) | `hotel.core` `rate.manage` |
 | rezervacije | POST | `/reservations` (bez `companyId` i `guarantee`, vidi ispod) | `hotel.core` `reservation.create` |
 | rezervacije | POST | `/reservations/:id/cancel` | `hotel.core` `reservation.cancel` |
-| gosti | PATCH | `/guests/:id` (ime, e-adresa, telefon, jezik, napomena) | `hotel.core` `guest.manage` |
+| gosti | PATCH | `/guests/:id` (ime, telefon, jezik, napomena; bez `email`) | `hotel.core` `guest.manage` |
 | sadržaj sajta | POST | `/site/pages` | `hotel.website` `site.edit` |
 | sadržaj sajta | PUT | `/site/pages/:id` | `hotel.website` `site.edit` |
 | sadržaj sajta | PUT | `/site/pages/:id/blocks` | `hotel.website` `site.edit` |
@@ -230,10 +230,18 @@ a test drži tačno taj spisak. Nijedna ruta sa `@RejectApiKey` nije otvorena i 
 Popusti i promocije nemaju svoje rute: popust za 7 i 30 noći su polja cenovnika (`PATCH /rate-plans/:id`). Sezone su
 cene po danima (`PUT /rate-plans/:id/days`).
 
-**Polja zatvorena ključu.** `POST /reservations` sa ključem odbija telo koje sadrži polje `companyId` ili
-`guarantee`, i kad je vrednost `null`: 403 `api_key_field_closed` (`details.field`), pre bilo kakve izmene. Oba
-polja vode ka naplati (plaćanje na račun firme, faktura, garancija i link za plaćanje), pa idu u talas 2 sa
-uplatama. Isti zahtev sesijom radi kao pre. Provera je u `ReservationsController.book` (`KEY_CLOSED_BOOK_FIELDS`).
+**Polja zatvorena ključu.** Na tri otvorene rute ključ ne sme da pošalje određena polja. Dovoljno je da polje
+postoji u telu, i sa vrednošću `null`: 403 `api_key_field_closed` (`details.field`), pre bilo kakve izmene. Isti
+zahtev sesijom radi kao pre. Provera je zajednički helper `refuseKeyFields` (`auth/api-key-fields.ts`), koji
+kontroler zove pre usluge.
+
+| Ruta | Polja | Zašto |
+|---|---|---|
+| `POST /reservations` | `companyId`, `guarantee` | vode ka naplati: plaćanje na račun firme, faktura, garancija i link za plaćanje |
+| `PATCH /rate-plans/:id` | `board` | POS veza čita pansion uživo za već prijavljene goste, pa izmena menja šta kasa naplaćuje |
+| `PATCH /guests/:id` | `email` | na tu adresu idu potvrde, linkovi za plaćanje i pozivnice za portal |
+
+Sva ova polja idu u talas 2.
 
 Namerno zatvoreno u ovom talasu (u nedoumici zatvoreno):
 
@@ -267,5 +275,5 @@ Ostaje zatvoreno dok vlasnik ne odobri posebno, svaku rutu uz test: folio stavke
 (`/stays/:id/folio/charges`, `/folio-lines/:id/reverse`), uplate i poništavanje uplata (`/stays/:id/folio/payments`,
 `/payments/:id/void`), povraćaji (`/stays/:id/folio/refunds`), nefiskalni računi (`/stays/:id/folio/documents`),
 zatvaranje dana (`/business-day/close`), `POST /reservations/quote`, polja `companyId` i `guarantee` pri pravljenju
-rezervacije, prijava i odjava gosta, POS zaduženja. Sve što je
+rezervacije, pansion cenovnika (`board`) i e-adresa gosta (`email`), prijava i odjava gosta, POS zaduženja. Sve što je
 danas `@RejectApiKey` ostaje odbijeno i u talasu 2.
