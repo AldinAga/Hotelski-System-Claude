@@ -167,6 +167,9 @@ export const auditLog = pgTable('audit_log', {
   before: jsonb('before'),
   after: jsonb('after'),
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  // See migrations/0038_mcp_write_wave1.sql: 'mcp' and the key's prefix when an automation key made the change.
+  via: text('via'),
+  apiKeyPrefix: text('api_key_prefix'),
 });
 
 // See migrations/0005_units_inventory.sql.

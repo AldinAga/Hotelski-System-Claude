@@ -50,7 +50,7 @@ export function Roles(...roles: UserRole[]): MethodDecorator & ClassDecorator {
 }
 
 /** `apiKey` is set only when an automation key, not a session, signed the request in. */
-export type AuthRequest = Request & { user?: AuthUser; apiKey?: { id: string; scope: McpKeyScope } };
+export type AuthRequest = Request & { user?: AuthUser; apiKey?: { id: string; scope: McpKeyScope; keyPrefix: string } };
 
 /** The signed-in user; only on routes that are not @Public. */
 export const CurrentUser = createParamDecorator((_: unknown, ctx: ExecutionContext): AuthUser => {
@@ -141,7 +141,8 @@ export class AuthGuard implements CanActivate {
     }
     if (isPublic) return true;
     req.user = principal.user;
-    req.apiKey = { id: principal.keyId, scope: principal.scope };
+    // AuditService reads keyPrefix from the request (common/request-context.ts) to mark what the key changes.
+    req.apiKey = { id: principal.keyId, scope: principal.scope, keyPrefix: principal.keyPrefix };
     this.checkRoles(principal.user, targets);
     return true;
   }

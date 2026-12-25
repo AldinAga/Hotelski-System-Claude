@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import type { NestApplicationOptions } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
+import { requestContext, type RequestContext } from './common/request-context';
 
 // HTTP hardening shared by main.ts and the test app (test/app.ts), so the
 // tests exercise exactly what runs.
@@ -154,4 +155,6 @@ export function configureHttp(app: NestExpressApplication, env: Record<string, s
   // the request as read, so the JSON parser below skips it.
   app.useBodyParser('raw', { type: (req: IncomingMessage) => isPhotoUpload(req as Request), limit: PHOTO_LIMIT });
   app.useBodyParser('json', { limit: JSON_LIMIT });
+  // Last: the audit trail marks what an automation key changed (common/request-context.ts).
+  app.use((req: Request, _res: Response, next: NextFunction) => requestContext.run(req as Request & RequestContext, () => next()));
 }

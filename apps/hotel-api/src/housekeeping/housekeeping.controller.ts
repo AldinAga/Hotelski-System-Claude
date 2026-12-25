@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { HousekeepingService, type BoardRow, type TaskView } from './housekeeping.service';
@@ -18,7 +18,9 @@ export class HousekeepingController {
     return this.housekeeping.board({ guestNames: user.role !== 'housekeeping' });
   }
 
+  // A write automation key may set a unit's cleanliness as the front desk does (wave 1, docs/contracts/mcp-keys.md).
   @Put('units/:id/cleanliness')
+  @AllowApiKey()
   @LicensedAction('hotel.housekeeping', 'hk.update')
   @Roles('owner', 'manager', 'housekeeping')
   setCleanliness(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown) {

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody } from '../common/input';
 import { LicensedAction } from '../licensing/licensed-action';
@@ -20,7 +20,10 @@ import {
 export class ReservationsController {
   constructor(private readonly reservations: ReservationsService) {}
 
+  // A write automation key may book and cancel (wave 1, docs/contracts/mcp-keys.md); quote, the company and the
+  // stay routes stay closed to keys.
   @Post()
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'reservation.create')
   book(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<BookResult> {
     // book checks the shape itself (parseBookInput), whoever calls it.
@@ -62,6 +65,7 @@ export class ReservationsController {
   }
 
   @Post(':id/cancel')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction('hotel.core', 'reservation.cancel')
   cancel(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {

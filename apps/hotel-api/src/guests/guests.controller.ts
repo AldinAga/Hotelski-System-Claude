@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { GuestsService, type GuestView, type StayGuestView } from './guests.service';
@@ -25,7 +25,10 @@ export class GuestsController {
     return this.guests.create(body, actor);
   }
 
+  // A write automation key may correct a guest's basic data (wave 1, docs/contracts/mcp-keys.md); making guests and
+  // the stay's guest list stay closed to keys.
   @Patch(':id')
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'guest.manage')
   update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<GuestView> {
     return this.guests.update(id, body, actor);
