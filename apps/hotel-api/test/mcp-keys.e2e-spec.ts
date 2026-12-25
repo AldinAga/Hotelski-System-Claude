@@ -612,6 +612,60 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(await fd.sql(`SELECT 1 FROM audit_log WHERE action = 'mcp_key.create'`)).toEqual([]);
     });
 
+    // The race itself: a reset holds the owner's row FOR UPDATE, deletes the sessions and revokes the keys, while create
+    // runs with the actor AuthGuard already accepted. create must wait on the row lock and, after the commit, refuse.
+    // Mutation: drop .for('update') in create. Its session lookup then does not wait and still sees the uncommitted
+    // delete's row (READ COMMITTED); the insert waits only on the foreign key to app_user and goes on after the commit,
+    // so the key exists and create resolves: the outcome assertions fail (and the barrier may time out first).
+    it('create waits on a reset holding the owner row and then answers 401 without a key', async () => {
+      const keys = fd.app.get(McpKeysService);
+      const owner = await ownerId();
+      const token = (await sessionCookieFor(fd.app, owner)).slice('hotel_session='.length);
+      const actor = await fd.app.get(SessionsService).authenticate(token);
+      if (!actor) throw new Error('setup: the new session did not authenticate');
+      const before = (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM mcp_api_key`))[0].n;
+
+      const reset = await fd.ta.testDb.pool.connect();
+      let created: Promise<unknown> | null = null;
+      try {
+        await reset.query('BEGIN');
+        const { rows } = await reset.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await reset.query(`SELECT id FROM app_user WHERE id = $1 FOR UPDATE`, [owner]);
+        await reset.query(`DELETE FROM user_session WHERE user_id = $1`, [owner]);
+        await reset.query(`UPDATE mcp_api_key SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [owner]);
+
+        let settled = false;
+        created = keys.create(actor, { name: 'Za vreme reseta', scope: 'write' }).then(
+          (v) => ((settled = true), v),
+          (e: unknown) => {
+            settled = true;
+            throw e;
+          },
+        );
+        created.catch(() => undefined); // observed below; no unhandled rejection meanwhile
+        // Barrier: create's connection waits on a lock behind this transaction (not a sleep).
+        const deadline = Date.now() + 5_000;
+        for (;;) {
+          const [{ waiting }] = await fd.sql<{ waiting: number }>(
+            `SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1`,
+            [rows[0].pid],
+          );
+          if (waiting >= 1) break;
+          if (settled) throw new Error('create finished while the reset held the owner row: it did not wait');
+          if (Date.now() > deadline) throw new Error('barrier: create never waited on the owner row');
+          await new Promise<void>((r) => setTimeout(r, 20));
+        }
+        expect(settled).toBe(false);
+      } finally {
+        await reset.query('COMMIT');
+        reset.release();
+      }
+      await expect(created).rejects.toMatchObject({ code: 'session_required', status: 401 });
+      expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM mcp_api_key`))[0].n).toBe(before);
+      expect(await fd.sql(`SELECT 1 FROM mcp_api_key WHERE name = 'Za vreme reseta'`)).toEqual([]);
+    });
+
     // Mutation: drop gt(expiresAt, now) from authenticate, or compare with Date.now() instead of CLOCK, and this fails.
     it('an expired key is 401: it works until expires_at and not after', async () => {
       const k = await makeKey('read', { expiresInDays: 1 });
@@ -989,6 +1043,47 @@ describe('automation keys (MCP) (e2e)', () => {
     });
 
     // Mutation: drop @AllowApiKey from PATCH /guests/:id (403), or add it to POST /guests, and this fails.
+    // The board is read live for guests in house (the POS link charges by it), so a key may not send it, null included.
+    // Mutation: drop refuseKeyFields from RatesController.update, or 'board' from its list, and this fails.
+    it('rate plan board: a key sending board (even null) gets 403 api_key_field_closed and the plan is unchanged; without it the key edits; a session sets it', async () => {
+      const { planId } = await fd.pricedType('DBL', 1);
+      const plan = async () => (await fd.sql<{ board: string; d: number }>(`SELECT board, discount_7_pct AS d FROM rate_plan WHERE id = $1`, [planId]))[0];
+      const before = await plan();
+      for (const extra of [{ board: 'HB' }, { board: null }, { board: 'HB', discount7Pct: 15 }]) {
+        const res = await send('PATCH', `/rate-plans/${planId}`, w.key, extra);
+        expect([JSON.stringify(extra), res.status, res.body.code, res.body.details?.field]).toEqual([JSON.stringify(extra), 403, 'api_key_field_closed', 'board']);
+      }
+      expect(await plan()).toEqual(before);
+
+      const edited = await send('PATCH', `/rate-plans/${planId}`, w.key, { name: { sr: 'Iz ključa' }, discount7Pct: 15 });
+      expect([edited.status, edited.body.code]).toEqual([200, undefined]);
+      expect(await plan()).toEqual({ board: before.board, d: 15 });
+
+      const bySession = await fd.patch(`/rate-plans/${planId}`, { board: 'HB' }, fd.owner);
+      expect([bySession.status, bySession.body.code]).toEqual([200, undefined]);
+      expect((await plan()).board).toBe('HB');
+    });
+
+    // The e-mail is where confirmations, card links and portal invitations go, so a key may not send it, null included.
+    // Mutation: drop refuseKeyFields from GuestsController.update, or 'email' from its list, and this fails.
+    it('guest email: a key sending email (even null) gets 403 api_key_field_closed and the email is unchanged; without it the key edits; a session changes it', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 1);
+      const b = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const [{ id: guestId }] = await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [b.reservationId]);
+      const guest = async () => (await fd.sql<{ email: string | null; phone: string | null }>(`SELECT email::text AS email, phone FROM guest WHERE id = $1`, [guestId]))[0];
+      expect((await guest()).email).toBe(DEFAULT_HOLDER.email);
+
+      for (const extra of [{ email: 'drugi@example.com' }, { email: null }, { email: 'drugi@example.com', phone: '+381 60 1' }]) {
+        const res = await send('PATCH', `/guests/${guestId}`, w.key, extra);
+        expect([JSON.stringify(extra), res.status, res.body.code, res.body.details?.field]).toEqual([JSON.stringify(extra), 403, 'api_key_field_closed', 'email']);
+      }
+      expect(await guest()).toEqual({ email: DEFAULT_HOLDER.email, phone: null });
+
+      const bySession = await fd.patch(`/guests/${guestId}`, { email: 'drugi@example.com' }, fd.owner);
+      expect([bySession.status, bySession.body.code]).toEqual([200, undefined]);
+      expect((await guest()).email).toBe('drugi@example.com');
+    });
+
     it('guests: a write key corrects a guest phone; making a guest stays closed', async () => {
       const { typeId, planId } = await fd.pricedType('DBL', 1);
       const b = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
