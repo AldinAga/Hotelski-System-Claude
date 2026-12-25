@@ -1,14 +1,16 @@
 import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { Unlicensed } from '../licensing/licensed-action';
-import { Public } from './auth.guard';
+import { Public, RejectApiKey } from './auth.guard';
 import { SetupService, type SetupStatus } from './setup.service';
 
 // Before setup there is neither a user nor a licence: the setup token from the
 // boot log is what authorises these calls. All of them answer 410 setup_done
-// once the owner has confirmed their TOTP (POST /setup/confirm).
+// once the owner has confirmed their TOTP (POST /setup/confirm). Never an
+// automation key (it would make an owner or activate the installation).
 @Controller('setup')
 @Public()
 @Unlicensed()
+@RejectApiKey()
 export class SetupController {
   constructor(private readonly setup: SetupService) {}
 

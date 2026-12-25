@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Post, Put } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody, isUuid, requireText, validationFailed } from '../common/input';
 import { LicensedAction } from '../licensing/licensed-action';
@@ -17,7 +17,9 @@ export class HubLinkController {
     private readonly ari: AriPublisher,
   ) {}
 
+  // Pairing hands out a lasting credential: never an automation key.
   @Post('pair')
+  @RejectApiKey()
   @Roles('owner')
   pair(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<{ tenantSlug: string }> {
     const b = asBody(body);

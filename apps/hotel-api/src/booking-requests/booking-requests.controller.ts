@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { BOOKING_ENGINE, BookingRequestsService, type BookingRequestList, type BookingRequestView } from './booking-requests.service';
@@ -63,13 +63,16 @@ export class OnlineSettingsController {
     return this.widget.get();
   }
 
+  // The allowed origins and the widget key decide who may call the public API: people only, never an automation key.
   @Put()
+  @RejectApiKey()
   @LicensedAction(BOOKING_ENGINE, 'widget.manage')
   update(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<OnlineSettings> {
     return this.widget.update(body, user);
   }
 
   @Post('rotate-key')
+  @RejectApiKey()
   @LicensedAction(BOOKING_ENGINE, 'widget.manage')
   rotate(@CurrentUser() user: AuthUser): Promise<OnlineSettings> {
     return this.widget.rotateKey(user);

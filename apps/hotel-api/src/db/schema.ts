@@ -135,6 +135,28 @@ export const loginAttempt = pgTable('login_attempt', {
   at: timestamp('at', { withTimezone: true }).notNull(),
 });
 
+/** See migrations/0037_mcp_api_key.sql: read may only read; write may also call routes marked @AllowApiKey. */
+export const MCP_KEY_SCOPES = ['read', 'write'] as const;
+export type McpKeyScope = (typeof MCP_KEY_SCOPES)[number];
+
+export const mcpApiKey = pgTable('mcp_api_key', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  propertyId: uuid('property_id')
+    .notNull()
+    .references(() => property.id),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => appUser.id),
+  name: text('name').notNull(),
+  keyPrefix: text('key_prefix').notNull(),
+  keyHash: text('key_hash').notNull().unique(),
+  scope: text('scope', { enum: MCP_KEY_SCOPES }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const auditLog = pgTable('audit_log', {
   id: bigserial('id', { mode: 'number' }).primaryKey(),
   propertyId: uuid('property_id'),

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { CARD_PAYMENTS, CardLinksService, type CardLinkView } from './card-links.service';
@@ -19,7 +19,9 @@ export class CardLinksController {
   }
 
   /** `{ key, expiresInHours, amountMinor?, stayId? }`: 201 a new link, 200 the same key again. */
+  // A payment link is a lasting access that would outlive a revoked automation key: people only.
   @Post('card-link')
+  @RejectApiKey()
   @LicensedAction(CARD_PAYMENTS, 'card_link.create')
   async create(
     @CurrentUser() user: AuthUser,

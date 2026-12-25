@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { ICAL_MODULE, IcalFeedsService, type IcalFeedView } from './ical-feeds.service';
@@ -22,8 +22,9 @@ export class IcalFeedsController {
     return this.feeds.list();
   }
 
-  /** `{ unitId, direction, channel, url? }`; exportUrl is in this response only. */
+  /** `{ unitId, direction, channel, url? }`; exportUrl is in this response only. Its token is a lasting access: never an automation key. */
   @Post()
+  @RejectApiKey()
   @Roles('owner', 'manager')
   @LicensedAction(ICAL_MODULE, 'ical.manage')
   create(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<{ feed: IcalFeedView; exportUrl?: string }> {
@@ -55,6 +56,7 @@ export class IcalFeedsController {
   }
 
   @Post(':id/rotate')
+  @RejectApiKey()
   @HttpCode(200)
   @Roles('owner', 'manager')
   @LicensedAction(ICAL_MODULE, 'ical.manage')

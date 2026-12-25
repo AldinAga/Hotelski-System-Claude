@@ -61,6 +61,10 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   // Real expiry only: the public cleaner link stays readable (cleaner.task.view), so the owner must be able to cut it
   // off. Only the routes that rotate or deactivate a token; issuing a link and every other change stay blocked.
   'cleaner.link.revoke',
+  // Automation keys (docs/contracts/mcp-keys.md), same reasoning: the owner sees the keys and can revoke one after
+  // a real expiry; making a key (mcp_key.manage) stays blocked.
+  'mcp_key.view',
+  'mcp_key.revoke',
 ]);
 
 // A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"

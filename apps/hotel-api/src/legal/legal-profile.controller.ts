@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Put } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { LegalProfileService, type LegalProfileView } from './legal-profile.service';
@@ -17,7 +17,9 @@ export class LegalProfileController {
     return this.profile.get();
   }
 
+  // The legal and fiscal identity of the property: never an automation key.
   @Put()
+  @RejectApiKey()
   @LicensedAction('hotel.core', 'legal_profile.manage')
   update(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<LegalProfileView> {
     return this.profile.update(body, actor);

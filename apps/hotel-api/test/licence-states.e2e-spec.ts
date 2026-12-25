@@ -31,6 +31,9 @@ O POST /setup/confirm
 B POST /users
 B PATCH /users/:id
 B POST /users/:id/reset-totp
+B POST /mcp-keys
+S GET /mcp-keys
+S DELETE /mcp-keys/:id
 S GET /booking-requests
 S GET /booking-requests/count
 B POST /booking-requests/:id/confirm
