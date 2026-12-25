@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { AuditService } from '../common/audit.service';
 import { appUser, userSession } from '../db/schema';
 import type { Db } from '../db/tokens';
+import { revokeMcpKeysOf } from './revoke-mcp-keys';
 import { newTotpSecret, totpUri } from './totp';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -32,6 +33,7 @@ export async function issuePendingTotp(
     .set({ totpSecret: secret, totpState: 'pending', totpLastStep: null })
     .where(eq(appUser.id, target.id));
   await tx.delete(userSession).where(eq(userSession.userId, target.id));
+  await revokeMcpKeysOf(tx, target.id);
   await audit.record(tx, {
     propertyId: target.propertyId,
     actorUserId,

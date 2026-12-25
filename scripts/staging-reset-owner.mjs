@@ -1,6 +1,6 @@
 // Reset lozinke i TOTP-a jedinog vlasnika na hotelskom stagingu (NAS 192.168.1.199).
 // Pokreće vlasnik, lokalno. Redosled: kopija tabela app_user i user_session na NAS-u, nova nasumična lozinka,
-// novi otpauth:// URI (postojeći reset-totp-cli). Lozinka i URI idu samo u ovaj terminal: ne u log, repo ni chat.
+// novi otpauth:// URI (postojeći reset-totp-cli). Opoziva i MCP ključeve vlasnika (ako tabela već postoji). Lozinka i URI idu samo u ovaj terminal: ne u log, repo ni chat.
 // Upotreba: node scripts/staging-reset-owner.mjs --email <email vlasnika>
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -40,7 +40,13 @@ const { hashPassword, assertPasswordPolicy } = require('/app/apps/hotel-api/dist
   const h = await hashPassword(pw);
   const u = await pool.query('UPDATE app_user SET password_hash=$1 WHERE email=$2 RETURNING id', [h, process.env.OWNER_EMAIL]);
   if (u.rowCount !== 1) { console.error('Korisnik nije nađen.'); process.exitCode = 1; }
-  else { await pool.query('DELETE FROM user_session WHERE user_id=$1', [u.rows[0].id]); console.log('NOVA LOZINKA: ' + pw); }
+  else {
+    await pool.query('DELETE FROM user_session WHERE user_id=$1', [u.rows[0].id]);
+    try {
+      await pool.query('UPDATE mcp_api_key SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [u.rows[0].id]);
+    } catch (e) { if (e.code !== '42P01') throw e; }
+    console.log('NOVA LOZINKA: ' + pw);
+  }
   await pool.end();
 })().catch((e) => { console.error(e.message); process.exitCode = 1; });
 `;
