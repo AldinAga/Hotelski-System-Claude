@@ -38,16 +38,22 @@ const { hashPassword, assertPasswordPolicy } = require('/app/apps/hotel-api/dist
   const pw = randomBytes(15).toString('base64url');
   assertPasswordPolicy(pw);
   const h = await hashPassword(pw);
-  const u = await pool.query('UPDATE app_user SET password_hash=$1 WHERE email=$2 RETURNING id', [h, process.env.OWNER_EMAIL]);
-  if (u.rowCount !== 1) { console.error('Korisnik nije nađen.'); process.exitCode = 1; }
-  else {
-    await pool.query('DELETE FROM user_session WHERE user_id=$1', [u.rows[0].id]);
-    try {
-      await pool.query('UPDATE mcp_api_key SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [u.rows[0].id]);
-    } catch (e) { if (e.code !== '42P01') throw e; }
-    console.log('NOVA LOZINKA: ' + pw);
-  }
-  await pool.end();
+  const c = await pool.connect();
+  try {
+    // One transaction: the new password, the ended sessions and the revoked keys commit together or not at all.
+    await c.query('BEGIN');
+    const u = await c.query('UPDATE app_user SET password_hash=$1 WHERE email=$2 RETURNING id', [h, process.env.OWNER_EMAIL]);
+    if (u.rowCount !== 1) { await c.query('ROLLBACK'); console.error('Korisnik nije nađen.'); process.exitCode = 1; }
+    else {
+      await c.query('DELETE FROM user_session WHERE user_id=$1', [u.rows[0].id]);
+      // The keys table exists only after migration 0037 is deployed; an older staging has none.
+      const t = await c.query("SELECT to_regclass('mcp_api_key') AS t");
+      if (t.rows[0].t) await c.query('UPDATE mcp_api_key SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [u.rows[0].id]);
+      await c.query('COMMIT');
+      console.log('NOVA LOZINKA: ' + pw);
+    }
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { c.release(); await pool.end(); }
 })().catch((e) => { console.error(e.message); process.exitCode = 1; });
 `;
 r = ssh(`${D} exec -i -e OWNER_EMAIL='${email}' hotel-api-claude node -`, js);

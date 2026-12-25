@@ -29,7 +29,7 @@ Redosled provere ključa:
    objektu ključa i da objekat postoji. Inače 401 `session_required`, isti odgovor kao za lošu sesiju.
    Skidanje uloge vlasnika ili deaktivacija gase ključ (preko API-ja trajno, vidi dole).
 
-Ključevi se opozivaju (`revoked_at = now()`, u istoj transakciji) svuda gde se korisniku gase sve sesije: reset TOTP-a
+Ključevi se opozivaju (`revoked_at = now()`, u istoj transakciji kao brisanje sesija; i staging skripta radi novu lozinku, brisanje sesija i opoziv u jednoj transakciji) svuda gde se korisniku gase sve sesije: reset TOTP-a
 (`POST /users/:id/reset-totp` i recovery CLI), deaktivacija ili promena uloge kroz `PATCH /users/:id`, i reset
 lozinke staging skriptom `scripts/staging-reset-owner.mjs`. Već opozvan ključ zadržava raniji `revoked_at`.
 Ponovna aktivacija ili vraćanje uloge vlasnika ne oživljava ključ: vlasnik pravi novi. Samo ručna izmena reda

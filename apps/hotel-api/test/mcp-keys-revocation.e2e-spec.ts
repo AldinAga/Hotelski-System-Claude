@@ -56,7 +56,7 @@ describe('automation keys end with the sessions of their user (e2e)', () => {
     expect((await row(target.keyId)).revoked_at).toBeNull();
 
     const reset = await fd.post(`/users/${target.id}/reset-totp`, {}, fd.owner);
-    expect(reset.status).toBe(201);
+    expect(reset.status).toBe(200);
 
     expect((await row(target.keyId)).revoked_at).not.toBeNull();
     const res = await callWith(target.key);
