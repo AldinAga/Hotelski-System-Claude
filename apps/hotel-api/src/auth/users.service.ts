@@ -17,6 +17,7 @@ import { appUser, USER_ROLES, userSession, type UserRole } from '../db/schema';
 import { DB, type Db } from '../db/tokens';
 import { LicenceService } from '../licensing/licence.service';
 import { hashPassword } from './password';
+import { revokeMcpKeysOf } from './revoke-mcp-keys';
 import { requiresTotp, type AuthUser } from './sessions.service';
 import { newTotpSecret, totpUri } from './totp';
 import { issuePendingTotp } from './totp-reset';
@@ -142,6 +143,7 @@ export class UsersService {
         .returning();
       if (!nextActive || nextRole !== target.role) {
         await tx.delete(userSession).where(eq(userSession.userId, id));
+        await revokeMcpKeysOf(tx, id);
       }
 
       await this.audit.record(tx, {
