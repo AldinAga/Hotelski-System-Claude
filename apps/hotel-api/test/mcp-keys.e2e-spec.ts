@@ -924,10 +924,10 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(await fd.sql(`SELECT 1 FROM unit_type WHERE code = 'RD'`)).toEqual([]);
 
       const type = await send('POST', '/unit-types', w.key, { code: 'KEY', name: { sr: 'Iz ključa' }, capacity: 2 });
-      expect([type.status, type.body.code]).toEqual([201, undefined]);
+      expect(type.status).toBe(201);
       expect((await send('PATCH', `/unit-types/${type.body.id}`, w.key, { name: { sr: 'Preimenovan' } })).status).toBe(200);
       const unit = await send('POST', '/units', w.key, { name: 'K-1', unitTypeId: type.body.id });
-      expect([unit.status, unit.body.code]).toEqual([201, undefined]);
+      expect(unit.status).toBe(201);
       expect((await send('PATCH', `/units/${unit.body.id}`, w.key, { active: false })).status).toBe(200);
 
       const rows = await fd.sql<{ name: string; active: boolean; type_name: string; code: string }>(
@@ -942,7 +942,7 @@ describe('automation keys (MCP) (e2e)', () => {
     it('cleanliness: a write key marks a unit dirty; its audit row is via mcp with the prefix, the session row is not marked', async () => {
       const { unitIds } = await fd.pricedType('DBL', 1);
       const byKey = await send('PUT', `/units/${unitIds[0]}/cleanliness`, w.key, { status: 'dirty' });
-      expect([byKey.status, byKey.body.code]).toEqual([200, undefined]);
+      expect(byKey.status).toBe(200);
       expect(await fd.sql(`SELECT cleanliness FROM unit WHERE id = $1`, [unitIds[0]])).toEqual([{ cleanliness: 'dirty' }]);
       const bySession = await fd.put(`/units/${unitIds[0]}/cleanliness`, { status: 'clean' }, fd.owner);
       expect(bySession.status).toBe(200);
@@ -973,13 +973,13 @@ describe('automation keys (MCP) (e2e)', () => {
         to: '2026-12-03',
         priceMinor: 1_234_500,
       });
-      expect([days.status, days.body.code]).toEqual([200, undefined]);
+      expect(days.status).toBe(200);
       expect(await fd.sql(`SELECT discount_7_pct AS d FROM rate_plan WHERE id = $1`, [planId])).toEqual([{ d: 10 }]);
       const price = async (day: string) =>
         (await fd.sql<{ p: string }>(`SELECT price_minor::text AS p FROM rate_day WHERE rate_plan_id = $1 AND scope_id = $2 AND day = $3`, [planId, typeId, day]))[0]?.p;
       expect([await price('2026-11-30'), await price('2026-12-01')]).toEqual(['1000000', '1234500']);
       const made = await send('POST', '/rate-plans', w.key, { code: 'KEY', name: { sr: 'Iz ključa' } });
-      expect([made.status, made.body.code]).toEqual([201, undefined]);
+      expect(made.status).toBe(201);
       expect(await fd.sql(`SELECT 1 FROM rate_plan WHERE code = 'KEY'`)).toHaveLength(1);
     });
 
@@ -991,13 +991,13 @@ describe('automation keys (MCP) (e2e)', () => {
         holder: DEFAULT_HOLDER,
         stays: [{ unitTypeId: typeId, arrival: '2026-11-10', departure: '2026-11-12', adults: 2, children: 0, ratePlanId: planId }],
       });
-      expect([booked.status, booked.body.code]).toEqual([201, undefined]);
+      expect(booked.status).toBe(201);
       const id = booked.body.reservationId as string;
       const [before] = await fd.sql<{ status: string; version: number; created_by: string }>(`SELECT status, version, created_by FROM reservation WHERE id = $1`, [id]);
       expect([before.status, before.created_by]).toEqual(['confirmed', await ownerId()]);
 
       const cancelled = await send('POST', `/reservations/${id}/cancel`, w.key, { version: before.version });
-      expect([cancelled.status, cancelled.body.code]).toEqual([200, undefined]);
+      expect(cancelled.status).toBe(200);
       expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [id])).toEqual([{ status: 'cancelled' }]);
       expect(
         await fd.sql(`SELECT action, via, api_key_prefix AS p FROM audit_log WHERE entity_id = $1 AND action IN ('reservation.create', 'reservation.cancel') ORDER BY id`, [id]),
@@ -1035,7 +1035,7 @@ describe('automation keys (MCP) (e2e)', () => {
       expect((await send('POST', '/reservations', w.key, body({}))).status).toBe(201);
       // The owner's session sends both, as before, and they are stored.
       const bySession = await fd.post('/reservations', body({ companyId: company.body.id, guarantee: 'pay_at_hotel' }), fd.owner);
-      expect([bySession.status, bySession.body.code]).toEqual([201, undefined]);
+      expect(bySession.status).toBe(201);
       expect(
         await fd.sql(`SELECT company_id, guarantee FROM reservation WHERE id = $1`, [bySession.body.reservationId]),
       ).toEqual([{ company_id: company.body.id, guarantee: 'pay_at_hotel' }]);
@@ -1056,11 +1056,11 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(await plan()).toEqual(before);
 
       const edited = await send('PATCH', `/rate-plans/${planId}`, w.key, { name: { sr: 'Iz ključa' }, discount7Pct: 15 });
-      expect([edited.status, edited.body.code]).toEqual([200, undefined]);
+      expect(edited.status).toBe(200);
       expect(await plan()).toEqual({ board: before.board, d: 15 });
 
       const bySession = await fd.patch(`/rate-plans/${planId}`, { board: 'HB' }, fd.owner);
-      expect([bySession.status, bySession.body.code]).toEqual([200, undefined]);
+      expect(bySession.status).toBe(200);
       expect((await plan()).board).toBe('HB');
     });
 
@@ -1080,7 +1080,7 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(await guest()).toEqual({ email: DEFAULT_HOLDER.email, phone: null });
 
       const bySession = await fd.patch(`/guests/${guestId}`, { email: 'drugi@example.com' }, fd.owner);
-      expect([bySession.status, bySession.body.code]).toEqual([200, undefined]);
+      expect(bySession.status).toBe(200);
       expect((await guest()).email).toBe('drugi@example.com');
     });
 
@@ -1089,7 +1089,7 @@ describe('automation keys (MCP) (e2e)', () => {
       const b = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
       const [{ id: guestId }] = await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [b.reservationId]);
       const res = await send('PATCH', `/guests/${guestId}`, w.key, { phone: '+381 60 123 4567' });
-      expect([res.status, res.body.code]).toEqual([200, undefined]);
+      expect(res.status).toBe(200);
       expect(await fd.sql(`SELECT phone FROM guest WHERE id = $1`, [guestId])).toEqual([{ phone: '+381 60 123 4567' }]);
       const create = await send('POST', '/guests', w.key, { firstName: 'Novi', lastName: 'Gost' });
       expect([create.status, create.body.code]).toEqual([403, 'api_key_write_closed']);
@@ -1100,11 +1100,11 @@ describe('automation keys (MCP) (e2e)', () => {
     // DELETE /site/pages/:id, POST /site/publish or POST /site/rollback, and this fails.
     it('site: a write key adds a page and renames it; settings, delete, publish and rollback stay closed', async () => {
       const page = await send('POST', '/site/pages', w.key, { slug: 'nasa-prica', title: { sr: 'Naša priča' } });
-      expect([page.status, page.body.code]).toEqual([201, undefined]);
+      expect(page.status).toBe(201);
       const [row] = await fd.sql<{ id: string; title: string }>(`SELECT id, title->>'sr' AS title FROM site_page WHERE slug = 'nasa-prica'`);
       expect(row.title).toBe('Naša priča');
       const renamed = await send('PUT', `/site/pages/${row.id}`, w.key, { slug: 'nasa-prica', title: { sr: 'O nama' } });
-      expect([renamed.status, renamed.body.code]).toEqual([200, undefined]);
+      expect(renamed.status).toBe(200);
       expect(await fd.sql(`SELECT title->>'sr' AS t FROM site_page WHERE id = $1`, [row.id])).toEqual([{ t: 'O nama' }]);
       for (const [method, path] of [['PUT', '/site/settings'], ['DELETE', `/site/pages/${row.id}`], ['POST', '/site/publish'], ['POST', '/site/rollback']]) {
         const res = await send(method, path, w.key, {});
