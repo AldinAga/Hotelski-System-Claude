@@ -57,12 +57,15 @@ export const SCOPE_LABEL: Record<McpKeyScope, string> = {
 
 export const READ_TEXT = 'Ključ sme samo da čita podatke koje vidi vlasnik, osim šifara, tokena i licence. Ne može ništa da promeni.';
 
-/** Wave 1: what a write key may change (the 14 routes of "Write-open" and the fields closed on them). */
+/**
+ * Wave 1: what a write key may change (the 14 routes of "Write-open" and the fields closed on them). Switching off
+ * is PATCH units, unit-types and rate-plans with active: false; a booking or a cancel queues the guest's e-mail.
+ */
 export const WRITE_OPEN: readonly string[] = [
-  'tipove soba i jedinice',
+  'tipove soba i jedinice, uključujući isključivanje sobe i tipa sobe',
   'čistoću sobe',
-  'cenovnike i dnevne cene, bez promene pansiona',
-  'pravljenje i otkazivanje rezervacije, bez firme i garancije',
+  'cenovnike i dnevne cene, uključujući isključivanje cenovnika, bez promene pansiona',
+  'pravljenje i otkazivanje rezervacije, bez firme i garancije; gost tada dobija e-poruku sa potvrdom ili otkazom',
   'osnovne podatke gosta, bez e-adrese',
   'sadržaj sajta (stranice i blokovi), bez objave',
 ];
@@ -78,6 +81,10 @@ export const WRITE_CLOSED: readonly string[] = [
   'podešavanja',
   'fiskalizaciju',
 ];
+
+/** A create whose answer never came (network, timeout, server error): the key may exist, but it cannot be shown again. */
+export const LOST_KEY_TEXT =
+  'Odgovor servera nije stigao, pa nije sigurno da li je ključ napravljen. Ako se novi ključ pojavio u listi, opozovite ga i napravite novi: pun ključ ne može ponovo da se prikaže.';
 
 export const WRITE_INTRO = 'Ključ čita isto što i ključ za čitanje i sme da menja samo:';
 export const WRITE_CLOSED_TEXT = `Ne sme: ${WRITE_CLOSED.join(', ')}.`;

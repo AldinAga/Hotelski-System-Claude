@@ -6,6 +6,7 @@ import { formatDate, formatDateTime } from '@/lib/format';
 import {
   EXPIRY_DAYS_DEFAULT,
   EXPIRY_DAYS_MAX,
+  LOST_KEY_TEXT,
   MCP_KEY_PREFIX,
   READ_TEXT,
   SCOPE_LABEL,
@@ -120,7 +121,7 @@ function RevokeDialog({ mcpKey, onClose, onRevoked }: { mcpKey: McpKey; onClose:
   );
 }
 
-function CreateForm({ onCreated }: { onCreated: (name: string, secret: string) => Promise<void> }) {
+function CreateForm({ onCreated, onFailed }: { onCreated: (name: string, secret: string) => Promise<void>; onFailed: () => Promise<void> }) {
   const [name, setName] = useState('');
   const [scope, setScope] = useState<McpKeyScope>('read');
   const [days, setDays] = useState(String(EXPIRY_DAYS_DEFAULT));
@@ -151,8 +152,18 @@ function CreateForm({ onCreated }: { onCreated: (name: string, secret: string) =
       await onCreated(made.name, made.key);
     } catch (err) {
       const text = messageFor(err);
-      setError(err instanceof ApiError && err.code === 'safe_mode_blocked' ? `${text} ${SAFE_MODE_KEYS_NOTE}` : text);
+      // No answer (network, timeout: status 0) or a server error: the key may have been made anyway.
+      const lost = err instanceof ApiError && (err.status === 0 || err.status >= 500);
+      setError(
+        lost
+          ? `${text} ${LOST_KEY_TEXT}`
+          : err instanceof ApiError && err.code === 'safe_mode_blocked'
+            ? `${text} ${SAFE_MODE_KEYS_NOTE}`
+            : text,
+      );
       setBusy(false);
+      // The list shows whether a key was made after all, so the owner does not make a second one blind.
+      await onFailed();
     }
   }
 
@@ -251,6 +262,7 @@ export function McpKeys() {
           setDialog({ kind: 'secret', name, secret });
           await load();
         }}
+        onFailed={load}
       />
       <section className="card stack" aria-labelledby="mcp-list-title">
         <h2 id="mcp-list-title">Ključevi</h2>

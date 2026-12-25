@@ -270,6 +270,32 @@ describe('MCP ključevi: a new key', () => {
     expect(screen.getByRole('button', { name: 'Opozovi ključ Asistent za cene' })).toBeEnabled();
   });
 
+  // Mutation: drop the onFailed reload in CreateForm -> the list is read once only and the new row never shows.
+  it.each([
+    ['refused (422)', apiError(422, 'validation_failed', 'x', { field: 'name' }), false],
+    ['cut off (no answer)', () => Promise.reject(new TypeError('Failed to fetch')), true],
+    ['a server error (500)', apiError(500, 'unknown'), true],
+  ] as const)('a create that is %s reads the list again and shows the new row without its key', async (_how, reply, lost) => {
+    let reads = 0;
+    const calls = setup('owner', {
+      // The second read has the key the lost answer made; even a row carrying a key must not show it.
+      'GET /api/mcp-keys': () => ({ body: ++reads === 1 ? LIST : [{ ...CREATED, key: KEY }, ...LIST] }),
+      'POST /api/mcp-keys': reply,
+    });
+    render(<McpKeysPage />);
+    const form = await fillAndSubmit();
+    const alert = await within(form).findByRole('alert');
+    await waitFor(() => expect(listReads(calls)).toHaveLength(2));
+    const list = screen.getByRole('list', { name: 'MCP ključevi' });
+    expect(await within(list).findByText('Asistent za sobe')).toBeInTheDocument();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(4);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(KEY);
+    const lostText = 'Ako se novi ključ pojavio u listi, opozovite ga i napravite novi: pun ključ ne može ponovo da se prikaže.';
+    if (lost) expect(alert).toHaveTextContent(lostText);
+    else expect(alert).not.toHaveTextContent(lostText);
+  });
+
   it('another refusal of a new key shows its dictionary text in the form', async () => {
     setup('owner', { 'POST /api/mcp-keys': apiError(422, 'validation_failed', 'x', { field: 'expiresInDays' }) });
     render(<McpKeysPage />);
@@ -324,10 +350,10 @@ describe('MCP ključevi: the scope texts', () => {
   // Mutation: drop or add an item in WRITE_OPEN or WRITE_CLOSED, or render the write option without them -> this fails.
   it('the write scope lists exactly the wave 1 changes and the closed actions', async () => {
     expect(WRITE_OPEN).toEqual([
-      'tipove soba i jedinice',
+      'tipove soba i jedinice, uključujući isključivanje sobe i tipa sobe',
       'čistoću sobe',
-      'cenovnike i dnevne cene, bez promene pansiona',
-      'pravljenje i otkazivanje rezervacije, bez firme i garancije',
+      'cenovnike i dnevne cene, uključujući isključivanje cenovnika, bez promene pansiona',
+      'pravljenje i otkazivanje rezervacije, bez firme i garancije; gost tada dobija e-poruku sa potvrdom ili otkazom',
       'osnovne podatke gosta, bez e-adrese',
       'sadržaj sajta (stranice i blokovi), bez objave',
     ]);
