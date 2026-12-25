@@ -232,6 +232,13 @@ describe('messageFor', () => {
     expect(MESSAGES.licence_expired_refresh).toMatch(/Licenca je istekla/);
   });
 
+  it('covers every code of the MCP keys screen, read from the service (auth/mcp-keys.service.ts)', () => {
+    const codes = [...new Set(codesIn(resolve(__dirname, '../../../hotel-api/src/auth/mcp-keys.service.ts')))];
+    // The scan must find the screen's own codes, or an empty scan would pass.
+    expect(codes).toEqual(expect.arrayContaining(['mcp_key_not_found', 'session_required']));
+    expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
+  });
+
   it('has a banner text for every iCal conflict kind of the API', () => {
     const src = readFileSync(resolve(__dirname, '../../../hotel-api/src/ical/ical-conflicts.service.ts'), 'utf8');
     const union = /export type IcalConflictKind =([^;]+);/.exec(src)?.[1] ?? '';

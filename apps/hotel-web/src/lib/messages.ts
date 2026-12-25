@@ -197,6 +197,9 @@ export const MESSAGES: Record<string, string> = {
   device_not_found: 'POS uređaj ne postoji. Osvežite stranicu.',
   device_unauthorized: 'POS uređaj nije prepoznat ili je opozvan.',
   charge_not_found: 'Račun sa POS-a nije poslat na foliju.',
+
+  // automation keys (MCP)
+  mcp_key_not_found: 'MCP ključ ne postoji. Osvežite stranicu.',
 };
 
 /** Field names in validation_failed details, as the forms label them. */
@@ -282,6 +285,8 @@ export const FIELD_LABELS: Record<string, string> = {
   title: 'Naslov',
   severity: 'Ozbiljnost',
   outOfOrderUntil: 'Van funkcije do',
+  // automation keys (MCP); their "name" is "Naziv" above
+  expiresInDays: 'Rok važenja',
 };
 
 /** "stays[0].adults" → "adults": the forms show one stay at a time. */

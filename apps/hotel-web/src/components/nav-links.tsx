@@ -81,7 +81,8 @@ export function CompaniesMenu() {
  * Menu entries of the business day and the business settings. Each is hidden
  * only for a role known to lack the right (housekeeping has no business day;
  * the settings are owner and manager, as @Roles in hotel-api); until the role
- * is known they stay and the API still refuses what it must.
+ * is known they stay and the API still refuses what it must. "MCP ključevi" is
+ * the exception: shown only once the role is known to be owner.
  */
 export function BusinessMenu() {
   const role = useRole();
@@ -102,6 +103,8 @@ export function BusinessMenu() {
           <a href="/podesavanja/licenca">Licenca</a>
         </>
       )}
+      {/* Owner only (@Roles('owner') on /mcp-keys), and hidden until the role is known: the keys are not for every role. */}
+      {role === 'owner' && <a href="/podesavanja/mcp-kljucevi">MCP ključevi</a>}
     </>
   );
 }
