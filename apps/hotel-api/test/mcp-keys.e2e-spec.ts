@@ -953,6 +953,41 @@ describe('automation keys (MCP) (e2e)', () => {
       ]);
     });
 
+    // companyId and guarantee touch billing (wave 2): a key may not send them at all, null included; a session still may.
+    // Mutation: drop the req.apiKey check in ReservationsController.book, or a field from KEY_CLOSED_BOOK_FIELDS, or
+    // test the value instead of the field's presence, and this fails.
+    it('reservations: a key sending companyId or guarantee (even null) gets 403 api_key_field_closed and nothing is booked; a session books with them', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 3);
+      const company = await fd.post('/companies', { name: 'Alfa d.o.o.', pib: '100002887' }, fd.owner);
+      expect(company.status).toBe(201);
+      const body = (extra: object) => ({
+        source: 'front_desk',
+        holder: DEFAULT_HOLDER,
+        stays: [{ unitTypeId: typeId, arrival: '2026-11-10', departure: '2026-11-12', adults: 2, children: 0, ratePlanId: planId }],
+        ...extra,
+      });
+      const reservations = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM reservation`))[0].n;
+
+      const before = await reservations();
+      const wrong: string[] = [];
+      for (const extra of [{ companyId: company.body.id }, { companyId: null }, { guarantee: 'pay_at_hotel' }, { guarantee: null }]) {
+        const res = await send('POST', '/reservations', w.key, body(extra));
+        if (res.status !== 403 || res.body.code !== 'api_key_field_closed') wrong.push(`${JSON.stringify(extra)}: ${res.status} ${res.body.code}`);
+      }
+      expect(wrong).toEqual([]);
+      expect(await reservations()).toBe(before);
+
+      // Without those fields the key books (the refusal is the field, not the route).
+      expect((await send('POST', '/reservations', w.key, body({}))).status).toBe(201);
+      // The owner's session sends both, as before, and they are stored.
+      const bySession = await fd.post('/reservations', body({ companyId: company.body.id, guarantee: 'pay_at_hotel' }), fd.owner);
+      expect([bySession.status, bySession.body.code]).toEqual([201, undefined]);
+      expect(
+        await fd.sql(`SELECT company_id, guarantee FROM reservation WHERE id = $1`, [bySession.body.reservationId]),
+      ).toEqual([{ company_id: company.body.id, guarantee: 'pay_at_hotel' }]);
+      expect(await reservations()).toBe(before + 2);
+    });
+
     // Mutation: drop @AllowApiKey from PATCH /guests/:id (403), or add it to POST /guests, and this fails.
     it('guests: a write key corrects a guest phone; making a guest stays closed', async () => {
       const { typeId, planId } = await fd.pricedType('DBL', 1);
