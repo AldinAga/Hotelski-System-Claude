@@ -5,7 +5,7 @@ import { AuditService } from '../common/audit.service';
 import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
 import { asBody, isUuid, requireOneOf, requireText, validationFailed } from '../common/input';
-import { appUser, MCP_KEY_SCOPES, mcpApiKey, property, type McpKeyScope } from '../db/schema';
+import { appUser, MCP_KEY_SCOPES, mcpApiKey, property, userSession, type McpKeyScope } from '../db/schema';
 import { DB, type Db } from '../db/tokens';
 import type { AuthUser } from './sessions.service';
 
@@ -45,6 +45,8 @@ export interface CreatedMcpKey extends McpKeyView {
 export interface McpKeyPrincipal {
   keyId: string;
   scope: McpKeyScope;
+  /** The 8 characters after mk_: what the audit trail records of the key. */
+  keyPrefix: string;
   user: AuthUser;
 }
 
@@ -97,6 +99,30 @@ export class McpKeysService {
     const key = MCP_KEY_PREFIX + randomBytes(32).toString('base64url');
     const now = this.clock();
     return this.db.transaction(async (tx) => {
+      // The user row first, FOR UPDATE, so a TOTP reset or a deactivation that deletes the sessions and revokes the
+      // keys under the same lock cannot interleave and leave a live key behind. Then, under the lock, the session
+      // AuthGuard accepted must still exist and the user must still be an active owner.
+      const [owner] = await tx
+        .select({ active: appUser.active, role: appUser.role })
+        .from(appUser)
+        .where(and(eq(appUser.id, actor.id), eq(appUser.propertyId, actor.propertyId)))
+        .for('update');
+      const [session] = isUuid(actor.sessionId)
+        ? await tx
+            .select({ id: userSession.id })
+            .from(userSession)
+            .where(
+              and(
+                eq(userSession.id, actor.sessionId),
+                eq(userSession.userId, actor.id),
+                gt(userSession.expiresAt, now),
+                gt(userSession.absoluteExpiresAt, now),
+              ),
+            )
+        : [];
+      if (!owner || !owner.active || owner.role !== 'owner' || !session) {
+        throw new DomainError('session_required', 'Prijavite se da biste nastavili.', 401);
+      }
       const [row] = await tx
         .insert(mcpApiKey)
         .values({
@@ -170,6 +196,7 @@ export class McpKeysService {
       .select({
         keyId: mcpApiKey.id,
         scope: mcpApiKey.scope,
+        keyPrefix: mcpApiKey.keyPrefix,
         lastUsedAt: mcpApiKey.lastUsedAt,
         propertyId: mcpApiKey.propertyId,
         id: appUser.id,
@@ -200,8 +227,8 @@ export class McpKeysService {
         // Bookkeeping only: a failed write must not fail the call.
       }
     }
-    const { keyId, scope, propertyId, id, email, name, role } = row;
+    const { keyId, scope, keyPrefix, propertyId, id, email, name, role } = row;
     // Not a session: logout and anything else keyed by sessionId can never match a user_session row.
-    return { keyId, scope, user: { id, email, name, role, propertyId, sessionId: `mcp:${keyId}` } };
+    return { keyId, scope, keyPrefix, user: { id, email, name, role, propertyId, sessionId: `mcp:${keyId}` } };
   }
 }

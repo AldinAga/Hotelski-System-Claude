@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/common';
 import type { SitePackage } from '@hotel/hub-protocol';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { validationFailed } from '../common/input';
 import { WEBSITE_MODULE } from '../gallery/gallery.service';
@@ -9,7 +9,11 @@ import { SiteContentService, type SiteView } from './site-content.service';
 
 // Module hotel.website. Every signed-in role reads the site and its preview
 // (also in safe mode); owner and manager change it. Every change answers with
-// the whole site, so the editor always holds the current version.
+// the whole site, so the editor always holds the current version. A write
+// automation key may edit the draft: new pages, pages and their blocks. The
+// settings stay closed to keys (their domain goes to the hub's booking widget
+// at once, without publishing), and so do deleting a page, publishing and
+// rolling back (wave 1, docs/contracts/mcp-keys.md).
 @Controller('site')
 export class SiteContentController {
   constructor(private readonly site: SiteContentService) {}
@@ -37,6 +41,7 @@ export class SiteContentController {
   }
 
   @Post('pages')
+  @AllowApiKey()
   @LicensedAction(WEBSITE_MODULE, 'site.edit')
   @Roles('owner', 'manager')
   createPage(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<SiteView> {
@@ -44,6 +49,7 @@ export class SiteContentController {
   }
 
   @Put('pages/:id')
+  @AllowApiKey()
   @LicensedAction(WEBSITE_MODULE, 'site.edit')
   @Roles('owner', 'manager')
   updatePage(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<SiteView> {
@@ -59,6 +65,7 @@ export class SiteContentController {
 
   /** Body: `{ version, blocks }`, the whole list of the page in order; 409 version_conflict from a stale version. */
   @Put('pages/:id/blocks')
+  @AllowApiKey()
   @LicensedAction(WEBSITE_MODULE, 'site.edit')
   @Roles('owner', 'manager')
   replaceBlocks(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<SiteView> {

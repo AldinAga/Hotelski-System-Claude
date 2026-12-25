@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
+import { refuseKeyFields } from '../auth/api-key-fields';
+import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody } from '../common/input';
 import { LicensedAction } from '../licensing/licensed-action';
@@ -15,14 +16,21 @@ import {
 // The front desk (receptionist, manager, owner) books, reads and changes
 // reservations; housekeeping does not see guests' bookings.
 
+/** Fields of POST /reservations an automation key may not send (403 api_key_field_closed): they touch billing. */
+export const KEY_CLOSED_BOOK_FIELDS = ['companyId', 'guarantee'] as const;
+
 @Controller('reservations')
 @Roles('owner', 'manager', 'receptionist')
 export class ReservationsController {
   constructor(private readonly reservations: ReservationsService) {}
 
+  // A write automation key may book and cancel (wave 1, docs/contracts/mcp-keys.md); quote, the company and the
+  // stay routes stay closed to keys, and so are the company and the guarantee of a new booking (wave 2, with payments).
   @Post()
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'reservation.create')
-  book(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<BookResult> {
+  book(@CurrentUser() actor: AuthUser, @Body() body: unknown, @Req() req: AuthRequest): Promise<BookResult> {
+    refuseKeyFields(req, body, KEY_CLOSED_BOOK_FIELDS);
     // book checks the shape itself (parseBookInput), whoever calls it.
     return this.reservations.book(body as BookInput, actor);
   }
@@ -62,6 +70,7 @@ export class ReservationsController {
   }
 
   @Post(':id/cancel')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction('hotel.core', 'reservation.cancel')
   cancel(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {

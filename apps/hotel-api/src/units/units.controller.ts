@@ -1,10 +1,11 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { UnitsService, type UnitTypeView, type UnitView } from './units.service';
 
-// Reading is open to every signed-in role; changes are owner and manager only.
+// Reading is open to every signed-in role; changes are owner and manager only. A write automation key may make and
+// change types and units (wave 1, docs/contracts/mcp-keys.md).
 
 @Controller('unit-types')
 export class UnitTypesController {
@@ -17,6 +18,7 @@ export class UnitTypesController {
   }
 
   @Post()
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'unit.manage')
   @Roles('owner', 'manager')
   create(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<UnitTypeView> {
@@ -24,6 +26,7 @@ export class UnitTypesController {
   }
 
   @Patch(':id')
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'unit.manage')
   @Roles('owner', 'manager')
   update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<UnitTypeView> {
@@ -42,6 +45,7 @@ export class UnitsController {
   }
 
   @Post()
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'unit.manage')
   @Roles('owner', 'manager')
   create(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<UnitView> {
@@ -49,6 +53,7 @@ export class UnitsController {
   }
 
   @Patch(':id')
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'unit.manage')
   @Roles('owner', 'manager')
   update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<UnitView> {

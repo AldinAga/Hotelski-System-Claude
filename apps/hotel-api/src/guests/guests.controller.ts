@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { refuseKeyFields } from '../auth/api-key-fields';
+import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { GuestsService, type GuestView, type StayGuestView } from './guests.service';
@@ -25,9 +26,14 @@ export class GuestsController {
     return this.guests.create(body, actor);
   }
 
+  // A write automation key may correct a guest's basic data (wave 1, docs/contracts/mcp-keys.md); making guests and
+  // the stay's guest list stay closed to keys.
   @Patch(':id')
+  @AllowApiKey()
   @LicensedAction('hotel.core', 'guest.manage')
-  update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<GuestView> {
+  update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: AuthRequest): Promise<GuestView> {
+    // The e-mail is where confirmations, card links and portal invitations go: closed to keys (docs/contracts/mcp-keys.md).
+    refuseKeyFields(req, body, ['email']);
     return this.guests.update(id, body, actor);
   }
 }

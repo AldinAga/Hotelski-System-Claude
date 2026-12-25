@@ -2,23 +2,44 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Controller, Get, Logger, Post, Req } from '@nestjs/common';
 import request from 'supertest';
 import { AllowApiKey, API_KEY_READ_METHODS, type AuthRequest } from '../src/auth/auth.guard';
+import { McpKeysService } from '../src/auth/mcp-keys.service';
+import { SessionsService } from '../src/auth/sessions.service';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LicensedAction } from '../src/licensing/licensed-action';
 import { sessionCookieFor } from './auth-helpers';
-import { DAY_MS, NOW, startFrontDesk, type FrontDesk } from './front-desk';
+import { DAY_MS, DEFAULT_HOLDER, NOW, startFrontDesk, type FrontDesk } from './front-desk';
 import { discoverRoutes, type RouteInfo } from './routes';
 
 // Automation keys (MCP), docs/contracts/mcp-keys.md. The key is "Authorization: Bearer mk_<43>"; it acts as the
 // owner who made it, inside the key's property, and only while that user is an active owner. Every route of the
-// application is classified below by hand (R read-ok, X rejected for any key, W closed to keys because it writes);
-// the classification is compared with the decorators the running app carries, then each class is called with a real
-// read key and a real write key. A new route fails the first tests until it gets a row.
+// application is classified below by hand (R read-ok, X rejected for any key, W closed to keys because it writes,
+// A a write open to a write key: wave 1, @AllowApiKey); the classification is compared with the decorators the running
+// app carries, then each class is called with a real read key and a real write key. A new route fails the first tests
+// until it gets a row.
 //
 // Written without being run (no Docker on the machine that wrote it): CI is the first run.
 
 jest.setTimeout(300_000);
 
-type KeyClass = 'R' | 'X' | 'W';
+type KeyClass = 'R' | 'X' | 'W' | 'A';
+
+/** Wave 1: exactly the production routes a write key may change (docs/contracts/mcp-keys.md, "Talas 1"). */
+const WAVE_1 = [
+  'PATCH /guests/:id',
+  'PATCH /rate-plans/:id',
+  'PATCH /unit-types/:id',
+  'PATCH /units/:id',
+  'POST /rate-plans',
+  'POST /reservations',
+  'POST /reservations/:id/cancel',
+  'POST /site/pages',
+  'POST /unit-types',
+  'POST /units',
+  'PUT /rate-plans/:id/days',
+  'PUT /site/pages/:id',
+  'PUT /site/pages/:id/blocks',
+  'PUT /units/:id/cleanliness',
+];
 
 const TABLE_TEXT = `
 R GET /health
@@ -85,7 +106,7 @@ R GET /settings/portal
 W PUT /settings/portal
 R GET /guests
 W POST /guests
-W PATCH /guests/:id
+A PATCH /guests/:id
 W POST /stays/:id/guests
 W DELETE /stays/:id/guests/:guestId
 W POST /stays/:id/guests/:guestId/primary
@@ -95,7 +116,7 @@ X POST /cleaners/:id/rotate
 X POST /cleaners/:id/deactivate
 W POST /housekeeping/tasks/:id/assign
 R GET /housekeeping/board
-W PUT /units/:id/cleanliness
+A PUT /units/:id/cleanliness
 W POST /housekeeping/tasks
 W POST /housekeeping/tasks/:id/done
 R GET /public/cleaning/:token
@@ -130,20 +151,20 @@ X POST /pos/devices
 R GET /pos/devices
 X POST /pos/devices/:id/revoke
 R GET /rate-plans
-W POST /rate-plans
-W PATCH /rate-plans/:id
+A POST /rate-plans
+A PATCH /rate-plans/:id
 R GET /rate-plans/:id/days
-W PUT /rate-plans/:id/days
+A PUT /rate-plans/:id/days
 R GET /reports/occupancy
 R GET /reports/revenue
 R GET /reports/tourist-tax
 R GET /reports/daily
-W POST /reservations
+A POST /reservations
 W POST /reservations/quote
 R GET /reservations
 R GET /reservations/:id
 W POST /reservations/:id/company
-W POST /reservations/:id/cancel
+A POST /reservations/:id/cancel
 W POST /stays/:id/assign-unit
 W POST /stays/:id/move-unit
 X POST /documents/:id/sef
@@ -154,18 +175,18 @@ W POST /stays/:id/check-in
 R GET /stays/:id/check-out-preview
 W POST /stays/:id/check-out
 R GET /unit-types
-W POST /unit-types
-W PATCH /unit-types/:id
+A POST /unit-types
+A PATCH /unit-types/:id
 R GET /units
-W POST /units
-W PATCH /units/:id
+A POST /units
+A PATCH /units/:id
 R GET /site
 R GET /site/preview-package
 W PUT /site/settings
-W POST /site/pages
-W PUT /site/pages/:id
+A POST /site/pages
+A PUT /site/pages/:id
 W DELETE /site/pages/:id
-W PUT /site/pages/:id/blocks
+A PUT /site/pages/:id/blocks
 W POST /site/publish
 W POST /site/rollback
 R GET /site/versions
@@ -176,7 +197,7 @@ function parseTable(text: string): Map<string, KeyClass> {
   for (const line of text.trim().split('\n')) {
     const [cls, method, path] = line.trim().split(/\s+/);
     const key = `${method} ${path}`;
-    if (!['R', 'X', 'W'].includes(cls) || !method || !path || table.has(key)) throw new Error(`bad table line: "${line}"`);
+    if (!['R', 'X', 'W', 'A'].includes(cls) || !method || !path || table.has(key)) throw new Error(`bad table line: "${line}"`);
     table.set(key, cls as KeyClass);
   }
   return table;
@@ -184,10 +205,11 @@ function parseTable(text: string): Map<string, KeyClass> {
 
 const TABLE = parseTable(TABLE_TEXT);
 
-/** What the decorators make of a route for a key: X if @RejectApiKey, else R for a reading method, else W. */
+/** What the decorators make of a route for a key: X if @RejectApiKey, else R for a reading method, else A if @AllowApiKey, else W. */
 function classOf(r: RouteInfo): KeyClass {
   if (r.rejectApiKey) return 'X';
-  return API_KEY_READ_METHODS.has(r.method) ? 'R' : 'W';
+  if (API_KEY_READ_METHODS.has(r.method)) return 'R';
+  return r.allowApiKey ? 'A' : 'W';
 }
 
 const ALL_MODULES = [
@@ -222,8 +244,8 @@ function forbiddenFields(value: unknown, path = '$'): string[] {
   return [];
 }
 
-// Test-only routes: who AuthGuard says is calling, a closed write, and a write marked @AllowApiKey (no production
-// route has one yet; that list is pinned empty below).
+// Test-only routes: who AuthGuard says is calling, a closed write, and a write marked @AllowApiKey (the production
+// routes that carry it are pinned below as WAVE_1).
 @Controller('mcp-probe')
 class McpProbeController {
   @Get('whoami')
@@ -307,7 +329,8 @@ describe('automation keys (MCP) (e2e)', () => {
       const count = (c: KeyClass) => [...TABLE.values()].filter((v) => v === c).length;
       expect(count('R')).toBeGreaterThanOrEqual(45);
       expect(count('X')).toBeGreaterThanOrEqual(30);
-      expect(count('W')).toBeGreaterThanOrEqual(60);
+      expect(count('W')).toBeGreaterThanOrEqual(50);
+      expect(count('A')).toBe(WAVE_1.length);
     });
 
     // A route added without a row fails here, and so does a row whose route is gone.
@@ -319,18 +342,40 @@ describe('automation keys (MCP) (e2e)', () => {
       }).toEqual({ unclassified: [], stale: [] });
     });
 
-    // Mutation: drop @RejectApiKey from any X route (or add it to an R/W route) and this fails naming the route.
-    it('agrees with the decorators: X exactly where @RejectApiKey is, R exactly for the other reading methods', () => {
+    // Mutation: drop @RejectApiKey from any X route (or add it to an R/W/A route), or move @AllowApiKey between a W and
+    // an A route, and this fails naming the route.
+    it('agrees with the decorators: X exactly where @RejectApiKey is, R for the other reading methods, A exactly where @AllowApiKey is', () => {
       const disagree = served.filter((r) => TABLE.has(r.key) && TABLE.get(r.key) !== classOf(r)).map((r) => `${r.key}: table ${TABLE.get(r.key)}, code ${classOf(r)}`);
       expect(disagree).toEqual([]);
     });
 
-    // This PR marks no production route for keys; marking one is a separate, approved step (docs/contracts/mcp-keys.md).
-    // Mutation: put @AllowApiKey on any production handler and this fails naming it.
-    it('no production route is @AllowApiKey (the probe is the positive control)', () => {
-      expect(served.filter((r) => r.allowApiKey).map((r) => r.key)).toEqual([]);
+    // Opening a route to keys is a separate, approved step (docs/contracts/mcp-keys.md); wave 1 is pinned here.
+    // Mutation: put @AllowApiKey on any other production handler (e.g. POST /business-day/close), or take it off one of
+    // wave 1, and this fails naming it.
+    it('the production routes marked @AllowApiKey are exactly wave 1 (the probe is the positive control)', () => {
+      expect(served.filter((r) => r.allowApiKey).map((r) => r.key).sort()).toEqual([...WAVE_1].sort());
       const probe = discoverRoutes(fd.app).filter(isProbe);
       expect(probe.filter((r) => r.allowApiKey).map((r) => `${r.method} ${r.path}`)).toEqual(['POST /mcp-probe/allowed']);
+    });
+
+    // @RejectApiKey wins in AuthGuard anyway; a route carrying both is a mistake in review, so none may.
+    // Mutation: add @AllowApiKey to PUT /settings/online (or any rejected route) and this fails naming it.
+    it('no route is both @RejectApiKey and @AllowApiKey, and wave 1 opens only writes', () => {
+      expect(served.filter((r) => r.rejectApiKey && r.allowApiKey).map((r) => r.key)).toEqual([]);
+      const open = served.filter((r) => WAVE_1.includes(r.key));
+      expect(open).toHaveLength(WAVE_1.length);
+      expect(open.filter((r) => API_KEY_READ_METHODS.has(r.method) || r.isPublic).map((r) => r.key)).toEqual([]);
+    });
+
+    // A write key passes the same LicenceGuard as the owner: every open route keeps a licence module and action. (That
+    // @Roles admits the owner is shown by the write-key tests of each group below, which reach the handler.)
+    // Mutation: make an open route @Unlicensed or drop its @LicensedAction and this fails.
+    it('every wave 1 route carries a licence module and action', () => {
+      const wrong = served
+        .filter((r) => WAVE_1.includes(r.key))
+        .filter((r) => !r.annotated || r.unlicensed || !r.module || !r.action)
+        .map((r) => r.key);
+      expect(wrong).toEqual([]);
     });
 
     // Every category the contract names has at least one representative route on the rejected list.
@@ -381,10 +426,16 @@ describe('automation keys (MCP) (e2e)', () => {
     });
 
     /** What a route of class `cls` must answer to a key of `scope`: a key refusal code, or null (the key passed). */
-    const wantFor = (cls: KeyClass, scope: 'read' | 'write'): string | null => (cls === 'X' ? 'api_key_rejected' : cls === 'W' ? (scope === 'read' ? 'api_key_read_only' : 'api_key_write_closed') : null);
+    const wantFor = (cls: KeyClass, scope: 'read' | 'write'): string | null => {
+      if (cls === 'X') return 'api_key_rejected';
+      if (cls === 'W') return scope === 'read' ? 'api_key_read_only' : 'api_key_write_closed';
+      if (cls === 'A') return scope === 'read' ? 'api_key_read_only' : null;
+      return null;
+    };
 
     // Mutation: drop the read-only check, the closed-by-default check or the @RejectApiKey check in AuthGuard.byApiKey,
-    // or let a valid key fall through to the cookie path (401): each makes rows of this sweep fail.
+    // or let a valid key fall through to the cookie path (401): each makes rows of this sweep fail. Bodies are empty, so
+    // an open route answers a write key with its own validation or 404, never a change.
     it.each(['read', 'write'] as const)('a %s key gets exactly the answer of the class on every route', async (scope) => {
       const k = await makeKey(scope);
       const wrong: string[] = [];
@@ -403,13 +454,14 @@ describe('automation keys (MCP) (e2e)', () => {
         // A key that passes reaches the handler: no 401 (except a route checking its own device credential), no key code, no crash.
         const ok = (res.status !== 401 || code === 'device_unauthorized') && !KEY_CODES.has(code ?? '') && res.status < 500;
         if (ok) passed += 1;
-        else wrong.push(`${r.key} (R): wanted the handler, got ${res.status} ${code ?? ''}`);
+        else wrong.push(`${r.key} (${cls}): wanted the handler, got ${res.status} ${code ?? ''}`);
       }
       expect(wrong).toEqual([]);
       // Not vacuous: both outcomes really happened, as often as the table says.
-      expect(passed).toBe([...TABLE.values()].filter((c) => c === 'R').length);
+      const count = (c: KeyClass) => [...TABLE.values()].filter((v) => v === c).length;
+      expect(passed).toBe(count('R') + (scope === 'write' ? count('A') : 0));
       expect(refused).toBe(served.length - passed);
-      expect(refused).toBeGreaterThanOrEqual(90);
+      expect(refused).toBeGreaterThanOrEqual(scope === 'write' ? 80 : 95);
     });
 
     // Positive control of the mechanism: only the marked probe write is open, and only to a write key.
@@ -419,7 +471,7 @@ describe('automation keys (MCP) (e2e)', () => {
       const read = await makeKey('read');
       const post = (path: string, key: string) => request(server()).post(path).set('Authorization', bearer(key)).send({});
       const allowed = await post('/mcp-probe/allowed', write.key);
-      expect([allowed.status, allowed.body.ran, allowed.body.apiKey]).toEqual([201, true, { id: write.id, scope: 'write' }]);
+      expect([allowed.status, allowed.body.ran, allowed.body.apiKey]).toEqual([201, true, { id: write.id, scope: 'write', keyPrefix: write.keyPrefix }]);
       expect([(await post('/mcp-probe/allowed', read.key)).body.code]).toEqual(['api_key_read_only']);
       expect([(await post('/mcp-probe/closed', write.key)).body.code]).toEqual(['api_key_write_closed']);
       // The session is not affected by any of this: the owner's cookie still writes.
@@ -515,6 +567,105 @@ describe('automation keys (MCP) (e2e)', () => {
       }
     });
 
+    // create() runs after AuthGuard accepted the session, so over HTTP the guard answers first; the race it closes (a
+    // reset of TOTP or a deactivation deleting the sessions between the guard and the insert) is reached by calling the
+    // service with the actor the guard produced. One violation per case; the positive control first.
+    // Mutation: drop the user_session lookup, the active or the role check in McpKeysService.create, and a case fails.
+    it('create re-checks under the user lock: a session gone after authentication, a deactivated or demoted owner get 401 and no key', async () => {
+      const keys = fd.app.get(McpKeysService);
+      const sessions = fd.app.get(SessionsService);
+      const owner = await ownerId();
+      const actorOf = async () => {
+        const token = (await sessionCookieFor(fd.app, owner)).slice('hotel_session='.length);
+        const actor = await sessions.authenticate(token);
+        if (!actor) throw new Error('setup: the new session did not authenticate');
+        return actor;
+      };
+      const body = { name: 'Usred reseta', scope: 'write' };
+      const keyRows = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM mcp_api_key`))[0].n;
+
+      // Positive control: the same call with a live session of an active owner makes the key.
+      const ok = await keys.create(await actorOf(), body);
+      expect(ok.key).toMatch(KEY_FORMAT);
+      expect(await keyRows()).toBe(1);
+      await fd.sql(`DELETE FROM audit_log WHERE action = 'mcp_key.create'`);
+      await fd.sql(`DELETE FROM mcp_api_key`);
+
+      const refused = { code: 'session_required', status: 401 };
+      // 1. The session row is deleted after authentication (what a TOTP reset does).
+      const gone = await actorOf();
+      await fd.sql(`DELETE FROM user_session WHERE id = $1`, [gone.sessionId]);
+      await expect(keys.create(gone, body)).rejects.toMatchObject(refused);
+      // 1b. A session id that never existed, and one that is not a uuid (a key's "mcp:<id>").
+      await expect(keys.create({ ...(await actorOf()), sessionId: '00000000-0000-4000-8000-0000000000aa' }, body)).rejects.toMatchObject(refused);
+      await expect(keys.create({ ...(await actorOf()), sessionId: `mcp:${ZERO_UUID}` }, body)).rejects.toMatchObject(refused);
+      // 2. The owner is deactivated after authentication; the session row is still there.
+      const deactivated = await actorOf();
+      await fd.sql(`UPDATE app_user SET active = false WHERE id = $1`, [owner]);
+      await expect(keys.create(deactivated, body)).rejects.toMatchObject(refused);
+      // 3. The owner is demoted after authentication.
+      await fd.sql(`UPDATE app_user SET active = true, role = 'manager' WHERE id = $1`, [owner]);
+      await expect(keys.create(deactivated, body)).rejects.toMatchObject(refused);
+      await fd.sql(`UPDATE app_user SET role = 'owner' WHERE id = $1`, [owner]);
+
+      expect(await keyRows()).toBe(0);
+      expect(await fd.sql(`SELECT 1 FROM audit_log WHERE action = 'mcp_key.create'`)).toEqual([]);
+    });
+
+    // The race itself: a reset holds the owner's row FOR UPDATE, deletes the sessions and revokes the keys, while create
+    // runs with the actor AuthGuard already accepted. create must wait on the row lock and, after the commit, refuse.
+    // Mutation: drop .for('update') in create. Its session lookup then does not wait and still sees the uncommitted
+    // delete's row (READ COMMITTED); the insert waits only on the foreign key to app_user and goes on after the commit,
+    // so the key exists and create resolves: the outcome assertions fail (and the barrier may time out first).
+    it('create waits on a reset holding the owner row and then answers 401 without a key', async () => {
+      const keys = fd.app.get(McpKeysService);
+      const owner = await ownerId();
+      const token = (await sessionCookieFor(fd.app, owner)).slice('hotel_session='.length);
+      const actor = await fd.app.get(SessionsService).authenticate(token);
+      if (!actor) throw new Error('setup: the new session did not authenticate');
+      const before = (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM mcp_api_key`))[0].n;
+
+      const reset = await fd.ta.testDb.pool.connect();
+      let created: Promise<unknown> | null = null;
+      try {
+        await reset.query('BEGIN');
+        const { rows } = await reset.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await reset.query(`SELECT id FROM app_user WHERE id = $1 FOR UPDATE`, [owner]);
+        await reset.query(`DELETE FROM user_session WHERE user_id = $1`, [owner]);
+        await reset.query(`UPDATE mcp_api_key SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [owner]);
+
+        let settled = false;
+        created = keys.create(actor, { name: 'Za vreme reseta', scope: 'write' }).then(
+          (v) => ((settled = true), v),
+          (e: unknown) => {
+            settled = true;
+            throw e;
+          },
+        );
+        created.catch(() => undefined); // observed below; no unhandled rejection meanwhile
+        // Barrier: create's connection waits on a lock behind this transaction (not a sleep).
+        const deadline = Date.now() + 5_000;
+        for (;;) {
+          const [{ waiting }] = await fd.sql<{ waiting: number }>(
+            `SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1`,
+            [rows[0].pid],
+          );
+          if (waiting >= 1) break;
+          if (settled) throw new Error('create finished while the reset held the owner row: it did not wait');
+          if (Date.now() > deadline) throw new Error('barrier: create never waited on the owner row');
+          await new Promise<void>((r) => setTimeout(r, 20));
+        }
+        expect(settled).toBe(false);
+      } finally {
+        await reset.query('COMMIT');
+        reset.release();
+      }
+      await expect(created).rejects.toMatchObject({ code: 'session_required', status: 401 });
+      expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM mcp_api_key`))[0].n).toBe(before);
+      expect(await fd.sql(`SELECT 1 FROM mcp_api_key WHERE name = 'Za vreme reseta'`)).toEqual([]);
+    });
+
     // Mutation: drop gt(expiresAt, now) from authenticate, or compare with Date.now() instead of CLOCK, and this fails.
     it('an expired key is 401: it works until expires_at and not after', async () => {
       const k = await makeKey('read', { expiresInDays: 1 });
@@ -582,7 +733,7 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(res.status).toBe(200);
       const propertyId = (await fd.sql<{ id: string }>(`SELECT id FROM property`))[0].id;
       expect(res.body.user).toMatchObject({ id: await ownerId(), role: 'owner', propertyId, sessionId: `mcp:${k.id}` });
-      expect(res.body.apiKey).toEqual({ id: k.id, scope: 'read' });
+      expect(res.body.apiKey).toEqual({ id: k.id, scope: 'read', keyPrefix: k.keyPrefix });
       expect(await fd.sql(`SELECT 1 FROM user_session WHERE id::text = $1`, [k.id])).toEqual([]);
       // A key never becomes a cookie.
       expect(res.headers['set-cookie']).toBeUndefined();
@@ -748,6 +899,285 @@ describe('automation keys (MCP) (e2e)', () => {
     });
   });
 
+  // Wave 1 (docs/contracts/mcp-keys.md, "Talas 1"): one test per group with a valid body, checking the stored rows (not
+  // the answer) changed; the read key and the closed neighbours; the audit mark; another property's rows.
+  describe('wave 1: what a write key may change', () => {
+    let w: Created;
+    let r: Created;
+    beforeEach(async () => {
+      await fd.reset({ modules: ALL_MODULES, limits: { rooms: 20, users: 10 } });
+      w = await makeKey('write');
+      r = await makeKey('read');
+    });
+
+    function send(method: string, path: string, key: string, body: object = {}) {
+      const s = request(server());
+      const t = method === 'POST' ? s.post(path) : method === 'PUT' ? s.put(path) : method === 'PATCH' ? s.patch(path) : s.delete(path);
+      return t.set('Authorization', bearer(key)).send(body);
+    }
+
+    // Mutation: drop @AllowApiKey from POST /unit-types, PATCH /unit-types/:id, POST /units or PATCH /units/:id and its
+    // call answers 403 api_key_write_closed.
+    it('units and unit types: a write key makes a type, renames it, makes a unit and deactivates it; a read key changes nothing', async () => {
+      const readTry = await send('POST', '/unit-types', r.key, { code: 'RD', name: { sr: 'Čitač' }, capacity: 2 });
+      expect([readTry.status, readTry.body.code]).toEqual([403, 'api_key_read_only']);
+      expect(await fd.sql(`SELECT 1 FROM unit_type WHERE code = 'RD'`)).toEqual([]);
+
+      const type = await send('POST', '/unit-types', w.key, { code: 'KEY', name: { sr: 'Iz ključa' }, capacity: 2 });
+      expect(type.status).toBe(201);
+      expect((await send('PATCH', `/unit-types/${type.body.id}`, w.key, { name: { sr: 'Preimenovan' } })).status).toBe(200);
+      const unit = await send('POST', '/units', w.key, { name: 'K-1', unitTypeId: type.body.id });
+      expect(unit.status).toBe(201);
+      expect((await send('PATCH', `/units/${unit.body.id}`, w.key, { active: false })).status).toBe(200);
+
+      const rows = await fd.sql<{ name: string; active: boolean; type_name: string; code: string }>(
+        `SELECT u.name, u.active, t.name->>'sr' AS type_name, t.code FROM unit u JOIN unit_type t ON t.id = u.unit_type_id WHERE u.id = $1`,
+        [unit.body.id],
+      );
+      expect(rows).toEqual([{ name: 'K-1', active: false, type_name: 'Preimenovan', code: 'KEY' }]);
+    });
+
+    // Mutation: drop @AllowApiKey from PUT /units/:id/cleanliness (403), the requestContext middleware in configureHttp,
+    // or the via / apiKeyPrefix fields in AuditService.record (the key's row loses its mark), and this fails.
+    it('cleanliness: a write key marks a unit dirty; its audit row is via mcp with the prefix, the session row is not marked', async () => {
+      const { unitIds } = await fd.pricedType('DBL', 1);
+      const byKey = await send('PUT', `/units/${unitIds[0]}/cleanliness`, w.key, { status: 'dirty' });
+      expect(byKey.status).toBe(200);
+      expect(await fd.sql(`SELECT cleanliness FROM unit WHERE id = $1`, [unitIds[0]])).toEqual([{ cleanliness: 'dirty' }]);
+      const bySession = await fd.put(`/units/${unitIds[0]}/cleanliness`, { status: 'clean' }, fd.owner);
+      expect(bySession.status).toBe(200);
+
+      const owner = await ownerId();
+      const rows = await fd.sql<{ actor_user_id: string; via: string | null; api_key_prefix: string | null; after: { cleanliness: string }; row: string }>(
+        `SELECT actor_user_id, via, api_key_prefix, after, row_to_json(a)::text AS row FROM audit_log a WHERE action = 'housekeeping.cleanliness' ORDER BY id`,
+      );
+      expect(rows.map((x) => [x.actor_user_id, x.after.cleanliness, x.via, x.api_key_prefix])).toEqual([
+        [owner, 'dirty', 'mcp', w.keyPrefix],
+        [owner, 'clean', null, null],
+      ]);
+      // The prefix only: nothing of the key past it, and not its hash.
+      expect(rows[0].row).not.toContain(w.key.slice(3, 12));
+      expect(rows[0].row).not.toContain(sha256Hex(w.key));
+      // The setup (sessions: keys, plan, type, units, prices) wrote unmarked rows; only the key's call is marked.
+      expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM audit_log WHERE via IS NULL`))[0].n).toBeGreaterThanOrEqual(5);
+      expect(await fd.sql(`SELECT action FROM audit_log WHERE via IS NOT NULL AND action <> 'housekeeping.cleanliness'`)).toEqual([]);
+    });
+
+    // Mutation: drop @AllowApiKey from PATCH /rate-plans/:id, PUT /rate-plans/:id/days or POST /rate-plans and this fails.
+    it('rates: a write key sets a plan discount and a day price, and makes a plan; the rows change', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 1);
+      expect((await send('PATCH', `/rate-plans/${planId}`, w.key, { discount7Pct: 10 })).status).toBe(200);
+      const days = await send('PUT', `/rate-plans/${planId}/days`, w.key, {
+        scope: { kind: 'unit_type', id: typeId },
+        from: '2026-12-01',
+        to: '2026-12-03',
+        priceMinor: 1_234_500,
+      });
+      expect(days.status).toBe(200);
+      expect(await fd.sql(`SELECT discount_7_pct AS d FROM rate_plan WHERE id = $1`, [planId])).toEqual([{ d: 10 }]);
+      const price = async (day: string) =>
+        (await fd.sql<{ p: string }>(`SELECT price_minor::text AS p FROM rate_day WHERE rate_plan_id = $1 AND scope_id = $2 AND day = $3`, [planId, typeId, day]))[0]?.p;
+      expect([await price('2026-11-30'), await price('2026-12-01')]).toEqual(['1000000', '1234500']);
+      const made = await send('POST', '/rate-plans', w.key, { code: 'KEY', name: { sr: 'Iz ključa' } });
+      expect(made.status).toBe(201);
+      expect(await fd.sql(`SELECT 1 FROM rate_plan WHERE code = 'KEY'`)).toHaveLength(1);
+    });
+
+    // Mutation: drop @AllowApiKey from POST /reservations or POST /reservations/:id/cancel and this fails.
+    it('reservations: a write key books and cancels; the rows say so, made by the owner and marked via mcp', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 2);
+      const booked = await send('POST', '/reservations', w.key, {
+        source: 'front_desk',
+        holder: DEFAULT_HOLDER,
+        stays: [{ unitTypeId: typeId, arrival: '2026-11-10', departure: '2026-11-12', adults: 2, children: 0, ratePlanId: planId }],
+      });
+      expect(booked.status).toBe(201);
+      const id = booked.body.reservationId as string;
+      const [before] = await fd.sql<{ status: string; version: number; created_by: string }>(`SELECT status, version, created_by FROM reservation WHERE id = $1`, [id]);
+      expect([before.status, before.created_by]).toEqual(['confirmed', await ownerId()]);
+
+      const cancelled = await send('POST', `/reservations/${id}/cancel`, w.key, { version: before.version });
+      expect(cancelled.status).toBe(200);
+      expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [id])).toEqual([{ status: 'cancelled' }]);
+      expect(
+        await fd.sql(`SELECT action, via, api_key_prefix AS p FROM audit_log WHERE entity_id = $1 AND action IN ('reservation.create', 'reservation.cancel') ORDER BY id`, [id]),
+      ).toEqual([
+        { action: 'reservation.create', via: 'mcp', p: w.keyPrefix },
+        { action: 'reservation.cancel', via: 'mcp', p: w.keyPrefix },
+      ]);
+    });
+
+    // companyId and guarantee touch billing (wave 2): a key may not send them at all, null included; a session still may.
+    // Mutation: drop the req.apiKey check in ReservationsController.book, or a field from KEY_CLOSED_BOOK_FIELDS, or
+    // test the value instead of the field's presence, and this fails.
+    it('reservations: a key sending companyId or guarantee (even null) gets 403 api_key_field_closed and nothing is booked; a session books with them', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 3);
+      const company = await fd.post('/companies', { name: 'Alfa d.o.o.', pib: '100002887' }, fd.owner);
+      expect(company.status).toBe(201);
+      const body = (extra: object) => ({
+        source: 'front_desk',
+        holder: DEFAULT_HOLDER,
+        stays: [{ unitTypeId: typeId, arrival: '2026-11-10', departure: '2026-11-12', adults: 2, children: 0, ratePlanId: planId }],
+        ...extra,
+      });
+      const reservations = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM reservation`))[0].n;
+
+      const before = await reservations();
+      const wrong: string[] = [];
+      for (const extra of [{ companyId: company.body.id }, { companyId: null }, { guarantee: 'pay_at_hotel' }, { guarantee: null }]) {
+        const res = await send('POST', '/reservations', w.key, body(extra));
+        if (res.status !== 403 || res.body.code !== 'api_key_field_closed') wrong.push(`${JSON.stringify(extra)}: ${res.status} ${res.body.code}`);
+      }
+      expect(wrong).toEqual([]);
+      expect(await reservations()).toBe(before);
+
+      // Without those fields the key books (the refusal is the field, not the route).
+      expect((await send('POST', '/reservations', w.key, body({}))).status).toBe(201);
+      // The owner's session sends both, as before, and they are stored.
+      const bySession = await fd.post('/reservations', body({ companyId: company.body.id, guarantee: 'pay_at_hotel' }), fd.owner);
+      expect(bySession.status).toBe(201);
+      expect(
+        await fd.sql(`SELECT company_id, guarantee FROM reservation WHERE id = $1`, [bySession.body.reservationId]),
+      ).toEqual([{ company_id: company.body.id, guarantee: 'pay_at_hotel' }]);
+      expect(await reservations()).toBe(before + 2);
+    });
+
+    // Mutation: drop @AllowApiKey from PATCH /guests/:id (403), or add it to POST /guests, and this fails.
+    // The board is read live for guests in house (the POS link charges by it), so a key may not send it, null included.
+    // Mutation: drop refuseKeyFields from RatesController.update, or 'board' from its list, and this fails.
+    it('rate plan board: a key sending board (even null) gets 403 api_key_field_closed and the plan is unchanged; without it the key edits; a session sets it', async () => {
+      const { planId } = await fd.pricedType('DBL', 1);
+      const plan = async () => (await fd.sql<{ board: string; d: number }>(`SELECT board, discount_7_pct AS d FROM rate_plan WHERE id = $1`, [planId]))[0];
+      const before = await plan();
+      for (const extra of [{ board: 'HB' }, { board: null }, { board: 'HB', discount7Pct: 15 }]) {
+        const res = await send('PATCH', `/rate-plans/${planId}`, w.key, extra);
+        expect([JSON.stringify(extra), res.status, res.body.code, res.body.details?.field]).toEqual([JSON.stringify(extra), 403, 'api_key_field_closed', 'board']);
+      }
+      expect(await plan()).toEqual(before);
+
+      const edited = await send('PATCH', `/rate-plans/${planId}`, w.key, { name: { sr: 'Iz ključa' }, discount7Pct: 15 });
+      expect(edited.status).toBe(200);
+      expect(await plan()).toEqual({ board: before.board, d: 15 });
+
+      const bySession = await fd.patch(`/rate-plans/${planId}`, { board: 'HB' }, fd.owner);
+      expect(bySession.status).toBe(200);
+      expect((await plan()).board).toBe('HB');
+    });
+
+    // The e-mail is where confirmations, card links and portal invitations go, so a key may not send it, null included.
+    // Mutation: drop refuseKeyFields from GuestsController.update, or 'email' from its list, and this fails.
+    it('guest email: a key sending email (even null) gets 403 api_key_field_closed and the email is unchanged; without it the key edits; a session changes it', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 1);
+      const b = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const [{ id: guestId }] = await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [b.reservationId]);
+      const guest = async () => (await fd.sql<{ email: string | null; phone: string | null }>(`SELECT email::text AS email, phone FROM guest WHERE id = $1`, [guestId]))[0];
+      expect((await guest()).email).toBe(DEFAULT_HOLDER.email);
+
+      for (const extra of [{ email: 'drugi@example.com' }, { email: null }, { email: 'drugi@example.com', phone: '+381 60 1' }]) {
+        const res = await send('PATCH', `/guests/${guestId}`, w.key, extra);
+        expect([JSON.stringify(extra), res.status, res.body.code, res.body.details?.field]).toEqual([JSON.stringify(extra), 403, 'api_key_field_closed', 'email']);
+      }
+      expect(await guest()).toEqual({ email: DEFAULT_HOLDER.email, phone: null });
+
+      const bySession = await fd.patch(`/guests/${guestId}`, { email: 'drugi@example.com' }, fd.owner);
+      expect(bySession.status).toBe(200);
+      expect((await guest()).email).toBe('drugi@example.com');
+    });
+
+    it('guests: a write key corrects a guest phone; making a guest stays closed', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 1);
+      const b = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const [{ id: guestId }] = await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [b.reservationId]);
+      const res = await send('PATCH', `/guests/${guestId}`, w.key, { phone: '+381 60 123 4567' });
+      expect(res.status).toBe(200);
+      expect(await fd.sql(`SELECT phone FROM guest WHERE id = $1`, [guestId])).toEqual([{ phone: '+381 60 123 4567' }]);
+      const create = await send('POST', '/guests', w.key, { firstName: 'Novi', lastName: 'Gost' });
+      expect([create.status, create.body.code]).toEqual([403, 'api_key_write_closed']);
+      expect(await fd.sql(`SELECT 1 FROM guest WHERE first_name = 'Novi'`)).toEqual([]);
+    });
+
+    // Mutation: drop @AllowApiKey from POST /site/pages or PUT /site/pages/:id, or add it to PUT /site/settings,
+    // DELETE /site/pages/:id, POST /site/publish or POST /site/rollback, and this fails.
+    it('site: a write key adds a page and renames it; settings, delete, publish and rollback stay closed', async () => {
+      const page = await send('POST', '/site/pages', w.key, { slug: 'nasa-prica', title: { sr: 'Naša priča' } });
+      expect(page.status).toBe(201);
+      const [row] = await fd.sql<{ id: string; title: string }>(`SELECT id, title->>'sr' AS title FROM site_page WHERE slug = 'nasa-prica'`);
+      expect(row.title).toBe('Naša priča');
+      const renamed = await send('PUT', `/site/pages/${row.id}`, w.key, { slug: 'nasa-prica', title: { sr: 'O nama' } });
+      expect(renamed.status).toBe(200);
+      expect(await fd.sql(`SELECT title->>'sr' AS t FROM site_page WHERE id = $1`, [row.id])).toEqual([{ t: 'O nama' }]);
+      for (const [method, path] of [['PUT', '/site/settings'], ['DELETE', `/site/pages/${row.id}`], ['POST', '/site/publish'], ['POST', '/site/rollback']]) {
+        const res = await send(method, path, w.key, {});
+        expect([method, path, res.status, res.body.code]).toEqual([method, path, 403, 'api_key_write_closed']);
+      }
+      expect(await fd.sql(`SELECT 1 FROM site_page WHERE id = $1`, [row.id])).toHaveLength(1);
+    });
+
+    // Wave 2 and the stay routes stay closed; a valid body, so the refusal is the key rule and not validation. The
+    // audit count is the oracle (each of these writes one), and the same payment by a session is its positive control.
+    // Mutation: put @AllowApiKey on POST /stays/:id/folio/payments, POST /business-day/close or any route below and this fails.
+    it('closed neighbours (folio, payments, closing the day, quote, company, stay changes) answer 403 api_key_write_closed and change nothing', async () => {
+      const { typeId, planId, unitIds } = await fd.pricedType('DBL', 2);
+      const guest = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-04');
+      const stayBody = { unitTypeId: typeId, arrival: '2026-11-10', departure: '2026-11-12', adults: 2, children: 0, ratePlanId: planId };
+      const cases: Array<[string, string, object]> = [
+        ['POST', `/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: 'mcp-pay-wave1' }],
+        ['POST', `/stays/${guest.stayId}/folio/refunds`, { method: 'cash', amountMinor: 1_000, key: 'mcp-ref-wave1' }],
+        ['POST', `/stays/${guest.stayId}/folio/documents`, { kind: 'receipt', key: 'mcp-doc-wave1' }],
+        ['POST', '/business-day/close', {}],
+        ['POST', '/reservations/quote', { stays: [stayBody] }],
+        ['POST', `/reservations/${guest.reservationId}/company`, { companyId: null, version: guest.version }],
+        ['POST', `/stays/${guest.stayId}/check-out`, { version: guest.version }],
+        ['POST', `/stays/${guest.stayId}/move-unit`, { unitId: unitIds[1], version: guest.version }],
+        ['POST', `/stays/${guest.stayId}/change-dates`, { departure: '2026-11-05', version: guest.version }],
+        ['POST', '/guests', { firstName: 'Novi', lastName: 'Gost' }],
+      ];
+      const audits = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM audit_log`))[0].n;
+      const before = await audits();
+      const wrong: string[] = [];
+      for (const [method, path, body] of cases) {
+        const res = await send(method, path, w.key, body);
+        if (res.status !== 403 || res.body.code !== 'api_key_write_closed') wrong.push(`${method} ${path}: ${res.status} ${res.body.code}`);
+      }
+      expect(wrong).toEqual([]);
+      expect(await audits()).toBe(before);
+      expect(await fd.sql(`SELECT status FROM stay WHERE id = $1`, [guest.stayId])).toEqual([{ status: 'in_house' }]);
+      // Positive control of the oracle: the same payment by a session is recorded.
+      expect((await fd.post(`/stays/${guest.stayId}/folio/payments`, cases[0][2])).status).toBe(201);
+      expect(await audits()).toBeGreaterThan(before);
+    });
+
+    // The property comes from the key's row; another property's ids are not found and its rows do not change.
+    // Mutation: drop the property predicate from cancel, guests.update, setCleanliness, updateUnit or updateType and this fails.
+    it("another property's rows: a write key gets 404 on each open route and nothing changes there", async () => {
+      await fd.withForeignProperty(async (foreign) => {
+        const [{ id: foreignGuest }] = await fd.sql<{ id: string }>(`SELECT id FROM guest WHERE property_id = $1`, [foreign.propertyId]);
+        const cases: Array<[string, string, object]> = [
+          ['POST', `/reservations/${foreign.reservationId}/cancel`, { version: foreign.version }],
+          ['PATCH', `/guests/${foreignGuest}`, { phone: '+381 11 000 000' }],
+          ['PUT', `/units/${foreign.unitId}/cleanliness`, { status: 'dirty' }],
+          ['PATCH', `/units/${foreign.unitId}`, { name: 'Oteta' }],
+          ['PATCH', `/unit-types/${foreign.typeId}`, { capacity: 5 }],
+        ];
+        const wrong: string[] = [];
+        for (const [method, path, body] of cases) {
+          const res = await send(method, path, w.key, body);
+          if (res.status !== 404) wrong.push(`${method} ${path}: ${res.status} ${res.body.code}`);
+        }
+        expect(wrong).toEqual([]);
+        expect(
+          await fd.sql(
+            `SELECT r.status, g.phone, u.name, u.cleanliness, t.capacity
+               FROM reservation r, guest g, unit u, unit_type t
+              WHERE r.id = $1 AND g.id = $2 AND u.id = $3 AND t.id = $4`,
+            [foreign.reservationId, foreignGuest, foreign.unitId, foreign.typeId],
+          ),
+        ).toEqual([{ status: 'confirmed', phone: null, name: 'Tuđa jedinica', cleanliness: 'clean', capacity: 2 }]);
+        expect(await fd.sql(`SELECT 1 FROM audit_log WHERE property_id = $1`, [foreign.propertyId])).toEqual([]);
+      });
+    });
+  });
+
   // Reading with a key must not hand out credentials: every R route, on a house with data, with real ids where the
   // path has them. Any field named like a credential, and any known secret value, fails the route.
   describe('what a read key can read', () => {
@@ -850,12 +1280,28 @@ describe('automation keys (MCP) (e2e)', () => {
       const k = await makeKey('read');
       const w = await makeKey('write');
       await prepare();
-      // The one write a key can reach (the probe marked @AllowApiKey, reservation.create: blocked in every locked state)
-      // answers a write key as it answers the owner's session.
+      // The probe marked @AllowApiKey (reservation.create: blocked in every locked state) answers a write key as it
+      // answers the owner's session.
       const ownerWrite = await fd.post('/mcp-probe/allowed', {}, fd.owner);
       const keyWrite = await request(server()).post('/mcp-probe/allowed').set('Authorization', bearer(w.key)).send({});
       expect([keyWrite.status, keyWrite.body.code]).toEqual([ownerWrite.status, ownerWrite.body.code]);
       expect([ownerWrite.status, LICENCE_CODES.has(ownerWrite.body.code)]).toEqual([403, true]);
+      // Every wave 1 route answers the write key as it answers the owner's session (empty body: the licence decides first).
+      const openDiffer: string[] = [];
+      let openLocked = 0;
+      const open = served.filter((x) => TABLE.get(x.key) === 'A');
+      for (const x of open) {
+        const path = x.path.replace(/:[A-Za-z0-9]+/g, ZERO_UUID);
+        const asOwner = await call(x.method, path, { cookie: fd.owner });
+        const asKey = await call(x.method, path, { key: w.key });
+        if (asOwner.status === 403 && LICENCE_CODES.has(asOwner.body?.code)) openLocked += 1;
+        if (asOwner.status !== asKey.status || asOwner.body?.code !== asKey.body?.code) {
+          openDiffer.push(`${x.key}: owner ${asOwner.status} ${asOwner.body?.code ?? ''}, key ${asKey.status} ${asKey.body?.code ?? ''}`);
+        }
+      }
+      expect(openDiffer).toEqual([]);
+      expect(open).toHaveLength(WAVE_1.length);
+      expect(openLocked).toBeGreaterThanOrEqual(1);
       const differ: string[] = [];
       let refused = 0;
       const reads = served.filter((r) => TABLE.get(r.key) === 'R' && !r.isPublic);

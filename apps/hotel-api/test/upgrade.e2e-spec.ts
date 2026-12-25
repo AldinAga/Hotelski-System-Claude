@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { DEFAULT_MIGRATIONS_DIR, migrate } from '../src/db/migrate';
-import { databaseAt, seedPhase1a, type Phase1aSeed } from './upgrade';
+import { databaseAt, queryOf, seedPhase1a, type Phase1aSeed } from './upgrade';
 
 // Staging holds real phase 1a data (Ruling 3). One database at 0007 with rows
 // shaped like 1a, migrated once to the end; every migration of phase 1b adds
@@ -283,5 +283,68 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
       await client.query('ROLLBACK');
       client.release();
     }
+  });
+
+  // Mutation: give the new columns a default (e.g. via DEFAULT 'mcp') or backfill them in 0038 and this fails.
+  it('0038: the audit rows of 1a carry no automation-key mark', async () => {
+    const { rows } = await pool.query<{ via: string | null; p: string | null }>(`SELECT DISTINCT via, api_key_prefix AS p FROM audit_log`);
+    expect(rows).toEqual([{ via: null, p: null }]);
+  });
+});
+
+// Wave 1 opens writes to automation keys, so 0038 revokes the write keys made before it. A database at 0037 with keys
+// of each kind, migrated once.
+describe('0038 on a database at 0037 holding automation keys', () => {
+  let pool: Pool;
+  afterAll(() => pool?.end());
+
+  // Mutation: drop `scope = 'write'` (read keys die too) or `revoked_at IS NULL` (an old revocation moves) from the
+  // UPDATE in 0038, or drop the UPDATE, and this fails.
+  it('0038: live write keys are revoked; read keys and earlier revocations stay; via and api_key_prefix go together', async () => {
+    pool = await databaseAt('0037', `hotel_upgrade_mcp_${process.env.JEST_WORKER_ID ?? '1'}`);
+    const q = queryOf(pool);
+    const [{ id: propertyId }] = await q<{ id: string }>(`INSERT INTO property (name) VALUES ('Demo Hotel') RETURNING id`);
+    const [{ id: ownerId }] = await q<{ id: string }>(
+      `INSERT INTO app_user (property_id, email, name, role, password_hash, totp_state, active)
+       VALUES ($1, 'vlasnik@hotel.test', 'Vlasnik', 'owner', 'x', 'none', true) RETURNING id`,
+      [propertyId],
+    );
+    const key = async (prefix: string, scope: 'read' | 'write', revokedAt: string | null) =>
+      (
+        await q<{ id: string }>(
+          `INSERT INTO mcp_api_key (property_id, user_id, name, key_prefix, key_hash, scope, expires_at, revoked_at)
+           VALUES ($1, $2, $3, $3, $4, $5, now() + interval '30 days', $6) RETURNING id`,
+          [propertyId, ownerId, prefix, createHash('sha256').update(prefix).digest('hex'), scope, revokedAt],
+        )
+      )[0].id;
+    const liveWrite = await key('pisanje1', 'write', null);
+    const liveRead = await key('citanje1', 'read', null);
+    const oldWrite = await key('opozvan1', 'write', '2026-10-01T00:00:00Z');
+    const oldRead = await key('opozvan2', 'read', '2026-10-01T00:00:00Z');
+
+    const applied = await migrate(pool);
+    expect(applied[0]).toBe('0038_mcp_write_wave1.sql');
+
+    const rows = await q<{ id: string; revoked: boolean; kept: boolean | null }>(
+      `SELECT id, revoked_at IS NOT NULL AS revoked, revoked_at = '2026-10-01T00:00:00Z'::timestamptz AS kept FROM mcp_api_key`,
+    );
+    const by = new Map(rows.map((r) => [r.id, [r.revoked, r.kept]]));
+    expect([by.get(liveWrite), by.get(liveRead), by.get(oldWrite), by.get(oldRead)]).toEqual([
+      [true, false],
+      [false, null],
+      [true, true],
+      [true, true],
+    ]);
+
+    // The two columns exist and go together: a mark without a prefix (or the reverse) is refused.
+    const audit = (via: string | null, prefix: string | null) =>
+      q(
+        `INSERT INTO audit_log (property_id, actor_user_id, action, entity, entity_id, via, api_key_prefix)
+         VALUES ($1, $2, 'unit.update', 'unit', 'x', $3, $4)`,
+        [propertyId, ownerId, via, prefix],
+      );
+    await expect(audit('mcp', null)).rejects.toMatchObject({ constraint: 'audit_log_via_prefix_check' });
+    await expect(audit(null, 'pisanje1')).rejects.toMatchObject({ constraint: 'audit_log_via_prefix_check' });
+    await expect(audit('mcp', 'pisanje1')).resolves.toEqual([]);
   });
 });
