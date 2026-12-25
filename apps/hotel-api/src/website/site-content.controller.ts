@@ -10,9 +10,10 @@ import { SiteContentService, type SiteView } from './site-content.service';
 // Module hotel.website. Every signed-in role reads the site and its preview
 // (also in safe mode); owner and manager change it. Every change answers with
 // the whole site, so the editor always holds the current version. A write
-// automation key may edit the draft (settings, new pages, pages and their
-// blocks); deleting a page, publishing and rolling back stay closed to keys
-// (wave 1, docs/contracts/mcp-keys.md).
+// automation key may edit the draft: new pages, pages and their blocks. The
+// settings stay closed to keys (their domain goes to the hub's booking widget
+// at once, without publishing), and so do deleting a page, publishing and
+// rolling back (wave 1, docs/contracts/mcp-keys.md).
 @Controller('site')
 export class SiteContentController {
   constructor(private readonly site: SiteContentService) {}
@@ -33,7 +34,6 @@ export class SiteContentController {
   }
 
   @Put('settings')
-  @AllowApiKey()
   @LicensedAction(WEBSITE_MODULE, 'site.edit')
   @Roles('owner', 'manager')
   updateSettings(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<SiteView> {
