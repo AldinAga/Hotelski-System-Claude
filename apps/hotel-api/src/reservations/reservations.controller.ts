@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
+import { refuseKeyFields } from '../auth/api-key-fields';
 import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
-import { DomainError } from '../common/domain-error';
 import { asBody } from '../common/input';
 import { LicensedAction } from '../licensing/licensed-action';
 import {
@@ -30,13 +30,7 @@ export class ReservationsController {
   @AllowApiKey()
   @LicensedAction('hotel.core', 'reservation.create')
   book(@CurrentUser() actor: AuthUser, @Body() body: unknown, @Req() req: AuthRequest): Promise<BookResult> {
-    if (req.apiKey) {
-      // The field's presence is enough (null too): a key sends neither.
-      const field = KEY_CLOSED_BOOK_FIELDS.find((f) => typeof body === 'object' && body !== null && Object.prototype.hasOwnProperty.call(body, f));
-      if (field) {
-        throw new DomainError('api_key_field_closed', 'Ovo polje nije dozvoljeno ključu za automatizaciju.', 403, { field });
-      }
-    }
+    refuseKeyFields(req, body, KEY_CLOSED_BOOK_FIELDS);
     // book checks the shape itself (parseBookInput), whoever calls it.
     return this.reservations.book(body as BookInput, actor);
   }

@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
+import { Body, Controller, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { refuseKeyFields } from '../auth/api-key-fields';
+import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { RatesService, type RateDayView, type RatePlanView } from './rates.service';
@@ -30,7 +31,9 @@ export class RatesController {
   @AllowApiKey()
   @LicensedAction('hotel.core', 'rate.manage')
   @Roles('owner', 'manager')
-  update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<RatePlanView> {
+  update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: AuthRequest): Promise<RatePlanView> {
+    // The board is read live for guests already in house (pos-link.service.ts): changing it changes what the till charges.
+    refuseKeyFields(req, body, ['board']);
     return this.rates.updatePlan(actor, id, body);
   }
 
