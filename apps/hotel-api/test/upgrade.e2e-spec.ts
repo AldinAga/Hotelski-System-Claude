@@ -285,6 +285,7 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
     }
   });
 
+  // Mutation: give the new columns a default (e.g. via DEFAULT 'mcp') or backfill them in 0038 and this fails.
   it('0038: the audit rows of 1a carry no automation-key mark', async () => {
     const { rows } = await pool.query<{ via: string | null; p: string | null }>(`SELECT DISTINCT via, api_key_prefix AS p FROM audit_log`);
     expect(rows).toEqual([{ via: null, p: null }]);

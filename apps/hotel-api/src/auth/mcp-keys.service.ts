@@ -99,9 +99,9 @@ export class McpKeysService {
     const key = MCP_KEY_PREFIX + randomBytes(32).toString('base64url');
     const now = this.clock();
     return this.db.transaction(async (tx) => {
-      // The user row first, FOR UPDATE: resetting TOTP and deactivating delete the sessions and revoke the keys under
-      // the same lock, so a session stolen during such a reset cannot leave a live key behind. Then, under the lock,
-      // the session AuthGuard accepted must still exist and the user must still be an active owner.
+      // The user row first, FOR UPDATE, so a TOTP reset or a deactivation that deletes the sessions and revokes the
+      // keys under the same lock cannot interleave and leave a live key behind. Then, under the lock, the session
+      // AuthGuard accepted must still exist and the user must still be an active owner.
       const [owner] = await tx
         .select({ active: appUser.active, role: appUser.role })
         .from(appUser)

@@ -65,8 +65,9 @@ Prikaz: `id`, `name`, `keyPrefix`, `scope`, `userId`, `expiresAt`, `revokedAt`, 
 
 Pravljenje ključa u svojoj transakciji prvo zaključava red korisnika (`FOR UPDATE`), pa ponovo proverava da sesija
 kojom je zahtev prošao `AuthGuard` još postoji i nije istekla i da je korisnik aktivan vlasnik. Inače 401
-`session_required` i ključ ne nastaje. Reset TOTP-a i deaktivacija brišu sesije i opozivaju ključeve pod istim
-zaključavanjem, pa ukradena sesija za vreme reseta ne ostavlja živ ključ.
+`session_required` i ključ ne nastaje. Tako reset TOTP-a ili deaktivacija koji brišu sesije i opozivaju ključeve
+pod istim zaključavanjem ne mogu da se prepletu sa pravljenjem ključa, pa ukradena sesija za vreme reseta ne
+ostavlja živ ključ.
 Pravljenje i opoziv pišu audit (`mcp_key.create`, `mcp_key.revoke`) sa imenom, prefiksom, opsegom i rokom, bez
 ključa i heša. Opoziv je izuzet iz isteka kao `cleaner.link.revoke`, ali pod `hard_lock`, suspenzijom i opozivom
 instalacije je zaključan kao i sve ostalo; tada ni ključ ne prolazi nijednu licenciranu rutu.
