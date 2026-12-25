@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common'
 import type { CookieOptions, Request, Response } from 'express';
 import { asBody } from '../common/input';
 import { Unlicensed } from '../licensing/licensed-action';
-import { CurrentUser, Public } from './auth.guard';
+import { CurrentUser, Public, RejectApiKey } from './auth.guard';
 import { SESSION_COOKIE, SessionsService, type AuthUser, type PublicUser } from './sessions.service';
 import { TurnstileService } from './turnstile';
 
@@ -20,8 +20,10 @@ export function cookieOptions(req: Pick<Request, 'secure'>, env: Record<string, 
   return { httpOnly: true, sameSite: 'strict', secure: env.HOTEL_ENV?.trim() === 'production' || req.secure, path: '/' };
 }
 
+// Sign-in is for people: an automation key never logs in, out, or reads the session user.
 @Controller('auth')
 @Unlicensed()
+@RejectApiKey()
 export class AuthController {
   constructor(
     private readonly sessions: SessionsService,

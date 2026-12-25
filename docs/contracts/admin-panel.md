@@ -413,6 +413,11 @@ pa su rotiranje i deaktivacija linka (`POST /cleaners/:id/rotate`, `POST /cleane
 ostaju zaključani. Pod suspenzijom i ovo odgovara 403 `licence_suspended` (nije u `SUSPENDED_STILL_ALLOWED`), pa se
 link ne može opozvati, ali ni pročitati. Napomena: rotiranje vraća novi link; to je zahtev vlasnika ("rotacija").
 
+Ključevi za automatizaciju (MCP, `docs/contracts/mcp-keys.md`) prate isto pravilo na `hotel.core`: lista
+(`mcp_key.view`) i opoziv (`mcp_key.revoke`) su u `SAFE_MODE_ALLOWED`, pravljenje (`mcp_key.manage`) nije. Pod
+`hard_lock`, suspenzijom i opozivom instalacije opoziv ključa je zaključan kao i sve ostalo, ali tada ni ključ ne
+prolazi nijednu licenciranu rutu (isti `LicenceGuard`). Admin Panelu ne treba ništa novo: modul i manifest ostaju isti.
+
 Faza 1b nije tražila ništa od Admin Panela. Nove akcije (gosti, prijava i odjava, folio, poslovni dan, pravni
 profil, poruke) stoje na modulima `hotel.core` i `hotel.folio`, koji su oba već u manifestu kao core moduli
 (`product/manifest.json` ostaje `0.1.0`, nova verzija se ne objavljuje). Spec 4.1 vodi `hotel.folio` kao jezgro,

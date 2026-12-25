@@ -1,6 +1,6 @@
 import { Controller, Get, Inject } from '@nestjs/common';
 import { count, eq } from 'drizzle-orm';
-import { Roles } from '../auth/auth.guard';
+import { RejectApiKey, Roles } from '../auth/auth.guard';
 import { appUser, unit } from '../db/schema';
 import { DB, type Db } from '../db/tokens';
 import { buildLicenceDetails, type LicenceDetails } from './licence-details';
@@ -9,8 +9,10 @@ import { LicenceStore } from './licence.store';
 import { Unlicensed } from './licensed-action';
 
 // Works without a licence (the status is what an unlicensed installation needs
-// to see). Not @Public: it needs a signed-in user.
+// to see). Not @Public: it needs a signed-in user. Not for an automation key: the licence and installation are
+// the owner's business with the Central Admin.
 @Controller('licence')
+@RejectApiKey()
 export class LicenceController {
   constructor(
     private readonly licence: LicenceService,

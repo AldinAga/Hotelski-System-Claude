@@ -1,6 +1,7 @@
 import { RequestMethod, type INestApplication } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { DiscoveryService, MetadataScanner } from '@nestjs/core';
+import { ALLOW_API_KEY, IS_PUBLIC, REJECT_API_KEY } from '../src/auth/auth.guard';
 import { LICENSED_ACTION, UNLICENSED, type LicensedActionMeta } from '../src/licensing/licensed-action';
 
 /** The actions phase 1b added (the specs that pin 1b routes share this one pattern). */
@@ -19,6 +20,10 @@ export interface RouteInfo {
   /** The licence module and action the route performs (the handler's wins over its controller's); undefined when unlicensed or unannotated. */
   module?: string;
   action?: string;
+  /** @Public, @RejectApiKey, @AllowApiKey: the handler's own setting, else its controller's (AuthGuard's getAllAndOverride). */
+  isPublic: boolean;
+  rejectApiKey: boolean;
+  allowApiKey: boolean;
 }
 
 /** LicenceGuard's order: the handler's annotation, else the controller's; true when that one is @Unlicensed. */
@@ -56,6 +61,7 @@ export function discoverRoutes(app: INestApplication): RouteInfo[] {
       const meta =
         (Reflect.getMetadata(LICENSED_ACTION, handler) as LicensedActionMeta | undefined) ??
         (Reflect.getMetadata(LICENSED_ACTION, controller) as LicensedActionMeta | undefined);
+      const flag = (key: string) => (Reflect.getMetadata(key, handler) ?? Reflect.getMetadata(key, controller)) === true;
       routes.push({
         route: `${method} ${full} (${controller.name}.${name})`,
         method,
@@ -64,6 +70,9 @@ export function discoverRoutes(app: INestApplication): RouteInfo[] {
         unlicensed: decidingUnlicensed(handler, controller),
         module: meta?.module,
         action: meta?.action,
+        isPublic: flag(IS_PUBLIC),
+        rejectApiKey: flag(REJECT_API_KEY),
+        allowApiKey: flag(ALLOW_API_KEY),
       });
     }
   }

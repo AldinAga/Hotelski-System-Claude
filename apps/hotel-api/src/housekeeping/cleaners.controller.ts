@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody, requireText } from '../common/input';
 import { LicensedAction } from '../licensing/licensed-action';
@@ -8,6 +8,8 @@ import { CleanersService, type CleanerView } from './cleaners.service';
 // Module hotel.housekeeping, action cleaner.manage: owner and manager only.
 // The raw token is in the response of create and rotate and nowhere else, so
 // those answers are never cached. The staff link is <web origin>/ciscenje/<token>.
+// Links are lasting access that would outlive a revoked automation key: create, rotate and deactivate are for
+// people only (@RejectApiKey).
 @Controller()
 @LicensedAction('hotel.housekeeping', 'cleaner.manage')
 @Roles('owner', 'manager')
@@ -15,6 +17,7 @@ export class CleanersController {
   constructor(private readonly cleaners: CleanersService) {}
 
   @Post('cleaners')
+  @RejectApiKey()
   @Header('Cache-Control', 'no-store')
   async create(@CurrentUser() user: AuthUser, @Body() body: unknown) {
     const name = requireText(asBody(body), 'name', 100);
@@ -31,6 +34,7 @@ export class CleanersController {
 
   // Rotating and deactivating only cut access (the old link stops working), so they stay after a real expiry.
   @Post('cleaners/:id/rotate')
+  @RejectApiKey()
   @LicensedAction('hotel.housekeeping', 'cleaner.link.revoke')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
@@ -40,6 +44,7 @@ export class CleanersController {
   }
 
   @Post('cleaners/:id/deactivate')
+  @RejectApiKey()
   @LicensedAction('hotel.housekeeping', 'cleaner.link.revoke')
   @HttpCode(200)
   deactivate(@CurrentUser() user: AuthUser, @Param('id') id: string) {

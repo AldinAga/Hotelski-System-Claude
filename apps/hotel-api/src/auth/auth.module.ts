@@ -1,6 +1,8 @@
 import { Logger, Module } from '@nestjs/common';
 import { LicensingModule } from '../licensing/licensing.module';
 import { AuthController } from './auth.controller';
+import { McpKeysController } from './mcp-keys.controller';
+import { McpKeysService } from './mcp-keys.service';
 import { SessionsService } from './sessions.service';
 import { SetupController } from './setup.controller';
 import { SetupService } from './setup.service';
@@ -12,9 +14,10 @@ import { UsersService } from './users.service';
 // LicenceGuard, where their order is stated.
 @Module({
   imports: [LicensingModule],
-  controllers: [AuthController, UsersController, SetupController],
+  controllers: [AuthController, UsersController, SetupController, McpKeysController],
   providers: [
     SessionsService,
+    McpKeysService,
     UsersService,
     SetupService,
     TurnstileService,
@@ -24,6 +27,6 @@ import { UsersService } from './users.service';
         loadTurnstileConfig(process.env, (line) => new Logger('Turnstile').warn(line)),
     },
   ],
-  exports: [SessionsService, SetupService],
+  exports: [SessionsService, McpKeysService, SetupService],
 })
 export class AuthModule {}

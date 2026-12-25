@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Put } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { BusinessDayService, type BusinessDayView } from './business-day.service';
@@ -33,7 +33,9 @@ export class BusinessSettingsController {
     return this.settings.get();
   }
 
+  // The VAT rates are fiscal parameters: never an automation key.
   @Put()
+  @RejectApiKey()
   @LicensedAction('hotel.folio', 'settings.manage')
   update(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<PropertySettings> {
     return this.settings.update(body, actor);

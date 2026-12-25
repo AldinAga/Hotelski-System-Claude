@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { INestApplication } from '@nestjs/common';
+import type { INestApplication, Type } from '@nestjs/common';
 import type { LicensePayload } from '@platform/licensing';
 import request from 'supertest';
 import { BusinessDayService } from '../src/business-day/business-day.service';
@@ -167,8 +167,11 @@ export interface ForeignProperty {
 
 export const DEFAULT_HOLDER = { firstName: 'Petar', lastName: 'Petrović', email: 'petar@example.com' };
 
-/** `poolMax`: the app's pool client limit, for suites whose race tests hold more than nine transactions (Ruling 27a). */
-export async function startFrontDesk(opts: { poolMax?: number; mail?: MailTransport } = {}): Promise<FrontDesk> {
+/**
+ * `poolMax`: the app's pool client limit, for suites whose race tests hold more than nine transactions (Ruling 27a).
+ * `controllers`: test-only controllers served next to the application's (they also show up in discoverRoutes).
+ */
+export async function startFrontDesk(opts: { poolMax?: number; mail?: MailTransport; controllers?: Type[] } = {}): Promise<FrontDesk> {
   const fake = await startFakeCentralAdmin();
   let now = NOW;
   let licenceShiftMs = 0;
@@ -177,6 +180,7 @@ export async function startFrontDesk(opts: { poolMax?: number; mail?: MailTransp
   const mail = new FakeMailTransport();
   const ta = await createTestApp({
     poolMax: opts.poolMax,
+    controllers: opts.controllers,
     mail: opts.mail ?? mail,
     clock: () => now,
     licensing: {

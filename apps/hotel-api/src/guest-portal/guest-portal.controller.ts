@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { GUEST_PORTAL, GuestPortalService, type OnlineCheckinView, type PortalLinkView, type PortalSettings } from './guest-portal.service';
@@ -13,7 +13,9 @@ export class GuestPortalController {
   constructor(private readonly portal: GuestPortalService) {}
 
   /** `{ key }`: a new portal link, sent to the holder's e-mail; the same key again answers with the same link. */
+  // A link is a lasting access that would outlive a revoked automation key: people only.
   @Post('portal-link')
+  @RejectApiKey()
   @HttpCode(200)
   @LicensedAction(GUEST_PORTAL, 'portal.manage')
   createLink(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<PortalLinkView> {
