@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import { BusinessMenu, ReportsMenu } from './nav-links';
@@ -25,6 +25,33 @@ describe('BusinessMenu: the Licenca link', () => {
     await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
     await vi.waitFor(() => expect(screen.queryByRole('link', { name: 'Pravni profil' })).toBeNull());
     expect(screen.queryByRole('link', { name: 'Licenca' })).toBeNull();
+  });
+});
+
+describe('BusinessMenu: the MCP ključevi link', () => {
+  const menu = (me: Parameters<typeof mockFetch>[0][string]) =>
+    mockFetch({ 'GET /api/auth/me': me, 'GET /api/business-day': apiError(403, 'forbidden_role') });
+
+  it('the owner sees it, after Licenca', async () => {
+    menu({ body: { role: 'owner' } });
+    render(<BusinessMenu />);
+    expect(await screen.findByRole('link', { name: 'MCP ključevi' })).toHaveAttribute('href', '/podesavanja/mcp-kljucevi');
+    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
+    expect(hrefs.indexOf('/podesavanja/mcp-kljucevi')).toBe(hrefs.indexOf('/podesavanja/licenca') + 1);
+  });
+
+  // Mutation: show it for SETTINGS_ROLES, or while the role is unknown -> the manager or the unknown case fails.
+  it.each([
+    ['manager', { body: { role: 'manager' } }],
+    ['receptionist', { body: { role: 'receptionist' } }],
+    ['housekeeping', { body: { role: 'housekeeping' } }],
+    ['an unknown role', apiError(500, 'unknown')],
+  ] as const)('%s does not see it', async (_who, me) => {
+    const calls = menu(me);
+    render(<BusinessMenu />);
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole('link', { name: 'MCP ključevi' })).toBeNull();
   });
 });
 

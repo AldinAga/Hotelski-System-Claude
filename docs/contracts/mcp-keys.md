@@ -219,7 +219,25 @@ neka ruta kasnije dobije `@AllowApiKey` (`@RejectApiKey` ima prednost).
 ## Opseg koraka M-3
 
 Urađeno: tabela, servis, rute `/mcp-keys`, provera ključa u `AuthGuard`, `@RejectApiKey` i `@AllowApiKey`,
-klasifikacija svih ruta i testovi. Nije urađeno: ekran za ključeve u recepciji i sam MCP server.
+klasifikacija svih ruta i testovi. Ekran u recepciji je dodat kasnije (ispod). Nije urađeno: sam MCP server.
+
+## Ekran u recepciji
+
+`/podesavanja/mcp-kljucevi` u `apps/hotel-web` (komponenta `components/mcp-keys.tsx`, tekstovi opsega u
+`lib/mcp-keys.ts`). Stavku „MCP ključevi“ u meniju vidi samo vlasnik, i to tek kad `GET /auth/me` potvrdi ulogu.
+Ostale uloge koje otvore adresu dobijaju rečenicu da ključeve vidi samo vlasnik, a ekran ne traži listu; i 403
+`forbidden_role` sa liste daje istu rečenicu.
+
+Lista pokazuje ime, opseg, `mk_` i prefiks, rok, poslednju upotrebu i stanje (aktivan, istekao, opozvan). Opoziv
+traži potvrdu sa imenom ključa i napomenom da se ne može poništiti, pa šalje `DELETE` i ponovo čita listu. Forma
+„Novi ključ“ šalje ime, opseg i rok (1–365 dana, podrazumevano 90). Opis opsega „Pisanje“ nabraja otvorene stavke
+talasa 1 i zatvorene radnje iz ovog dokumenta; izmena tog spiska ide zajedno sa izmenom ovog dokumenta (test ekrana
+drži oba spiska doslovno). U `safe_mode` pravljenje je odbijeno porukom licence, a lista i opoziv rade.
+
+Pun ključ se prikazuje jednom, u dijalogu, u polju samo za čitanje, sa dugmetom „Kopiraj“, upozorenjem da se
+prikazuje samo sada i uputstvom da se preda administratoru sistema bezbednim putem (ne e-poštom i ne u četu). Dok
+ključ nije kopiran, Escape ne zatvara dijalog. Ključ postoji samo u stanju tog dijaloga: ne ide u storage, kolačić,
+URL ni konzolu, a zatvaranjem dijaloga ili odlaskom sa stranice nestaje.
 
 ## Talas 1
 
