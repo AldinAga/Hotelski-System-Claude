@@ -228,6 +228,14 @@ describe('assertProductionConfig', () => {
     expect(check(productionEnv(), [])).toThrow(/PRODUCTION_ROOT_PUBLIC_KEYS.*CA go-live liste, tačka 9/);
   });
 
+  // Mutation: change one character of the pinned key, or empty the list, and this fails. The value is the public
+  // key of the production root (GET https://admin.ald1n.com/v1/keys, key_id sig-20261224004300-Q23U3T), confirmed
+  // by the owner; a rotation adds a key here, it never replaces this one before the old one is revoked.
+  it('pins the production root public key the owner confirmed on 2026-12-26', () => {
+    expect(SHARED_ROOT_KEYS).toContain('8D0eh8rRV0-wwaN8XLq2FsWEIOURfFikFKn7Dh7w4CA');
+    expect(SHARED_ROOT_KEYS).toHaveLength(1);
+  });
+
   it('uses PRODUCTION_ROOT_PUBLIC_KEYS when no list is passed', () => {
     // Holds for the shipped empty list and for the owner's real keys alike: the generated
     // test key is never on it, so the default list must refuse this root one way or the other.

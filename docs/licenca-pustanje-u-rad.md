@@ -5,8 +5,9 @@ sistemu, pa je ono što nisam mogao da potvrdim u izvoru označeno sa „nepotvr
 `docs/produkcija-hub.md`, `docs/contracts/admin-panel.md`. Adresa servera ispod je `<NAS>` (staging), a `<env fajl>` je
 env fajl instalacije.
 
-Pre svega: lista `PRODUCTION_ROOT_PUBLIC_KEYS` u `packages/hub-protocol/src/production-root.ts` je u repou prazna, pa
-produkcioni start hotel-api i huba namerno pada dok se ne popuni (korak 2). Staging taj uslov nema.
+Pre svega: lista `PRODUCTION_ROOT_PUBLIC_KEYS` u `packages/hub-protocol/src/production-root.ts` nosi od 2026-12-26 jedini
+produkcioni koren (key_id `sig-20261224004300-Q23U3T`, potvrdio vlasnik). Posle svake rotacije u Admin UI dodaje se novi
+ključ u listu (korak 2). Staging taj uslov nema.
 
 ## 1. Šta radite, redom
 

@@ -34,8 +34,8 @@ Izvoz je isključen (`ICAL_EXPORT_ENABLED = false`).
 
 ## 3. Čeka vlasnika
 
-- **Produkcioni koren ključeva.** Lista `PRODUCTION_ROOT_PUBLIC_KEYS` u `production-root.ts` je u repou prazna, pa svaki
-  produkcioni start oba servisa namerno pada. Treba javne ključeve iz `GET https://admin.ald1n.com/v1/keys`. Isti potpisan
+- **Produkcioni koren ključeva.** Lista `PRODUCTION_ROOT_PUBLIC_KEYS` u `production-root.ts` nosi od 2026-12-26 jedini
+  produkcioni koren (potvrdio vlasnik); posle rotacije u Admin UI novi ključ ulazi u listu uz commit i novu sliku. Javni ključevi su iz `GET https://admin.ald1n.com/v1/keys`. Isti potpisan
   izlaz, kao base64 u jednom redu, ide u `HOTEL_ROOT_KEYSET` i `HUB_ROOT_KEYSET`. Zatim commit i nova slika.
 - `HUB_CENTRAL_ADMIN_TOKEN` (`hosted_service` token proizvoda `hotel` iz produkcionog Centralnog Admina), `HUB_INTERNAL_TOKEN` i
   `HOTEL_SECRET_KEY`. Aktivacioni kod instalacije, uz plan koji nosi limite `rooms` i `users`.

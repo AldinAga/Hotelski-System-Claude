@@ -118,8 +118,8 @@ Nema tajni. Promena adrese API-ja je nov build slike.
 
 Pravilo `hotel-env.sh` (samo staging): dopisuje ključeve koji nedostaju, nikad ne prepisuje postojeće, ne ispisuje
 vrednosti. `HOTEL_ROOT_KEYSET` skida sa staging Admin Panela, pa se za produkciju ta skripta ne pokreće. Produkcioni
-koren dolazi od vlasnika i mora biti i u `PRODUCTION_ROOT_PUBLIC_KEYS` u kodu (danas prazno, pa produkcioni start
-namerno pada, `docs/go-live-prvi-hotel.md`, odeljak 3).
+koren dolazi od vlasnika i mora biti i u `PRODUCTION_ROOT_PUBLIC_KEYS` u kodu (od 2026-12-26 nosi jedini produkcioni koren; posle rotacije
+dopuniti listu, `docs/go-live-prvi-hotel.md`, odeljak 3).
 
 ## 3. Backup
 
@@ -280,8 +280,8 @@ Svako pitanje ima podrazumevani predlog; odgovor "da, kako piše" je dovoljan.
     na Telegram. Hotel nema nijednu takvu proveru danas. Gde živi i ko prima alarm?
 12. Redis. Da li ga produkcija treba? hotel-api u compose-u ne dobija `REDIS_URL`; nije provereno da li ga kod čita.
     Predlog: pre odluke proveriti kod; ako ne čita, ne podizati ga u produkciji.
-13. Produkcioni koren ključeva. Lista `PRODUCTION_ROOT_PUBLIC_KEYS` je prazna pa svaki produkcioni start pada. Ko i kada
-    daje javne ključeve iz `GET https://admin.ald1n.com/v1/keys`? Zahteva commit i novu sliku.
+13. Produkcioni koren ključeva. ZATVORENO 2026-12-26: lista `PRODUCTION_ROOT_PUBLIC_KEYS` nosi koren koji je vlasnik rotirao
+    24.12. i potvrdio u Admin UI. Svaka nova rotacija traži commit i novu sliku.
 14. Tokeni. `HUB_CENTRAL_ADMIN_TOKEN` izdaje se u Admin Panelu (zahtev za hotel ide kroz `docs/contracts/admin-panel.md`).
     Rotacija: predlog jednom godišnje i posle svakog odlaska osobe sa pristupom.
 15. Licenca prvog hotela. Plan mora imati limite `rooms` i `users` i module koje hotel koristi (`hotel.housekeeping`,
