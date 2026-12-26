@@ -34,34 +34,70 @@ const FAKE = [
   '',
 ].join('\n');
 
+// Fake age: encryption only (-R <file> -o <out>, input on stdin). It logs its arguments and the listing of
+// the client directory at the moment it runs, then writes the age header, a marker line and the input.
+// FAKE_AGE_EXIT makes it fail after reading its input.
+const AGE_HEADER = 'age-encryption.org/v1\nFAKE\n';
+const FAKE_AGE = [
+  '#!/bin/sh',
+  'echo "$*" >> "$FAKE_AGE_CALLS"',
+  'ls -a "$FAKE_LIST_DIR" >> "$FAKE_AGE_LS" 2>/dev/null',
+  'out=""',
+  'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done',
+  'if [ "${FAKE_AGE_EXIT:-0}" != 0 ]; then cat > /dev/null; exit "$FAKE_AGE_EXIT"; fi',
+  "{ printf 'age-encryption.org/v1\\nFAKE\\n'; cat; } > \"$out\"",
+  '',
+].join('\n');
+
+// Made-up key material, assembled so a secret scanner does not read it as a key.
+const RECIPIENT = ['age1', 'q'.repeat(58)].join('');
+const PRIVATE = ['AGE', 'SECRET', 'KEY', '1' + 'Q'.repeat(58)].join('-');
+
 function setup(dump = DUMP, execExit = 0) {
   const dir = mkdtempSync(join(tmpdir(), 'hosted-backup-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'docker'), FAKE);
   chmodSync(join(bin, 'docker'), 0o755);
+  writeFileSync(join(bin, 'age'), FAKE_AGE);
+  chmodSync(join(bin, 'age'), 0o755);
   writeFileSync(join(dir, 'dump.txt'), dump);
   writeFileSync(join(dir, 'calls.log'), '');
+  writeFileSync(join(dir, 'age.log'), '');
+  writeFileSync(join(dir, 'age-ls.log'), '');
+  const recipients = join(dir, 'recipients.txt');
+  writeFileSync(recipients, `# public only\n${RECIPIENT}\n`);
   const backups = join(dir, 'backups');
-  const run = (args) => {
-    const r = spawnSync('bash', [script, ...args], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        FAKE_CALLS: join(dir, 'calls.log'),
-        FAKE_DUMP: join(dir, 'dump.txt'),
-        FAKE_EXEC_EXIT: String(execExit),
-        HOTEL_POSTGRES_PASSWORD: PASSWORD,
-      },
-    });
-    return { ...r, out: r.stdout + r.stderr, calls: readFileSync(join(dir, 'calls.log'), 'utf8') };
+  const run = (args, extra = {}) => {
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      FAKE_CALLS: join(dir, 'calls.log'),
+      FAKE_DUMP: join(dir, 'dump.txt'),
+      FAKE_EXEC_EXIT: String(execExit),
+      FAKE_AGE_CALLS: join(dir, 'age.log'),
+      FAKE_AGE_LS: join(dir, 'age-ls.log'),
+      FAKE_LIST_DIR: join(backups, 'acme'),
+      HOTEL_POSTGRES_PASSWORD: PASSWORD,
+      ...extra,
+    };
+    // The harness decides about encryption, never the caller's shell.
+    if (!('HOTEL_BACKUP_AGE_RECIPIENTS' in extra)) delete env.HOTEL_BACKUP_AGE_RECIPIENTS;
+    // A FIFO mistake hangs instead of failing; the timeout turns it into a failure.
+    const r = spawnSync('bash', [script, ...args], { encoding: 'utf8', env, timeout: 20000 });
+    return {
+      ...r,
+      out: r.stdout + r.stderr,
+      calls: readFileSync(join(dir, 'calls.log'), 'utf8'),
+      ageCalls: readFileSync(join(dir, 'age.log'), 'utf8'),
+      ageLs: readFileSync(join(dir, 'age-ls.log'), 'utf8'),
+    };
   };
-  return { dir, backups, client: join(backups, 'acme'), run };
+  return { dir, backups, recipients, client: join(backups, 'acme'), run };
 }
 
 const mode = (p) => statSync(p).mode & 0o777;
-const copies = (d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.sql.gz')).sort() : []);
+const copies = (d) => (existsSync(d) ? readdirSync(d).filter((f) => /\.sql\.gz(\.age)?$/.test(f)).sort() : []);
 
 /** A valid old copy (with its sha256 file) named for the given timestamp. */
 function seed(client, stamp, dump = DUMP) {
@@ -90,6 +126,9 @@ test('backup-hosted.sh: writes a checked copy, 600 in a 700 directory, with a ma
   assert.deepEqual(readdirSync(client).sort(), [name, `${name}.sha256`].sort(), 'no .partial or lock left behind');
   // Only reading calls reach docker: no run, stop or restart.
   assert.deepEqual(r.calls.trim().split('\n').map((l) => l.split(' ')[0]), ['ps', 'inspect', 'exec']);
+  // Without --age-recipients nothing is encrypted, and the output says so.
+  assert.equal(r.ageCalls, '', 'age called without recipients');
+  assert.match(r.stdout, /NOT encrypted/);
 });
 
 test('backup-hosted.sh: an empty dump fails loudly and the old copy stays', { skip }, () => {
@@ -321,4 +360,137 @@ test('backup-hosted.sh: --min-ratio outside 0-100 is refused before any docker c
     assert.notEqual(r.status, 0, `accepted ${JSON.stringify(bad)}`);
     assert.equal(r.calls, '');
   }
+});
+
+// ---- age encryption ----
+
+/** A valid old encrypted copy in the fake age format (header + gzip), with its sha256 file. */
+function seedAge(client, stamp, dump = DUMP) {
+  mkdirSync(client, { recursive: true, mode: 0o700 });
+  const name = `${stamp}.sql.gz.age`;
+  const body = Buffer.concat([Buffer.from(AGE_HEADER), gzipSync(dump)]);
+  writeFileSync(join(client, name), body, { mode: 0o600 });
+  writeFileSync(join(client, `${name}.sha256`), `${createHash('sha256').update(body).digest('hex')}  ${name}\n`);
+  return name;
+}
+
+/** What the fake age wrote, minus its header: the gzip stream it was given. */
+const unwrap = (buf) => {
+  assert.equal(buf.subarray(0, AGE_HEADER.length).toString(), AGE_HEADER, 'no age header');
+  return gunzipSync(buf.subarray(AGE_HEADER.length)).toString();
+};
+
+// Intended mutation (not run): write the gzip stream to .partial first and encrypt that file afterwards; the
+// listing taken while age runs then shows the plaintext file and this fails.
+test('backup-hosted.sh: with --age-recipients the copy is .sql.gz.age, its sha256 matches and no plaintext file exists', { skip }, () => {
+  const { backups, client, recipients, run } = setup();
+  const r = run(['acme', '--dir', backups, '--age-recipients', recipients]);
+  assert.equal(r.status, 0, r.out);
+  const [name] = copies(client);
+  assert.match(name, /^\d{8}T\d{6}Z\.sql\.gz\.age$/);
+  const file = join(client, name);
+  assert.equal(unwrap(readFileSync(file)), DUMP);
+  assert.equal(mode(file), 0o600);
+  assert.equal(readFileSync(join(client, `${name}.sha256`), 'utf8'), `${createHash('sha256').update(readFileSync(file)).digest('hex')}  ${name}\n`);
+  assert.deepEqual(readdirSync(client).sort(), [name, `${name}.sha256`].sort(), 'no plaintext, FIFO, .partial or lock left');
+  assert.ok(r.ageCalls.includes(`-R ${recipients}`), `age was not given the recipients file: ${r.ageCalls}`);
+  // While age ran, the directory held only the lock and the FIFO the checker reads: no plaintext copy.
+  const seen = r.ageLs.split('\n').filter(Boolean);
+  assert.ok(seen.length >= 3, 'age listing missing');
+  for (const e of seen) assert.ok(['.', '..', '.lock'].includes(e) || /\.check$/.test(e), `on disk while encrypting: ${e}`);
+  assert.match(r.stdout, /encrypted with age/);
+});
+
+test('backup-hosted.sh: HOTEL_BACKUP_AGE_RECIPIENTS switches encryption on like the option', { skip }, () => {
+  const { backups, client, recipients, run } = setup();
+  const r = run(['acme', '--dir', backups], { HOTEL_BACKUP_AGE_RECIPIENTS: recipients });
+  assert.equal(r.status, 0, r.out);
+  assert.match(copies(client)[0], /\.sql\.gz\.age$/);
+});
+
+// Intended mutation (not run): drop the AGE-SECRET-KEY- grep; the file also has an age1 line, so it passes and this fails.
+test('backup-hosted.sh: a recipients file that holds a private key is refused before any docker or age call', { skip }, () => {
+  const { dir, backups, client, run } = setup();
+  const bad = join(dir, 'with-private.txt');
+  writeFileSync(bad, `${RECIPIENT}\n${PRIVATE}\n`);
+  const r = run(['acme', '--dir', backups, '--age-recipients', bad]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /PRIVATE key/);
+  assert.match(r.stderr, /BACKUP FAILED acme\s*$/);
+  assert.ok(!r.out.includes(PRIVATE), 'the private key was printed');
+  assert.equal(r.calls, '');
+  assert.equal(r.ageCalls, '');
+  assert.deepEqual(copies(client), []);
+});
+
+test('backup-hosted.sh: a missing recipients file, or one without an age1 line, is refused before any docker call', { skip }, () => {
+  const { dir, backups, run } = setup();
+  const noKey = join(dir, 'no-key.txt');
+  writeFileSync(noKey, '# nothing here\n');
+  for (const f of [join(dir, 'missing.txt'), noKey]) {
+    const r = run(['acme', '--dir', backups, '--age-recipients', f]);
+    assert.notEqual(r.status, 0, f);
+    assert.match(r.stderr, /BACKUP FAILED acme/);
+    assert.equal(r.calls, '', f);
+  }
+});
+
+// Intended mutation (not run): drop the `command -v "$AGE"` check; the pipeline then fails later, after a dump, and the calls log is not empty.
+test('backup-hosted.sh: age not installed is a clear error before the dump', { skip }, () => {
+  const { backups, client, recipients, run } = setup();
+  const r = run(['acme', '--dir', backups, '--age-recipients', recipients], { AGE: '/nonexistent/age' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /age is not installed/);
+  assert.match(r.stderr, /BACKUP FAILED acme\s*$/);
+  assert.equal(r.calls, '');
+  assert.deepEqual(copies(client), []);
+});
+
+test('backup-hosted.sh: age failing leaves no copy, no .partial and no FIFO behind', { skip }, () => {
+  const { backups, client, recipients, run } = setup();
+  const old = seedAge(client, '20260101T031500Z');
+  const r = run(['acme', '--dir', backups, '--age-recipients', recipients], { FAKE_AGE_EXIT: '1' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /pg_dump, gzip or age failed/);
+  assert.deepEqual(readdirSync(client).sort(), [old, `${old}.sha256`].sort());
+});
+
+// Intended mutation (not run): drop `wait "$CHECK_PID" || fail`; the cut-off dump is then encrypted and kept, and this fails.
+test('backup-hosted.sh: with age, a dump cut off before its closing line is caught on the stream', { skip }, () => {
+  const { backups, client, recipients, run } = setup('--\n-- PostgreSQL database dump\n--\nCREATE TABLE t (id int);\n');
+  const old = seedAge(client, '20260101T031500Z');
+  const r = run(['acme', '--dir', backups, '--age-recipients', recipients]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /incomplete/);
+  assert.deepEqual(readdirSync(client).sort(), [old, `${old}.sha256`].sort());
+});
+
+test('backup-hosted.sh: with age, pg_dump exiting non-zero fails even when its output looks complete', { skip }, () => {
+  const { backups, client, recipients, run } = setup(DUMP, 1);
+  const r = run(['acme', '--dir', backups, '--age-recipients', recipients]);
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(copies(client), []);
+});
+
+// Intended mutation (not run): leave "(\.age)?" out of copies(); the old .age copies are then never rotated and this fails.
+test('backup-hosted.sh: rotation covers .age copies and older plaintext copies alike', { skip }, () => {
+  const { backups, client, recipients, run } = setup();
+  const old = [seed(client, '20260101T031500Z'), seedAge(client, '20260102T031500Z'), seedAge(client, '20260103T031500Z')];
+  const r = run(['acme', '--dir', backups, '--keep', '1', '--age-recipients', recipients]);
+  assert.equal(r.status, 0, r.out);
+  const [fresh] = copies(client);
+  assert.ok(fresh && !old.includes(fresh));
+  assert.deepEqual(readdirSync(client).sort(), [fresh, `${fresh}.sha256`].sort());
+});
+
+test('backup-hosted.sh: the --min-ratio check works on .age copies', { skip }, () => {
+  const { backups, client, recipients, run } = setup(DUMP);
+  const good = seedAge(client, '20260101T031500Z', BIG);
+  const r = run(['acme', '--dir', backups, '--keep', '1', '--age-recipients', recipients]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /WARNING smaller than previous copy/);
+  const left = copies(client);
+  assert.ok(left.includes(good), 'the good copy was rotated out');
+  const fresh = left.find((f) => f !== good);
+  assert.ok(existsSync(join(client, `${fresh}.small`)));
 });

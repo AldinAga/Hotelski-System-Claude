@@ -40,7 +40,8 @@ nothing with other clients. The repo deploys nothing: the operator runs these st
   guard refuses any value that is not a list of https origins.
 - Several clients on one VPS need different `HOTEL_API_PORT` and `HOTEL_WEB_PORT`.
 - Updating is manual: set the new `HOTEL_IMAGE` and run `up -d` again. Run
-  `backup-hosted.sh <slug> --dir <backup dir> --keep 14` first: the api migrates during its start, and only that
+  `backup-hosted.sh <slug> --dir <backup dir> --keep 14 --age-recipients <recipients file>` first (the same flags
+  as the cron line): the api migrates during its start, and only that
   copy can undo a migration. Before changing `HOTEL_IMAGE`, keep the old value with the date as a comment in
   `<slug>.env` (`# until <UTC date>: HOTEL_IMAGE=<old ref>`): a restore needs the image that ran with the copy.
   The volume `hotel-<slug>-spool` holds crash reports written while the process was dying; it survives the
@@ -48,16 +49,22 @@ nothing with other clients. The repo deploys nothing: the operator runs these st
 
 ## Backup
 
-`backup-hosted.sh <slug> [--env-file <slug>.env] [--dir <backup dir>] [--keep N] [--min-ratio P]` copies one client's database
+`backup-hosted.sh <slug> [--env-file <slug>.env] [--dir <backup dir>] [--keep N] [--min-ratio P] [--age-recipients <file>]` copies one client's database
 while the stack runs. It finds the postgres container of compose project `hotel-<slug>` by its labels and runs
 `pg_dump --clean --if-exists` through `docker exec` (never `docker run`, nothing is stopped). User, database and
 password stay inside the container. `--env-file` is optional: only its `HOTEL_CLIENT_SLUG` line is read, and it
 must equal `<slug>`.
 
-- Copies go to `<backup dir>/<slug>/<UTC yyyymmddThhmmssZ>.sql.gz`, each with a `.sha256` file beside it. The
-  default backup dir is `/var/backups/hotel-hosted`. The client directory is `700` and the files are `600`.
+- Copies go to `<backup dir>/<slug>/<UTC yyyymmddThhmmssZ>.sql.gz` (with `--age-recipients`:
+  `….sql.gz.age`), each with a `.sha256` file beside it, computed over the file as stored (the encrypted one when
+  encrypted). The default backup dir is `/var/backups/hotel-hosted`. The client directory is `700` and the files
+  are `600`.
 - A copy lands only after the checks: valid gzip, and the dump has the pg_dump banner and its closing line.
-  Until then it is a hidden `.partial` file, removed on failure.
+  Until then it is a hidden `.partial` file, removed on failure. With age the banner and closing line are checked
+  on the plaintext stream before it is encrypted, and the stored file must start with the age header; it cannot be
+  `gzip -t`-ed afterwards without the private key, so the gzip check is gzip's own exit status.
+- Without `--age-recipients` the copy is NOT encrypted, and the output line says so. Anyone who can read the
+  backup dir can read every guest record in it.
 - The 14 newest copies stay (`--keep`, default 14). Old ones are removed only after a new copy passed the checks.
   Use the same `--keep 14` in every call, cron, by hand and before a restore: a smaller value in one manual run
   deletes copies the cron line would have kept.
@@ -74,17 +81,60 @@ must equal `<slug>`.
   ones fail until the operator removes that directory.
 - Any failure exits non-zero and the last stderr line is `BACKUP FAILED <slug>`.
 
+### Encryption (age)
+
+The same approach as the Centralni admin backup: `age` with a PUBLIC recipient on the server, the private key never.
+
+1. On the operator's own computer (not the VPS), make a key pair and print its public half:
+   ```
+   age-keygen -o hotel-backup.key
+   age-keygen -y hotel-backup.key > backup-recipients.txt
+   ```
+   Put `hotel-backup.key` in the password manager or safe, and delete the file from the computer. A second
+   recipient (a second person or device) can be one more `age1…` line in `backup-recipients.txt`.
+2. Copy only `backup-recipients.txt` to the VPS (`chmod 600`) and pass it as `--age-recipients <recipients file>`
+   in every call, or set `HOTEL_BACKUP_AGE_RECIPIENTS` (the option wins).
+3. The script refuses to run when the file is missing or unreadable, has no `age1…` line, holds a private key
+   (`AGE-SECRET-KEY-`), or `age` is not installed.
+
+Copies made before encryption was switched on stay plaintext until rotation removes them (both kinds are
+rotated together). The private key is needed for every restore and every restore proof; without it the
+encrypted copies are lost.
+
 Cron, one line per client (all paths are placeholders; the script locks itself, `flock` also stops a run that
 would wait behind a hung one):
 
 ```
-15 3 * * * flock -n /run/lock/hotel-backup-<slug> <hotel dir>/backup-hosted.sh <slug> --env-file <hotel dir>/<slug>.env --dir <backup dir> --keep 14 >> <log dir>/hotel-backup-<slug>.log 2>&1 || <alarm command> "BACKUP FAILED <slug>"
+15 3 * * * flock -n /run/lock/hotel-backup-<slug> <hotel dir>/backup-hosted.sh <slug> --env-file <hotel dir>/<slug>.env --dir <backup dir> --keep 14 --age-recipients <recipients file> >> <log dir>/hotel-backup-<slug>.log 2>&1 || <alarm command> "BACKUP FAILED <slug>"
 ```
 
 The alarm command is the operator's (mail, Telegram, monitoring). The script makes no network calls. Give each
 client its own minute if several share a VPS.
 
-Check a copy by hand: `cd <backup dir>/<slug> && sha256sum -c <name>.sql.gz.sha256 && gzip -t <name>.sql.gz`.
+Check a copy by hand: `cd <backup dir>/<slug> && sha256sum -c <name>.sha256`, plus `gzip -t <name>` for a plain
+`.sql.gz`. An `.age` copy is only really checked by the restore proof below.
+
+### Monthly restore proof
+
+`restore-proof-hosted.sh <slug> --file <copy> [--identity -|<file>]` restores one copy into a scratch database
+`proof_…` inside the client's own postgres container and drops it afterwards. The live database is not touched
+and no container is created or stopped. It checks the sha256, decrypts (age) and decompresses on the stream, needs
+the pg_dump banner and closing line, and passes only when `schema_migrations` exists and has rows. It prints only
+numbers (rows of `schema_migrations`, number of tables). Any failure exits non-zero with
+`RESTORE PROOF FAILED <slug>` as the last stderr line.
+
+Once a month per client, and after any change of the key or of the backup script:
+
+1. Pick the newest copy: `ls -1 <backup dir>/<slug>/ | grep -E 'Z\.sql\.gz(\.age)?$' | tail -n 1`.
+2. Run it from the operator's computer, the private key piped over ssh so it never becomes a file on the VPS:
+   ```
+   ssh <vps> '<hotel dir>/restore-proof-hosted.sh <slug> --file <backup dir>/<slug>/<copy>.sql.gz.age --identity -' < hotel-backup.key
+   ```
+   A plain `.sql.gz` copy needs no `--identity`.
+3. Note the date and the PASS line. A FAIL means the backups cannot be trusted: treat it like `BACKUP FAILED`.
+
+The proof runs while the stack runs; it adds load to the client's postgres for the length of the restore, so run
+it outside the busy hours. Nothing reminds anyone to run it (no schedule, no alarm when it was skipped).
 
 ### Restore
 
@@ -94,18 +144,23 @@ database), so keep `<slug>.env`. The operator runs these steps on the VPS. It is
 stopping its api and web is the operator's call. `C` stands for
 `docker compose -f docker-compose.hosted.yml --env-file <slug>.env`.
 
-1. Copy the chosen `<copy>.sql.gz` and its `.sha256` out of `<backup dir>/<slug>/` into a private directory
-   (`700`). The next step rotates copies and could remove the oldest one.
-2. Take a copy of the current state: `backup-hosted.sh <slug> --dir <backup dir> --keep 14` (the same `--keep`
-   as cron). If the database was emptied, this ends with the size WARNING and `BACKUP FAILED`; the copy is still
-   kept and nothing is rotated, so go on. Then check the copy to restore, in the private directory:
-   `sha256sum -c` and `gzip -t` as above. Note which `HOTEL_IMAGE` ran when that copy was taken (the dated
-   comments in `<slug>.env`, see "Notes").
+1. Copy the chosen `<copy>` (`.sql.gz` or `.sql.gz.age`) and its `.sha256` out of `<backup dir>/<slug>/` into a
+   private directory (`700`). The next step rotates copies and could remove the oldest one.
+2. Take a copy of the current state: `backup-hosted.sh <slug> --dir <backup dir> --keep 14 --age-recipients
+   <recipients file>` (the same flags as cron). If the database was emptied, this ends with the size WARNING and
+   `BACKUP FAILED`; the copy is still kept and nothing is rotated, so go on. Then check the copy to restore, in the
+   private directory: `sha256sum -c`, and run the restore proof on it (above). Note which `HOTEL_IMAGE` ran when
+   that copy was taken (the dated comments in `<slug>.env`, see "Notes").
 3. Stop api and web, so nothing writes during the restore: `C stop api web`. Never restore under a running api.
 4. Restore into a NEW database, not over the live one (an older `--clean` dump would leave newer tables behind):
    ```
    C exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" hotel_restore'
    gunzip -c <copy>.sql.gz | C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d hotel_restore -X -q -v ON_ERROR_STOP=1 --single-transaction'
+   ```
+   For a `.sql.gz.age` copy, decrypt on the stream with the key piped over ssh from the operator's computer (the
+   plaintext never lands on the VPS disk):
+   ```
+   ssh <vps> 'cd <hotel dir> && age -d -i - <copy>.sql.gz.age | gunzip -c | docker compose -f docker-compose.hosted.yml --env-file <slug>.env exec -T postgres sh -c '"'"'psql -U "$POSTGRES_USER" -d hotel_restore -X -q -v ON_ERROR_STOP=1 --single-transaction'"'"'' < hotel-backup.key
    ```
    Any error stops the restore and leaves `hotel_restore` incomplete. Drop it (`dropdb`) and look at the error.
 5. Look at it: `C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d hotel_restore -c "SELECT count(*) FROM schema_migrations"'`
@@ -129,12 +184,13 @@ before step 7.
 
 - No copy off the VPS. A copy on the same disk does not survive a lost disk or VPS. Shipping copies elsewhere is
   the operator's job until the owner picks a target.
-- No encryption. `docs/deploy/hotel-produkcija-priprema.md` section 3.2 proposes `pg_dump -Fc` with `age` and a
-  public key. It is a proposal, not implemented here. Encrypt before a copy leaves the VPS.
+- Encryption is opt-in. Without `--age-recipients` the copies are plaintext. The dump stays plain SQL
+  (`pg_dump --clean --if-exists`), not the `-Fc` of the proposal in `docs/deploy/hotel-produkcija-priprema.md`
+  section 3.2.
 - No alarm when the backup never ran at all (cron missing, VPS off). `BACKUP FAILED` only covers a run that
-  started. This is A6 in LICENSING-100.
-- No monthly restore test. Steps 4 and 5 above into a scratch database, followed by `dropdb`, are the manual
-  version.
+  started. This is A6 in LICENSING-100. The same holds for the monthly restore proof: nothing notices a skipped month.
+- The restore proof only counts `schema_migrations` and tables. It does not compare row counts with the live
+  database or check that business tables hold rows.
 - Only the database is copied. The crash spool volume is not, and neither is `<slug>.env`: keep
   `HOTEL_SECRET_KEY` apart from the copies (password manager), or the copies are useless after a lost disk.
 - Not verified: what the Centralni admin does with the heartbeat of a hotel whose database went back to an
