@@ -1427,6 +1427,72 @@ describe('automation keys (MCP) (e2e)', () => {
       }
     });
 
+    // A key confirms a booking request only with pay_at_hotel; card_link and bank_transfer are the same refusal as on
+    // POST /reservations (403 api_key_field_closed, details.field guarantee), given before the request is looked up, so
+    // an unknown id is enough to tell the refusal from the pass. A session keeps every guarantee.
+    // Mutation: drop the guarantee check in BookingRequestsController.confirm, or test only for presence of the field
+    // (pay_at_hotel refused too), and a line of this fails.
+    it('booking request confirm: a key with card_link or bank_transfer gets api_key_field_closed; pay_at_hotel reaches the request; a session is untouched', async () => {
+      const confirm = (key: string, guarantee: unknown) =>
+        send('POST', `/booking-requests/${ZERO_UUID}/confirm`, key, { key: 'mcp-confirm-0001', guarantee, ratePlanId: ZERO_UUID });
+      for (const guarantee of ['card_link', 'bank_transfer']) {
+        const res = await confirm(w.key, guarantee);
+        expect([guarantee, res.status, res.body.code, res.body.details?.field]).toEqual([guarantee, 403, 'api_key_field_closed', 'guarantee']);
+      }
+      // Same code and field as the refusal on POST /reservations.
+      const booked = await send('POST', '/reservations', w.key, { guarantee: 'card_link' });
+      expect([booked.status, booked.body.code, booked.body.details?.field]).toEqual([403, 'api_key_field_closed', 'guarantee']);
+      // pay_at_hotel passes the key rule (the unknown request is then 404, not a key refusal).
+      const ok = await confirm(w.key, 'pay_at_hotel');
+      expect([ok.status === 403, ok.body.code === 'api_key_field_closed']).toEqual([false, false]);
+      // A session sends card_link as before: not the key refusal.
+      for (const guarantee of ['card_link', 'bank_transfer']) {
+        const res = await fd.post(`/booking-requests/${ZERO_UUID}/confirm`, { key: 'mcp-confirm-0001', guarantee, ratePlanId: ZERO_UUID }, fd.owner);
+        expect([guarantee, res.body.code === 'api_key_field_closed']).toEqual([guarantee, false]);
+      }
+      expect(await fd.sql(`SELECT 1 FROM audit_log WHERE via = 'mcp' AND action LIKE 'booking_request.%'`)).toEqual([]);
+    });
+
+    // SEF and payment terms are invoice settings: a key may not send them, null included; a PUT by a key (a full
+    // description) keeps the stored values instead of resetting them to the defaults; a session sets and resets as before.
+    // Mutation: drop refuseKeyFields from CompaniesController.create or update, or a name from KEY_CLOSED_COMPANY_FIELDS,
+    // or ignore keepTerms in CompaniesService.update (sef_enabled falls to false, terms to 15), and this fails.
+    it('companies: a key may not send sefEnabled or paymentTermsDays; its PUT keeps both; a session still changes them', async () => {
+      const made = await fd.post('/companies', { name: 'Alfa d.o.o.', pib: '100002887', sefEnabled: true, paymentTermsDays: 45 }, fd.owner);
+      expect(made.status).toBe(201);
+      const id = made.body.id as string;
+      const terms = async () => (await fd.sql<{ sef_enabled: boolean; payment_terms_days: number; name: string }>(`SELECT sef_enabled, payment_terms_days, name FROM company WHERE id = $1`, [id]))[0];
+      expect(await terms()).toEqual({ sef_enabled: true, payment_terms_days: 45, name: 'Alfa d.o.o.' });
+
+      const wrong: string[] = [];
+      for (const extra of [{ sefEnabled: false }, { sefEnabled: null }, { paymentTermsDays: 0 }, { paymentTermsDays: null }, { sefEnabled: true, paymentTermsDays: 45 }]) {
+        for (const [method, path, body] of [
+          ['POST', '/companies', { name: 'Beta d.o.o.', country: 'DE', ...extra }],
+          ['PUT', `/companies/${id}`, { name: 'Alfa d.o.o.', pib: '100002887', ...extra }],
+        ] as Array<[string, string, object]>) {
+          const res = await send(method, path, w.key, body);
+          if (res.status !== 403 || res.body.code !== 'api_key_field_closed') wrong.push(`${method} ${JSON.stringify(extra)}: ${res.status} ${res.body.code}`);
+        }
+      }
+      expect(wrong).toEqual([]);
+      expect(await terms()).toEqual({ sef_enabled: true, payment_terms_days: 45, name: 'Alfa d.o.o.' });
+      expect(await fd.sql(`SELECT 1 FROM company WHERE name = 'Beta d.o.o.'`)).toEqual([]);
+
+      // A PUT by the key without those fields changes the name and leaves SEF and the terms as they were.
+      expect((await send('PUT', `/companies/${id}`, w.key, { name: 'Alfa promet d.o.o.', pib: '100002887' })).status).toBe(200);
+      expect(await terms()).toEqual({ sef_enabled: true, payment_terms_days: 45, name: 'Alfa promet d.o.o.' });
+      // A POST by the key without them takes the defaults of a new company.
+      const created = await send('POST', '/companies', w.key, { name: 'Gama d.o.o.', country: 'DE' });
+      expect(created.status).toBe(201);
+      expect(await fd.sql(`SELECT sef_enabled, payment_terms_days FROM company WHERE id = $1`, [created.body.id])).toEqual([{ sef_enabled: false, payment_terms_days: 15 }]);
+
+      // Positive control: the owner's session changes both, and a session PUT without them still resets to the defaults.
+      expect((await fd.put(`/companies/${id}`, { name: 'Alfa promet d.o.o.', pib: '100002887', sefEnabled: false, paymentTermsDays: 30 }, fd.owner)).status).toBe(200);
+      expect(await terms()).toEqual({ sef_enabled: false, payment_terms_days: 30, name: 'Alfa promet d.o.o.' });
+      expect((await fd.put(`/companies/${id}`, { name: 'Alfa promet d.o.o.', pib: '100002887' }, fd.owner)).status).toBe(200);
+      expect(await terms()).toEqual({ sef_enabled: false, payment_terms_days: 15, name: 'Alfa promet d.o.o.' });
+    });
+
     // Negative control: the money, fiscal, check-in and delete neighbours of these groups are still closed, and the
     // lasting-access neighbours still rejected; nothing changes. The audit count is the oracle.
     // Mutation: put @AllowApiKey on any route below (or drop @RejectApiKey from a rejected one) and its line fails.

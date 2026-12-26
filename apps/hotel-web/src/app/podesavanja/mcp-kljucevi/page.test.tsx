@@ -345,10 +345,10 @@ describe('MCP ključevi: revoke', () => {
 });
 
 describe('MCP ključevi: the scope texts', () => {
-  // The oracle is docs/contracts/mcp-keys.md ("Talas 1", "Polja zatvorena ključu", wave 2), written out here, not
+  // The oracle is docs/contracts/mcp-keys.md ("Talas 1", "Talas 2", "Polja zatvorena ključu"), written out here, not
   // imported: changing the lists in the code without the contract fails this test.
   // Mutation: drop or add an item in WRITE_OPEN or WRITE_CLOSED, or render the write option without them -> this fails.
-  it('the write scope lists exactly the wave 1 changes and the closed actions', async () => {
+  it('the write scope lists exactly the wave 1 and wave 2 changes and the closed actions', async () => {
     expect(WRITE_OPEN).toEqual([
       'tipove soba i jedinice, uključujući isključivanje sobe i tipa sobe',
       'čistoću sobe',
@@ -356,6 +356,11 @@ describe('MCP ključevi: the scope texts', () => {
       'pravljenje i otkazivanje rezervacije, bez firme i garancije; gost tada dobija e-poruku sa potvrdom ili otkazom',
       'osnovne podatke gosta, bez e-adrese',
       'sadržaj sajta (stranice i blokovi), bez objave',
+      'zadatke čišćenja i kvarove (pravljenje, dodela čistačici, završetak, status)',
+      'blokade jedinica (pravljenje, bez brisanja)',
+      'zahteve za rezervaciju (potvrda samo uz plaćanje u objektu, ponuda druge opcije, odbijanje; gost dobija e-poruku)',
+      'firme (pravljenje, izmena i deaktivacija), bez faktura, SEF podešavanja i rokova plaćanja',
+      'razrešavanje iCal sukoba, pretvaranje iCal blokade u rezervaciju i osvežavanje kanala',
     ]);
     expect(WRITE_CLOSED).toEqual(['naplate', 'uplate', 'povraćaje', 'zatvaranje dana', 'korisnike', 'licencu', 'podešavanja', 'fiskalizaciju']);
 

@@ -219,11 +219,11 @@ opoziv daju isti odgovor; test petlja po svakoj ruti sa `A`). Spisak je u testu 
 | održavanje | POST | `/maintenance/issues` | `hotel.maintenance` `maint.manage` |
 | održavanje | POST | `/maintenance/issues/:id/status` | `hotel.maintenance` `maint.manage` |
 | blokade jedinica | POST | `/units/:unitId/blocks` (ne i `DELETE`) | `hotel.core` `unit.manage` |
-| zahtevi za rezervaciju | POST | `/booking-requests/:id/confirm` | `hotel.booking_engine` `request.decide` |
-| zahtevi za rezervaciju | POST | `/booking-requests/:id/offer-alternative` | `hotel.booking_engine` `request.decide` |
-| zahtevi za rezervaciju | POST | `/booking-requests/:id/decline` | `hotel.booking_engine` `request.decide` |
-| firme | POST | `/companies` | `hotel.b2b` `company.manage` |
-| firme | PUT | `/companies/:id` | `hotel.b2b` `company.manage` |
+| zahtevi za rezervaciju | POST | `/booking-requests/:id/confirm` (ključ samo sa `guarantee: pay_at_hotel`; šalje e-poruku gostu, admin-mcp je uvek traži uz potvrdu) | `hotel.booking_engine` `request.decide` |
+| zahtevi za rezervaciju | POST | `/booking-requests/:id/offer-alternative` (šalje e-poruku gostu, admin-mcp je uvek traži uz potvrdu) | `hotel.booking_engine` `request.decide` |
+| zahtevi za rezervaciju | POST | `/booking-requests/:id/decline` (šalje e-poruku gostu, admin-mcp je uvek traži uz potvrdu) | `hotel.booking_engine` `request.decide` |
+| firme | POST | `/companies` (bez `sefEnabled` i `paymentTermsDays`) | `hotel.b2b` `company.manage` |
+| firme | PUT | `/companies/:id` (bez `sefEnabled` i `paymentTermsDays`; ostaju kakvi su) | `hotel.b2b` `company.manage` |
 | firme | POST | `/companies/:id/deactivate` | `hotel.b2b` `company.manage` |
 | iCal | POST | `/ical/conflicts/:id/resolve` | `hotel.channels` `ical.convert` |
 | iCal | POST | `/ical/events/:feedId/:key/convert` | `hotel.channels` `ical.convert` |
@@ -251,7 +251,7 @@ Ostale uloge koje otvore adresu dobijaju rečenicu da ključeve vidi samo vlasni
 Lista pokazuje ime, opseg, `mk_` i prefiks, rok, poslednju upotrebu i stanje (aktivan, istekao, opozvan). Opoziv
 traži potvrdu sa imenom ključa i napomenom da se ne može poništiti, pa šalje `DELETE` i ponovo čita listu. Forma
 „Novi ključ“ šalje ime, opseg i rok (1–365 dana, podrazumevano 90). Opis opsega „Pisanje“ nabraja otvorene stavke
-talasa 1 (talas 2 još nije u ekranu) i zatvorene radnje iz ovog dokumenta, uz to da ključ može da isključi sobu, tip sobe i cenovnik
+talasa 1 i 2 i zatvorene radnje iz ovog dokumenta, uz to da ključ može da isključi sobu, tip sobe i cenovnik
 (`active: false`) i da pravljenje i otkaz rezervacije šalju gostu e-poruku (potvrda ili otkaz iz izlaznog
 sandučeta). Izmena tog spiska ide zajedno sa izmenom ovog dokumenta (test ekrana drži oba spiska doslovno). U
 `safe_mode` pravljenje je odbijeno porukom licence, a lista i opoziv rade.
@@ -285,6 +285,8 @@ kontroler zove pre usluge.
 | `PATCH /rate-plans/:id` | `board` | POS veza čita pansion uživo za već prijavljene goste, pa izmena menja šta kasa naplaćuje |
 | `PATCH /guests/:id` | `email` | na tu adresu idu potvrde, linkovi za plaćanje i pozivnice za portal |
 | `PATCH /guests/:id` | `sex`, `birthDate`, `citizenship`, `documentType`, `documentNumber`, `address` | lični podaci za e-Turistu (`docs/contracts/eturista.md`) |
+| `POST /booking-requests/:id/confirm` | `guarantee` osim vrednosti `pay_at_hotel` (talas 2) | `card_link` i `bank_transfer` vode ka plaćanju |
+| `POST /companies`, `PUT /companies/:id` | `sefEnabled`, `paymentTermsDays` (talas 2) | podešavanja faktura i SEF-a; `PUT` ključa ih ne dira |
 
 Polja `email`, `companyId`, `guarantee` i `board` ostaju zatvorena i u talasu 2 (idu uz novac, talas 3). Polja za
 e-Turistu ostaju zatvorena ključu i dalje.
@@ -343,15 +345,18 @@ pečatom, i negativnu kontrolu za susede.
 
 Posebne napomene:
 
-- `confirm` rezervacije traži polje `guarantee` (jedna od vrednosti koje je vlasnik dozvolio u podešavanjima
-  vidžeta). Ruta ga samo upisuje na rezervaciju, bez linka za plaćanje i bez zaduženja, pa je ključu otvoreno (za
-  razliku od `POST /reservations`, gde ostaje zatvoreno). Potvrda, ponuda alternative i odbijanje šalju gostu e-poruku
-  iz izlaznog sandučeta.
+- `confirm` zahtevu traži polje `guarantee`. Ključ sme samo `pay_at_hotel`: `card_link` i `bank_transfer` su 403
+  `api_key_field_closed` (`details.field = guarantee`), isti kod kao na `POST /reservations`, pre nego što se zahtev
+  potraži. Sesija sme sve vrednosti koje je vlasnik dozvolio.
+- `confirm`, `offer-alternative` i `decline` šalju e-poruku gostu (izlazno sanduče). Ostaju otvoreni, a admin-mcp ih
+  uvek traži uz potvrdu.
 - `POST /ical/events/:feedId/:key/convert` pravi rezervaciju iz `holder`, `adults`, `children`, `ratePlanId` i
-  `note`; firma i garancija se ne čitaju iz tela, pa ne postoji put do plaćanja na račun firme.
-- `POST /companies` i `PUT /companies/:id` primaju `sefEnabled` i `paymentTermsDays` (podešavanja kasnijih faktura,
-  ne dokument i ne iznos). `PUT` je pun opis: izostavljen `sefEnabled` postaje `false`. Odluka da li ih zatvoriti
-  ključu je ostala vlasniku.
+  `note`; firma i garancija se ne čitaju iz tela, pa ne postoji put do plaćanja na račun firme. Poruka gostu se ne
+  šalje (kanal je već potvrdio boravak).
+- `sefEnabled` i `paymentTermsDays` na `POST /companies` i `PUT /companies/:id` ključ ne sme da pošalje (403
+  `api_key_field_closed`, polje je i `null` dovoljno). `POST` bez njih uzima podrazumevane vrednosti nove firme.
+  `PUT` je pun opis, pa za ključ servis zadrži postojeće vrednosti ta dva polja (ne postaju `false` i 15); sesija
+  se ponaša kao pre.
 
 ## Talas 3 (nije sada)
 

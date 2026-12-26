@@ -174,9 +174,10 @@ export class CompaniesService {
     }
   }
 
-  async update(id: string, raw: unknown, actor: AuthUser): Promise<CompanyView> {
+  /** `keepTerms`: a key may not send sefEnabled or paymentTermsDays, so the stored values stay (PUT is a full description). */
+  async update(id: string, raw: unknown, actor: AuthUser, keepTerms = false): Promise<CompanyView> {
     if (!isUuid(id)) throw companyNotFound();
-    const c = parseCompanyInput(raw);
+    const parsed = parseCompanyInput(raw);
     const propertyId = await this.property.id();
     try {
       return await this.db.transaction(async (tx) => {
@@ -184,6 +185,7 @@ export class CompaniesService {
           sql`SELECT ${COLUMNS} FROM company WHERE id = ${id} AND property_id = ${propertyId} FOR UPDATE`,
         );
         if (!before[0]) throw companyNotFound();
+        const c = keepTerms ? { ...parsed, paymentTermsDays: before[0].payment_terms_days, sefEnabled: before[0].sef_enabled } : parsed;
         const { rows } = await tx.execute<CompanyRow>(sql`
           UPDATE company
              SET name = ${c.name}, pib = ${c.pib}, registry_no = ${c.registryNo}, address = ${c.address}, city = ${c.city},
