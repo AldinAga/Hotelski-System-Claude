@@ -41,7 +41,12 @@ const AGE_HEADER = 'age-encryption.org/v1\nFAKE\n';
 const FAKE_AGE = [
   '#!/bin/sh',
   'echo "$*" >> "$FAKE_AGE_CALLS"',
-  'ls -a "$FAKE_LIST_DIR" >> "$FAKE_AGE_LS" 2>/dev/null',
+  // "<type> <name>" per entry: fifo, dir or file, so a plain file named *.check cannot pass for the FIFO.
+  'for e in "$FAKE_LIST_DIR"/.* "$FAKE_LIST_DIR"/*; do',
+  '  [ -e "$e" ] || [ -p "$e" ] || continue',
+  '  if [ -p "$e" ]; then t=fifo; elif [ -d "$e" ]; then t=dir; else t=file; fi',
+  '  echo "$t ${e##*/}" >> "$FAKE_AGE_LS"',
+  'done',
   'out=""',
   'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done',
   'if [ "${FAKE_AGE_EXIT:-0}" != 0 ]; then cat > /dev/null; exit "$FAKE_AGE_EXIT"; fi',
@@ -393,8 +398,10 @@ const unwrap = (buf) => {
   return gunzipSync(buf.subarray(AGE_HEADER.length)).toString();
 };
 
-// Intended mutation (not run): write the gzip stream to .partial first and encrypt that file afterwards; the
-// listing taken while age runs then shows the plaintext file and this fails.
+// Intended mutations (not run): (a) write the gzip stream to .partial first and encrypt that file afterwards;
+// the listing taken while age runs then shows the plaintext file and this fails. (b) Replace `mkfifo "$FIFO"`
+// with `: > "$FIFO"` (and drop the reader); tee then writes the plaintext into a regular *.check file, the
+// listing types it "file" instead of "fifo", and this fails.
 test('backup-hosted.sh: with --age-recipients the copy is .sql.gz.age, its sha256 matches and no plaintext file exists', { skip }, () => {
   const { backups, client, recipients, run } = setup();
   // The option alone, with the environment variable empty.
@@ -408,10 +415,13 @@ test('backup-hosted.sh: with --age-recipients the copy is .sql.gz.age, its sha25
   assert.equal(readFileSync(join(client, `${name}.sha256`), 'utf8'), `${createHash('sha256').update(readFileSync(file)).digest('hex')}  ${name}\n`);
   assert.deepEqual(readdirSync(client).sort(), [name, `${name}.sha256`].sort(), 'no plaintext, FIFO, .partial or lock left');
   assert.ok(r.ageCalls.includes(`-R ${recipients}`), `age was not given the recipients file: ${r.ageCalls}`);
-  // While age ran, the directory held only the lock and the FIFO the checker reads: no plaintext copy.
+  // While age ran, the directory held only the lock and the FIFO the checker reads: no plaintext file. The
+  // *.check entry must really be a FIFO; a regular file of that name would hold the plaintext.
   const seen = r.ageLs.split('\n').filter(Boolean);
   assert.ok(seen.length >= 3, 'age listing missing');
-  for (const e of seen) assert.ok(['.', '..', '.lock'].includes(e) || /\.check$/.test(e), `on disk while encrypting: ${e}`);
+  const allowed = ['dir .', 'dir ..', 'dir .lock'];
+  for (const e of seen) assert.ok(allowed.includes(e) || /^fifo \..*\.check$/.test(e), `on disk while encrypting: ${e}`);
+  assert.equal(seen.filter((e) => /^fifo /.test(e)).length, 1, `the FIFO is missing: ${seen.join(', ')}`);
   assert.match(r.stdout, /encrypted with age/);
 });
 

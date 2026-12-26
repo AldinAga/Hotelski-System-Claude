@@ -117,11 +117,16 @@ Check a copy by hand: `cd <backup dir>/<slug> && sha256sum -c <name>.sha256` (fo
 `restore-proof-hosted.sh <slug> --file <copy> [--identity -]` restores one copy into a scratch database
 `proof_…` inside the client's own postgres container and drops it afterwards. The live database is not touched
 and no container is created or stopped. It checks the sha256, decrypts (age) and decompresses on the stream, needs
-the pg_dump banner and closing line, and passes only when `schema_migrations` exists and has rows. It prints only
+the pg_dump banner and closing line, refuses a dump with `\connect` (or any other psql meta-command) or
+`CREATE`/`DROP DATABASE` before that line reaches psql, and passes only when `schema_migrations` exists and has
+rows. psql errors are counted, never written to disk or shown. It prints only
 numbers (rows of `schema_migrations`, number of tables). Any failure exits non-zero with
 `RESTORE PROOF FAILED <slug>` as the last stderr line.
 
-Once a month per client, and after any change of the key or of the backup script:
+Run it the first time RIGHT AFTER the first encrypted copy of each client: with a wrong public key in the
+recipients file every night writes a copy nobody can decrypt, and after 14 nights rotation has removed the last
+copy from before. After that,
+once a month per client, and after any change of the keys or of the backup script:
 
 1. Pick the newest copy: `ls -1 <backup dir>/<slug>/ | grep -E 'Z\.sql\.gz(\.age)?$' | tail -n 1`. The scratch
    database lives on the client's live postgres volume, and a full volume stops the live database too. Compare
@@ -163,12 +168,14 @@ stopping its api and web is the operator's call. `C` stands for
    C exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" hotel_restore'
    ```
    Then decrypt on the stream, the private key piped over ssh from the owner's computer (the plaintext never
-   lands on the VPS disk):
+   lands on the VPS disk). Give the FULL path of the copy from step 1. `set -o pipefail` is required: without it
+   a failed `age` or `gunzip` feeds psql an empty input, and psql reports success. The remote login shell
+   must be bash (`set -o pipefail` is not in every `sh`).
    ```
-   ssh <vps> 'cd <hotel dir> && age -d -i - <copy>.sql.gz.age | gunzip -c | docker compose -f docker-compose.hosted.yml --env-file <slug>.env exec -T postgres sh -c '"'"'psql -U "$POSTGRES_USER" -d hotel_restore -X -q -v ON_ERROR_STOP=1 --single-transaction'"'"'' < <private key file>
+   ssh <vps> 'set -o pipefail; cd <hotel dir> && age -d -i - <private dir>/<copy>.sql.gz.age | gunzip -c | docker compose -f docker-compose.hosted.yml --env-file <slug>.env exec -T postgres sh -c '"'"'psql -U "$POSTGRES_USER" -d hotel_restore -X -q -v ON_ERROR_STOP=1 --single-transaction'"'"'; echo "exit $?"' < <private key file>
    ```
-   An old plain `.sql.gz` copy needs no key:
-   `gunzip -c <copy>.sql.gz | C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d hotel_restore -X -q -v ON_ERROR_STOP=1 --single-transaction'`.
+   Go on only when it prints `exit 0`. An old plain `.sql.gz` copy needs no key, on the VPS in bash:
+   `set -o pipefail; gunzip -c <private dir>/<copy>.sql.gz | C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d hotel_restore -X -q -v ON_ERROR_STOP=1 --single-transaction'; echo "exit $?"`.
    Any error stops the restore and leaves `hotel_restore` incomplete. Drop it (`dropdb`) and look at the error.
 5. Look at it: `C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d hotel_restore -c "SELECT count(*) FROM schema_migrations"'`
    must show rows. Count the rows of a table the client uses every day too.

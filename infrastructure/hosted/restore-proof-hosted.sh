@@ -18,9 +18,11 @@
 #   - the copy matches its sha256;
 #   - decryption (age), decompression and the restore (psql, ON_ERROR_STOP) all succeed, and the dump has
 #     the pg_dump banner and its closing line (checked on the stream; no plaintext is written to disk);
+#   - the dump holds no \connect or other psql meta-command and no CREATE/DROP DATABASE (a filter ahead
+#     of psql stops at such a line before psql sees it);
 #   - schema_migrations exists in the restored database and has at least one row.
 # Only numbers are printed: the row count of schema_migrations and the number of tables. psql errors of
-# the restore are counted, not shown, because they can quote rows (guest data).
+# the restore are counted in the stream, never written to disk or shown, because they can quote guest rows.
 #
 # Everything goes through `docker exec` into the running container; no new container is created,
 # nothing is stopped or restarted. User and password come from the environment inside the container.
@@ -35,7 +37,7 @@ export LC_ALL=C
 DOCKER="${DOCKER:-docker}"
 AGE="${AGE:-age}"
 SLUG=""; FILE=""; IDENTITY=""; HAS_IDENTITY=0
-CONTAINER=""; TMPDB=""; CREATED=0; WORK=""; CHECK_PID=""
+CONTAINER=""; TMPDB=""; CREATED=0; WORK=""
 
 # SQL on stdin, run by psql inside the container in database $1 (never empty: no fallback to the live one).
 psql_in() {
@@ -47,7 +49,6 @@ scratch_ok() { printf '%s' "$1" | grep -Eq '^proof_[0-9]+_[0-9]+_[0-9a-f]{8}$'; 
 
 on_exit() {
   local rc=$?
-  if [ -n "$CHECK_PID" ]; then kill "$CHECK_PID" 2> /dev/null || true; fi
   if [ "$CREATED" = 1 ] && scratch_ok "$TMPDB"; then
     echo "DROP DATABASE IF EXISTS \"$TMPDB\" WITH (FORCE)" | psql_in postgres > /dev/null 2>&1 \
       || echo "restore-proof-hosted: could not drop scratch database $TMPDB; drop it by hand" >&2
@@ -109,7 +110,9 @@ CONTAINER="$FOUND"
 TMPDB="proof_$(date +%s)_$$_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 scratch_ok "$TMPDB" || fail "scratch name '$TMPDB' does not match the proof_ pattern"
 
-WORK="$(mktemp -d)"
+# Work dirs of runs killed more than a day ago (only this user's); they hold no data, only exit codes.
+find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'hotel-restoreproof.*' -user "$(id -u)" -mtime +0 -exec rm -rf {} + 2> /dev/null || true
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/hotel-restoreproof.XXXXXX")"
 CREATED=1
 echo "CREATE DATABASE \"$TMPDB\"" | psql_in postgres > /dev/null || fail "could not create scratch database $TMPDB"
 echo "restore-proof-hosted: restoring into scratch database $TMPDB"
@@ -120,19 +123,33 @@ plain() {
   if [ "$ENC" = 1 ]; then "$AGE" -d -i "$IDENTITY" "$FILE" | gzip -dc; else gzip -dc < "$FILE"; fi
 }
 
-mkfifo "$WORK/check"
-awk '/^-- PostgreSQL database dump$/ { head = 1 } /^-- PostgreSQL database dump complete$/ { tail = 1 } END { exit !(head && tail) }' < "$WORK/check" &
-CHECK_PID=$!
-RESTORE_OK=1
-plain | tee "$WORK/check" | psql_in "$TMPDB" > /dev/null 2> "$WORK/restore.err" || RESTORE_OK=0
-if [ "$RESTORE_OK" = 0 ]; then kill "$CHECK_PID" 2> /dev/null || true; fi
-COMPLETE=1
-wait "$CHECK_PID" 2> /dev/null || COMPLETE=0
-CHECK_PID=""
-if [ "$RESTORE_OK" = 0 ]; then
-  fail "decryption, decompression or the restore failed ($(grep -c . "$WORK/restore.err" || true) psql error lines, not shown: they can quote guest data)"
-fi
-[ "$COMPLETE" = 1 ] || fail "the copy is empty or incomplete (no pg_dump banner or closing line)"
+# Filter in the data path, ahead of psql. Outside COPY data it stops (exit 4) at a psql meta-command other
+# than pg_dump's own \restrict / \unrestrict (\connect, \c, \!, \i ...) and at CREATE/DROP DATABASE, BEFORE
+# that line reaches psql: whatever came earlier went only into the scratch database, which is dropped. A
+# plain pg_dump of one database (no -C) has none of them. At the end it needs the banner and the closing
+# line (exit 1). Inside COPY data a line may start with a backslash (\N is NULL), so that is skipped.
+sql_filter() {
+  awk '
+    incopy { if ($0 == "\\.") incopy = 0; print; next }
+    /^COPY .* FROM stdin;$/ { incopy = 1; print; next }
+    /^\\/ && !/^\\(restrict|unrestrict) / { bad = 1; exit 4 }
+    /^(CREATE|DROP) DATABASE / { bad = 1; exit 4 }
+    /^-- PostgreSQL database dump$/ { head = 1 }
+    /^-- PostgreSQL database dump complete$/ { tail = 1 }
+    { print }
+    END { if (bad) exit 4; if (!(head && tail)) exit 1 }
+  '
+}
+
+# stderr of the whole restore (psql errors can quote guest rows) is only counted, in the stream: it is never
+# written to disk or shown. The exit codes of the three stages go to a file that holds only numbers.
+ERRS="$( { set +e; plain | sql_filter | psql_in "$TMPDB" > /dev/null; echo "${PIPESTATUS[*]}" > "$WORK/rc"; } 2>&1 | grep -c . || true)"
+read -r RC_PLAIN RC_FILTER RC_PSQL < "$WORK/rc" || fail "the restore did not report its result"
+# awk's exit 4 is the refusal; 141 is SIGPIPE, the normal result upstream when a later stage stopped first.
+[ "$RC_FILTER" != 4 ] || fail "the copy holds \\connect, another psql meta-command or CREATE/DROP DATABASE; refused"
+case "$RC_PLAIN" in 0 | 141) ;; *) fail "decryption or decompression failed (wrong key or damaged copy)" ;; esac
+[ "$RC_PSQL" = 0 ] || fail "the restore failed (${ERRS:-0} error lines, not shown: they can quote guest data)"
+[ "$RC_FILTER" = 0 ] || fail "the copy is empty or incomplete (no pg_dump banner or closing line)"
 
 COUNTS="$(echo "SELECT (SELECT count(*) FROM schema_migrations) || '|' || (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE');" \
   | psql_in "$TMPDB" 2> /dev/null)" || fail "schema_migrations is missing in the restored copy"

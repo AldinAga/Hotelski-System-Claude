@@ -24,6 +24,9 @@ const AGE_HEADER = 'age-encryption.org/v1\nFAKE\n';
 // Made-up key material, assembled so a secret scanner does not read it as a key.
 const PRIVATE = ['AGE', 'SECRET', 'KEY', '1' + 'Q'.repeat(58)].join('-');
 
+// Fake docker: `exec` really runs the command it is given (sh -c '<script>' sh <arg>) with the container's
+// environment (POSTGRES_DB=hotel is the LIVE database) and the fake psql below first in PATH, so the
+// database name the script's own shell text expands to is what psql receives.
 const FAKE_DOCKER = [
   '#!/bin/sh',
   'echo "$*" >> "$FAKE_CALLS"',
@@ -32,23 +35,39 @@ const FAKE_DOCKER = [
   '  inspect) echo true ;;',
   '  exec)',
   '    shift; if [ "$1" = "-i" ]; then shift; fi',
-  '    shift; shift; shift',
-  '    db="$3"',
-  '    sql=$(cat)',
-  '    case "$sql" in',
-  '      *"PostgreSQL database dump"*)',
-  '        printf "%s\\n" "$sql" > "$FAKE_RESTORED"',
-  '        echo "restore $db" >> "$FAKE_SQL"',
-  '        if [ -n "$FAKE_RESTORE_ERR" ]; then echo "$FAKE_RESTORE_ERR" >&2; fi',
-  '        exit "${FAKE_RESTORE_EXIT:-0}" ;;',
-  '      *"CREATE DATABASE"*|*"DROP DATABASE"*) printf "%s\\n" "$sql" >> "$FAKE_SQL" ;;',
-  '      *schema_migrations*)',
-  '        echo "count $db" >> "$FAKE_SQL"',
-  '        if [ "$FAKE_MIG" = missing ]; then echo "ERROR: relation does not exist" >&2; exit 1; fi',
-  '        echo "${FAKE_MIG}|4" ;;',
-  '      *) echo "unexpected sql" >&2; exit 98 ;;',
-  '    esac ;;',
+  '    shift',
+  '    exec env POSTGRES_USER=hotel POSTGRES_DB=hotel PATH="$FAKE_INNER:$PATH" "$@" ;;',
   '  *) echo "unexpected docker $*" >&2; exit 99 ;;',
+  'esac',
+  '',
+].join('\n');
+
+// Fake psql inside the "container": takes the database from its real -d argument. Only a proof_* database,
+// or the maintenance database postgres for CREATE/DROP of a proof_* name, is allowed; anything else (the
+// live database above all) is logged as VIOLATION and fails.
+const FAKE_PSQL = [
+  '#!/bin/sh',
+  'db=""; prev=""',
+  'for a in "$@"; do if [ "$prev" = "-d" ]; then db="$a"; fi; prev="$a"; done',
+  'sql=$(cat)',
+  'case "$db" in',
+  '  proof_*) ;;',
+  '  postgres) case "$sql" in "CREATE DATABASE \\"proof_"*|"DROP DATABASE IF EXISTS \\"proof_"*) ;; *) echo "VIOLATION $db" >> "$FAKE_SQL"; exit 1 ;; esac ;;',
+  '  *) echo "VIOLATION $db" >> "$FAKE_SQL"; echo "refused" >&2; exit 1 ;;',
+  'esac',
+  'case "$sql" in',
+  '  "") echo "empty $db" >> "$FAKE_SQL" ;;',
+  '  *"PostgreSQL database dump"*)',
+  '    printf "%s\\n" "$sql" > "$FAKE_RESTORED"',
+  '    echo "restore $db" >> "$FAKE_SQL"',
+  '    if [ -n "$FAKE_RESTORE_ERR" ]; then echo "$FAKE_RESTORE_ERR" >&2; fi',
+  '    exit "${FAKE_RESTORE_EXIT:-0}" ;;',
+  '  *"CREATE DATABASE"*|*"DROP DATABASE"*) printf "%s\\n" "$sql" >> "$FAKE_SQL" ;;',
+  '  *schema_migrations*)',
+  '    echo "count $db" >> "$FAKE_SQL"',
+  '    if [ "$FAKE_MIG" = missing ]; then echo "ERROR: relation does not exist" >&2; exit 1; fi',
+  '    echo "${FAKE_MIG}|4" ;;',
+  '  *) echo "unexpected sql" >&2; exit 98 ;;',
   'esac',
   '',
 ].join('\n');
@@ -70,10 +89,14 @@ function setup({ dump = DUMP, encrypted = false, mig = '7' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hosted-proof-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
+  const inner = join(dir, 'inner');
+  mkdirSync(inner);
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
   writeFileSync(join(bin, 'age'), FAKE_AGE);
+  writeFileSync(join(inner, 'psql'), FAKE_PSQL);
   chmodSync(join(bin, 'docker'), 0o755);
   chmodSync(join(bin, 'age'), 0o755);
+  chmodSync(join(inner, 'psql'), 0o755);
   for (const f of ['calls.log', 'sql.log', 'age.log']) writeFileSync(join(dir, f), '');
   const copiesDir = join(dir, 'copies');
   mkdirSync(copiesDir, { mode: 0o700 });
@@ -82,8 +105,8 @@ function setup({ dump = DUMP, encrypted = false, mig = '7' } = {}) {
   const file = join(copiesDir, name);
   writeFileSync(file, body);
   writeFileSync(`${file}.sha256`, `${createHash('sha256').update(body).digest('hex')}  ${name}\n`);
-  const run = (args, { input, env: extra = {} } = {}) => {
-    const r = spawnSync('bash', [script, ...args], {
+  const run = (args, { input, env: extra = {}, scriptPath = script } = {}) => {
+    const r = spawnSync('bash', [scriptPath, ...args], {
       encoding: 'utf8',
       input,
       timeout: 20000,
@@ -91,6 +114,7 @@ function setup({ dump = DUMP, encrypted = false, mig = '7' } = {}) {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         FAKE_CALLS: join(dir, 'calls.log'),
+        FAKE_INNER: inner,
         FAKE_SQL: join(dir, 'sql.log'),
         FAKE_RESTORED: join(dir, 'restored.sql'),
         FAKE_AGE_CALLS: join(dir, 'age.log'),
@@ -121,6 +145,7 @@ function scratchOnly(r) {
   const [db] = r.created;
   assert.match(db, /^proof_\d+_\d+_[0-9a-f]{8}$/);
   assert.deepEqual(r.dropped, [db], 'only the scratch database may be dropped, and it must be');
+  assert.doesNotMatch(r.sql, /VIOLATION/, 'psql was pointed at a database other than the scratch one');
   for (const l of r.sql.split('\n').filter((x) => /^(restore|count) /.test(x))) assert.equal(l.split(' ')[1], db, l);
   assert.ok(!r.calls.split('\n').some((l) => /^(run|stop|restart|rm|start|create) /.test(l)), 'a container was created or changed');
   return db;
@@ -227,12 +252,69 @@ test('restore-proof-hosted.sh: a copy cut off before its closing line fails', { 
   scratchOnly(r);
 });
 
+// The mutation is applied here, to a copy of the script: psql_in pointed at the container's own $POSTGRES_DB
+// (the live database) instead of its argument. The fake psql sees the real -d value and must refuse it.
+test('restore-proof-hosted.sh: a psql_in that targets $POSTGRES_DB (the live database) is caught', { skip }, () => {
+  const { dir, file, run } = setup();
+  const original = readFileSync(script, 'utf8');
+  const mutated = original.replace('-d "$1" -X -q -At', '-d "$POSTGRES_DB" -X -q -At');
+  assert.notEqual(mutated, original, 'the mutation did not apply: psql_in changed shape');
+  const copy = join(dir, 'mutated.sh');
+  writeFileSync(copy, mutated);
+  const r = run(['acme', '--file', file], { scriptPath: copy });
+  assert.notEqual(r.status, 0, 'a restore into the live database passed');
+  assert.match(r.sql, /^VIOLATION hotel$/m);
+  // And the real script never trips it (fresh logs; the same check is in scratchOnly for every other test).
+  const fresh = setup();
+  const ok = fresh.run(['acme', '--file', fresh.file]);
+  assert.equal(ok.status, 0, ok.out);
+  assert.doesNotMatch(ok.sql, /VIOLATION/);
+});
+
+// Intended mutation (not run): drop the meta-command rule from sql_filter; \connect then reaches psql and this fails.
+test('restore-proof-hosted.sh: a dump with \\connect is refused, and the line never reaches psql', { skip }, () => {
+  const { file, run } = setup({
+    dump: '--\n-- PostgreSQL database dump\n--\nCREATE TABLE guest (name text);\n\\connect hotel\nDROP TABLE guest;\n--\n-- PostgreSQL database dump complete\n--\n',
+  });
+  const r = run(['acme', '--file', file]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /refused/);
+  assert.match(r.stderr, /RESTORE PROOF FAILED acme\s*$/);
+  assert.ok(!(r.restored ?? '').includes('\\connect'), 'psql received \\connect');
+  assert.ok(!(r.restored ?? '').includes('DROP TABLE'), 'psql received what came after \\connect');
+  scratchOnly(r);
+});
+
+// Intended mutation (not run): drop the CREATE/DROP DATABASE rule from sql_filter; this fails.
+test('restore-proof-hosted.sh: a dump with DROP DATABASE or CREATE DATABASE is refused', { skip }, () => {
+  for (const line of ['DROP DATABASE hotel;', 'CREATE DATABASE other;']) {
+    const { file, run } = setup({
+      dump: `--\n-- PostgreSQL database dump\n--\n${line}\n--\n-- PostgreSQL database dump complete\n--\n`,
+    });
+    const r = run(['acme', '--file', file]);
+    assert.notEqual(r.status, 0, line);
+    assert.match(r.stderr, /refused/, line);
+    assert.ok(!(r.restored ?? '').includes(line), `psql received ${line}`);
+  }
+});
+
+// Intended mutation (not run): drop the COPY-block skip from sql_filter; the \N row is then refused and this fails.
+test('restore-proof-hosted.sh: COPY data that starts with a backslash (NULL) is not mistaken for a meta-command', { skip }, () => {
+  const dump =
+    '--\n-- PostgreSQL database dump\n--\n\\restrict k1\nCREATE TABLE guest (name text, note text);\n' +
+    'COPY public.guest (name, note) FROM stdin;\n\\N\tnote\n\\.\n\\unrestrict k1\n--\n-- PostgreSQL database dump complete\n--\n';
+  const { file, run } = setup({ dump });
+  const r = run(['acme', '--file', file]);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.restored, dump);
+});
+
 // Intended mutation (not run): print `head -n 3` of the psql errors as infrastructure/nas/restore-proof.sh does; the guest name then shows and this fails.
 test('restore-proof-hosted.sh: a failed restore reports a count of psql errors, never their text', { skip }, () => {
   const { file, run } = setup();
   const r = run(['acme', '--file', file], { env: { FAKE_RESTORE_EXIT: '3', FAKE_RESTORE_ERR: `ERROR: bad row ('${GUEST}')` } });
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /1 psql error lines, not shown/);
+  assert.match(r.stderr, /1 error lines, not shown/);
   assert.ok(!r.out.includes(GUEST), 'guest data printed');
   scratchOnly(r);
 });
