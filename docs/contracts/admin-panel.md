@@ -37,6 +37,10 @@ Svi pozivi hotela idu sa `redirect: 'error'` (3xx ne prenosi aktivacioni kod ni 
   Hotel pravi par ključeva lokalno; privatni ključ se čuva šifrovan (`HOTEL_SECRET_KEY`).
 - Odgovor 200: `{ installationId, license: <potpisan envelope>, keySet: <potpisan key set> }`.
 - Kod je jednokratan: ponovna aktivacija istim kodom je odbijena. Admin Panel ograničava pokušaje po IP-u.
+- Kod nastaje samo uz novu instalaciju (`pending`); aktivna instalacija ga ne prima (409 `installation_not_pending`, Admin
+  Panel `origin/master` `installations.service.ts`, `activate`). Podešena instalacija (izgubljen `HOTEL_SECRET_KEY`, baza bez
+  reda licence) se zato aktivira kao nova instalacija iste pretplate, sa novim `installationId`, kroz
+  `dist/licensing/reactivate-cli.js` (postupak: `docs/licenca-pustanje-u-rad.md`, odeljak 4). Od Admin Panela se ništa ne traži.
 - Odbijanje 4xx sa `{ code }` hotel vraća kao `422 activation_refused` sa `parentCode` i `parentStatus`; mrežna greška ili
   5xx je `503 central_admin_unavailable` (kod je verovatno još važeći).
 - Hotel proverava `product === 'hotel'` u licenci, i lanac ključeva od `HOTEL_ROOT_KEYSET` (vidi `/v1/keys`).

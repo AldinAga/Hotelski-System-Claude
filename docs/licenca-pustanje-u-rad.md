@@ -80,14 +80,14 @@ Ovaj test nisam pokretao; ponašanje je iz `docs/contracts/admin-panel.md`.
 | Aktivacija 422 `activation_refused` (`parentCode`) | Centralni admin je odbio kod: već iskorišćen ili pogrešan | novi aktivacioni kod iz Centralnog admina |
 | Aktivacija 503 `central_admin_unavailable` | centar nedostupan; kod je verovatno još važeći | ponoviti kasnije |
 | Aktivacija 422 `activation_rejected` (`wrong_product` i drugi) | dobijena licenca nije prošla proveru, ništa nije sačuvano | kod mora biti za proizvod `hotel`; inače podrška |
-| 409 `already_activated` | instalacija je već aktivirana | ništa, kod se ne ponavlja |
+| 409 `already_activated` | instalacija je već aktivirana | ništa, kod se ne ponavlja. Ako je ključ izgubljen: odeljak 4 |
 | `INVALID` `clock_rollback` | sat servera je pomeren unazad | ispraviti vreme (NTP). Sa vezom prolazi kad stigne sveže potpisana licenca, rok „oko sat" nije potvrđen; ako ostane, podrška |
 | `INVALID` `expired_keyset` | isteklo poverenje u skup ključeva, noviji nije stigao | proveriti vezu sa centrom, hotel sam traži noviji skup; ako ostane, podrška |
 | `INVALID` `unknown_key` | licenca potpisana ključem koji instalacija ne poznaje | hotel sam traži ključeve; ako ostane, podrška. Da li je uzrok pogrešan `HOTEL_ROOT_KEYSET`: nepotvrđeno |
 | `INVALID` `wrong_product` | licenca nije za proizvod `hotel` | podrška |
 | `INVALID` `licensing_not_configured` | `HOTEL_ROOT_KEYSET` nedostaje | upisati, restart |
 | `INVALID` bez poznatog razloga (npr. `memory_corrupt`) | ekran piše opštu poruku | podrška |
-| Poslednji kontakt star, licenca se ne obnavlja | nema `CENTRAL_ADMIN_URL`, ili se `HOTEL_SECRET_KEY` ne poklapa (log: „The installation key cannot be opened") | vratiti pravu vrednost; kako se oporavlja izgubljen ključ: nepotvrđeno |
+| Poslednji kontakt star, licenca se ne obnavlja | nema `CENTRAL_ADMIN_URL`, ili se `HOTEL_SECRET_KEY` ne poklapa (log: „The installation key cannot be opened") | vratiti pravu vrednost; izgubljen ključ: odeljak 4 |
 | `GRACE` | licenca je istekla, sve radi do `graceUntil` | produžiti pretplatu; hotel traži obnovu posle polovine trajanja licence |
 | Istekla (`EXPIRED`), `safe_mode` | posle `graceUntil` rade pregled, odjava gostiju, naplata, računi, zatvaranje dana i izveštaji; nove rezervacije, prijave, zaduženja i podešavanja ne rade | produžiti pretplatu |
 | Istekla, `hard_lock` | ne radi ništa osim prijave i obaveštenja | produžiti pretplatu |
@@ -100,6 +100,43 @@ Ovaj test nisam pokretao; ponašanje je iz `docs/contracts/admin-panel.md`.
 | Hub `/health` 503 `credential_refused` | Centralni admin odbija `HUB_CENTRAL_ADMIN_TOKEN` (401/403) | ispraviti token, restart `hub-api` |
 | Hub `/health` 503 `licence_never_verified` duže od 10 min | pogrešan `HUB_ROOT_KEYSET`, sat servera, pogrešna adresa ili centar bez potpisane provere; razlog je u `adminPanel.message` i u logu | ispraviti, restart `hub-api`; ne menjati bazu ručno |
 | Hub `/health` 200 sa `adminPanel` | centar ne odgovara ili odbija potpis; tenanti drže poslednje provereno stanje do `graceUntil` | pročitati `message` |
+
+## 4. Ponovna aktivacija podešene instalacije
+
+Kada: `HOTEL_SECRET_KEY` je izgubljen ili promenjen, a stara vrednost ne može da se vrati (log „The installation key
+cannot be opened", heartbeat i obnova staju, licenca prelazi u `GRACE` pa `EXPIRED`), ili je baza vraćena bez reda
+`installation_licence`. Posle potvrde TOTP-a `/aktivacija` je 410, pa ovo ide komandom u kontejneru API-ja. Ako stara
+vrednost ključa postoji, vratite nju: ista instalacija nastavlja, bez novog koda i bez novog uparivanja sa hubom.
+
+Centralni admin ne izdaje nov kod za postojeću instalaciju. Kod nastaje samo uz novu instalaciju u stanju `pending`,
+važi jednom i do roka, a aktivna instalacija kod ne prima (`installation_not_pending`). Ponovna aktivacija je zato nova
+instalacija u istoj pretplati, sa novim ID-jem instalacije.
+
+1. **Vlasnik, Centralni admin.** Opozovite staru instalaciju (njen ključ je izgubljen, a opozvana oslobađa mesto u limitu
+   `installations`). U istoj pretplati napravite novu instalaciju i uzmite njen aktivacioni kod.
+2. **Operater, samo ako se ključ menja.** Nova nasumična vrednost `HOTEL_SECRET_KEY` u env fajlu (vrednost se ne ispisuje),
+   pa deploy (staging `bash infrastructure/nas/deploy.sh`). `docker exec` vidi okruženje kontejnera, ne env fajl, pa
+   komanda iz koraka 5 bez ovoga radi sa starim ključem.
+3. **Operater, kopija baze.** Pre brisanja, na hostu:
+   `umask 077; docker exec hotel-postgres-claude sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' | gzip > <direktorijum kopija>/pre-reaktivacije.sql.gz`.
+   Proverite da fajl nije prazan.
+4. **Operater, samo ako red postoji.** Komanda iz koraka 5 ništa ne briše: dok red postoji odgovara `already_activated`,
+   centar ne zove i kod ostaje nepotrošen. Brisanje:
+   `docker exec hotel-postgres-claude sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM installation_licence"'`.
+   Sa redom odlaze i šifrovani ključ, brojač heartbeat-a, cilj ažuriranja i oznaka opoziva stare instalacije; nova
+   instalacija počinje od nule. Korisnici, sesije i podaci hotela ostaju.
+5. **Operater, aktivacija.** `docker exec -i hotel-api-claude node dist/licensing/reactivate-cli.js --code-stdin`, nalepite kod,
+   Enter, pa Ctrl-D. Bez `-i` kod ne stiže. `--code <kod>` takođe radi, ali kod ostaje u istoriji shell-a. Komanda odbija
+   (izlaz 1) kad prvo podešavanje nije završeno, kad `HOTEL_SECRET_KEY` nedostaje ili nije ispravan, kad produkciona
+   provera pri startu ne prolazi i kad red iz koraka 4 postoji. Odbijanje centra navodi samo njegov kod
+   (`activation_code_unknown`, `activation_code_used`, `subscription_not_live`, `installation_not_pending`). Uspeh ispisuje
+   ID nove instalacije, stanje licence i rokove; kod, ključ i odgovor centra se nikad ne ispisuju. Audit: `installation.activate`.
+6. **Restart API-ja.** API koji radi drži staro stanje u memoriji dok se ne pokrene ponovo: `docker restart hotel-api-claude`,
+   u vreme koje vlasnik odobri (Container Manager za zaustavljanje šalje obaveštenje).
+7. **Provera.** `GET /licence`: `activated: true`, `state: "VALID"`, moduli plana. Ekran `/podesavanja/licenca` pokazuje
+   nov ID instalacije, a Centralni admin heartbeat nove instalacije u roku od 5 min.
+8. **Hub.** Hub novu instalaciju ne poznaje (potpisan `none`, a kredencijal huba je šifrovan starim ključem): 
+   `docker exec hotel-hub-api-claude node dist/tenants/tenant-cli.js rotate-code --slug <slug>`, pa u recepciji `/podesavanja/hub` ponovo „Upari".
 
 Nepotvrđeno u ovom vodiču: gde se u Centralnom adminu vidi ID klijenta, imena kontejnera u `infrastructure/hosted` (ovde su imena iz `docker-compose.yml`), i da li je ijedan
 korak izvršen na živom sistemu.
