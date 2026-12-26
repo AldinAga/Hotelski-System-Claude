@@ -21,7 +21,7 @@ import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
 // through" means the handler answered (no licence refusal, not 401, no 5xx), as in licence-states.
 //
 // NOT ASSERTED, on purpose: stay.check_out (and the other three H actions) under suspension, cancellation and
-// revocation is an open question of the owner (docs/contracts/admin-panel.md). Check-out is not touched under those
+// revocation stays as it was by the owner's confirmed decision of 2026-12-26 (docs/contracts/admin-panel.md). Check-out is not touched under those
 // three at all. The other three H actions are pinned there as CURRENT BEHAVIOUR only (they equal what
 // licence-states.e2e-spec.ts and licence-revoked.e2e-spec.ts already pin); a decision of the owner changes these
 // lines together with those specs.
@@ -159,7 +159,7 @@ describe('the lifecycle of a licence on one hotel (e2e)', () => {
 
   /**
    * One representative of each class against `want`. house: the three H actions that are not check-out; checkOut: that
-   * one, or 'skip' where it is the owner's open question. R must be 200 and W must be 2xx where the licence lets them in.
+   * one, or 'skip' where it is left as it was by the owner's decision. R must be 200 and W must be 2xx where the licence lets them in.
    */
   async function routes(want: { read: Want; work: Want; house: Want; checkOut: Want | 'skip' }): Promise<void> {
     await openRoutesAnswer();

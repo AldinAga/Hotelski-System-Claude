@@ -305,7 +305,7 @@ const SCENARIOS: Scenario[] = [
   // The library evaluates a suspended or cancelled subscription as EXPIRED at once, but "reading stays after expiry"
   // is for a real expiry only: the guard locks every licensed route with licence_suspended. The in-house actions
   // (check-out, payment, documents, closing the day) keep what they had (H): the expiry_mode decides, as before.
-  // Open question for the owner: docs/contracts/admin-panel.md.
+  // Decision confirmed by the owner on 2026-12-26: docs/contracts/admin-panel.md.
   { name: 'suspended subscription, expiry_mode safe_mode', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: null, prepare: (fd) => suspended(fd, 'safe_mode') },
   { name: 'suspended subscription, expiry_mode hard_lock', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: 'expired_hard_lock', prepare: (fd) => suspended(fd, 'hard_lock') },
   { name: 'cancelled subscription, expiry_mode safe_mode', state: 'EXPIRED', S: 'licence_suspended', B: 'licence_suspended', H: null, prepare: (fd) => suspended(fd, 'safe_mode', 'cancelled') },
