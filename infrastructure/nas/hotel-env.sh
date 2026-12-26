@@ -19,6 +19,9 @@
 #   HUB_WEB_INTERNAL_URL
 #                      http://hotel-hub-web-claude:3000 (the hub calls its
 #                      /internal/revalidate there, inside hotel-network-claude)
+#   HUB_ROOT_KEYSET, HUB_CENTRAL_ADMIN_URL, HUB_CENTRAL_ADMIN_TOKEN
+#                      NOT generated: the owner adds them. Missing ones get a
+#                      commented placeholder once and a WARNING naming the keys.
 #
 # A key that is already present is never rewritten; a key whose line has an
 # empty value stops the script (see has/blank below). No value is ever printed:
@@ -26,7 +29,7 @@
 set -euo pipefail
 umask 077
 
-F=/volume1/ci/hotel/hotel.env
+F="${HOTEL_ENV_FILE:-/volume1/ci/hotel/hotel.env}" # override: scripts/hotel-env.test.mjs
 KEYS_URL=http://192.168.1.199:4100/v1/keys
 
 if [ ! -f "$F" ]; then
@@ -151,6 +154,29 @@ if has HUB_WEB_INTERNAL_URL; then
 else
   printf 'HUB_WEB_INTERNAL_URL=http://hotel-hub-web-claude:3000\n' >> "$F"
   echo "   HUB_WEB_INTERNAL_URL added"
+fi
+
+# Values the owner supplies; this script never invents them. The hub starts without
+# them (compose passes an empty string) but tenant licence checks stay "not
+# configured" (/health 503). A commented placeholder is written once so the owner
+# sees the name; every deploy warns with the names only.
+#   HUB_ROOT_KEYSET          base64 of the Admin Panel's signed key set (public keys)
+#   HUB_CENTRAL_ADMIN_URL    Admin Panel address (staging address: CLAUDE.md)
+#   HUB_CENTRAL_ADMIN_TOKEN  hosted_service token for product hotel
+missing=""
+for k in HUB_ROOT_KEYSET HUB_CENTRAL_ADMIN_URL HUB_CENTRAL_ADMIN_TOKEN; do
+  if has "$k"; then
+    echo "   $k present, kept"
+    continue
+  fi
+  missing="$missing $k"
+  if ! grep -q "^#* *$k=" "$F"; then
+    # Bare "# KEY=": uncommenting it by hand gives an empty value, never text.
+    printf '# Owner fills in the next line (remove the #, add the value after =)\n# %s=\n' "$k" >> "$F"
+  fi
+done
+if [ -n "$missing" ]; then
+  echo "   WARNING: the owner must add to $F (hub licence check stays off until then):$missing" >&2
 fi
 
 chmod 600 "$F"
