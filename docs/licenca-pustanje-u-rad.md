@@ -122,21 +122,37 @@ vraćanje stare vrednosti ključa uvek prvi izbor.
    Samo ako nova instalacija ne može da se napravi zbog limita `installations` (409 `installation_limit`), opozovite
    staru prvo (opozvana oslobađa mesto) i računajte da je hub zatvoren do koraka 8.
 2. **Operater, samo ako se ključ menja.** Nova nasumična vrednost `HOTEL_SECRET_KEY` u env fajlu (vrednost se ne ispisuje),
-   pa deploy (staging `bash infrastructure/nas/deploy.sh`). `docker exec` vidi okruženje kontejnera, ne env fajl, pa
-   komanda iz koraka 5 bez ovoga radi sa starim ključem.
-3. **Operater, kopija baze.** Pre brisanja, na hostu:
-   `umask 077; docker exec hotel-postgres-claude sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' | gzip > <direktorijum kopija>/pre-reaktivacije.sql.gz`.
-   Proverite da fajl nije prazan.
+   pa ponovo podignite samo `api` (web ostaje kako radi; `deploy.sh` bi dok recepcija radi na 4202 pokušao i `web`):
+   `/usr/local/bin/docker compose -f /volume1/ci/hotel/deploy/infrastructure/docker/docker-compose.yml --env-file /volume1/ci/hotel/hotel.env up -d --no-deps --wait api`.
+   Compose vidi promenjeno okruženje i pravi `hotel-api-claude` ponovo. `docker exec` vidi okruženje kontejnera, ne env
+   fajl, pa komanda iz koraka 5 bez ovoga radi sa starim ključem.
+3. **Operater, kopija reda licence.** Pre brisanja, na NAS-u, izvoz samo te tabele:
+   ```
+   umask 077
+   F=/volume1/ci/hotel/backup/installation_licence-pre-reaktivacije.sql
+   docker exec hotel-postgres-claude sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only -t installation_licence' > "$F"
+   grep -q 'COPY public.installation_licence' "$F" && tail -n 5 "$F" | grep -q 'PostgreSQL database dump complete' && echo 'kopija u redu'
+   ```
+   Bez ispisa `kopija u redu` ne idite dalje: prazan ili prekinut izvoz takođe napravi fajl. Ime ne završava na `.sql.gz`, pa ga
+   čišćenje `backup-db.sh` (zadržava 3 najnovija `*.sql.gz`) ne briše. Fajl sadrži šifrovan ključ instalacije; čuva se kao
+   ostale kopije baze.
+   **Vraćanje** (npr. stara vrednost ključa ipak nađena, a nova aktivacija nije urađena ili se odbacuje), pa restart API-ja
+   iz koraka 6:
+   `{ echo 'DELETE FROM installation_licence;'; cat "$F"; } | docker exec -i hotel-postgres-claude sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --single-transaction -v ON_ERROR_STOP=1'`.
+   Sve ide u jednoj transakciji: greška ostavlja tabelu kakva je bila.
 4. **Operater, samo ako red postoji.** Komanda iz koraka 5 ništa ne briše: dok red postoji odgovara `already_activated`,
    centar ne zove i kod ostaje nepotrošen. Brisanje:
    `docker exec hotel-postgres-claude sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM installation_licence"'`.
    Sa redom odlaze i šifrovani ključ, brojač heartbeat-a, cilj ažuriranja i oznaka opoziva stare instalacije; nova
    instalacija počinje od nule. Korisnici, sesije i podaci hotela ostaju.
 5. **Operater, aktivacija.** `docker exec -i hotel-api-claude node dist/licensing/reactivate-cli.js --code-stdin`, nalepite kod,
-   Enter, pa Ctrl-D. Bez `-i` kod ne stiže. `--code <kod>` takođe radi, ali kod ostaje u istoriji shell-a. Komanda odbija
-   (izlaz 1) kad prvo podešavanje nije završeno, kad `HOTEL_SECRET_KEY` nedostaje ili nije ispravan, kad produkciona
-   provera pri startu ne prolazi i kad red iz koraka 4 postoji. Odbijanje centra navodi samo njegov kod
-   (`activation_code_unknown`, `activation_code_used`, `subscription_not_live`, `installation_not_pending`). Uspeh ispisuje
+   Enter, pa Ctrl-D. Ovo je podrazumevani način. Bez `-i` kod ne stiže. `--code <kod>` je samo rezerva: kod se tada vidi u
+   listi procesa (`ps`) na NAS-u i u kontejneru dok komanda radi, i ostaje u istoriji shell-a.
+   Izlazni kodovi: **0** aktivirano; **1** ništa nije upisano (prvo podešavanje nije završeno, `HOTEL_SECRET_KEY`
+   nedostaje ili nije ispravan, produkciona provera pri startu ne prolazi, red iz koraka 4 postoji, ili je centar odbio
+   kod, navodeći samo njegov kod: `activation_code_unknown`, `activation_code_used`, `subscription_not_live`,
+   `installation_not_pending`); **2** pogrešni argumenti (usage); **3** aktivacija je upisana (red postoji, kod je
+   potrošen), ali čitanje stanja posle nje nije uspelo: ne ponavljajte komandu, idite na korake 6 i 7. Uspeh ispisuje
    ID nove instalacije, stanje licence i rokove; kod, ključ i odgovor centra se nikad ne ispisuju. Audit: `installation.activate`.
 6. **Restart API-ja.** API koji radi drži staro stanje u memoriji dok se ne pokrene ponovo: `docker restart hotel-api-claude`,
    u vreme koje vlasnik odobri (Container Manager za zaustavljanje šalje obaveštenje).

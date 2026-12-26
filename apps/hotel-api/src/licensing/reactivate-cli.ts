@@ -17,12 +17,15 @@ import { loadLicensingConfig } from './licensing.config';
 // restored without its licence row). Procedure: docs/licenca-pustanje-u-rad.md,
 // "Ponovna aktivacija podešene instalacije". Run inside the API container:
 //   docker exec -i hotel-api-claude node dist/licensing/reactivate-cli.js --code-stdin
+// (--code <kod> is the fallback only: the code then shows in the process list and the shell history.)
 // The code is a NEW one: the Admin Panel accepts a code only for a pending
 // installation, once. Nothing is deleted here: an existing installation_licence
 // row makes the activation 409 already_activated before the centre is called.
 // Prints the outcome only, never the code, a key or the centre's response.
 
-const USAGE = 'usage: reactivate-cli (--code <aktivacioni kod> | --code-stdin)';
+const USAGE =
+  'usage: reactivate-cli (--code-stdin | --code <aktivacioni kod>)  ' +
+  '[izlaz: 0 aktivirano, 1 ništa nije upisano, 2 argumenti, 3 upisano ali stanje nije pročitano]';
 const PROCEDURE = 'docs/licenca-pustanje-u-rad.md, „Ponovna aktivacija podešene instalacije"';
 
 export interface ReactivateDeps {
@@ -98,13 +101,22 @@ export async function reactivateCli(
     return 1;
   }
 
-  const licence = new LicenceService(store, config);
-  await licence.reload();
-  const s = licence.snapshot();
-  await licence.idle();
-  const record = await store.get();
-  out(`aktivirano: instalacija ${record?.installationId ?? '?'}`);
-  out(`licenca: ${s.state}${s.validUntil ? `, važi do ${s.validUntil}` : ''}${s.graceUntil ? `, grace do ${s.graceUntil}` : ''}`);
+  // The activation is committed from here on: a failure below must not read as "nothing happened".
+  try {
+    const licence = new LicenceService(store, config);
+    await licence.reload();
+    const s = licence.snapshot();
+    await licence.idle();
+    const record = await store.get();
+    out(`aktivirano: instalacija ${record?.installationId ?? '?'}`);
+    out(`licenca: ${s.state}${s.validUntil ? `, važi do ${s.validUntil}` : ''}${s.graceUntil ? `, grace do ${s.graceUntil}` : ''}`);
+  } catch (e) {
+    err(
+      `Aktivacija je upisana (red installation_licence postoji, kod je potrošen), ali stanje posle nje nije pročitano ` +
+        `(${(e as Error)?.name ?? 'unknown'}). Ne ponavljajte komandu: restartujte hotel-api-claude i proverite GET /licence.`,
+    );
+    return 3;
+  }
   out('Restartujte hotel-api-claude da API učita novu licencu, pa proverite GET /licence.');
   return 0;
 }

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { seedUser } from '../../test/auth-helpers';
 import { createTestDb, type TestDb } from '../../test/db';
 import { startFakeCentralAdmin, type FakeCentralAdmin } from '../../test/fake-central-admin';
+import { LicenceService } from './licence.service';
 import { reactivateCli } from './reactivate-cli';
 
 // Every mutation note below is written, not mutation-verified (no test run on this machine).
@@ -163,6 +164,26 @@ describe('reactivate CLI (activation of an installation whose setup is done)', (
     expect(err[0]).toContain('activation_code_unknown');
     expect(err[0]).toContain('HTTP 404');
     expect(out).toEqual([]);
+    expect(everything()).not.toContain(code);
+  });
+
+  // Mutation: move the post-activation reads out of their try (or return 1 there) and the failure reads as
+  // "nothing written": the exit code is no longer 3 and the message no longer says the row exists.
+  it('exits 3 and says the activation is stored when reading the state afterwards fails', async () => {
+    await seedUser(t, 'owner');
+    const code = fake.issueCode();
+    const reload = jest.spyOn(LicenceService.prototype, 'reload').mockRejectedValue(new Error(`boom ${code}`));
+    try {
+      expect(await run(['--code', code])).toBe(3);
+    } finally {
+      reload.mockRestore();
+    }
+
+    expect(activations()).toHaveLength(1);
+    expect((await t.pool.query('SELECT 1 FROM installation_licence')).rows).toHaveLength(1);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toContain('Aktivacija je upisana');
+    expect(err[0]).toContain('GET /licence');
     expect(everything()).not.toContain(code);
   });
 
