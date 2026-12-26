@@ -57,6 +57,43 @@ test('hotel-env.sh: second run changes nothing', { skip: !hasBash }, () => {
   assert.equal(readFileSync(file, 'utf8'), first.text);
 });
 
+// Mutation: make the script echo "$k=$(val $k)" in its "present, kept" line; this fails.
+test('hotel-env.sh: owner values never appear in the output', { skip: !hasBash }, () => {
+  const owner = OWNER.map((k, i) => `${k}=ownerSecretValue${'ABC'[i]}1`).join('\n') + '\n';
+  const { r, out } = run(BASE + owner);
+  assert.equal(r.status, 0, out);
+  assert.match(out, /HUB_ROOT_KEYSET present, kept/); // the run reached the owner-key block
+  for (const v of ['ownerSecretValueA1', 'ownerSecretValueB1', 'ownerSecretValueC1']) {
+    assert.ok(!out.includes(v), 'owner value printed');
+  }
+});
+
+// Mutation: drop the grep guard before the placeholder printf; the old line gets a duplicate and this fails.
+test('hotel-env.sh: an old "(owner fills in)" placeholder is not duplicated', { skip: !hasBash }, () => {
+  const old = OWNER.map((k) => `# ${k}=   (owner fills in)`).join('\n') + '\n';
+  const { r, text, out } = run(BASE + old);
+  assert.equal(r.status, 0, out);
+  for (const k of OWNER) {
+    assert.equal(text.split('\n').filter((l) => new RegExp(`^#* *${k}=`).test(l)).length, 1, k);
+    assert.match(r.stderr, new RegExp(`WARNING.*${k}`));
+  }
+});
+
+// Mutation: make has() accept an empty value; the uncommented "KEY=" would count as set and this fails.
+test('hotel-env.sh: an uncommented empty "KEY=" counts as missing and is warned about', { skip: !hasBash }, () => {
+  const { r, text, out } = run(BASE + OWNER.map((k) => `${k}=`).join('\n') + '\n');
+  assert.equal(r.status, 0, out);
+  for (const k of OWNER) {
+    assert.match(r.stderr, new RegExp(`WARNING.*${k}`));
+    assert.equal(text.split('\n').filter((l) => new RegExp(`^#* *${k}=`).test(l)).length, 1, `${k} duplicated`);
+  }
+});
+
+test('hotel-env.sh: new placeholder is a bare "# KEY=" under a separate comment', { skip: !hasBash }, () => {
+  const { text } = run(BASE);
+  for (const k of OWNER) assert.match(text, new RegExp(`^# ${k}=$`, 'm')); // mutation: text after "=" fails
+});
+
 test('hotel-env.sh: owner keys already set are kept and not warned about', { skip: !hasBash }, () => {
   const owner = OWNER.map((k) => `${k}=owner-${k}`).join('\n') + '\n';
   const { r, text, out } = run(BASE + owner);

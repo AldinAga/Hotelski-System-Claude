@@ -171,7 +171,8 @@ for k in HUB_ROOT_KEYSET HUB_CENTRAL_ADMIN_URL HUB_CENTRAL_ADMIN_TOKEN; do
   fi
   missing="$missing $k"
   if ! grep -q "^#* *$k=" "$F"; then
-    printf '# %s=   (owner fills in)\n' "$k" >> "$F"
+    # Bare "# KEY=": uncommenting it by hand gives an empty value, never text.
+    printf '# Owner fills in the next line (remove the #, add the value after =)\n# %s=\n' "$k" >> "$F"
   fi
 done
 if [ -n "$missing" ]; then
