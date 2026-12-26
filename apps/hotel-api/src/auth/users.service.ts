@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
 import { DomainError } from '../common/domain-error';
 import {
@@ -35,6 +35,18 @@ export interface UserView {
   totpUri?: string;
 }
 
+/** A row of GET /users: never the password hash, the TOTP secret or its step, nor a session. */
+export interface UserListItem {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  active: boolean;
+  /** The TOTP secret is armed (totp_state 'confirmed'); a pending or missing one is false. */
+  totpConfigured: boolean;
+  createdAt: string;
+}
+
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 function roleNotAllowed(): DomainError {
@@ -57,6 +69,29 @@ export class UsersService {
     private readonly property: PropertyContext,
     private readonly licence: LicenceService,
   ) {}
+
+  /** The property's users, by name, then e-mail. Only the columns below are read, so no secret can leak through a spread. */
+  async list(): Promise<UserListItem[]> {
+    const propertyId = await this.property.id();
+    const rows = await this.db
+      .select({
+        id: appUser.id,
+        email: appUser.email,
+        name: appUser.name,
+        role: appUser.role,
+        active: appUser.active,
+        totpState: appUser.totpState,
+        createdAt: appUser.createdAt,
+      })
+      .from(appUser)
+      .where(eq(appUser.propertyId, propertyId))
+      .orderBy(asc(appUser.name), asc(appUser.email), asc(appUser.id));
+    return rows.map(({ totpState, createdAt, ...r }) => ({
+      ...r,
+      totpConfigured: totpState === 'confirmed',
+      createdAt: createdAt.toISOString(),
+    }));
+  }
 
   async create(actor: AuthUser, body: unknown): Promise<UserView> {
     const b = asBody(body);
@@ -130,8 +165,10 @@ export class UsersService {
       const nextActive = active ?? target.active;
       if (nextActive && !target.active) await this.assertRoomForOneMore(tx, propertyId);
 
-      // A role that needs TOTP gets a fresh pending secret unless one is armed already.
-      const newSecret = requiresTotp(nextRole) && target.totpState !== 'confirmed' ? newTotpSecret() : null;
+      // An active user whose role needs TOTP gets a fresh pending secret unless one is armed already. A deactivation
+      // never does: the account cannot sign in, so a secret shown now would only be one more copy of a credential.
+      // Reactivating it (or promoting it later) issues the secret then.
+      const newSecret = nextActive && requiresTotp(nextRole) && target.totpState !== 'confirmed' ? newTotpSecret() : null;
       const [row] = await tx
         .update(appUser)
         .set({

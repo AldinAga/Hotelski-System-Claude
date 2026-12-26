@@ -2177,6 +2177,11 @@ select[aria-invalid='true'] {
   margin: 0;
 }
 
+/* Users screen: a long e-mail wraps at 375 px instead of widening the card. */
+.user-meta {
+  overflow-wrap: anywhere;
+}
+
 .cleaning-list {
   list-style: none;
   margin: 0;

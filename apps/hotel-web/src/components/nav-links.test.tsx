@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
-import { BusinessMenu, ReportsMenu } from './nav-links';
+import { BusinessMenu, ReportsMenu, UsersMenu } from './nav-links';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -52,6 +52,31 @@ describe('BusinessMenu: the MCP ključevi link', () => {
     await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
     await act(() => new Promise<void>((r) => setTimeout(r, 20)));
     expect(screen.queryByRole('link', { name: 'MCP ključevi' })).toBeNull();
+  });
+});
+
+describe('UsersMenu: the Korisnici link', () => {
+  const menu = (me: Parameters<typeof mockFetch>[0][string]) =>
+    mockFetch({ 'GET /api/auth/me': me, 'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'VALID' } } });
+
+  it.each(['owner', 'manager'])('%s sees it', async (role) => {
+    menu({ body: { role } });
+    render(<UsersMenu />);
+    expect(await screen.findByRole('link', { name: 'Korisnici' })).toHaveAttribute('href', '/podesavanja/korisnici');
+  });
+
+  // Mutation: show it while the role is unknown, or for every known role -> the unknown or receptionist case fails.
+  it.each([
+    ['receptionist', { body: { role: 'receptionist' } }],
+    ['housekeeping', { body: { role: 'housekeeping' } }],
+    ['an unknown role', apiError(500, 'unknown')],
+  ] as const)('%s does not see it', async (_who, me) => {
+    const calls = menu(me);
+    render(<UsersMenu />);
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/licence')).toBe(true));
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole('link', { name: 'Korisnici' })).toBeNull();
   });
 });
 

@@ -78,6 +78,16 @@ export function CompaniesMenu() {
 }
 
 /**
+ * "Korisnici" needs hotel.core and a known owner or manager (@Roles on /users in hotel-api); hidden until the role
+ * is known, like "Firme": the list of accounts is not for every role.
+ */
+export function UsersMenu() {
+  const modules = useModules();
+  const role = useRole();
+  return modules.has('hotel.core') && role !== null && SETTINGS_ROLES.has(role) ? <a href="/podesavanja/korisnici">Korisnici</a> : null;
+}
+
+/**
  * Menu entries of the business day and the business settings. Each is hidden
  * only for a role known to lack the right (housekeeping has no business day;
  * the settings are owner and manager, as @Roles in hotel-api); until the role

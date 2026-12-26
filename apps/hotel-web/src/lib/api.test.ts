@@ -239,6 +239,18 @@ describe('messageFor', () => {
     expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
   });
 
+  // Mutation: delete one of the users entries from MESSAGES -> the filter names it.
+  it('covers every code of the users screen, read from the service and the password check', () => {
+    const auth = resolve(__dirname, '../../../hotel-api/src/auth');
+    const codes = [...new Set([...codesIn(resolve(auth, 'users.service.ts')), ...codesIn(resolve(auth, 'password.ts'))])];
+    // The scan must find the screen's own codes, or an empty scan would pass.
+    expect(codes).toEqual(
+      expect.arrayContaining(['role_not_allowed', 'user_not_found', 'cannot_modify_self', 'email_taken', 'totp_not_applicable', 'actor_changed', 'password_too_short']),
+    );
+    expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
+    expect(messageFor(new ApiError(422, 'validation_failed', 'x', { field: 'role' }))).toBe('Proverite polje „Uloga“.');
+  });
+
   it('has a banner text for every iCal conflict kind of the API', () => {
     const src = readFileSync(resolve(__dirname, '../../../hotel-api/src/ical/ical-conflicts.service.ts'), 'utf8');
     const union = /export type IcalConflictKind =([^;]+);/.exec(src)?.[1] ?? '';

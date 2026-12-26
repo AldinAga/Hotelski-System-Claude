@@ -200,6 +200,13 @@ export const MESSAGES: Record<string, string> = {
 
   // automation keys (MCP)
   mcp_key_not_found: 'MCP ključ ne postoji. Osvežite stranicu.',
+
+  // users (auth/users.service.ts)
+  role_not_allowed: 'Samo vlasnik može da postavi vlasnika ili da menja nalog vlasnika.',
+  user_not_found: 'Korisnik ne postoji. Osvežite stranicu.',
+  cannot_modify_self: 'Svoj nalog ne možete menjati na ovom ekranu.',
+  email_taken: 'Korisnik sa ovom e-adresom već postoji.',
+  totp_not_applicable: 'Ova uloga se prijavljuje bez koda iz aplikacije za autentifikaciju.',
 };
 
 /** Field names in validation_failed details, as the forms label them. */
@@ -287,6 +294,8 @@ export const FIELD_LABELS: Record<string, string> = {
   outOfOrderUntil: 'Van funkcije do',
   // automation keys (MCP); their "name" is "Naziv" above
   expiresInDays: 'Rok važenja',
+  // users ("active" has no label: the screen sends it from its buttons, always a boolean, never typed)
+  role: 'Uloga',
 };
 
 /** "stays[0].adults" → "adults": the forms show one stay at a time. */
