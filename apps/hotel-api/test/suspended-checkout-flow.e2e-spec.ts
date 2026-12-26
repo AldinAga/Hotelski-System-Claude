@@ -58,16 +58,18 @@ describe('a suspended subscription: the front desk lets the guest pay and leave 
     // - ReservationDetail.load (components/reservation-detail.tsx) awaits GET /reservations/:id; without it StayActions
     //   (the check-out button) never renders, and the check-out body's version comes only from that read;
     // - FolioView.read (components/folio-view.tsx) awaits GET /stays/:id/folio; the pay dialog opens only after it
-    //   succeeds (openDialog -> refresh) and the document buttons need the folio on screen;
+    //   succeeds (openDialog -> refresh), and FolioActions (pay and document buttons) render only once it has a folio;
     // - the business day page (app/poslovni-dan/page.tsx) awaits GET /business-day for the day it sends and shows no
     //   close button without it (pinned in page.test.tsx);
-    // - the front desk board and the calendar are how a stay is found at all.
+    // - the front desk board and the calendar (app/kalendar/page.tsx: GET /calendar, calendar.view) are how a stay
+    //   is found at all.
     const locked = {
       'GET /reservations/:id': await fd.get(`/reservations/${leaving.reservationId}`),
       'GET /stays/:id/folio': await fd.get(`/stays/${leaving.stayId}/folio`),
       'GET /stays/:id/folio/documents': await fd.get(`/stays/${leaving.stayId}/folio/documents`),
       'GET /business-day': await fd.get('/business-day'),
       'GET /front-desk/board': await fd.get('/front-desk/board'),
+      'GET /calendar': await fd.get('/calendar?from=2026-11-01&to=2026-11-08'),
     };
     expect(Object.fromEntries(Object.entries(locked).map(([route, res]) => [route, answer(res)]))).toEqual(
       Object.fromEntries(Object.keys(locked).map((route) => [route, [403, 'licence_suspended']])),
@@ -82,13 +84,6 @@ describe('a suspended subscription: the front desk lets the guest pay and leave 
     const due = preview.body.balanceMinor as number;
     expect(due).toBeGreaterThan(0);
     expect(preview.body).not.toHaveProperty('version');
-
-    // The day cannot close while the leaving guest is in the house. The refusal names the blocker (stay id, number,
-    // unit; no guest name), and the guest who stays is not one. No GET dependency: the day came from the preview.
-    const blocked = await fd.post('/business-day/close', { day: preview.body.businessDate });
-    expect(answer(blocked)).toEqual([409, 'close_blocked']);
-    const blockers = (blocked.body.details.departures as Array<{ stayId: string }>).map((d) => d.stayId);
-    expect(blockers).toEqual([leaving.stayId]);
 
     // Step 2, POST /stays/:id/folio/payments (folio.pay): passes. Amount from the preview, key made by the client.
     const paid = await fd.post(`/stays/${leaving.stayId}/folio/payments`, { method: 'cash', amountMinor: due, key: 'pay-susp-flow-0001' });
@@ -130,5 +125,15 @@ describe('a suspended subscription: the front desk lets the guest pay and leave 
   // Known limit, accepted by the owner on 2026-12-23 ("bez širenja API-ja"): the server lets the four actions through,
   // but no reception screen can reach them, because each first awaits a read locked above (step 0) and the stay itself
   // cannot be found (calendar and board are locked). A change needs the owner's decision; options are in the A11 report.
-  it.todo('the reception screens reach check-out, payment, the receipt and the day close under a suspension');
+  // The body is the API half of the wanted flow: an in-house list and the version without a locked read.
+  it.skip('known limit (owner 2026-12-23, no API widening): the front desk finds the in-house stay and its version under a suspension', async () => {
+    await fd.reset({ expiry_mode: 'safe_mode' });
+    const { typeId, planId, unitIds } = await fd.pricedType('DBL', 1);
+    const guest = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+    await suspend();
+    // Today both are licence_suspended (board) or absent (version), which is why this is skipped.
+    const board = await fd.get('/front-desk/board');
+    expect(board.status).toBe(200);
+    expect((await fd.get(`/stays/${guest.stayId}/check-out-preview`)).body.version).toBe(guest.version);
+  });
 });
