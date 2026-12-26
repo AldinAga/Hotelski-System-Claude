@@ -150,8 +150,8 @@ describe('reactivate CLI (activation of an installation whose setup is done)', (
     expect(activations()).toHaveLength(0);
   });
 
-  // Mutation: print the centre's message or the raw error, or drop the [kod] redaction, and the leak check
-  // fails whenever that text carries the code; the parent code must still be named.
+  // Mutation: drop the parent code from the message and the activation_code_unknown check fails. The [kod]
+  // redaction in the CLI is defence only: no path tested here produces text with the code, so removing it survives.
   it('reports a refusal by the centre by its code only', async () => {
     await seedUser(t, 'owner');
     const code = 'QXZV-LEAK-7781-WJKP';

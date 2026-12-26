@@ -112,8 +112,15 @@ Centralni admin ne izdaje nov kod za postojeću instalaciju. Kod nastaje samo uz
 važi jednom i do roka, a aktivna instalacija kod ne prima (`installation_not_pending`). Ponovna aktivacija je zato nova
 instalacija u istoj pretplati, sa novim ID-jem instalacije.
 
-1. **Vlasnik, Centralni admin.** Opozovite staru instalaciju (njen ključ je izgubljen, a opozvana oslobađa mesto u limitu
-   `installations`). U istoj pretplati napravite novu instalaciju i uzmite njen aktivacioni kod.
+Isti ključ šifruje i druge podatke u bazi, koji uz nov ključ ostaju nečitljivi i ova komanda ih ne vraća: brojeve
+ličnih dokumenata gostiju (`guests.service.ts`), podatke onlajn prijave sa portala (`guest-portal.service.ts`), adrese
+iCal feedova (`ical-feeds.service.ts`, upisuju se ponovo u podešavanjima kanala) i kredencijal huba (korak 8). Zato je
+vraćanje stare vrednosti ključa uvek prvi izbor.
+
+1. **Vlasnik, Centralni admin.** U istoj pretplati napravite novu instalaciju i uzmite njen aktivacioni kod. Staru
+   instalaciju opozovite tek posle koraka 8: hub posle opoziva odmah zatvara sajt, booking, portal i plaćanja tenanta.
+   Samo ako nova instalacija ne može da se napravi zbog limita `installations` (409 `installation_limit`), opozovite
+   staru prvo (opozvana oslobađa mesto) i računajte da je hub zatvoren do koraka 8.
 2. **Operater, samo ako se ključ menja.** Nova nasumična vrednost `HOTEL_SECRET_KEY` u env fajlu (vrednost se ne ispisuje),
    pa deploy (staging `bash infrastructure/nas/deploy.sh`). `docker exec` vidi okruženje kontejnera, ne env fajl, pa
    komanda iz koraka 5 bez ovoga radi sa starim ključem.
@@ -136,7 +143,12 @@ instalacija u istoj pretplati, sa novim ID-jem instalacije.
 7. **Provera.** `GET /licence`: `activated: true`, `state: "VALID"`, moduli plana. Ekran `/podesavanja/licenca` pokazuje
    nov ID instalacije, a Centralni admin heartbeat nove instalacije u roku od 5 min.
 8. **Hub.** Hub novu instalaciju ne poznaje (potpisan `none`, a kredencijal huba je šifrovan starim ključem): 
-   `docker exec hotel-hub-api-claude node dist/tenants/tenant-cli.js rotate-code --slug <slug>`, pa u recepciji `/podesavanja/hub` ponovo „Upari".
+   `docker exec hotel-hub-api-claude node dist/tenants/tenant-cli.js rotate-code --slug <slug>`, pa u recepciji `/podesavanja/hub` ponovo „Upari". Hub tada opoziva staru instalaciju tenanta i upisuje novu
+   (`tenants.service.ts`, `pair`; licenca mora biti istog klijenta), a recepcija prepisuje svoj kredencijal i stari ne čita.
+   Zatim opozovite staru instalaciju u Centralnom adminu, ako to niste uradili u koraku 1.
+
+Ako centar prihvati kod, a hotel odbije dobijenu licencu (`activation_rejected`), kod je potrošen i u Centralnom adminu
+ostaje aktivna instalacija bez hotela: opozovite je i napravite novu (korak 1).
 
 Nepotvrđeno u ovom vodiču: gde se u Centralnom adminu vidi ID klijenta, imena kontejnera u `infrastructure/hosted` (ovde su imena iz `docker-compose.yml`), i da li je ijedan
 korak izvršen na živom sistemu.

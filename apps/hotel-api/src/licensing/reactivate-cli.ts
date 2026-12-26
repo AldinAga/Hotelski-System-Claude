@@ -94,7 +94,7 @@ export async function reactivateCli(
   try {
     await new ActivationService(deps.db, store, new AuditService(), config).activate(code);
   } catch (e) {
-    err(describe(e));
+    err(describeError(e));
     return 1;
   }
 
@@ -110,7 +110,7 @@ export async function reactivateCli(
 }
 
 /** The error as a code and our own text; never the centre's message or response. */
-function describe(e: unknown): string {
+function describeError(e: unknown): string {
   if (e instanceof ParentRefusedError) return `Centralni admin je odbio aktivaciju (${e.code}, HTTP ${e.status}).`;
   if (e instanceof DomainError) {
     if (e.code === 'already_activated') {
@@ -119,7 +119,7 @@ function describe(e: unknown): string {
     const reason = typeof e.details?.reason === 'string' ? ` (${e.details.reason})` : '';
     return `${e.code}${reason}: ${e.message}`;
   }
-  return `neočekivana greška (${(e as Error)?.name ?? 'unknown'}): ${(e as Error)?.message ?? ''}`;
+  return `neočekivana greška (${(e as Error)?.name ?? 'unknown'})`;
 }
 
 async function readAll(stream: NodeJS.ReadableStream): Promise<string> {
