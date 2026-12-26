@@ -69,7 +69,7 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
 
 // A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"
 // does not apply). Only what the guest already in the house needs is left as it was, by the owner's confirmed
-// decision of 2026-12-26 (docs/contracts/admin-panel.md): check-out, payment, documents and closing the day.
+// decision of 2026-12-23 (docs/contracts/admin-panel.md): check-out, payment, documents and closing the day.
 // These still go through the normal resolver, so the licence's own expiry_mode and modules apply to them.
 export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
   'stay.check_out',
