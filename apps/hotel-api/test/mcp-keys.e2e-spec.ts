@@ -244,6 +244,26 @@ function forbiddenFields(value: unknown, path = '$'): string[] {
   return [];
 }
 
+/** Made-up e-Turista identity data of a guest (docs/contracts/eturista.md); every value is obviously fake. */
+const IDENTITY_SAMPLE = {
+  sex: 'X',
+  birthDate: '1961-07-15',
+  citizenship: 'ZZ',
+  documentType: 'other',
+  documentNumber: 'TESTDOC-4711-0042',
+  address: 'Izmišljena ulica 99, Testgrad',
+};
+/** Identity field names a key must never read. `address` is checked by value: companies and the legal profile have one. */
+const IDENTITY_FIELD = /^(sex|birthDate|citizenship|documentType|documentNumber\w*)$/;
+
+function identityFields(value: unknown, path = '$'): string[] {
+  if (Array.isArray(value)) return value.flatMap((v, i) => identityFields(v, `${path}[${i}]`));
+  if (value !== null && typeof value === 'object') {
+    return Object.entries(value).flatMap(([k, v]) => [...(IDENTITY_FIELD.test(k) ? [`${path}.${k}`] : []), ...identityFields(v, `${path}.${k}`)]);
+  }
+  return [];
+}
+
 // Test-only routes: who AuthGuard says is calling, a closed write, and a write marked @AllowApiKey (the production
 // routes that carry it are pinned below as WAVE_1).
 @Controller('mcp-probe')
@@ -1084,6 +1104,67 @@ describe('automation keys (MCP) (e2e)', () => {
       expect((await guest()).email).toBe('drugi@example.com');
     });
 
+    // The e-Turista identity fields are personal data (docs/contracts/eturista.md): a key may not send any of them, null
+    // included. One field per request with a valid value, so the refusal is the key rule and not validation.
+    // Mutation: drop IDENTITY_FIELDS (or one of its names) from refuseKeyFields in GuestsController.update and this fails.
+    it('guest identity: a key sending any identity field (even null) gets 403 api_key_field_closed naming it; the row is unchanged; its PATCH answer has no identity fields; a session sets them', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 1);
+      const b = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const [{ id: guestId }] = await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [b.reservationId]);
+      const identity = async () =>
+        (
+          await fd.sql<Record<string, unknown>>(
+            `SELECT sex, birth_date::text AS birth_date, citizenship, document_type, document_number_enc, document_last4, address FROM guest WHERE id = $1`,
+            [guestId],
+          )
+        )[0];
+      const empty = { sex: null, birth_date: null, citizenship: null, document_type: null, document_number_enc: null, document_last4: null, address: null };
+      expect(await identity()).toEqual(empty);
+
+      const wrong: string[] = [];
+      for (const [field, value] of Object.entries(IDENTITY_SAMPLE)) {
+        for (const extra of [{ [field]: value }, { [field]: null }, { phone: '+381 60 2', [field]: value }]) {
+          const res = await send('PATCH', `/guests/${guestId}`, w.key, extra);
+          if (res.status !== 403 || res.body.code !== 'api_key_field_closed' || res.body.details?.field !== field) {
+            wrong.push(`${JSON.stringify(extra)}: ${res.status} ${res.body.code} ${res.body.details?.field}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+      expect(Object.keys(IDENTITY_SAMPLE)).toHaveLength(6);
+      expect(await identity()).toEqual(empty);
+      expect((await fd.sql(`SELECT phone FROM guest WHERE id = $1`, [guestId]))[0]).toEqual({ phone: null });
+
+      // A session sets them (positive control); the key's own answer then still has none of them.
+      expect((await fd.patch(`/guests/${guestId}`, IDENTITY_SAMPLE, fd.owner)).status).toBe(200);
+      expect((await identity()).address).toBe(IDENTITY_SAMPLE.address);
+      const byKey = await send('PATCH', `/guests/${guestId}`, w.key, { phone: '+381 60 3' });
+      expect(byKey.status).toBe(200);
+      expect(identityFields(byKey.body)).toEqual([]);
+      for (const v of [IDENTITY_SAMPLE.documentNumber, IDENTITY_SAMPLE.address, IDENTITY_SAMPLE.birthDate]) expect(byKey.text).not.toContain(v);
+    });
+
+    // The holder of a booking goes through the guest field rules, but the identity fields are read only on PATCH /guests/:id;
+    // refuseKeyFields sees only the top level of the body, so this is what keeps holder.documentNumber from a key.
+    // Mutation: have book read the holder's identity fields (`identity` in parseGuestInput) and write them in its guest
+    // insert (reservations.service.ts), and this fails.
+    it('a key booking with identity fields on the holder: booked, and the new guest has none of them', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 1);
+      const res = await send('POST', '/reservations', w.key, {
+        source: 'front_desk',
+        holder: { ...DEFAULT_HOLDER, ...IDENTITY_SAMPLE },
+        stays: [{ unitTypeId: typeId, arrival: '2026-11-10', departure: '2026-11-12', adults: 2, children: 0, ratePlanId: planId }],
+      });
+      expect(res.status).toBe(201);
+      expect(
+        await fd.sql(
+          `SELECT g.sex, g.birth_date, g.citizenship, g.document_type, g.document_number_enc, g.document_last4, g.address
+             FROM reservation r JOIN guest g ON g.id = r.holder_guest_id WHERE r.id = $1`,
+          [res.body.reservationId],
+        ),
+      ).toEqual([{ sex: null, birth_date: null, citizenship: null, document_type: null, document_number_enc: null, document_last4: null, address: null }]);
+    });
+
     it('guests: a write key corrects a guest phone; making a guest stays closed', async () => {
       const { typeId, planId } = await fd.pricedType('DBL', 1);
       const b = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
@@ -1182,7 +1263,9 @@ describe('automation keys (MCP) (e2e)', () => {
   // path has them. Any field named like a credential, and any known secret value, fails the route.
   describe('what a read key can read', () => {
     // Mutation: add passwordHash (or the cleaner token) to any list view, e.g. GET /cleaners, and this fails naming the route.
-    it('no read-ok route answers with a credential field or a known secret', async () => {
+    // Mutation: drop the requestContext apiKey check from viewOf (guests.service.ts) and this fails on GET /guests and
+    // GET /reservations/:id, naming the identity fields.
+    it('no read-ok route answers with a credential field, a known secret or a guest identity field', async () => {
       expect(forbiddenFields({ a: [{ passwordHash: 'x' }], b: { ok: 1 } })).toEqual(['$.a[0].passwordHash']); // positive control
 
       await fd.reset({ modules: ALL_MODULES, limits: { rooms: 20, users: 10 } });
@@ -1196,6 +1279,14 @@ describe('automation keys (MCP) (e2e)', () => {
       const doc = await fd.post(`/stays/${guest.stayId}/folio/documents`, { kind: 'receipt', key: 'mcp-doc-00001' });
       const cleaner = must('cleaner', await fd.post('/cleaners', { name: 'Ana' }, fd.manager));
       const device = must('pos device', await fd.post('/pos/devices', { name: 'Restoran' }, fd.manager));
+      // The in-house guest carries e-Turista identity data (made-up values); a key must never read it back.
+      const [{ id: holderId }] = await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [guest.reservationId]);
+      must('identity', await fd.patch(`/guests/${holderId}`, IDENTITY_SAMPLE, fd.owner));
+      const identityValues = [IDENTITY_SAMPLE.documentNumber, IDENTITY_SAMPLE.address, IDENTITY_SAMPLE.birthDate];
+      // Positive control: a session reads the same guest with the identity fields, so their absence below is the key rule.
+      const bySession = await fd.get(`/reservations/${guest.reservationId}`, fd.owner);
+      expect(identityFields(bySession.body).length).toBeGreaterThanOrEqual(6);
+      expect(bySession.text).toContain(IDENTITY_SAMPLE.address);
       const k = await makeKey('read');
 
       const [owner] = await fd.sql<{ password_hash: string; totp_secret: string }>(`SELECT password_hash, totp_secret FROM app_user WHERE role = 'owner'`);
@@ -1234,6 +1325,9 @@ describe('automation keys (MCP) (e2e)', () => {
         if (fields.length > 0) leaks.push(`${r.key}: ${fields.join(', ')}`);
         const text = typeof res.text === 'string' ? res.text : JSON.stringify(res.body);
         for (const [i, s] of secrets.entries()) if (text.includes(s)) leaks.push(`${r.key}: secret #${i}`);
+        const identity = identityFields(res.body);
+        if (identity.length > 0) leaks.push(`${r.key}: ${identity.join(', ')}`);
+        for (const [i, s] of identityValues.entries()) if (text.includes(s)) leaks.push(`${r.key}: identity value #${i}`);
       }
       expect(leaks).toEqual([]);
       // Not vacuous: many read routes answered with data, and among them the ones that sit next to a secret.

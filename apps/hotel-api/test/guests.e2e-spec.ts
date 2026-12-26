@@ -1,6 +1,28 @@
 import { DB, type Db } from '../src/db/tokens';
 import { GuestsService } from '../src/guests/guests.service';
+import { LICENSING_CONFIG, type LicensingConfig } from '../src/licensing/licensing.config';
 import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
+
+/** A guest without e-Turista identity data, as the API answers it to a session (migration 0039). */
+const NO_IDENTITY = {
+  sex: null,
+  birthDate: null,
+  citizenship: null,
+  documentType: null,
+  documentNumberSet: false,
+  documentNumberLast4: null,
+  address: null,
+};
+
+/** Made-up identity data; every value is obviously fake. */
+const IDENTITY = {
+  sex: 'F',
+  birthDate: '1979-04-23',
+  citizenship: 'ZZ',
+  documentType: 'passport',
+  documentNumber: 'TESTPASS-000987',
+  address: 'Izmišljena ulica 12, Primerograd',
+};
 
 describe('guests (e2e)', () => {
   let fd: FrontDesk;
@@ -67,6 +89,7 @@ describe('guests (e2e)', () => {
         phone: '+381 64 111',
         language: 'sr',
         note: null,
+        ...NO_IDENTITY,
         isPrimary: true,
       },
     ];
@@ -101,6 +124,7 @@ describe('guests (e2e)', () => {
       phone: null,
       language: 'sr',
       note: 'Alergija na orahe',
+      ...NO_IDENTITY,
     });
     const id = created.body.id as string;
     expect(await audit('guest.create')).toEqual([
@@ -257,6 +281,7 @@ describe('guests (e2e)', () => {
       phone: null,
       language: 'sr',
       note: null,
+      ...NO_IDENTITY,
     });
     expect((await fd.get(`/guests?q=${'a'.repeat(101)}`)).status).toBe(422);
   });
@@ -328,5 +353,181 @@ describe('guests (e2e)', () => {
     expect(
       (await fd.post(`/stays/${booked.stayId}/guests`, { guest: { firstName: 'Ana', lastName: 'Anić' } })).body.code,
     ).toBe('safe_mode_blocked');
+  });
+
+  describe('e-Turista identity fields (PATCH /guests/:id, migration 0039)', () => {
+    async function holderOf(reservationId: string): Promise<string> {
+      return (await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [reservationId]))[0].id;
+    }
+    async function identityRow(guestId: string) {
+      return (
+        await fd.sql<Record<string, string | null>>(
+          `SELECT sex, birth_date::text AS birth_date, citizenship, document_type, document_number_enc, document_last4, address FROM guest WHERE id = $1`,
+          [guestId],
+        )
+      )[0];
+    }
+    const EMPTY_ROW = { sex: null, birth_date: null, citizenship: null, document_type: null, document_number_enc: null, document_last4: null, address: null };
+    const SET_VIEW = {
+      sex: 'F',
+      birthDate: '1979-04-23',
+      citizenship: 'ZZ',
+      documentType: 'passport',
+      documentNumberSet: true,
+      documentNumberLast4: '0987',
+      address: IDENTITY.address,
+    };
+
+    // Mutation: give the number back in viewOf (or select document_number_enc into the view) and this fails.
+    it('answers with documentNumberSet and documentNumberLast4, never the number: PATCH, GET /guests and GET /reservations/:id', async () => {
+      const booked = await bookOne();
+      const guestId = await holderOf(booked.reservationId);
+      const patched = await fd.patch(`/guests/${guestId}`, IDENTITY, fd.receptionist);
+      expect(patched.status).toBe(200);
+      expect(patched.body).toEqual({
+        id: guestId,
+        firstName: 'Petar',
+        lastName: 'Petrović',
+        email: 'petar@example.com',
+        phone: null,
+        language: 'sr',
+        note: null,
+        ...SET_VIEW,
+      });
+      const search = await fd.get('/guests?q=Petr');
+      expect(search.body).toEqual([patched.body]);
+      const view = await fd.get(`/reservations/${booked.reservationId}`);
+      expect(view.body.stays[0].guests).toEqual([{ ...patched.body, isPrimary: true }]);
+      for (const res of [patched, search, view]) expect(res.text).not.toContain(IDENTITY.documentNumber);
+    });
+
+    // Mutation: write the number in clear (or the sealed value) to the column or to the audit row, or put any value in
+    // the audit's after, and this fails.
+    it('the number is sealed with the server key; the audit guest.update names the fields and holds no value', async () => {
+      const booked = await bookOne();
+      const guestId = await holderOf(booked.reservationId);
+      expect((await fd.patch(`/guests/${guestId}`, IDENTITY)).status).toBe(200);
+
+      const row = await identityRow(guestId);
+      expect(row).toEqual({
+        sex: 'F',
+        birth_date: '1979-04-23',
+        citizenship: 'ZZ',
+        document_type: 'passport',
+        document_number_enc: expect.stringMatching(/^v1\./),
+        document_last4: '0987',
+        address: IDENTITY.address,
+      });
+      const sealed = row.document_number_enc!;
+      expect(sealed).not.toContain(IDENTITY.documentNumber);
+      expect(await fd.sql(`SELECT 1 FROM guest WHERE document_number_enc LIKE $1`, [`%${IDENTITY.documentNumber}%`])).toEqual([]);
+      // Oracle independent of the service: the key the app was started with opens it to the number.
+      expect(fd.app.get<LicensingConfig>(LICENSING_CONFIG).secretBox!.open(sealed)).toBe(IDENTITY.documentNumber);
+
+      const updates = await audit('guest.update');
+      expect(updates).toHaveLength(1);
+      expect(updates[0]).toEqual({
+        entity: 'guest',
+        entity_id: guestId,
+        actor_user_id: expect.any(String),
+        before: { firstName: 'Petar', lastName: 'Petrović' },
+        after: { firstName: 'Petar', lastName: 'Petrović', fields: expect.any(Array) },
+      });
+      expect([...(updates[0].after.fields as string[])].sort()).toEqual(
+        ['address', 'birthDate', 'citizenship', 'documentNumber', 'documentType', 'sex'].sort(),
+      );
+      const [{ text }] = await fd.sql<{ text: string }>(`SELECT coalesce(string_agg(row_to_json(a)::text, ' '), '') AS text FROM audit_log a`);
+      for (const value of [IDENTITY.documentNumber, sealed, IDENTITY.birthDate, IDENTITY.address]) expect(text).not.toContain(value);
+    });
+
+    // The birth date is checked against the application clock (2026-11-02 in tests), not the system clock.
+    // Mutation: drop one check (future date, citizenship pattern, the sex or document type list, control characters,
+    // a length) and the case naming that field fails.
+    it('validation: each bad value is 422 validation_failed naming the field, without the value; nothing is written', async () => {
+      const booked = await bookOne();
+      const guestId = await holderOf(booked.reservationId);
+      const cases: Array<[object, string]> = [
+        [{ birthDate: '2026-11-03' }, 'birthDate'],
+        [{ birthDate: '2026-02-30' }, 'birthDate'],
+        [{ birthDate: '1899-12-31' }, 'birthDate'],
+        [{ birthDate: '23.04.1979' }, 'birthDate'],
+        [{ citizenship: 'srb' }, 'citizenship'],
+        [{ citizenship: 'rs' }, 'citizenship'],
+        [{ sex: 'Z' }, 'sex'],
+        [{ sex: 'female' }, 'sex'],
+        [{ documentType: 'visa' }, 'documentType'],
+        [{ documentNumber: 'AB\u0007CD1234' }, 'documentNumber'],
+        [{ documentNumber: 'X'.repeat(51) }, 'documentNumber'],
+        [{ address: 'Ulica\u0000 1' }, 'address'],
+        [{ address: 'a'.repeat(301) }, 'address'],
+      ];
+      const wrong: string[] = [];
+      for (const [body, field] of cases) {
+        const res = await fd.patch(`/guests/${guestId}`, body);
+        const value = String(Object.values(body)[0]);
+        if (res.status !== 422 || res.body.code !== 'validation_failed' || res.body.details?.field !== field || res.text.includes(value)) {
+          wrong.push(`${JSON.stringify(body)}: ${res.status} ${res.text}`);
+        }
+      }
+      expect(wrong).toEqual([]);
+      expect(await identityRow(guestId)).toEqual(EMPTY_ROW);
+      expect(await audit('guest.update')).toEqual([]);
+
+      // Positive controls: today by the application clock and the longest values are accepted.
+      const ok = await fd.patch(`/guests/${guestId}`, { birthDate: '2026-11-02', documentNumber: 'X'.repeat(50), address: 'a'.repeat(300) });
+      expect(ok.status).toBe(200);
+      expect(ok.body).toMatchObject({ birthDate: '2026-11-02', documentNumberSet: true, documentNumberLast4: 'XXXX' });
+    });
+
+    // Mutation: keep last4 for short numbers, or leave document_last4 (or the sealed column) behind when the number is cleared.
+    it('a short number is kept without last4; documentNumber null clears the number and last4; clearing again changes nothing', async () => {
+      const booked = await bookOne();
+      const guestId = await holderOf(booked.reservationId);
+      expect((await fd.patch(`/guests/${guestId}`, IDENTITY)).status).toBe(200);
+
+      const short = await fd.patch(`/guests/${guestId}`, { documentNumber: 'AB12CD' });
+      expect(short.body).toMatchObject({ documentNumberSet: true, documentNumberLast4: null });
+      expect(await identityRow(guestId)).toMatchObject({ document_number_enc: expect.stringMatching(/^v1\./), document_last4: null });
+
+      const cleared = await fd.patch(`/guests/${guestId}`, { documentNumber: null });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body).toMatchObject({ documentNumberSet: false, documentNumberLast4: null, documentType: 'passport' });
+      expect(await identityRow(guestId)).toMatchObject({ document_number_enc: null, document_last4: null });
+      expect((await audit('guest.update')).map((a) => a.after.fields)).toEqual([expect.any(Array), ['documentNumber'], ['documentNumber']]);
+
+      const again = await fd.patch(`/guests/${guestId}`, { documentNumber: null });
+      expect(again.status).toBe(200);
+      expect(await audit('guest.update')).toHaveLength(3);
+
+      // The other fields clear with null as well.
+      const rest = await fd.patch(`/guests/${guestId}`, { sex: null, birthDate: null, citizenship: null, documentType: null, address: null });
+      expect(rest.body).toMatchObject(NO_IDENTITY);
+      expect(await identityRow(guestId)).toEqual(EMPTY_ROW);
+    });
+
+    it('housekeeping: 403 forbidden_role; safe mode: 403 safe_mode_blocked; nothing is written', async () => {
+      const booked = await bookOne();
+      const guestId = await holderOf(booked.reservationId);
+      const hk = await fd.patch(`/guests/${guestId}`, IDENTITY, fd.housekeeping);
+      expect([hk.status, hk.body.code]).toEqual([403, 'forbidden_role']);
+
+      fd.shiftLicence(400 * DAY_MS);
+      const blocked = await fd.patch(`/guests/${guestId}`, IDENTITY, fd.manager);
+      expect([blocked.status, blocked.body.code]).toEqual([403, 'safe_mode_blocked']);
+      expect(await identityRow(guestId)).toEqual(EMPTY_ROW);
+    });
+
+    // Mutation: drop property_id from the SELECT ... FOR UPDATE or the UPDATE in GuestsService.update and this fails.
+    it("another property's guest: 404 guest_not_found and its row is unchanged", async () => {
+      await fd.withForeignProperty(async (foreign) => {
+        const [{ id: foreignGuest }] = await fd.sql<{ id: string }>(`SELECT id FROM guest WHERE property_id = $1`, [foreign.propertyId]);
+        const rowOf = async () => (await fd.sql<{ row: string }>(`SELECT row_to_json(g)::text AS row FROM guest g WHERE id = $1`, [foreignGuest]))[0].row;
+        const before = await rowOf();
+        const res = await fd.patch(`/guests/${foreignGuest}`, IDENTITY);
+        expect([res.status, res.body.code]).toEqual([404, 'guest_not_found']);
+        expect(await rowOf()).toBe(before);
+        expect(await fd.sql(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [foreignGuest])).toEqual([]);
+      });
+    });
   });
 });

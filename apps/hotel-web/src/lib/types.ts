@@ -110,6 +110,14 @@ export interface Guest {
   phone: string | null;
   language: string;
   note: string | null;
+  /** e-Turista identity fields (guests.service.ts GuestView). The API never gives the document number back. */
+  sex?: 'M' | 'F' | 'X' | null;
+  birthDate?: string | null;
+  citizenship?: string | null;
+  documentType?: 'jmbg' | 'id_card' | 'passport' | 'other' | null;
+  documentNumberSet?: boolean;
+  documentNumberLast4?: string | null;
+  address?: string | null;
 }
 
 export type StayGuest = Guest & { isPrimary: boolean };
