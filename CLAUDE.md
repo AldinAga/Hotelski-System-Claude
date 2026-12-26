@@ -158,7 +158,8 @@ Kontejner `hotel-postgres-test-claude` (projekat `claude-hotel-ci`) na NAS-u vi�
   `HOTEL_CRASH_REPORTS=false` u `hotel.env`. Ažuriranje je samo izveštaj: cilj se prikazuje na `/podesavanja/licenca`,
   a primenjuje ga vlasnik kroz `deploy.sh`. Izdanje objavljuje samo vlasnik, uz odobrenje:
   `HOTEL_PUBLISHER_TOKEN=… node scripts/publish-release.mjs --channel stable|beta --ref … --digest sha256:…`.
-  Hosted instalacija: `infrastructure/hosted/` (compose i uputstvo, bez backup-a; ništa nije postavljeno).
+  Hosted instalacija: `infrastructure/hosted/` (compose, uputstvo i `backup-hosted.sh` za lokalnu kopiju baze po klijentu, bez kopije van VPS-a i bez
+  šifrovanja; ništa nije postavljeno).
   Svi detalji: `docs/contracts/admin-panel.md`.
 - **E-mail (SMTP), faza 1b:** potvrde i otkazi rezervacija idu kroz izlazno sanduče. Vlasnik sam dopisuje
   `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` i `MAIL_FROM` u

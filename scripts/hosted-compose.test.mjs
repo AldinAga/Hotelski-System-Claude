@@ -125,7 +125,11 @@ test('env example lists the per-client secrets empty and the runbook is honest a
   for (const k of ['HOTEL_CLIENT_SLUG', 'HOTEL_IMAGE', 'HOTEL_ROOT_KEYSET', 'HOTEL_SECRET_KEY', 'HOTEL_POSTGRES_PASSWORD']) {
     assert.match(e, new RegExp('^' + k + '=\\s*$', 'm'), `${k} must be present and empty`);
   }
-  assert.match(readme, /^- There is no backup\./m);
+  // A backup job exists now (backup-hosted.sh); the runbook must say how to run it and what it still lacks.
+  assert.doesNotMatch(readme, /There is no backup/);
+  assert.match(readme, /backup-hosted\.sh <slug>/);
+  assert.match(readme, /BACKUP FAILED <slug>/);
+  assert.match(readme, /same disk/);
   // The installation in the Centralni admin must be of kind hosted: the exact runbook sentence, not any "hosted".
   assert.match(readme, /an\s+installation with kind `hosted` and copy its activation code/);
 });
