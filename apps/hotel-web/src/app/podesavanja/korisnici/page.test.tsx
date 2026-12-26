@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MANAGERS_ONLY_TEXT } from '@/components/users';
@@ -185,6 +185,81 @@ describe('Korisnici: a new user', () => {
   });
 });
 
+describe('Korisnici: a second click while the request runs', () => {
+  /** A route that answers only when the test says so, so the second click lands while the first request is open. */
+  function held(reply: { status?: number; body?: unknown }) {
+    let release!: () => void;
+    const open = new Promise<void>((r) => {
+      release = r;
+    });
+    return { route: async () => (await open, reply), release };
+  }
+  const twice = (el: HTMLElement) => {
+    fireEvent.click(el);
+    fireEvent.click(el);
+  };
+
+  // Mutation: drop both the activating ref check and disabled on "Aktiviraj" -> two PATCHes.
+  it('"Aktiviraj": one PATCH, and the button is disabled until the answer', async () => {
+    const answer = held({ body: { ...LIST[3], active: true } });
+    const calls = setup(OWNER, { 'PATCH /api/users/h1': answer.route });
+    render(<UsersPage />);
+    const button = within(await itemOf('Hana Domaćinstvo')).getByRole('button', { name: 'Aktiviraj: Hana Domaćinstvo' });
+    twice(button);
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(button).toBeDisabled();
+    answer.release();
+    expect(await screen.findByRole('status')).toHaveTextContent('Korisnik Hana Domaćinstvo je ponovo aktivan.');
+    expect(writes(calls)).toEqual([{ method: 'PATCH', url: '/api/users/h1', body: { active: true } }]);
+  });
+
+  // fireEvent runs inside act, so the first click's re-render (disabled button) lands before the second: these tests
+  // pin "one request", not which of the two guards (ref or disabled) stopped it.
+  // Mutation: drop the inFlight ref check and disabled={busy} in ConfirmDialog -> two POSTs.
+  it('"Resetuj TOTP" in the confirmation: one POST', async () => {
+    const answer = held({ body: { totpUri: URI } });
+    const calls = setup(OWNER, { 'POST /api/users/m1/reset-totp': answer.route });
+    render(<UsersPage />);
+    await userEvent.click(within(await itemOf('Marko Menadžer')).getByRole('button', { name: 'Resetuj TOTP: Marko Menadžer' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Resetuj TOTP: Marko Menadžer' });
+    twice(within(confirm).getByRole('button', { name: 'Resetuj TOTP' }));
+    answer.release();
+    await screen.findByRole('dialog', { name: 'Aplikacija za autentifikaciju: Marko Menadžer' });
+    expect(writes(calls)).toEqual([{ method: 'POST', url: '/api/users/m1/reset-totp', body: {} }]);
+  });
+
+  // Mutation: the same as above, through the role dialog -> two PATCHes.
+  it('"Sačuvaj ulogu": one PATCH', async () => {
+    const answer = held({ body: { ...LIST[2], role: 'housekeeping' } });
+    const calls = setup(OWNER, { 'PATCH /api/users/r1': answer.route });
+    render(<UsersPage />);
+    await userEvent.click(within(await itemOf('Petra Recepcija')).getByRole('button', { name: 'Promeni ulogu: Petra Recepcija' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Uloga: Petra Recepcija' });
+    await userEvent.selectOptions(within(dialog).getByLabelText('Uloga'), 'housekeeping');
+    twice(within(dialog).getByRole('button', { name: 'Sačuvaj ulogu' }));
+    answer.release();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(calls)).toEqual([{ method: 'PATCH', url: '/api/users/r1', body: { role: 'housekeeping' } }]);
+  });
+
+  // A submit event is not stopped by a disabled button, so here the guard in submit() itself is what counts.
+  // Mutation: drop the inFlight check in CreateForm.submit -> two POSTs.
+  it('"Dodaj korisnika": one POST', async () => {
+    const answer = held({ status: 201, body: { id: 'n3', email: 'nova@example.com', name: 'Nova Osoba', role: 'receptionist', active: true } });
+    const calls = setup(OWNER, { 'POST /api/users': answer.route });
+    render(<UsersPage />);
+    const form = await screen.findByRole('form', { name: 'Novi korisnik' });
+    await userEvent.type(within(form).getByLabelText('Ime i prezime'), 'Nova Osoba');
+    await userEvent.type(within(form).getByLabelText('E-adresa'), 'nova@example.com');
+    await userEvent.type(within(form).getByLabelText('Početna lozinka'), 'pocetna-lozinka-1');
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    answer.release();
+    expect(await screen.findByRole('status')).toHaveTextContent('Korisnik Nova Osoba je dodat.');
+    expect(writes(calls)).toHaveLength(1);
+  });
+});
+
 describe('Korisnici: changes', () => {
   // Mutation: send the PATCH on the row button instead of after the confirmation -> the cancel case sends a write.
   it('deactivation asks first: "Odustani" sends nothing, "Deaktiviraj" sends active false', async () => {
@@ -201,6 +276,8 @@ describe('Korisnici: changes', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Deaktiviraj' }));
     await waitFor(() => expect(writes(calls)).toEqual([{ method: 'PATCH', url: '/api/users/r1', body: { active: false } }]));
     expect(await screen.findByRole('status')).toHaveTextContent('Korisnik Petra Recepcija je deaktiviran.');
+    // A deactivation answer carries no totpUri (the API issues none), so no secret dialog follows.
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('a role change refused by the API keeps the dialog open with the dictionary text', async () => {

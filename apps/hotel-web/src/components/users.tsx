@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import { SETTINGS_ROLES, type UserRole } from '@/lib/use-role';
@@ -110,9 +110,12 @@ function ConfirmDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The ref, not the state: two clicks in one tick both see busy === false before React re-renders.
+  const inFlight = useRef(false);
 
   async function confirm() {
-    if (busy) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -120,6 +123,7 @@ function ConfirmDialog({
     } catch (err) {
       setError(messageFor(err));
       setBusy(false);
+      inFlight.current = false;
     }
   }
 
@@ -181,14 +185,17 @@ function CreateForm({ me, onCreated, onFailed }: { me: Me; onCreated: (saved: Sa
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A second submit (double click, Enter) before the first answers is ignored: one POST, one account.
+  const inFlight = useRef(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (inFlight.current) return;
     if (!name.trim() || !email.trim() || !password) {
       setError('Upišite ime, e-adresu i početnu lozinku.');
       return;
     }
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -204,6 +211,8 @@ function CreateForm({ me, onCreated, onFailed }: { me: Me; onCreated: (saved: Sa
       setBusy(false);
       // No answer (network, timeout: status 0) or a server error: the user may have been made anyway.
       if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) await onFailed();
+    } finally {
+      inFlight.current = false;
     }
   }
 
@@ -260,6 +269,9 @@ export function Users() {
   const [forbidden, setForbidden] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // "Aktiviraj" has no dialog: the ref drops a second click while the PATCH runs, the state disables the button.
+  const activating = useRef(false);
+  const [activatingId, setActivatingId] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -303,12 +315,18 @@ export function Users() {
   }
 
   async function activate(user: HotelUser) {
+    if (activating.current) return;
+    activating.current = true;
+    setActivatingId(user.id);
     setNotice(null);
     try {
       const result = await api<SavedUser>(`/users/${encodeURIComponent(user.id)}`, send('PATCH', { active: true }));
       await saved(result, `Korisnik ${user.name} je ponovo aktivan.`);
     } catch (err) {
       setError(messageFor(err));
+    } finally {
+      activating.current = false;
+      setActivatingId(null);
     }
   }
 
@@ -362,7 +380,13 @@ export function Users() {
                         </button>
                       )}
                       {editable && !u.active && (
-                        <button type="button" className="secondary" aria-label={`Aktiviraj: ${u.name}`} onClick={() => void activate(u)}>
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={`Aktiviraj: ${u.name}`}
+                          disabled={activatingId !== null}
+                          onClick={() => void activate(u)}
+                        >
                           Aktiviraj
                         </button>
                       )}

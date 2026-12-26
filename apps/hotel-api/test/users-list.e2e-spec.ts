@@ -157,6 +157,38 @@ describe('users list and role rules (e2e)', () => {
       expect(await fd.sql(`SELECT count(*)::int AS n FROM app_user WHERE role = 'owner' AND active`)).toEqual([{ n: 1 }]);
     });
 
+    // A pending (unarmed) secret is the case that used to be replaced on every PATCH, deactivation included.
+    // Mutation: drop `nextActive &&` from the newSecret condition in UsersService.update -> the deactivation answers
+    // with a totpUri and the stored secret changes.
+    it('deactivation issues no TOTP secret and leaves the stored one; reactivation and promotion issue one', async () => {
+      const m = await seedUser(fd.ta.testDb, 'manager', { email: 'pending-deact@example.com', totpState: 'pending' });
+      const stored = async (id: string) =>
+        (await fd.sql<{ totp_secret: string | null; totp_state: string }>(`SELECT totp_secret, totp_state FROM app_user WHERE id = $1`, [id]))[0];
+      const before = await stored(m.id);
+      expect(before).toEqual({ totp_secret: m.totpSecret, totp_state: 'pending' });
+      expect(before.totp_secret).toBeTruthy();
+
+      const off = await fd.patch(`/users/${m.id}`, { active: false }, fd.owner);
+      expect([off.status, off.body.active, off.body.totpUri]).toEqual([200, false, undefined]);
+      expect(await stored(m.id)).toEqual(before);
+
+      const on = await fd.patch(`/users/${m.id}`, { active: true }, fd.owner);
+      expect([on.status, on.body.active]).toEqual([200, true]);
+      const fresh = new URL(on.body.totpUri).searchParams.get('secret');
+      expect(fresh).toBeTruthy();
+      expect(fresh).not.toBe(before.totp_secret);
+      expect(await stored(m.id)).toEqual({ totp_secret: fresh, totp_state: 'pending' });
+
+      // Promotion of an active user still issues one; promotion together with a deactivation does not.
+      const rec = await recId();
+      const promoted = await fd.patch(`/users/${rec}`, { role: 'manager' }, fd.owner);
+      expect([promoted.status, promoted.body.totpUri]).toEqual([200, expect.stringMatching(/^otpauth:\/\/totp\//)]);
+      const other = await seedUser(fd.ta.testDb, 'receptionist', { email: 'promote-off@example.com' });
+      const promotedOff = await fd.patch(`/users/${other.id}`, { role: 'manager', active: false }, fd.owner);
+      expect([promotedOff.status, promotedOff.body.role, promotedOff.body.totpUri]).toEqual([200, 'manager', undefined]);
+      expect(await stored(other.id)).toEqual({ totp_secret: null, totp_state: 'none' });
+    });
+
     // Mutation: drop @Roles('owner') on resetTotp -> the manager gets 200 and a fresh secret.
     it('reset-totp: a manager gets 403 forbidden_role and the secret is unchanged', async () => {
       const owner = await ownerId();

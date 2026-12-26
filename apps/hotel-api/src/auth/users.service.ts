@@ -165,8 +165,10 @@ export class UsersService {
       const nextActive = active ?? target.active;
       if (nextActive && !target.active) await this.assertRoomForOneMore(tx, propertyId);
 
-      // A role that needs TOTP gets a fresh pending secret unless one is armed already.
-      const newSecret = requiresTotp(nextRole) && target.totpState !== 'confirmed' ? newTotpSecret() : null;
+      // An active user whose role needs TOTP gets a fresh pending secret unless one is armed already. A deactivation
+      // never does: the account cannot sign in, so a secret shown now would only be one more copy of a credential.
+      // Reactivating it (or promoting it later) issues the secret then.
+      const newSecret = nextActive && requiresTotp(nextRole) && target.totpState !== 'confirmed' ? newTotpSecret() : null;
       const [row] = await tx
         .update(appUser)
         .set({
