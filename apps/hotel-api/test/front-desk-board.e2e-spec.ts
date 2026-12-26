@@ -253,4 +253,57 @@ describe('front desk board (e2e)', () => {
       expect(await read()).toEqual(before);
     });
   });
+
+  // Time zone of the default day. The fixture clock is 08:00Z everywhere else, where the UTC date and the property's
+  // date agree, so only an instant near midnight UTC tells the zones apart.
+  // Mutation: in defaultDay, replace `localDate(this.clock(), rows[0].timezone)` with the UTC date
+  // (`this.clock().toISOString().slice(0, 10)`); the Belgrade case then answers 2026-11-30 and fails on `day` and on the lists.
+  it('without day and without an open business day: the day is the property\'s local date, not the UTC date (UTC+1 is already tomorrow, UTC-5 is not)', async () => {
+    const utcDay = await expected('2026-11-30', '2026-12-02', 0);
+    const localDay = await expected('2026-12-01', '2026-12-03', 1);
+    await fd.travel(new Date('2026-11-30T23:30:00Z')); // 2026-12-01 00:30 in Europe/Belgrade
+    expect(await fd.sql(`SELECT 1 FROM business_day`)).toEqual([]);
+    const belgrade = (await board()).body as Board;
+    expect(belgrade.day).toBe('2026-12-01');
+    expect([ids(belgrade.arrivals), ids(belgrade.overdueArrivals)]).toEqual([[localDay.stayId], [utcDay.stayId]]);
+
+    await fd.sql(`UPDATE property SET timezone = 'America/New_York'`); // 2026-11-30 18:30 there
+    const newYork = (await board()).body as Board;
+    expect(newYork.day).toBe('2026-11-30');
+    expect([ids(newYork.arrivals), ids(newYork.overdueArrivals)]).toEqual([[utcDay.stayId], []]);
+    expect(await fd.sql(`SELECT 1 FROM business_day`)).toEqual([]); // reading opened nothing
+  });
+
+  // Property scope of defaultDay and of the lists, with no ?day= (the existing isolation test always asks for a day).
+  // Mutation 1: remove `property_id = ${propertyId} AND` from the business_day query of defaultDay; the foreign open day
+  // 2026-11-10 is then the default day and this test fails on `day`.
+  // Mutation 2: remove `WHERE id = ${propertyId}` from the property query of defaultDay (the property row of the test
+  // is rewritten after the foreign one, so a plain scan reads the foreign row first); the second test fails on `day`.
+  it("another property's open business day and rows do not decide the default day or the lists of this property", async () => {
+    const mine = await inHouse('2026-11-02', '2026-11-04', 0);
+    await fd.withForeignProperty(async (f) => {
+      await fd.sql(`INSERT INTO business_day (property_id, day, status, opened_at) VALUES ($1, '2026-11-10', 'open', now())`, [f.propertyId]);
+      try {
+        const b = (await board()).body as Board; // the clock says 2026-11-02, mine has no open day
+        expect(b.day).toBe('2026-11-02');
+        expect(ids(b.inHouse)).toEqual([mine.stayId]); // control: the lists are not empty
+        expect(everyId(b)).not.toContain(f.stayId);
+        expect(JSON.stringify(b)).not.toContain('Tuđ');
+      } finally {
+        await fd.sql(`DELETE FROM business_day WHERE property_id = $1`, [f.propertyId]); // withForeignProperty does not clean this table
+      }
+    });
+  });
+
+  it("the default day takes the time zone of this property, not of another one", async () => {
+    const stay = await expected('2026-11-30', '2026-12-02', 0);
+    await fd.travel(new Date('2026-11-30T23:30:00Z'));
+    await fd.withForeignProperty(async () => {
+      // The other property keeps the default Europe/Belgrade (2026-12-01 now); this one is rewritten after it, in New York (2026-11-30).
+      await fd.sql(`UPDATE property SET timezone = 'America/New_York' WHERE timezone = 'Europe/Belgrade' AND name <> 'Drugi objekat'`);
+      const b = (await board()).body as Board;
+      expect(b.day).toBe('2026-11-30');
+      expect(ids(b.arrivals)).toEqual([stay.stayId]);
+    });
+  });
 });
