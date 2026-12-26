@@ -360,7 +360,7 @@ planovi, limiti i aktivacioni kodovi rade kroz postojeći UI i manifest. Faza 6 
   blokada, na ekranu pretplate. Hotel to sprovodi sam, pa je ovo udobnost operatera, ne bezbednost. Radi se kao
   zaseban zadatak u Admin Panel repou posle faze 4, uz odobrenje korisnika.
 
-### Suspendovana ili otkazana pretplata (otvoreno pitanje za vlasnika)
+### Suspendovana ili otkazana pretplata (odluka vlasnika potvrđena)
 
 Odluka „čitanje ostaje posle isteka" važi samo za pravi istek roka. Potpisana licenca nosi `subscription_status`
 (`trial`, `active`, `past_due`, `suspended`, `cancelled`), a biblioteka `@platform/licensing` `suspended` i `cancelled`
@@ -380,7 +380,7 @@ instalacije, a hotel ga pretvara u zaključavanje (odeljak niže).
   `VALID`; `GET /licence` tada vraća `subscriptionStatus: "revoked"`, a ekran Licenca „Opozvana".
 - Posledica: svaka licencirana ruta je `403 licence_revoked` (čitanje takođe); `@Unlicensed` rute rade. Odjava,
   naplata, računi i zatvaranje dana (`SUSPENDED_STILL_ALLOWED`) prate isto pravilo kao pod suspenzijom, tj. ostaju kao
-  što su (otvoreno pitanje vlasniku niže važi i za opoziv). Hook pri odjavi (`isModuleEnabled`) ne radi ništa. Te četiri
+  što su (odluka vlasnika niže važi i za opoziv). Hook pri odjavi (`isModuleEnabled`) ne radi ništa. Te četiri
   akcije guard zatvara samo kad je potpisana licenca i istekla u `hard_lock` (`expired_hard_lock`); opozvana a još
   važeća licenca ih zadržava. Baner i ekran Licenca zato pišu „zaključano sve" samo za opozvanu + istekla + `hard_lock`.
 - Poništavanje: samo nova potpisana licenca (200 na `GET /v1/license`, proverena i sačuvana) ili ponovna
@@ -390,14 +390,15 @@ instalacije, a hotel ga pretvara u zaključavanje (odeljak niže).
 - Hub je drugačiji: njegova provera tenanta (`POST /v1/licenses/check`) ne daje `installation_revoked`. Opozvana
   instalacija tenanta stiže kao potpisan `none` (200), koji hub već upisuje trajno (odeljak Faza 3).
 
-Otvoreno, čeka odluku vlasnika: odjava, naplata, računi i zatvaranje dana gostiju koji su već u kući pod suspenzijom.
+**Odluka vlasnika potvrđena (2026-12-26): odjava, naplata, računi i zatvaranje dana gostiju koji su već u kući pod
+suspenzijom ostaju kako su, bez širenja API-ja (isto važi za opoziv).**
 Ostavljeno je kako je bilo (`SUSPENDED_STILL_ALLOWED` u `safe-mode.ts`: `stay.check_out`, `folio.pay`,
 `folio.document`, `business_day.close`), pa rade u `safe_mode`, a u `hard_lock` su zatvoreni kao pre. Pod suspenzijom
 nije otvoreno ni čitanje računa gosta (`folio.view`), pa ekran ne može da ga prikaže (`GET /stays/:id/check-out-preview` nosi `stay.check_out` i radi); ako vlasnik želi da ta četiri toka rade
 celovito, treba dodati `folio.view` (i verovatno `reservation.view`) u taj skup, ili ih zatvoriti zajedno sa ostalim.
 Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
 
-Do odluke vlasnika API se ne širi; ekrani i tekstovi prate stvarno stanje. Baner i ekran Licenca razlikuju suspenziju
+API se ne širi; ekrani i tekstovi prate stvarno stanje. Baner i ekran Licenca razlikuju suspenziju
 (isto važi za opoziv) sa `safe_mode` (pregled i nove radnje ne rade; odjava, naplata, računi i zatvaranje dana su na serveru dozvoljeni, ali
 tekst to ne obećava kao tok: ekrani prvo čitaju zaključane prikaze, pa se neki možda neće otvoriti dok se pretplata ne
 obnovi, a izdat račun se ne može otvoriti) od suspenzije sa `hard_lock` (ne radi ništa,

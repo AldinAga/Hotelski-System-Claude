@@ -143,7 +143,7 @@ describe('an expired licence in a running hotel (e2e)', () => {
   });
 
   // A suspended subscription is not an expiry: reading is locked too (licence_suspended), and only the four in-house
-  // actions keep what they had, decided by the expiry_mode (SUSPENDED_STILL_ALLOWED; open question for the owner in
+  // actions keep what they had, decided by the expiry_mode (SUSPENDED_STILL_ALLOWED; the owner confirmed this on 2026-12-26,
   // docs/contracts/admin-panel.md). licence-states.e2e-spec.ts pins the codes with zero ids; licence-lifecycle step 3
   // sends empty bodies. Here the requests are real work on a house, as licence-revoked.e2e-spec.ts does for a revocation.
   describe('a suspended subscription', () => {
