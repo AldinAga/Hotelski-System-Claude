@@ -12,7 +12,7 @@ njegove migracije, i `infrastructure/hosted/*` van pretrage.
 1. Aktivacija, obnova, heartbeat, opoziv i istek rade u kodu, ali su testirani samo protiv lažnog centra (`apps/hotel-api/test/fake-central-admin.ts`).
 2. `hotel-env.sh` ne upisuje tri promenljive huba bez kojih je svaki tenant `none`; da li ih je vlasnik dopisao ručno nije potvrđeno.
 3. `deploy.sh` podiže `web` na 4201 (`deploy.sh:169`), koji je po `go-live-prvi-hotel.md:46-47` zauzet, pa deploy verovatno pada pre provere huba.
-4. Produkciju blokira prazan `PRODUCTION_ROOT_PUBLIC_KEYS`, a gubitak `HOTEL_SECRET_KEY` nema nikakav put oporavka kroz API.
+4. Produkcioni koren je upisan u `PRODUCTION_ROOT_PUBLIC_KEYS` (jedan ključ), pa start ne pada zbog praznog korena; `HOTEL_ROOT_KEYSET` mora nositi isti ključ. Gubitak `HOTEL_SECRET_KEY` nema nikakav put oporavka kroz API.
 5. Ugovor sa Admin Panelom se poklapa po rutama i poljima; razlikuju se verzija kita (0.9.2 prema 0.9.1) i zastareli citati u `admin-panel.md`.
 
 ## Tabela stavki
@@ -50,7 +50,7 @@ Značenje stanja: **radi** znači da je u kodu i pod testom protiv lažnog centr
 
 | Prioritet | Šta | Dokaz |
 |---|---|---|
-| blokira | Produkcioni koren: `PRODUCTION_ROOT_PUBLIC_KEYS` je prazan, pa oba produkciona starta namerno padaju | `packages/hub-protocol/src/production-root.ts:9`, `docs/produkcija-licenca.md:91-105` |
+| proveriti | Produkcioni koren: `PRODUCTION_ROOT_PUBLIC_KEYS` nosi jedan ključ, pa produkcioni start ne pada zbog praznog korena; `HOTEL_ROOT_KEYSET` i `HUB_ROOT_KEYSET` moraju nositi isti ključ | `packages/hub-protocol/src/production-root.ts:9`, `docs/produkcija-licenca.md:91-105` |
 | blokira | `HOTEL_WEB_ORIGIN` (javni https origin recepcije) je obavezan u produkcionom compose-u | `docker-compose.production.yml:31` |
 | blokira | TLS i reverse proxy: portovi samo na `127.0.0.1` (`production-guard.ts:218`). Proksi za NAS-produkciju nije u repou (nije potvrđeno), a hosted varijanta je u `infrastructure/hosted` | `docs/go-live-prvi-hotel.md:42` (javni domen huba čeka vlasnika) |
 | blokira | Tajne van repoa: `HOTEL_SECRET_KEY`, `HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_TOKEN`, `HUB_INTERNAL_TOKEN` | `production-guard.ts:173-202`, hub `production-guard.ts:112-231` |
@@ -108,5 +108,5 @@ jer nova aktivacija ne postoji (stavka 1a).
 4. Gde se u UI-ju vidi ID klijenta (`clientId` za `tenant-cli create`)?
 5. Da li je `payload.installation_id` u licenci isto što i `installation.id` koji `/v1/licenses/check` poredi (hub šalje `installationId` žive instalacije)?
 6. Admin Panel koristi `@platform/licensing` 0.9.2, a hotel 0.9.1. Da li centar objavljuje skup ključeva sa `expires_at` i od kada? Hotel ga razume od 0.9.1 (`admin-panel.md:223-225`).
-7. `admin-panel.md` citira `apps/admin-api/src/hosted-api/signed-check.ts` (`:605-607`), a tog fajla na `origin/master` nema: potpis je u `hosted-api.service.ts` (`signCheck`, `licenseCheckPayload`, `:62-84`). Citat `heartbeat()` na redovima 138-158 je sada `:218`. Treba potvrditi da je oblik `signed.payload` ostao isti.
+7. `admin-panel.md` citira `apps/admin-api/src/hosted-api/signed-check.ts` (`:605-607`), a tog fajla na `origin/master` nema: potpis je u `hosted-api.service.ts` (`signCheck`, `licenseCheckPayload`, `:62-84`). Citat `heartbeat()` na redovima 138-158 je sada `:218`. Oblik `signed.payload` je potvrđen kao isti (odgovor chata Admin Panela); citati su ispravljeni u `admin-panel.md`.
 8. Otvoreni zahtevi iz `admin-panel.md`: `client.legal_form` sa upozorenjem za `required_by_profile` i modul `pos.hotel_link`. Da li su u planu?
