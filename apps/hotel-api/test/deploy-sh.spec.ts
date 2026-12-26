@@ -123,7 +123,11 @@ exit 0
     expect(r.code).toBe(0);
     const cmds = commands();
     expect(cmds.some((c) => c.includes('up -d --no-deps --remove-orphans --wait api hub-api hub-web'))).toBe(true);
-    expect(cmds.some((c) => /--wait .*\bweb\b/.test(c))).toBe(false);
+    // web as a service of its own: \bweb\b would also match hub-web.
+    expect(cmds.some((c) => /--wait .*\sweb(\s|$)/.test(c))).toBe(false);
+    // Mutation check: with `api web hub-api hub-web` in the up line this matcher is true, so the test fails.
+    expect(/--wait .*\sweb(\s|$)/.test('up -d --no-deps --remove-orphans --wait api web hub-api hub-web ')).toBe(true);
+    expect(/--wait .*\sweb(\s|$)/.test('up -d --no-deps --remove-orphans --wait api hub-api hub-web ')).toBe(false);
     expect(cmds.slice(-1)[0]).toContain('hub-health.sh 240');
     expect(r.stdout).toMatch(/web NOT redeployed/);
   }, 120_000);
@@ -139,6 +143,14 @@ exit 0
     const r = await deploy({}, ['--skip-wbe']);
     expect(r.code).toBe(2);
     expect(r.stderr).toMatch(/unknown option: --skip-wbe/);
+    expect(existsSync(ghLog)).toBe(false);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it.each([['--skip-web'], ['--dry-run']])('an option after <ref> (%s) is refused (exit 2), not ignored', async (opt) => {
+    const r = await deploy({}, ['master', opt]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/unexpected argument/);
     expect(existsSync(ghLog)).toBe(false);
     expect(existsSync(log)).toBe(false);
   });

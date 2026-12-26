@@ -17,6 +17,11 @@
 #   default: a normal deploy still starts api, web, hub-api and hub-web. Web is then updated by hand
 #   from the alternate compose file, as before. (An option that took a second compose file was
 #   rejected: that file is not in git, and step 2 wipes the deploy directory.)
+#   Suggestion, not done by this script: keep docker-compose.4202.yml outside the wiped folder, e.g.
+#   /volume1/ci/hotel/compose-overrides/docker-compose.4202.yml (a full copy of docker-compose.yml with
+#   web ports 4202:3000; web has no build, volumes or relative paths, only image hotel-claude:staging),
+#   and after --skip-web raise web by hand: docker compose -f <that file> --env-file
+#   /volume1/ci/hotel/hotel.env up -d --no-deps --wait web  (keep name: claude-hotel in the copy).
 #
 #   <ref> is resolved once to a full commit SHA; that SHA is what the CI run is
 #   looked up by, what git archive ships and what the image is tagged with.
@@ -71,6 +76,8 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+# An option after <ref> would otherwise be ignored silently (a full deploy instead of --skip-web or --dry-run).
+[ $# -le 1 ] || { echo "unexpected argument: $2 (options go before <ref>)" >&2; usage; exit 2; }
 REF="${1:-HEAD}"
 # Checked here, before the NAS is touched: a value the post-grace check cannot use stops the deploy instead of
 # skipping that check at the end.
