@@ -390,7 +390,7 @@ instalacije, a hotel ga pretvara u zaključavanje (odeljak niže).
 - Hub je drugačiji: njegova provera tenanta (`POST /v1/licenses/check`) ne daje `installation_revoked`. Opozvana
   instalacija tenanta stiže kao potpisan `none` (200), koji hub već upisuje trajno (odeljak Faza 3).
 
-**Odluka vlasnika potvrđena (2026-12-26): odjava, naplata, računi i zatvaranje dana gostiju koji su već u kući pod
+**Odluka vlasnika potvrđena (2026-12-23): odjava, naplata, računi i zatvaranje dana gostiju koji su već u kući pod
 suspenzijom ostaju kako su, bez širenja API-ja (isto važi za opoziv).**
 Ostavljeno je kako je bilo (`SUSPENDED_STILL_ALLOWED` u `safe-mode.ts`: `stay.check_out`, `folio.pay`,
 `folio.document`, `business_day.close`), pa rade u `safe_mode`, a u `hard_lock` su zatvoreni kao pre. Pod suspenzijom

@@ -21,7 +21,7 @@ import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
 // through" means the handler answered (no licence refusal, not 401, no 5xx), as in licence-states.
 //
 // NOT ASSERTED, on purpose: stay.check_out (and the other three H actions) under suspension, cancellation and
-// revocation stays as it was by the owner's confirmed decision of 2026-12-26 (docs/contracts/admin-panel.md). Check-out is not touched under those
+// revocation stays as it was by the owner's confirmed decision of 2026-12-23 (docs/contracts/admin-panel.md). Check-out is not touched under those
 // three at all. The other three H actions are pinned there as CURRENT BEHAVIOUR only (they equal what
 // licence-states.e2e-spec.ts and licence-revoked.e2e-spec.ts already pin); a decision of the owner changes these
 // lines together with those specs.
