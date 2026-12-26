@@ -1,8 +1,16 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
+import type { RequestOptions } from 'node:https';
+import { Readable } from 'node:stream';
+import type { RequestNew } from '@hotel/hub-protocol';
 import { Controller, Get, Logger, Post, Req } from '@nestjs/common';
 import request from 'supertest';
 import { AllowApiKey, API_KEY_READ_METHODS, type AuthRequest } from '../src/auth/auth.guard';
 import { McpKeysService } from '../src/auth/mcp-keys.service';
+import { DB } from '../src/db/tokens';
+import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
+import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
 import { SessionsService } from '../src/auth/sessions.service';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LicensedAction } from '../src/licensing/licensed-action';
@@ -1496,6 +1504,207 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(await terms()).toEqual({ sef_enabled: false, payment_terms_days: 30, name: 'Alfa promet d.o.o.' });
       expect((await fd.put(`/companies/${id}`, { name: 'Alfa promet d.o.o.', pib: '100002887' }, fd.owner)).status).toBe(200);
       expect(await terms()).toEqual({ sef_enabled: false, payment_terms_days: 15, name: 'Alfa promet d.o.o.' });
+    });
+
+    // `resolved` also removes the unit's block, which a person may have made: closed to a key, before any change. The
+    // other statuses work for a key; a session resolves as before and the block goes.
+    // Mutation: drop the status check from MaintenanceController.setStatus (the key's resolved is 200 and the block is
+    // gone), or refuse every status (in_progress fails), and this fails.
+    it('maintenance status: a key may not set resolved (403 api_key_field_closed, issue and block untouched); in_progress works; a session resolves and the block goes', async () => {
+      const { unitIds } = await fd.pricedType('DBL', 1);
+      const issue = await fd.post('/maintenance/issues', { key: 'mcp-issue-00002', unitId: unitIds[0], title: 'Klima', severity: 'high', outOfOrderUntil: '2026-11-20' });
+      expect(issue.status).toBe(201);
+      const state = async () => fd.sql<{ status: string; has_block: boolean }>(`SELECT status, block_id IS NOT NULL AS has_block FROM maintenance_issue WHERE id = $1`, [issue.body.id]);
+      const blocks = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM unit_block WHERE unit_id = $1`, [unitIds[0]]))[0].n;
+      expect(await state()).toEqual([{ status: 'open', has_block: true }]);
+      expect(await blocks()).toBe(1);
+
+      const audits = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM audit_log`))[0].n;
+      const before = await audits();
+      const refused = await send('POST', `/maintenance/issues/${issue.body.id}/status`, w.key, { status: 'resolved' });
+      expect([refused.status, refused.body.code, refused.body.details?.field]).toEqual([403, 'api_key_field_closed', 'status']);
+      expect(await state()).toEqual([{ status: 'open', has_block: true }]);
+      expect(await blocks()).toBe(1);
+      expect(await audits()).toBe(before);
+
+      expect((await send('POST', `/maintenance/issues/${issue.body.id}/status`, w.key, { status: 'in_progress' })).status).toBe(200);
+      expect(await state()).toEqual([{ status: 'in_progress', has_block: true }]);
+      expect(await blocks()).toBe(1);
+
+      expect((await fd.post(`/maintenance/issues/${issue.body.id}/status`, { status: 'resolved' }, fd.owner)).status).toBe(200);
+      expect(await state()).toEqual([{ status: 'resolved', has_block: false }]);
+      expect(await blocks()).toBe(0);
+    });
+
+    // Booking requests arrive from the hub; the request is handed to the installation's own request.new handler, as
+    // test/booking-requests.e2e-spec.ts does.
+    describe('booking requests and iCal, with the real flows', () => {
+      const GUEST = { firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com', language: 'en' };
+      let typeId: string;
+      let planId: string;
+      let unitIds: string[];
+
+      beforeEach(async () => {
+        ({ typeId, planId, unitIds } = await fd.pricedType('DBL', 2));
+      });
+
+      async function receive(): Promise<string> {
+        const propertyId = (await fd.sql<{ id: string }>(`SELECT id FROM property`))[0].id;
+        const requestId = randomUUID();
+        const msg: RequestNew = {
+          id: randomUUID(),
+          type: 'request.new',
+          at: NOW.toISOString(),
+          payload: {
+            requestId,
+            source: 'website',
+            guest: GUEST,
+            unitTypeId: typeId,
+            arrival: '2026-11-10',
+            departure: '2026-11-12',
+            adults: 2,
+            children: 0,
+            note: 'Kasni dolazak',
+            quotedTotalMinor: 2_000_000,
+            receivedAt: NOW.toISOString(),
+          },
+        };
+        const handler = fd.app.get(HubInboundRegistry).get('request.new');
+        if (!handler) throw new Error('no request.new handler is registered');
+        await fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+        return (await fd.sql<{ id: string }>(`SELECT id FROM booking_request WHERE hub_request_id = $1`, [requestId]))[0].id;
+      }
+      const requestRow = async (id: string) =>
+        (await fd.sql<{ status: string; reservation_id: string | null; guarantee: string | null }>(`SELECT status, reservation_id, guarantee FROM booking_request WHERE id = $1`, [id]))[0];
+
+      // Mutation: drop @AllowApiKey from confirm, offer-alternative or decline (403), the via mark from the audit row, or the
+      // pay_at_hotel exception in the controller (confirm 403), and this fails.
+      it('a write key confirms (pay_at_hotel), offers an alternative and declines; the rows, the guest mail and the audit via mcp say so', async () => {
+        const toConfirm = await receive();
+        const toOffer = await receive();
+        const toDecline = await receive();
+
+        const confirmed = await send('POST', `/booking-requests/${toConfirm}/confirm`, w.key, { key: 'mcp-confirm-0002', guarantee: 'pay_at_hotel', ratePlanId: planId });
+        expect([confirmed.status, confirmed.body.status]).toEqual([200, 'confirmed']);
+        const row = await requestRow(toConfirm);
+        expect([row.status, row.guarantee, row.reservation_id === null]).toEqual(['confirmed', 'pay_at_hotel', false]);
+        expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [row.reservation_id])).toEqual([{ status: 'confirmed' }]);
+
+        const offered = await send('POST', `/booking-requests/${toOffer}/offer-alternative`, w.key, {
+          key: 'mcp-offer-0002',
+          message: 'Imamo slobodnu sobu nedelju dana kasnije.',
+          arrival: '2026-11-17',
+          departure: '2026-11-19',
+        });
+        expect([offered.status, offered.body.status]).toEqual([200, 'offered_alternative']);
+        expect((await requestRow(toOffer)).status).toBe('offered_alternative');
+
+        const declined = await send('POST', `/booking-requests/${toDecline}/decline`, w.key, { key: 'mcp-decline-0002', reason: 'Popunjeni smo.' });
+        expect([declined.status, declined.body.status]).toEqual([200, 'declined']);
+        expect((await requestRow(toDecline)).status).toBe('declined');
+
+        for (const [action, id] of [['booking_request.confirmed', toConfirm], ['booking_request.offered_alternative', toOffer], ['booking_request.declined', toDecline]]) {
+          expect([action, await fd.sql(`SELECT via, api_key_prefix FROM audit_log WHERE action = $1 AND entity_id = $2`, [action, id])]).toEqual([action, [{ via: 'mcp', api_key_prefix: w.keyPrefix }]]);
+        }
+        // The guest got the mail of the decline and of the offer (the outbox), as with a session.
+        expect(await fd.sql(`SELECT recipient FROM outbox_message WHERE template = 'booking_request_declined'`)).toEqual([{ recipient: 'ana@example.com' }]);
+        expect(await fd.sql(`SELECT recipient FROM outbox_message WHERE template = 'booking_request_alternative'`)).toEqual([{ recipient: 'ana@example.com' }]);
+      });
+
+      // The iCal pull runs through the real scheduler with a fake resolver and transport (no network), as in
+      // test/ical-calendar.e2e-spec.ts.
+      let calendar = '';
+      const fakeRequest = (options: RequestOptions, cb: (res: IncomingMessage) => void) => {
+        const req = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
+        req.destroy = () => undefined;
+        req.end = () => {
+          (options.lookup as unknown as (host: string, opts: object, cb: (err: Error | null, address: unknown) => void) => void)(String(options.hostname), {}, (err) => {
+            if (err) {
+              req.emit('error', err);
+              return;
+            }
+            cb(Object.assign(Readable.from([Buffer.from(calendar)]), { statusCode: 200, headers: {} }) as unknown as IncomingMessage);
+          });
+        };
+        return req;
+      };
+      const cal = (events: Array<[string, string, string, string?]>) =>
+        [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//test//EN',
+          ...events.flatMap(([uid, from, to, status]) => [
+            'BEGIN:VEVENT',
+            `UID:${uid}`,
+            `DTSTART;VALUE=DATE:${from.split('-').join('')}`,
+            `DTEND;VALUE=DATE:${to.split('-').join('')}`,
+            ...(status ? [`STATUS:${status}`] : []),
+            'END:VEVENT',
+          ]),
+          'END:VCALENDAR',
+          '',
+        ].join('\r\n');
+      const FEED_URL = 'https://cal.example.test/airbnb/SECRET-mcp-2.ics';
+      async function feed(unitId: string): Promise<string> {
+        fd.app.get(IcalFetcher).deps = {
+          lookup: async () => [{ address: '93.184.216.34', family: 4 as const }],
+          request: fakeRequest as unknown as typeof import('node:https').request,
+        };
+        // Making a feed is for a person only (a key gets api_key_rejected), so the session does it.
+        const res = await fd.post('/ical/feeds', { unitId, direction: 'import', channel: 'airbnb', url: FEED_URL }, fd.manager);
+        expect(res.status).toBe(201);
+        return res.body.feed.id as string;
+      }
+      async function pull(events: Array<[string, string, string, string?]>): Promise<void> {
+        calendar = cal(events);
+        await fd.sql(`UPDATE ical_feed SET next_pull_at = '2000-01-01', lease_until = NULL`);
+        expect((await fd.app.get(IcalSyncScheduler).runOnce()).pulled).toBe(1);
+      }
+      const keyOf = async (feedId: string, from: string) =>
+        (await fd.sql<{ key: string }>(`SELECT key FROM ical_event WHERE feed_id = $1 AND night_from = $2::date`, [feedId, from]))[0].key;
+
+      // Mutation: drop @AllowApiKey from POST /ical/feeds/:id/refresh (403), or the key's path to the pull, and this fails.
+      it('iCal refresh: a write key pulls the feed now; the event and its block are stored (refresh writes no audit row of its own)', async () => {
+        const feedId = await feed(unitIds[0]);
+        calendar = cal([['a1', '2026-11-10', '2026-11-13']]);
+        expect(await fd.sql(`SELECT 1 FROM ical_event WHERE feed_id = $1`, [feedId])).toEqual([]);
+        const res = await send('POST', `/ical/feeds/${feedId}/refresh`, w.key);
+        expect([res.status, res.body.id, res.body.status, res.body.activeEvents]).toEqual([200, feedId, 'ok', 1]);
+        expect(await fd.sql(`SELECT 1 FROM ical_event WHERE feed_id = $1`, [feedId])).toHaveLength(1);
+        expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM unit_block WHERE unit_id = $1`, [unitIds[0]]))[0].n).toBe(1);
+      });
+
+      // Mutation: drop @AllowApiKey from POST /ical/events/:feedId/:key/convert, or the via mark, and this fails.
+      it('iCal convert: a write key turns a channel block into a reservation; the row exists, made by the owner, audit via mcp', async () => {
+        const feedId = await feed(unitIds[0]);
+        await pull([['a1', '2026-11-10', '2026-11-13']]);
+        const res = await send('POST', `/ical/events/${feedId}/${await keyOf(feedId, '2026-11-10')}/convert`, w.key, {
+          holder: { firstName: 'Ana', lastName: 'Anić' },
+          adults: 2,
+          ratePlanId: planId,
+        });
+        expect(res.status).toBe(201);
+        const id = res.body.reservationId as string;
+        expect(await fd.sql(`SELECT status, source, created_by FROM reservation WHERE id = $1`, [id])).toEqual([{ status: 'confirmed', source: 'ota', created_by: await ownerId() }]);
+        expect(await fd.sql(`SELECT via, api_key_prefix FROM audit_log WHERE action = 'reservation.create' AND entity_id = $1`, [id])).toEqual([{ via: 'mcp', api_key_prefix: w.keyPrefix }]);
+      });
+
+      // Mutation: drop @AllowApiKey from POST /ical/conflicts/:id/resolve, or the via mark, and this fails.
+      it('iCal conflict resolve: a write key closes "cancelled on channel"; the conflict row is resolved, audit via mcp, the reservation untouched', async () => {
+        const feedId = await feed(unitIds[0]);
+        await pull([['a1', '2026-11-10', '2026-11-13']]);
+        const converted = await fd.post(`/ical/events/${feedId}/${await keyOf(feedId, '2026-11-10')}/convert`, { holder: { firstName: 'Ana', lastName: 'Anić' }, adults: 2, ratePlanId: planId }, fd.owner);
+        expect(converted.status).toBe(201);
+        await pull([['a1', '2026-11-10', '2026-11-13', 'CANCELLED']]);
+        const [conflict] = await fd.sql<{ id: string; kind: string }>(`SELECT id, kind FROM ical_conflict WHERE resolved_at IS NULL`);
+        expect(conflict.kind).toBe('cancelled_on_channel');
+
+        const res = await send('POST', `/ical/conflicts/${conflict.id}/resolve`, w.key);
+        expect(res.status).toBe(204);
+        expect(await fd.sql(`SELECT resolved_at IS NOT NULL AS resolved FROM ical_conflict WHERE id = $1`, [conflict.id])).toEqual([{ resolved: true }]);
+        expect(await fd.sql(`SELECT via, api_key_prefix FROM audit_log WHERE action = 'ical.conflict_resolve' AND entity_id = $1`, [conflict.id])).toEqual([{ via: 'mcp', api_key_prefix: w.keyPrefix }]);
+        expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [converted.body.reservationId])).toEqual([{ status: 'confirmed' }]);
+      });
     });
 
     // Negative control: the money, fiscal, check-in and delete neighbours of these groups are still closed, and the

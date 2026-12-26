@@ -286,6 +286,7 @@ kontroler zove pre usluge.
 | `PATCH /guests/:id` | `email` | na tu adresu idu potvrde, linkovi za plaćanje i pozivnice za portal |
 | `PATCH /guests/:id` | `sex`, `birthDate`, `citizenship`, `documentType`, `documentNumber`, `address` | lični podaci za e-Turistu (`docs/contracts/eturista.md`) |
 | `POST /booking-requests/:id/confirm` | `guarantee` osim vrednosti `pay_at_hotel` (talas 2) | `card_link` i `bank_transfer` vode ka plaćanju |
+| `POST /maintenance/issues/:id/status` | `status: resolved` (talas 2) | `resolved` skida i blokadu jedinice koju je možda napravila osoba; `open` i `in_progress` rade |
 | `POST /companies`, `PUT /companies/:id` | `sefEnabled`, `paymentTermsDays` (talas 2) | podešavanja faktura i SEF-a; `PUT` ključa ih ne dira |
 
 Polja `email`, `companyId`, `guarantee` i `board` ostaju zatvorena i u talasu 2 (idu uz novac, talas 3). Polja za
