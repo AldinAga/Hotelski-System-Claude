@@ -28,6 +28,7 @@ export class HousekeepingController {
   }
 
   @Post('housekeeping/tasks')
+  @AllowApiKey()
   @LicensedAction('hotel.housekeeping', 'hk.update')
   @Roles('owner', 'manager')
   createTask(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<TaskView> {
@@ -35,6 +36,7 @@ export class HousekeepingController {
   }
 
   @Post('housekeeping/tasks/:id/done')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction('hotel.housekeeping', 'hk.update')
   @Roles('owner', 'manager', 'housekeeping')

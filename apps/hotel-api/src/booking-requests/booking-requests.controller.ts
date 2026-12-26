@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
-import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { BOOKING_ENGINE, BookingRequestsService, type BookingRequestList, type BookingRequestView } from './booking-requests.service';
@@ -29,6 +29,7 @@ export class BookingRequestsController {
 
   /** `{ key, guarantee, ratePlanId, unitId? }`: books through ReservationsService.book; 409 no_availability leaves it new. */
   @Post(':id/confirm')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction(BOOKING_ENGINE, 'request.decide')
   confirm(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<BookingRequestView> {
@@ -37,6 +38,7 @@ export class BookingRequestsController {
 
   /** `{ key, message, arrival?, departure?, unitTypeId? }`: an e-mail to the guest. */
   @Post(':id/offer-alternative')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction(BOOKING_ENGINE, 'request.decide')
   offer(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<BookingRequestView> {
@@ -45,6 +47,7 @@ export class BookingRequestsController {
 
   /** `{ key, reason }`: an e-mail to the guest. */
   @Post(':id/decline')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction(BOOKING_ENGINE, 'request.decide')
   decline(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<BookingRequestView> {

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { B2B_MODULE, CompaniesService, type CompanyView } from './companies.service';
@@ -24,6 +24,7 @@ export class CompaniesController {
   }
 
   @Post()
+  @AllowApiKey()
   @LicensedAction(B2B_MODULE, 'company.manage')
   @Roles('owner', 'manager')
   create(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<CompanyView> {
@@ -31,6 +32,7 @@ export class CompaniesController {
   }
 
   @Put(':id')
+  @AllowApiKey()
   @LicensedAction(B2B_MODULE, 'company.manage')
   @Roles('owner', 'manager')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<CompanyView> {
@@ -38,6 +40,7 @@ export class CompaniesController {
   }
 
   @Post(':id/deactivate')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction(B2B_MODULE, 'company.manage')
   @Roles('owner', 'manager')
