@@ -294,9 +294,8 @@ export const FIELD_LABELS: Record<string, string> = {
   outOfOrderUntil: 'Van funkcije do',
   // automation keys (MCP); their "name" is "Naziv" above
   expiresInDays: 'Rok važenja',
-  // users
+  // users ("active" has no label: the screen sends it from its buttons, always a boolean, never typed)
   role: 'Uloga',
-  active: 'Aktivan',
 };
 
 /** "stays[0].adults" → "adults": the forms show one stay at a time. */

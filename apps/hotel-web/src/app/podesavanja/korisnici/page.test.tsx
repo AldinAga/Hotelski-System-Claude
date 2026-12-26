@@ -101,9 +101,13 @@ describe('Korisnici: the list', () => {
     const form = await screen.findByRole('form', { name: 'Novi korisnik' });
     const options = within(within(form).getByLabelText('Uloga')).getAllByRole('option').map((o) => o.textContent);
     expect(options).toEqual(['Vlasnik', 'Menadžer', 'Recepcioner', 'Domaćinstvo']);
+    // The list loads after the form (GET /users follows GET /auth/me): wait for it before reading its buttons.
+    await screen.findByRole('list', { name: 'Korisnici' });
     expect(screen.getAllByRole('button', { name: /Resetuj TOTP/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
       'Resetuj TOTP: Marko Menadžer',
     ]);
+    // Mutation: drop the actor.id check in canResetTotp -> the owner's own row gets the button.
+    expect(within(await itemOf('Ana Vlasnik')).queryByRole('button', { name: /Resetuj TOTP/ })).toBeNull();
   });
 
   // Mutation: show err.message instead of messageFor(err) -> "poruka servera" appears.
