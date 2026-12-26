@@ -100,7 +100,6 @@ Ruta za audit log ne postoji (test to drži); kad nastane, ide u rejected.
 | POST | `/setup/confirm` | TOTP vlasnika |
 | GET | `/licence` | licenca |
 | GET | `/licence/details` | licenca i instalacija |
-| GET | `/users` | lista naloga i uloga |
 | POST | `/users` | pravi nalog |
 | PATCH | `/users/:id` | ime, uloga, aktivnost |
 | POST | `/users/:id/reset-totp` | TOTP |
@@ -145,6 +144,7 @@ Sve su GET. Javne (`@Public`) rute ključ ne menja: proveri se, ali ruta radi ka
 | `/cleaners`, `/housekeeping/board` | lista bez tokena |
 | `/public/cleaning/:token` | javna, token je u putanji |
 | `/hub/status` | bez akreditiva |
+| `/users` | samo `id`, `name`, `role`, `active`; za ključ bez e-adrese, TOTP-a i datuma (sesija vlasnika ili menadžera dobija pun odgovor kao ranije) |
 | `/ical/conflicts`, `/ical/feeds` | samo host uvoznog URL-a |
 | `/legal-profile` | čitanje |
 | `/reservations/:id/messages`, `/maintenance/issues`, `/reservations/:id/card-links` | linkovi bez tokena |

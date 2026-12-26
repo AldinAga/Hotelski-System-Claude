@@ -47,6 +47,9 @@ export interface UserListItem {
   createdAt: string;
 }
 
+/** What an automation key sees of a user: no e-mail, TOTP state or dates (docs/contracts/mcp-keys.md). */
+export type UserKeyListItem = Pick<UserListItem, 'id' | 'name' | 'role' | 'active'>;
+
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 function roleNotAllowed(): DomainError {
@@ -91,6 +94,15 @@ export class UsersService {
       totpConfigured: totpState === 'confirmed',
       createdAt: createdAt.toISOString(),
     }));
+  }
+
+  async listForKey(): Promise<UserKeyListItem[]> {
+    const propertyId = await this.property.id();
+    return this.db
+      .select({ id: appUser.id, name: appUser.name, role: appUser.role, active: appUser.active })
+      .from(appUser)
+      .where(eq(appUser.propertyId, propertyId))
+      .orderBy(asc(appUser.name), asc(appUser.email), asc(appUser.id));
   }
 
   async create(actor: AuthUser, body: unknown): Promise<UserView> {

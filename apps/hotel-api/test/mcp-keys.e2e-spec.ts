@@ -53,7 +53,7 @@ X POST /setup/owner
 X POST /setup/confirm
 X GET /licence
 X GET /licence/details
-X GET /users
+R GET /users
 X POST /users
 X PATCH /users/:id
 X POST /users/:id/reset-totp
@@ -400,11 +400,10 @@ describe('automation keys (MCP) (e2e)', () => {
     });
 
     // Every category the contract names has at least one representative route on the rejected list.
-    // Mutation: remove @RejectApiKey from UsersController (or any listed route) and its line fails.
+    // Mutation: remove @RejectApiKey from a listed route (e.g. the POST /users handler) and its line fails.
     it('the rejected list covers users, setup, licence, the keys, fiscal routes and every issuer of a lasting access', () => {
       const rejected = new Set(served.filter((r) => r.rejectApiKey).map((r) => r.key));
       for (const key of [
-        'GET /users',
         'POST /users',
         'PATCH /users/:id',
         'POST /users/:id/reset-totp',
@@ -793,13 +792,12 @@ describe('automation keys (MCP) (e2e)', () => {
     });
 
     // One representative route per rejected category, both scopes; a valid body, so a refusal is the key rule and not validation.
-    // Mutation: remove @RejectApiKey from UsersController and its lines answer read_only / write_closed instead of
+    // Mutation: remove @RejectApiKey from the POST /users handler and its lines answer read_only / write_closed instead of
     // api_key_rejected, so this fails; remove the check from AuthGuard and every line fails.
     it('rejected routes: 403 api_key_rejected for both scopes, and nothing changes', async () => {
       const owner = await ownerId();
       const managerId = fd.managerId;
       const valid: Array<[string, string, object]> = [
-        ['GET', '/users', {}],
         ['POST', '/users', { email: 'novi-vlasnik@hotel.test', name: 'Novi', role: 'owner', password: ['dugacka', 'lozinka', '123'].join('-') }],
         ['PATCH', `/users/${managerId}`, { role: 'owner', active: true }],
         ['POST', `/users/${owner}/reset-totp`, {}],
@@ -832,9 +830,64 @@ describe('automation keys (MCP) (e2e)', () => {
       )).toEqual(before);
       expect((await fd.sql<{ role: string }>(`SELECT role FROM app_user WHERE id = $1`, [managerId]))[0].role).toBe('manager');
       // Positive control: the same owner, with a session, may do the first of them.
-      expect((await fd.post('/users', valid[1][2], fd.owner)).status).toBe(201);
-      // And the list, which a key may not read.
-      expect((await fd.get('/users', fd.owner)).status).toBe(200);
+      expect((await fd.post('/users', valid[0][2], fd.owner)).status).toBe(201);
+    });
+
+    // The list is the one /users route a key may call, and it answers a short view. A session keeps the full one.
+    // Mutation: return the full list (email, totpConfigured, createdAt) to a key, i.e. drop the req.apiKey branch in
+    // UsersController.list, and the key set below differs; make the session call the short view and the session
+    // assertions fail; put @RejectApiKey back on the class and the key gets 403.
+    it('GET /users: a key of either scope reads id, name, role and active only; a session still reads the full list', async () => {
+      const keys = [await makeKey('read'), await makeKey('write')];
+      const [owner] = await fd.sql<{ email: string; password_hash: string; totp_secret: string | null }>(
+        `SELECT email, password_hash, totp_secret FROM app_user WHERE role = 'owner' ORDER BY created_at LIMIT 1`,
+      );
+      const dbCount = (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM app_user`))[0].n;
+      for (const k of keys) {
+        const res = await request(server()).get('/users').set('Authorization', bearer(k.key));
+        expect([k.scope, res.status]).toEqual([k.scope, 200]);
+        expect(res.body).toHaveLength(dbCount);
+        for (const u of res.body as Array<Record<string, unknown>>) {
+          expect(Object.keys(u).sort()).toEqual(['active', 'id', 'name', 'role']);
+        }
+        // Nothing else leaks in the raw text either: the owner's address, hash or TOTP secret.
+        for (const secret of [owner.email, owner.password_hash, owner.totp_secret, 'totp', 'passwordHash', 'sessions']) {
+          if (secret) expect([k.scope, res.text.includes(secret)]).toEqual([k.scope, false]);
+        }
+      }
+      // The same call by a session (owner and manager) still carries the full shape.
+      for (const cookie of [fd.owner, fd.manager]) {
+        const res = await fd.get('/users', cookie);
+        expect(res.status).toBe(200);
+        expect(Object.keys(res.body[0]).sort()).toEqual(['active', 'createdAt', 'email', 'id', 'name', 'role', 'totpConfigured']);
+      }
+    });
+
+    // Mutation: drop the property predicate from UsersService.listForKey and the foreign owner shows up here.
+    it("GET /users with a key lists only the key's own property", async () => {
+      const home = await makeKey('read');
+      await fd.withForeignProperty(async (foreign) => {
+        // The helper does not delete users: ours go before it drops the foreign property and restores the index.
+        try {
+          await fd.sql(
+            `INSERT INTO app_user (property_id, email, name, role, password_hash, totp_state) VALUES ($1, 'tudji-korisnik@hotel.test', 'Tuđ korisnik', 'owner', 'x', 'none')`,
+            [foreign.propertyId],
+          );
+          const res = await request(server()).get('/users').set('Authorization', bearer(home.key));
+          expect(res.status).toBe(200);
+          expect((res.body as Array<{ name: string }>).map((u) => u.name)).not.toContain('Tuđ korisnik');
+          expect(res.body).toHaveLength((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM app_user WHERE property_id <> $1`, [foreign.propertyId]))[0].n);
+        } finally {
+          await fd.sql(`DELETE FROM app_user WHERE property_id = $1`, [foreign.propertyId]);
+        }
+      });
+    });
+
+    // Mutation: remove @RejectApiKey from the PATCH or reset-totp handler and that line is read_only/write_closed instead.
+    it('the other /users routes stay rejected for a key', () => {
+      const rejected = new Set(served.filter((r) => r.rejectApiKey).map((r) => r.key));
+      expect(['POST /users', 'PATCH /users/:id', 'POST /users/:id/reset-totp'].filter((k) => !rejected.has(k))).toEqual([]);
+      expect(rejected.has('GET /users')).toBe(false);
     });
 
     // Mutation: move the @RejectApiKey check after authenticate and this answers 401.
