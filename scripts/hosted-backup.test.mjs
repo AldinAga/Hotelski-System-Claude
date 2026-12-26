@@ -64,10 +64,10 @@ const mode = (p) => statSync(p).mode & 0o777;
 const copies = (d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.sql.gz')).sort() : []);
 
 /** A valid old copy (with its sha256 file) named for the given timestamp. */
-function seed(client, stamp) {
+function seed(client, stamp, dump = DUMP) {
   mkdirSync(client, { recursive: true, mode: 0o700 });
   const name = `${stamp}.sql.gz`;
-  const body = gzipSync(DUMP);
+  const body = gzipSync(dump);
   writeFileSync(join(client, name), body, { mode: 0o600 });
   writeFileSync(join(client, `${name}.sha256`), `${createHash('sha256').update(body).digest('hex')}  ${name}\n`);
   return name;
@@ -102,7 +102,7 @@ test('backup-hosted.sh: an empty dump fails loudly and the old copy stays', { sk
   assert.deepEqual(readdirSync(client).sort(), [old, `${old}.sha256`].sort(), 'no .partial left behind');
 });
 
-// Intended mutation (not run):drop the closing-line half of the awk check; this fails.
+// Intended mutation (not run): drop the closing-line half of the awk check; this fails.
 test('backup-hosted.sh: a dump cut off before its closing line is not a copy', { skip }, () => {
   const { backups, client, run } = setup('--\n-- PostgreSQL database dump\n--\nCREATE TABLE t (id int);\n');
   const old = seed(client, '20260101T031500Z');
@@ -113,7 +113,7 @@ test('backup-hosted.sh: a dump cut off before its closing line is not a copy', {
   assert.deepEqual(copies(client), [old]);
 });
 
-// Intended mutation (not run):remove pipefail; gzip succeeds, the full dump passes the checks, and this fails.
+// Intended mutation (not run): remove pipefail; gzip succeeds, the full dump passes the checks, and this fails.
 test('backup-hosted.sh: pg_dump exiting non-zero fails even when its output looks complete', { skip }, () => {
   const { backups, client, run } = setup(DUMP, 1);
   const r = run(['acme', '--dir', backups]);
@@ -188,7 +188,7 @@ test('backup-hosted.sh: an env file of another client is refused', { skip }, () 
   assert.equal(r.calls, '');
 });
 
-// Intended mutation (not run):drop the mkdir lock; the run succeeds and this fails. The failing run must not remove a lock it does not hold.
+// Intended mutation (not run): drop the mkdir lock; the run succeeds and this fails. The failing run must not remove a lock it does not hold.
 test('backup-hosted.sh: a second backup of the same client while one holds the lock fails and leaves the lock', { skip }, () => {
   const { backups, client, run } = setup();
   const old = seed(client, '20260101T031500Z');
@@ -199,4 +199,82 @@ test('backup-hosted.sh: a second backup of the same client while one holds the l
   assert.ok(!r.calls.includes('exec'), 'dumped despite the lock');
   assert.ok(existsSync(join(client, '.lock')), 'removed a lock it did not take');
   assert.deepEqual(copies(client), [old]);
+});
+
+// Intended mutation (not run): start the rotation counter at -1 (keeps one copy too many); an old copy survives and this fails.
+test('backup-hosted.sh: --keep 1 with two good old copies leaves only the new copy and its sha256', { skip }, () => {
+  const { backups, client, run } = setup();
+  const old = [seed(client, '20260101T031500Z'), seed(client, '20260102T031500Z')];
+  const r = run(['acme', '--dir', backups, '--keep', '1']);
+  assert.equal(r.status, 0, r.out);
+  const [fresh] = copies(client);
+  assert.ok(fresh && !old.includes(fresh), 'the new copy is the one left');
+  assert.deepEqual(readdirSync(client).sort(), [fresh, `${fresh}.sha256`].sort());
+});
+
+// A dump of a real-looking database: banner, 2000 lines that do not compress away, closing line.
+const BIG = (() => {
+  const lines = ['--', '-- PostgreSQL database dump', '--'];
+  let h = 'seed';
+  for (let i = 0; i < 2000; i++) {
+    h = createHash('sha256').update(h).digest('hex');
+    lines.push(`INSERT INTO t VALUES ('${h}');`);
+  }
+  return lines.join('\n') + '\n--\n-- PostgreSQL database dump complete\n--\n';
+})();
+
+// Intended mutation (not run): delete the --min-ratio block; the run passes, rotation removes both old copies and this fails.
+test('backup-hosted.sh: a copy much smaller than the previous good one is kept, nothing is rotated, and the run fails', { skip }, () => {
+  const { backups, client, run } = setup(DUMP);
+  const old = [seed(client, '20260101T031500Z', BIG), seed(client, '20260102T031500Z', BIG)];
+  const r = run(['acme', '--dir', backups, '--keep', '1']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /backup-hosted: WARNING smaller than previous copy/);
+  assert.match(r.stderr, /BACKUP FAILED acme\s*$/);
+  const left = copies(client);
+  assert.equal(left.length, 3, 'both old copies and the new one stay');
+  for (const f of old) assert.ok(existsSync(join(client, `${f}.sha256`)), `${f}.sha256 removed`);
+  const fresh = left.find((f) => !old.includes(f));
+  assert.ok(existsSync(join(client, `${fresh}.small`)), 'the small copy is marked');
+});
+
+// Intended mutation (not run): drop the ".small" skip when picking the previous copy; the second small copy then passes and rotates the good ones out.
+test('backup-hosted.sh: a copy marked small is not the yardstick, so an empty database fails again the next night', { skip }, () => {
+  const { backups, client, run } = setup(DUMP);
+  const good = seed(client, '20260101T031500Z', BIG);
+  const small = seed(client, '20260102T031500Z', DUMP);
+  writeFileSync(join(client, `${small}.small`), '');
+  const r = run(['acme', '--dir', backups, '--keep', '1']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /WARNING smaller than previous copy/);
+  assert.ok(copies(client).includes(good), 'the good copy was rotated out');
+});
+
+// Intended mutation (not run): flip the comparison to -gt; this fails.
+test('backup-hosted.sh: a copy of about the same size passes and rotates', { skip }, () => {
+  const { backups, client, run } = setup(BIG);
+  seed(client, '20260101T031500Z', BIG);
+  const r = run(['acme', '--dir', backups, '--keep', '1']);
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.stderr, /WARNING/);
+  assert.equal(copies(client).length, 1);
+});
+
+// Intended mutation (not run): ignore --min-ratio 0 (always compare); this fails.
+test('backup-hosted.sh: --min-ratio 0 switches the size check off', { skip }, () => {
+  const { backups, client, run } = setup(DUMP);
+  seed(client, '20260101T031500Z', BIG);
+  const r = run(['acme', '--dir', backups, '--keep', '1', '--min-ratio', '0']);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(copies(client).length, 1);
+  assert.equal(readdirSync(client).filter((f) => f.endsWith('.small')).length, 0);
+});
+
+test('backup-hosted.sh: --min-ratio outside 0-100 is refused before any docker call', { skip }, () => {
+  for (const bad of ['101', '-1', 'x', '', '5000']) {
+    const { backups, run } = setup();
+    const r = run(['acme', '--dir', backups, '--min-ratio', bad]);
+    assert.notEqual(r.status, 0, `accepted ${JSON.stringify(bad)}`);
+    assert.equal(r.calls, '');
+  }
 });
