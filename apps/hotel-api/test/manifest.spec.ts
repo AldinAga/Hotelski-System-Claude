@@ -311,11 +311,9 @@ describe('product manifest', () => {
     // action). Its entries reach a module only through the routes that use them:
     // each such route must be on a manifest module, and an entry no route uses
     // must be a known reservation, not a typo that silently allows nothing.
-    // user.view is kept for the user list route that phase 1a does not have yet;
-    // every 1b action has its route now (message.view: Task 9).
-    const RESERVED_SAFE_ACTIONS = [
-      'user.view',
-    ];
+    // None reserved now: user.view has its route (GET /users), and every 1b
+    // action has its route (message.view: Task 9).
+    const RESERVED_SAFE_ACTIONS: string[] = [];
     it('SAFE_MODE_ALLOWED actions are served only on manifest modules; unused entries are known', () => {
       const actions = licensedActions(ta.app).filter((a) => SAFE_MODE_ALLOWED.has(a.action));
       expect(unknownModules(actions)).toEqual([]);

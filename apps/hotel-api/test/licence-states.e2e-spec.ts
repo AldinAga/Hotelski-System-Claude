@@ -28,6 +28,7 @@ O GET /setup/status
 O POST /setup/activate
 O POST /setup/owner
 O POST /setup/confirm
+S GET /users
 B POST /users
 B PATCH /users/:id
 B POST /users/:id/reset-totp

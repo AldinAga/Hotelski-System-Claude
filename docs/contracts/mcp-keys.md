@@ -100,6 +100,7 @@ Ruta za audit log ne postoji (test to drži); kad nastane, ide u rejected.
 | POST | `/setup/confirm` | TOTP vlasnika |
 | GET | `/licence` | licenca |
 | GET | `/licence/details` | licenca i instalacija |
+| GET | `/users` | lista naloga i uloga |
 | POST | `/users` | pravi nalog |
 | PATCH | `/users/:id` | ime, uloga, aktivnost |
 | POST | `/users/:id/reset-totp` | TOTP |

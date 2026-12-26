@@ -53,6 +53,7 @@ X POST /setup/owner
 X POST /setup/confirm
 X GET /licence
 X GET /licence/details
+X GET /users
 X POST /users
 X PATCH /users/:id
 X POST /users/:id/reset-totp
@@ -403,6 +404,7 @@ describe('automation keys (MCP) (e2e)', () => {
     it('the rejected list covers users, setup, licence, the keys, fiscal routes and every issuer of a lasting access', () => {
       const rejected = new Set(served.filter((r) => r.rejectApiKey).map((r) => r.key));
       for (const key of [
+        'GET /users',
         'POST /users',
         'PATCH /users/:id',
         'POST /users/:id/reset-totp',
@@ -797,6 +799,7 @@ describe('automation keys (MCP) (e2e)', () => {
       const owner = await ownerId();
       const managerId = fd.managerId;
       const valid: Array<[string, string, object]> = [
+        ['GET', '/users', {}],
         ['POST', '/users', { email: 'novi-vlasnik@hotel.test', name: 'Novi', role: 'owner', password: ['dugacka', 'lozinka', '123'].join('-') }],
         ['PATCH', `/users/${managerId}`, { role: 'owner', active: true }],
         ['POST', `/users/${owner}/reset-totp`, {}],
@@ -829,7 +832,9 @@ describe('automation keys (MCP) (e2e)', () => {
       )).toEqual(before);
       expect((await fd.sql<{ role: string }>(`SELECT role FROM app_user WHERE id = $1`, [managerId]))[0].role).toBe('manager');
       // Positive control: the same owner, with a session, may do the first of them.
-      expect((await fd.post('/users', valid[0][2], fd.owner)).status).toBe(201);
+      expect((await fd.post('/users', valid[1][2], fd.owner)).status).toBe(201);
+      // And the list, which a key may not read.
+      expect((await fd.get('/users', fd.owner)).status).toBe(200);
     });
 
     // Mutation: move the @RejectApiKey check after authenticate and this answers 401.
