@@ -129,17 +129,26 @@ vraćanje stare vrednosti ključa uvek prvi izbor.
 3. **Operater, kopija reda licence.** Pre brisanja, na NAS-u, izvoz samo te tabele:
    ```
    umask 077
-   F=/volume1/ci/hotel/backup/installation_licence-pre-reaktivacije.sql
+   F=/volume1/ci/hotel/backup/installation_licence-pre-reaktivacije-$(date -u +%Y%m%dT%H%M%SZ).sql
+   echo "$F"
    docker exec hotel-postgres-claude sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only -t installation_licence' > "$F"
    grep -q 'COPY public.installation_licence' "$F" && tail -n 5 "$F" | grep -q 'PostgreSQL database dump complete' && echo 'kopija u redu'
    ```
+   Zapišite ime koje ispiše `echo "$F"`: treba za vraćanje, a nova SSH sesija promenljivu nema. Datum i vreme (UTC) u
+   imenu znače da ponovljen izvoz ne prepisuje dobru kopiju.
    Bez ispisa `kopija u redu` ne idite dalje: prazan ili prekinut izvoz takođe napravi fajl. Ime ne završava na `.sql.gz`, pa ga
    čišćenje `backup-db.sh` (zadržava 3 najnovija `*.sql.gz`) ne briše. Fajl sadrži šifrovan ključ instalacije; čuva se kao
    ostale kopije baze.
    **Vraćanje** (npr. stara vrednost ključa ipak nađena, a nova aktivacija nije urađena ili se odbacuje), pa restart API-ja
-   iz koraka 6:
-   `{ echo 'DELETE FROM installation_licence;'; cat "$F"; } | docker exec -i hotel-postgres-claude sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --single-transaction -v ON_ERROR_STOP=1'`.
-   Sve ide u jednoj transakciji: greška ostavlja tabelu kakva je bila.
+   iz koraka 6. `F` je ime zapisano u koraku 3:
+   ```
+   F=<ime zapisano u koraku 3>
+   : "${F:?postavi F na ime kopije iz koraka 3}" && grep -q 'COPY public.installation_licence' "$F" && tail -n 5 "$F" | grep -q 'PostgreSQL database dump complete' \
+     && { echo 'DELETE FROM installation_licence;'; cat "$F"; } \
+     | docker exec -i hotel-postgres-claude sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --single-transaction -v ON_ERROR_STOP=1'
+   ```
+   Bez `F` komanda staje pre ičega, a kopija koja ne prođe proveru ne briše red. `DELETE` i vraćanje idu u jednoj
+   transakciji: greška ostavlja tabelu kakva je bila.
 4. **Operater, samo ako red postoji.** Komanda iz koraka 5 ništa ne briše: dok red postoji odgovara `already_activated`,
    centar ne zove i kod ostaje nepotrošen. Brisanje:
    `docker exec hotel-postgres-claude sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM installation_licence"'`.
