@@ -830,7 +830,7 @@ describe('automation keys (MCP) (e2e)', () => {
       )).toEqual(before);
       expect((await fd.sql<{ role: string }>(`SELECT role FROM app_user WHERE id = $1`, [managerId]))[0].role).toBe('manager');
       // Positive control: the same owner, with a session, may do the first of them.
-      expect((await fd.post('/users', valid[1][2], fd.owner)).status).toBe(201);
+      expect((await fd.post('/users', valid[0][2], fd.owner)).status).toBe(201);
     });
 
     // The list is the one /users route a key may call, and it answers a short view. A session keeps the full one.
@@ -867,14 +867,19 @@ describe('automation keys (MCP) (e2e)', () => {
     it("GET /users with a key lists only the key's own property", async () => {
       const home = await makeKey('read');
       await fd.withForeignProperty(async (foreign) => {
-        await fd.sql(
-          `INSERT INTO app_user (property_id, email, name, role, password_hash, totp_state) VALUES ($1, 'tudji-korisnik@hotel.test', 'Tuđ korisnik', 'owner', 'x', 'none')`,
-          [foreign.propertyId],
-        );
-        const res = await request(server()).get('/users').set('Authorization', bearer(home.key));
-        expect(res.status).toBe(200);
-        expect((res.body as Array<{ name: string }>).map((u) => u.name)).not.toContain('Tuđ korisnik');
-        expect(res.body).toHaveLength((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM app_user WHERE property_id <> $1`, [foreign.propertyId]))[0].n);
+        // The helper does not delete users: ours go before it drops the foreign property and restores the index.
+        try {
+          await fd.sql(
+            `INSERT INTO app_user (property_id, email, name, role, password_hash, totp_state) VALUES ($1, 'tudji-korisnik@hotel.test', 'Tuđ korisnik', 'owner', 'x', 'none')`,
+            [foreign.propertyId],
+          );
+          const res = await request(server()).get('/users').set('Authorization', bearer(home.key));
+          expect(res.status).toBe(200);
+          expect((res.body as Array<{ name: string }>).map((u) => u.name)).not.toContain('Tuđ korisnik');
+          expect(res.body).toHaveLength((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM app_user WHERE property_id <> $1`, [foreign.propertyId]))[0].n);
+        } finally {
+          await fd.sql(`DELETE FROM app_user WHERE property_id = $1`, [foreign.propertyId]);
+        }
       });
     });
 
