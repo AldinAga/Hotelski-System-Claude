@@ -7,6 +7,21 @@
 #   infrastructure/nas/deploy.sh --build-check [ref]  # check, then build hotel-claude:buildx-check
 #                                                      # from /volume1/ci/hotel/buildx-check and stop
 #                                                      # (no hotel.env, no :staging, no container)
+#   infrastructure/nas/deploy.sh --skip-web [ref]     # deploy everything except web (see below)
+#   Options may come in any order before <ref>; an unknown option stops with exit 2 (-h/--help: usage).
+#
+#   --skip-web: while the Docker daemon on the NAS refuses to bind 4201 (CLAUDE.md, "Staging adrese":
+#   web runs from a hand-made docker-compose.4202.yml), `up ... web` fails and hub-api, hub-web and
+#   hub-health.sh never run. With --skip-web the web service is left alone (the running container
+#   keeps its old image) and api, hub-api, hub-web and the post-grace check go ahead. Not the
+#   default: a normal deploy still starts api, web, hub-api and hub-web. Web is then updated by hand
+#   from the alternate compose file, as before. (An option that took a second compose file was
+#   rejected: that file is not in git, and step 2 wipes the deploy directory.)
+#   Suggestion, not done by this script: keep docker-compose.4202.yml outside the wiped folder, e.g.
+#   /volume1/ci/hotel/compose-overrides/docker-compose.4202.yml (a full copy of docker-compose.yml with
+#   web ports 4202:3000; web has no build, volumes or relative paths, only image hotel-claude:staging),
+#   and after --skip-web raise web by hand: docker compose -f <that file> --env-file
+#   /volume1/ci/hotel/hotel.env up -d --no-deps --wait web  (keep name: claude-hotel in the copy).
 #
 #   <ref> is resolved once to a full commit SHA; that SHA is what the CI run is
 #   looked up by, what git archive ships and what the image is tagged with.
@@ -46,10 +61,23 @@
 set -euo pipefail
 
 MODE=deploy
-case "${1:-}" in
-  --dry-run) MODE=dry-run; shift ;;
-  --build-check) MODE=build-check; shift ;;
-esac
+SKIP_WEB=0
+usage() {
+  echo "usage: deploy.sh [--dry-run | --build-check] [--skip-web] [ref]" >&2
+}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) MODE=dry-run; shift ;;
+    --build-check) MODE=build-check; shift ;;
+    --skip-web) SKIP_WEB=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    -*) echo "unknown option: $1" >&2; usage; exit 2 ;;
+    *) break ;;
+  esac
+done
+# An option after <ref> would otherwise be ignored silently (a full deploy instead of --skip-web or --dry-run).
+[ $# -le 1 ] || { echo "unexpected argument: $2 (options go before <ref>)" >&2; usage; exit 2; }
 REF="${1:-HEAD}"
 # Checked here, before the NAS is touched: a value the post-grace check cannot use stops the deploy instead of
 # skipping that check at the end.
@@ -86,7 +114,9 @@ if [ -z "$GREEN_URL" ]; then
 fi
 echo "   green: $GREEN_URL"
 if [ "$MODE" = dry-run ]; then
-  echo "==> dry run: stopping before the NAS is touched (would: archive to $DEPLOY, hotel.env, buildx build hotel-claude:$SHA, guard, tag, up api web hub-api hub-web)"
+  UP_LIST="api web hub-api hub-web"
+  [ "$SKIP_WEB" = 1 ] && UP_LIST="api hub-api hub-web (web skipped)"
+  echo "==> dry run: stopping before the NAS is touched (would: archive to $DEPLOY, hotel.env, buildx build hotel-claude:$SHA, guard, tag, up $UP_LIST)"
   exit 0
 fi
 
@@ -165,8 +195,13 @@ nas "$COMPOSE up -d --no-recreate --wait postgres hub-postgres redis"
 
 # hotel-api-claude and hotel-hub-api-claude migrate before they listen; a failed start leaves it Up
 # (unhealthy) with /health 503, so --wait fails the deploy without a crash loop.
-echo "==> starting api, web, hub-api and hub-web"
-nas "$COMPOSE up -d --no-deps --remove-orphans --wait api web hub-api hub-web"
+if [ "$SKIP_WEB" = 1 ]; then
+  echo "==> starting api, hub-api and hub-web (--skip-web: web is not touched, the running web container keeps its old image)"
+  nas "$COMPOSE up -d --no-deps --remove-orphans --wait api hub-api hub-web"
+else
+  echo "==> starting api, web, hub-api and hub-web"
+  nas "$COMPOSE up -d --no-deps --remove-orphans --wait api web hub-api hub-web"
+fi
 
 # Keep the newest 3 commit tags: the one just deployed (excluded explicitly, so
 # a cached rebuild of an older commit never untags what runs) plus the two
@@ -181,7 +216,12 @@ nas "$DOCKER images hotel-claude --format '{{.Tag}}' \
 
 # compose v2.20 on the NAS rejects Go templates in `compose ps --format`.
 nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-hotel --format '{{.Names}} {{.Status}} {{.Image}}'"
-echo "==> staging $SHA: API http://192.168.1.199:4200, web http://192.168.1.199:4201, hub http://192.168.1.199:4210, hub web http://192.168.1.199:4211"
+if [ "$SKIP_WEB" = 1 ]; then
+  WEB_NOTE="web NOT redeployed (--skip-web; still the previous image, wherever it listens)"
+else
+  WEB_NOTE="web http://192.168.1.199:4201"
+fi
+echo "==> staging $SHA: API http://192.168.1.199:4200, $WEB_NOTE, hub http://192.168.1.199:4210, hub web http://192.168.1.199:4211"
 
 # Step 10: the hub answers /health 200 for its first 3 minutes (STARTUP_GRACE_MS) even with a licence fault, so
 # --wait passed before such a fault could show. hub-health.sh (the deployed ref's copy) reads it once after the
