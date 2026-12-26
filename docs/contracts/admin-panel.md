@@ -53,7 +53,8 @@ Svi pozivi hotela idu sa `redirect: 'error'` (3xx ne prenosi aktivacioni kod ni 
   redu, licenca koja ne prolazi proveru) čeka 5, 10, 20, 40 min, pa po 1 h (`RENEWAL_BACKOFF_MS`); revizija objavljena
   posle poslednjeg neuspeha preuzima se odmah. Daleko je ispod limita `INSTALLATION_LIMIT` = 120. Poslednji pokušaj
   hotel prikazuje u `GET /licence` (`renewal`). Do 2026-12-20 hotel to nije radio, pa je svaka licenca bez izmene plana
-  isticala 30 + 7 dana posle poslednjeg izdavanja (podrazumevani `lease_days` 30, `grace_days` 7); izveštaj
+  isticala 30 + 7 dana posle poslednjeg izdavanja (podrazumevani `lease_days` 30, `grace_days` 7, zbir najviše 90; stvarne vrednosti za proizvod `hotel` na stagingu
+  nisu proverene); izveštaj
   `docs/reports/2026-12-21-licenca-istek.md`.
 - Hotel envelope proverava sa `@platform/licensing` pre nego što ga sačuva.
 
@@ -94,9 +95,10 @@ I unutar polja važi spisak: `metrics` sme da nosi samo sedam ključeva iz tabel
 do prvog 200 na telo koje ga je nosilo.
 
 **Ponovljen beat i potvrda.** Odgovor Admin Panela na heartbeat je uvek `{ serverTime, latestRevision,
-releaseChannel, target, metricsDropped }` (`installation-api.service.ts` na `f8239fd`, `heartbeat()`); beat sa
-`seq` koji nije veći od sačuvanog dobija isti 200, ali centar ništa od njega ne upisuje (`fresh = claimed.length > 0`,
-red 150; `lastUpdateResult` samo kad je `fresh`, redovi 163–170; red u tabeli `heartbeat` samo kad je `fresh`, red 176). Hotel to iz odgovora ne može da zna, pa sprečava uzrok: `seq` se
+releaseChannel, target, metricsDropped }` (`apps/admin-api/src/installation-api/installation-api.service.ts`,
+`heartbeat()`); beat sa
+`seq` koji nije veći od sačuvanog dobija isti 200, ali centar ništa od njega ne upisuje (u `heartbeat()` zastavica
+`fresh = claimed.length > 0`; `lastUpdateResult` i red u tabeli `heartbeat` nastaju samo kad je `fresh`). Hotel to iz odgovora ne može da zna, pa sprečava uzrok: `seq` se
 uzima pre slanja i nikad se ne ponavlja (i posle neuspelog slanja i posle povratka baze, pod po minutima), pa svaki
 200 koji hotel potvrđuje (i posle kog briše `updateResult`) je za beat koji centar broji. Izuzetak bi bio samo
 izgubljen odgovor posle kog centar ima veći `seq` od hotela; tada je sledeći `seq` ipak veći jer pod po minutima
@@ -216,13 +218,16 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
 
 ### `GET /v1/keys` i `GET /v1/keys?since=<issued_at>` (javna)
 
-- Bez `since`: trenutni potpisan key set (to je izvor za `HOTEL_ROOT_KEYSET` pri instalaciji).
+- Bez `since`: trenutni potpisan key set (to je izvor za `HOTEL_ROOT_KEYSET` pri instalaciji). Oblik odgovora:
+  `{ format: 1, key_id, payload: { keys: [{ key_id, public_key, active_from, active_until }], type: 'keyset',
+  issued_at }, signature }`. Polja `expires_at` na vrhu key set-a nema; kraj važenja ključa je `active_until`
+  (`null` dok je ključ aktivan).
 - Sa `since`: `{ keySets: [...] }`, svi key set-ovi objavljeni posle tog trenutka, od najstarijeg.
   Hotel ih prihvata jedan po jedan (svaki potpisan prethodnim) pri aktivaciji, pri pokretanju, svaka 24 h i
   kad licenca nosi nepoznat ključ. `Cache-Control: public, max-age=300`.
-- Od `@platform/licensing` 0.9.1: key set može da ima `expires_at`. Kad ga poverenje dostigne, licenca je
-  `INVALID` / `expired_keyset`, pa hotel odmah traži noviji set (kao kod `unknown_key`). Skup sa `expires_at`
-  objavljuje se tek kad su svi potrošači na 0.9.x.
+- Od `@platform/licensing` 0.9.1: biblioteka zna za `expires_at` na key set-u. Kad ga poverenje dostigne, licenca je
+  `INVALID` / `expired_keyset`, pa hotel odmah traži noviji set (kao kod `unknown_key`). Centar to polje danas ne
+  izdaje (vidi oblik odgovora gore), pa `expired_keyset` može nastati samo iz lokalne logike ili iz novog kita.
 
 ### Memorija verifikatora licence (sat unazad)
 
@@ -351,10 +356,12 @@ tamo radi. Staging provera (zadatak 9 plana) tek sledi; dok se ne uradi, ne zna 
 
 ## Zahtevi prema Admin Panelu (otvoreno)
 
-Otvoren je zahtev iz faze 2 (ispod): modul `pos.hotel_link` na POS strani. Proizvod `hotel`, moduli `hotel.*`,
+Otvoren je zahtev iz faze 2 (ispod): modul `pos.hotel_link` na POS strani (u Admin Panelu nije implementiran; pominje
+se samo u njegovom planu wizard-onboarding H3). Proizvod `hotel`, moduli `hotel.*`,
 planovi, limiti i aktivacioni kodovi rade kroz postojeći UI i manifest. Faza 6 dodaje:
 
-- **Upozorenje za zakonski obavezne module.** Admin Panel nema pravni oblik klijenta, pa ne upozorava kad
+- **Upozorenje za zakonski obavezne module.** Admin Panel nema pravni oblik klijenta (`client.legal_form` nije
+  implementirano), pa ne upozorava kad
   pretplata nema modul koji manifest označava `required_by_profile` (npr. `hotel.fiscal_rs` za pravno lice).
   Predlog: `client.legal_form` (`legal_entity`, `entrepreneur`, `natural_person`, prazno) i upozorenje, ne
   blokada, na ekranu pretplate. Hotel to sprovodi sam, pa je ovo udobnost operatera, ne bezbednost. Radi se kao
@@ -448,7 +455,11 @@ Faza 2 dodaje rute na četiri dodatna modula. Svi su već u `product/manifest.js
 Test `manifest.spec.ts` drži da akcije sa tim prefiksima (`hk.`/`cleaner.`, `maint.`, `company.`/`invoice.`/`sef.`,
 `pos.`) stoje samo na svom modulu.
 
-Plan staging instalacije iz koraka 4 mora da nosi sva četiri modula (plus `hotel.folio` iz jezgra), inače se faza 2
+Core module (`hotel.core`, `hotel.folio`, `hotel.eturista`, `core: true` u manifestu) centar sam dodaje u svaku
+licencu: efektivni moduli su (plan ∪ dodatni ∪ core) minus uklonjeni, a uklanjanje core modula je greška
+`core_module_removed`. Plan zato ne mora da ih navodi.
+
+Plan staging instalacije iz koraka 4 mora da nosi sva četiri modula (core moduli se dodaju sami), inače se faza 2
 na stagingu ne vidi. Provera: `GET /licence` mora da navede `hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b` i
 `hotel.pos_link`; ako neki nedostaje, vlasnik ga dodaje planu u Admin Panel UI (bez izmene koda), pa licenca stiže
 sledećim heartbeat-om (do 5 min). Ako Admin Panel ne dozvoljava dodavanje, to je novi zahtev i upisuje se ovde.
@@ -467,8 +478,10 @@ Hub (`apps/hotel-hub`, `src/licensing/`) koristi rutu Admin Panela u potpisanom 
 
 - `POST {HUB_CENTRAL_ADMIN_URL}/v1/licenses/check`, `Authorization: Bearer <token>`, telo
   `{ "clientId": "<uuid>", "installationId": "<uuid>", "nonce": "<32 znaka [A-Za-z0-9_-]>" }`.
-  `clientId` je `client_id` iz licence koju je instalacija poslala pri uparivanju. `installationId` je `installation_id`
-  žive (neopozvane) instalacije tenanta u hubu; bez nje, ili kad nije UUID, polje se izostavlja. `nonce` je nov za
+  `clientId` je UUID klijenta u Admin Panelu (`POST /v1/clients` vraća `id`), tj. `client_id` iz licence koju je
+  instalacija poslala pri uparivanju. `installationId` je `installation_id`
+  žive (neopozvane) instalacije tenanta u hubu: isti UUID koji instalacija dobija pri kreiranju u centru
+  (`installation.id`) i koji ulazi u `signed.payload.installation_id`; bez nje, ili kad nije UUID, polje se izostavlja. `nonce` je nov za
   svaki zahtev (`randomBytes(24)` u base64url).
 - **Važi samo potpisan odgovor (`signed`).** Hub čita samo `signed.payload`; stara polja na vrhu (`status`,
   `subscriptionStatus`, `modules`, `limits`, `currentPeriodEnd`, `graceUntil`) se ne čitaju. Provera, redom: `format`
@@ -602,9 +615,11 @@ proverio), i kad proverenih redova već ima. Zato se odbijen token (503 `credent
 sam povlači kad Centralni admin počne da odgovara (bez restarta). Popravka tokena ili `HUB_ROOT_KEYSET` traži restart
 `hub-api`, a time i novih 3 min.
 
-Oblik potpisanog payload-a (proveren 2026-12-21 prema Admin Panel `origin/master` `aa78f20`,
-`apps/admin-api/src/hosted-api/signed-check.ts`; sva polja su uvek prisutna, `null` znači „ne važi"). Hub čita
-snake_case polja iz `signed.payload`, ne camelCase polja sa vrha:
+Oblik potpisanog payload-a (proveren 2026-12-21 prema Admin Panel `origin/master` `aa78f20`; potpis provere
+je u `apps/admin-api/src/hosted-api/hosted-api.service.ts` (`signCheck`, a payload gradi `licenseCheckPayload`);
+datoteke `signed-check.ts` nema. Sva polja su uvek prisutna, `null` znači „ne važi"). Hub čita
+snake_case polja iz `signed.payload`, ne camelCase polja sa vrha. Oblik je isti kao za instalaciju:
+`product`, `clientId`, `installation_id`, `nonce`, `issued_at` plus rezultat provere.
 
 | `result` | Polja | Hub |
 |---|---|---|

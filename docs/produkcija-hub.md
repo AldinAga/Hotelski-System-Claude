@@ -58,13 +58,14 @@ Kad su oba zadata i razlikuju se, takođe se ne pokreće. Zatim važe iste prove
 U staging kontejneru compose već daje `HUB_ENV: staging`, pa `docker exec hotel-hub-api-claude node
 dist/tenants/tenant-cli.js …` radi kao i pre. Odbijen poziv izlazi sa kodom 2 i porukom `tenant-cli failed: …`.
 
-## Zašto je produkcioni start sada namerno odbijen
+## Koren poverenja u produkciji
 
-`PRODUCTION_ROOT_PUBLIC_KEYS` je prazna. Dok je prazna, svaki `HUB_ENV=production` start se odbija
-porukom koja imenuje tu listu. Vlasnik dostavlja javne ključeve produkcionog korena iz CA go-live
-liste, tačka 9. Ključevi se ne preuzimaju automatski i ne izmišljaju se.
+`PRODUCTION_ROOT_PUBLIC_KEYS` nosi jedini produkcioni koren Centralnog admina, pa `HUB_ENV=production` start ne
+pada zbog praznog korena. Ako lista ostane prazna ili `HUB_ROOT_KEYSET` nosi ključ koji nije na njoj, start se
+odbija porukom koja imenuje tu listu. `HUB_ROOT_KEYSET` mora nositi isti ključ. Pri rotaciji javne ključeve
+dostavlja vlasnik iz CA go-live liste, tačka 9. Ključevi se ne preuzimaju automatski i ne izmišljaju se.
 
-Kad ključevi stignu, upisuju se jednom, u `packages/hub-protocol/src/production-root.ts`: hub i hotel-api
+Novi ključevi se upisuju u `packages/hub-protocol/src/production-root.ts`: hub i hotel-api
 čitaju tu jednu listu (oba `production-guard.spec.ts` to proveravaju), pa se ne mogu razići.
 
 ## Produkciona dopuna compose-a
