@@ -42,10 +42,10 @@ exit 0
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  function deploy(env: Record<string, string>): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  function deploy(env: Record<string, string>, args: string[] = []): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((done) => {
       // Only what the script needs: an outside POST_GRACE_WAIT must not leak in.
-      const child = spawn('bash', [SCRIPT], {
+      const child = spawn('bash', [SCRIPT, ...args], {
         cwd: ROOT,
         env: { PATH: `${dir}${delimiter}${process.env.PATH ?? ''}`, HOME: dir, ...env },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -116,6 +116,38 @@ exit 0
     }
     expect(BYPASS.test('KEY="$HOME/.ssh/deploy_key"')).toBe(false);
     expect(BYPASS.test('nas() { ssh -i "$KEY" -o BatchMode=yes "$NAS" "$@"; }')).toBe(false);
+  });
+
+  it('--skip-web starts api, hub-api and hub-web without web, and the post-grace check still runs', async () => {
+    const r = await deploy({}, ['--skip-web']);
+    expect(r.code).toBe(0);
+    const cmds = commands();
+    expect(cmds.some((c) => c.includes('up -d --no-deps --remove-orphans --wait api hub-api hub-web'))).toBe(true);
+    expect(cmds.some((c) => /--wait .*\bweb\b/.test(c))).toBe(false);
+    expect(cmds.slice(-1)[0]).toContain('hub-health.sh 240');
+    expect(r.stdout).toMatch(/web NOT redeployed/);
+  }, 120_000);
+
+  it('--skip-web with --dry-run only checks GitHub and names the skipped web', async () => {
+    const r = await deploy({}, ['--skip-web', '--dry-run']);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/up api hub-api hub-web \(web skipped\)/);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it('an unknown option is refused (exit 2) before GitHub or the NAS is asked', async () => {
+    const r = await deploy({}, ['--skip-wbe']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/unknown option: --skip-wbe/);
+    expect(existsSync(ghLog)).toBe(false);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it('--help prints the usage and touches nothing', async () => {
+    const r = await deploy({}, ['--help']);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toMatch(/usage: deploy\.sh/);
+    expect(existsSync(ghLog)).toBe(false);
   });
 
   it('POST_GRACE_WAIT=0 is passed on, so the check reports itself skipped', async () => {
