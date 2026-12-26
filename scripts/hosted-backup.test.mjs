@@ -250,6 +250,50 @@ test('backup-hosted.sh: a copy marked small is not the yardstick, so an empty da
   assert.ok(copies(client).includes(good), 'the good copy was rotated out');
 });
 
+/** A copy marked small by an earlier run (body = the small DUMP). */
+function seedSmall(client, stamp) {
+  const name = seed(client, stamp, DUMP);
+  writeFileSync(join(client, `${name}.small`), '');
+  return name;
+}
+
+// Intended mutation (not run): delete the ".small" skip at the top of the rotation loop; the two small copies
+// then count against --keep 1 and are removed, and this fails.
+test('backup-hosted.sh: rotation neither counts nor removes copies marked small', { skip }, () => {
+  const { backups, client, run } = setup(DUMP);
+  const good = seed(client, '20260101T031500Z', DUMP);
+  const smalls = [seedSmall(client, '20260102T031500Z'), seedSmall(client, '20260103T031500Z')];
+  const r = run(['acme', '--dir', backups, '--keep', '1']);
+  assert.equal(r.status, 0, r.out);
+  const left = copies(client);
+  const fresh = left.find((f) => f !== good && !smalls.includes(f));
+  assert.ok(fresh, 'the new copy stays');
+  assert.ok(!existsSync(join(client, `${fresh}.small`)), 'a passing copy is not marked');
+  // Counting only unmarked copies, the good old one is the second and goes; the marked ones stay with their files.
+  assert.ok(!left.includes(good), 'the good old copy exceeds --keep 1 and is removed');
+  for (const s of smalls) {
+    assert.ok(left.includes(s), `${s} removed`);
+    assert.ok(existsSync(join(client, `${s}.small`)), `${s}.small removed`);
+    assert.ok(existsSync(join(client, `${s}.sha256`)), `${s}.sha256 removed`);
+  }
+});
+
+// Intended mutation (not run): drop the ".small" skip when choosing the previous copy; the new small copy then
+// matches a small one, passes, and rotation removes the good copy, so this fails.
+test('backup-hosted.sh: after two small copies, a third small one fails and removes nothing', { skip }, () => {
+  const { backups, client, run } = setup(DUMP);
+  const good = seed(client, '20260101T031500Z', BIG);
+  const smalls = [seedSmall(client, '20260102T031500Z'), seedSmall(client, '20260103T031500Z')];
+  const r = run(['acme', '--dir', backups, '--keep', '1']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /WARNING smaller than previous copy/);
+  const left = copies(client);
+  assert.equal(left.length, 4, 'the good copy, both small ones and the new one stay');
+  assert.ok(left.includes(good));
+  for (const f of [good, ...smalls]) assert.ok(existsSync(join(client, `${f}.sha256`)), `${f}.sha256 removed`);
+  for (const s of smalls) assert.ok(existsSync(join(client, `${s}.small`)), `${s}.small removed`);
+});
+
 // Intended mutation (not run): flip the comparison to -gt; this fails.
 test('backup-hosted.sh: a copy of about the same size passes and rotates', { skip }, () => {
   const { backups, client, run } = setup(BIG);

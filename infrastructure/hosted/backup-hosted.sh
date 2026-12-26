@@ -11,7 +11,8 @@
 #   --keep       how many copies of this client stay (default 14, at least 1). Use one value in every call.
 #   --min-ratio  percent, 0-100 (default 50; 0 switches the check off). A new copy whose .sql.gz is smaller
 #                than P% of the previous newest good copy (sha256 still matches, not itself marked small)
-#                is kept but marked <name>.small, nothing is rotated, a WARNING is printed and the run
+#                is kept but marked <name>.small (never rotated, not counted in --keep; the operator
+#                removes it by hand), nothing is rotated, a WARNING is printed and the run
 #                fails: an emptied database must not push the good copies out. The .gz sizes are compared
 #                (no second decompression). The first copy has nothing to compare with and passes.
 #
@@ -143,11 +144,13 @@ if [ "$MIN_RATIO" -gt 0 ]; then
 fi
 
 # Keep the $KEEP newest copies; only files this script names are considered, and the copy just written
-# is never removed.
+# is never removed. Copies marked .small are neither counted nor removed: after an emptied database they
+# must not push the good copies out, and the operator removes them by hand.
 n=0
 for f in $(copies); do
+  if [ "$f" != "$NAME" ] && [ -e "$DEST/$f.small" ]; then continue; fi
   n=$((n + 1))
   if [ "$n" -le "$KEEP" ] || [ "$f" = "$NAME" ]; then continue; fi
-  rm -f "$DEST/$f" "$DEST/$f.sha256" "$DEST/$f.small"
+  rm -f "$DEST/$f" "$DEST/$f.sha256"
   echo "backup-hosted: removed $DEST/$f"
 done

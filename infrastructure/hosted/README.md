@@ -68,7 +68,8 @@ must equal `<slug>`.
   marked `.small` is never the yardstick, so an empty database keeps failing every night. The compressed sizes
   are compared (simpler than decompressing both; the compression ratio of one client's dump barely changes).
   The first copy has nothing to compare with and passes. If the data really shrank (a client cleaned up), run
-  once by hand with `--min-ratio 0`.
+  once by hand with `--min-ratio 0`. Rotation never counts or removes a copy marked `.small`; the operator deletes
+  it by hand (the copy, its `.sha256` and `.small`) once it is confirmed that the database really is smaller.
 - A lock directory `<backup dir>/<slug>/.lock` stops two runs for one client. If a run was killed, the next
   ones fail until the operator removes that directory.
 - Any failure exits non-zero and the last stderr line is `BACKUP FAILED <slug>`.
