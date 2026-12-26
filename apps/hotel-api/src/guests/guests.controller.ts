@@ -3,7 +3,7 @@ import { refuseKeyFields } from '../auth/api-key-fields';
 import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
-import { GuestsService, type GuestView, type StayGuestView } from './guests.service';
+import { GuestsService, IDENTITY_FIELDS, type GuestView, type StayGuestView } from './guests.service';
 
 // The front desk (receptionist, manager, owner) finds and records guests;
 // housekeeping does not see them. Reading keeps working in safe mode
@@ -33,7 +33,8 @@ export class GuestsController {
   @LicensedAction('hotel.core', 'guest.manage')
   update(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: AuthRequest): Promise<GuestView> {
     // The e-mail is where confirmations, card links and portal invitations go: closed to keys (docs/contracts/mcp-keys.md).
-    refuseKeyFields(req, body, ['email']);
+    // The e-Turista identity fields are personal data: closed to keys too (docs/contracts/eturista.md).
+    refuseKeyFields(req, body, ['email', ...IDENTITY_FIELDS]);
     return this.guests.update(id, body, actor);
   }
 }

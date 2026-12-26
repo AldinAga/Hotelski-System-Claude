@@ -2,9 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
 import { DomainError } from '../common/domain-error';
-import { asBody, EMAIL_MAX, isUuid, optionalText, requireText, validationFailed, type Body } from '../common/input';
+import { CLOCK, type Clock } from '../common/clock';
+import { asBody, EMAIL_MAX, isUuid, optionalText, requireDate, requireText, validationFailed, type Body } from '../common/input';
 import { PropertyContext } from '../common/property-context';
+import { requestContext } from '../common/request-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { LICENSING_CONFIG, type LicensingConfig } from '../licensing/licensing.config';
 import type { Actor } from '../reservations/reservations.service';
 
 // Guests and the guests of each stay (spec 5.4). The holder of a reservation
@@ -16,6 +19,14 @@ import type { Actor } from '../reservations/reservations.service';
 // row (FOR UPDATE), the same order as assignUnit; that is what serialises two
 // additions to one stay against each other and against cancel.
 
+export const SEXES = ['M', 'F', 'X'] as const;
+export const DOCUMENT_TYPES = ['jmbg', 'id_card', 'passport', 'other'] as const;
+/**
+ * The e-Turista identity fields of a guest (spec 5.4, migration 0039). Personal data: never in a log, the audit trail
+ * (names only), an error message or an answer to an automation key (docs/contracts/eturista.md).
+ */
+export const IDENTITY_FIELDS = ['sex', 'birthDate', 'citizenship', 'documentType', 'documentNumber', 'address'] as const;
+
 export interface GuestInput {
   firstName: string;
   lastName: string;
@@ -23,9 +34,27 @@ export interface GuestInput {
   phone?: string | null;
   language?: string;
   note?: string | null;
+  sex?: (typeof SEXES)[number] | null;
+  birthDate?: string | null;
+  citizenship?: string | null;
+  documentType?: (typeof DOCUMENT_TYPES)[number] | null;
+  /** Input only: sealed on the way in, never given back. */
+  documentNumber?: string | null;
+  address?: string | null;
 }
 
-export interface GuestView {
+export interface GuestIdentityView {
+  sex: string | null;
+  birthDate: string | null;
+  citizenship: string | null;
+  documentType: string | null;
+  documentNumberSet: boolean;
+  documentNumberLast4: string | null;
+  address: string | null;
+}
+
+/** The identity fields are left out of every answer to an automation key (viewOf). */
+export type GuestView = {
   id: string;
   firstName: string;
   lastName: string;
@@ -33,14 +62,22 @@ export interface GuestView {
   phone: string | null;
   language: string;
   note: string | null;
-}
+} & Partial<GuestIdentityView>;
 
 export type StayGuestView = GuestView & { isPrimary: boolean };
 
 export const GUEST_NOTE_MAX = 2000;
+export const ADDRESS_MAX = 300;
+/** In code points (Unicode characters), like LAST4_MIN_LENGTH. */
+export const DOCUMENT_NUMBER_MAX = 50;
+/** Shorter numbers (in code points) get no last4: four characters would give away most of the number. */
+const LAST4_MIN_LENGTH = 8;
 const SEARCH_LIMIT = 50;
 const LANGUAGE = /^[a-z]{2}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CITIZENSHIP = /^[A-Z]{2}$/; // ISO 3166-1 alpha-2 format; not checked against the list of countries
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 const guestNotFound = () => new DomainError('guest_not_found', 'Gost ne postoji.', 404);
 const stayNotFound = () => new DomainError('stay_not_found', 'Boravak ne postoji.', 404);
@@ -60,9 +97,15 @@ function at<T>(path: string, read: () => T): T {
  * characters, e-mail checked loosely, phone up to 50, language two lowercase
  * letters, note up to 2000. `prefix` names the field in errors
  * ('holder.firstName'). With `partial`, every field is optional (PATCH);
- * without `note`, a note is ignored (the holder has none).
+ * without `note`, a note is ignored (the holder has none). The identity fields
+ * are read only with `identity` (today's date, for the birth date): elsewhere,
+ * the holder of a booking a key makes included, they are ignored.
  */
-export function parseGuestInput(raw: unknown, prefix = '', opts: { partial?: boolean; note?: boolean } = {}): Partial<GuestInput> {
+export function parseGuestInput(
+  raw: unknown,
+  prefix = '',
+  opts: { partial?: boolean; note?: boolean; identity?: { today: string } } = {},
+): Partial<GuestInput> {
   const b: Body = asBody(raw);
   const out: Partial<GuestInput> = {};
   for (const field of ['firstName', 'lastName'] as const) {
@@ -87,7 +130,54 @@ export function parseGuestInput(raw: unknown, prefix = '', opts: { partial?: boo
     const note = at(prefix + 'note', () => optionalText(b, 'note', GUEST_NOTE_MAX));
     if (note !== undefined) out.note = note;
   }
+  if (opts.identity) Object.assign(out, parseIdentity(b, prefix, opts.identity.today));
   return out;
+}
+
+/** The identity fields: absent stays undefined, null (or blank) clears. Errors name the field, never the value. */
+function parseIdentity(b: Body, prefix: string, today: string): Partial<GuestInput> {
+  const out: Partial<GuestInput> = {};
+  const oneOf = <T extends string>(field: string, allowed: readonly T[]): T | null | undefined => {
+    const v = b[field];
+    if (v === undefined || v === null) return v;
+    if (typeof v !== 'string' || !(allowed as readonly string[]).includes(v)) throw validationFailed(prefix + field);
+    return v as T;
+  };
+  const sex = oneOf('sex', SEXES);
+  if (sex !== undefined) out.sex = sex;
+  const documentType = oneOf('documentType', DOCUMENT_TYPES);
+  if (documentType !== undefined) out.documentType = documentType;
+
+  if (b.birthDate !== undefined) {
+    if (b.birthDate === null) out.birthDate = null;
+    else {
+      const day = at(prefix + 'birthDate', () => requireDate(b, 'birthDate'));
+      if (day > today || day < '1900-01-01') throw validationFailed(prefix + 'birthDate');
+      out.birthDate = day;
+    }
+  }
+  const citizenship = b.citizenship;
+  if (citizenship === null) out.citizenship = null;
+  else if (citizenship !== undefined) {
+    if (typeof citizenship !== 'string' || !CITIZENSHIP.test(citizenship)) throw validationFailed(prefix + 'citizenship');
+    out.citizenship = citizenship;
+  }
+  // The document number is measured in code points, as Postgres length() counts it (CHECK on document_last4, 0039):
+  // optionalText counts UTF-16 units, so it only bounds the input here.
+  for (const [field, max] of [['documentNumber', DOCUMENT_NUMBER_MAX * 2], ['address', ADDRESS_MAX]] as const) {
+    const text = at(prefix + field, () => optionalText(b, field, max));
+    if (text === undefined) continue;
+    if (text !== null && CONTROL.test(text)) throw validationFailed(prefix + field);
+    if (field === 'documentNumber' && text !== null && [...text].length > DOCUMENT_NUMBER_MAX) throw validationFailed(prefix + field);
+    out[field] = text;
+  }
+  return out;
+}
+
+/** The last 4 code points of a document number of at least LAST4_MIN_LENGTH code points, else null. */
+export function documentLast4(number: string): string | null {
+  const chars = [...number];
+  return chars.length >= LAST4_MIN_LENGTH ? chars.slice(-4).join('') : null;
 }
 
 type GuestRow = {
@@ -98,12 +188,26 @@ type GuestRow = {
   phone: string | null;
   language: string;
   note: string | null;
+  sex: string | null;
+  birth_date: string | null;
+  citizenship: string | null;
+  document_type: string | null;
+  document_number_set: boolean;
+  document_last4: string | null;
+  address: string | null;
 };
 
-const GUEST_COLUMNS = sql`g.id, g.first_name, g.last_name, g.email::text AS email, g.phone, g.language, g.note`;
+// The sealed document number is never selected here: only whether it is set.
+const GUEST_COLUMNS = sql`g.id, g.first_name, g.last_name, g.email::text AS email, g.phone, g.language, g.note,
+  g.sex, g.birth_date::text AS birth_date, g.citizenship, g.document_type,
+  (g.document_number_enc IS NOT NULL) AS document_number_set, g.document_last4, g.address`;
 
+/**
+ * A guest as the API answers it. An automation key (MCP) never gets the identity fields, on any route that answers
+ * with a guest: the request context says whether the request came with a key (docs/contracts/eturista.md).
+ */
 function viewOf(r: GuestRow): GuestView {
-  return {
+  const base = {
     id: r.id,
     firstName: r.first_name,
     lastName: r.last_name,
@@ -111,6 +215,17 @@ function viewOf(r: GuestRow): GuestView {
     phone: r.phone,
     language: r.language,
     note: r.note,
+  };
+  if (requestContext.getStore()?.apiKey) return base;
+  return {
+    ...base,
+    sex: r.sex,
+    birthDate: r.birth_date,
+    citizenship: r.citizenship,
+    documentType: r.document_type,
+    documentNumberSet: r.document_number_set,
+    documentNumberLast4: r.document_last4,
+    address: r.address,
   };
 }
 
@@ -151,6 +266,8 @@ export class GuestsService {
     @Inject(DB) private readonly db: Db,
     private readonly audit: AuditService,
     private readonly property: PropertyContext,
+    @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(LICENSING_CONFIG) private readonly config: LicensingConfig,
   ) {}
 
   /** First name, last name (either order), e-mail or phone containing `q`; % and _ match literally. At most 50. */
@@ -191,31 +308,60 @@ export class GuestsService {
 
   async update(id: string, raw: unknown, actor: Actor): Promise<GuestView> {
     if (!isUuid(id)) throw guestNotFound();
-    const patch = parseGuestInput(raw, '', { partial: true });
+    const patch = parseGuestInput(raw, '', { partial: true, identity: { today: this.clock().toISOString().slice(0, 10) } });
+    // Sealed before the transaction: a server without HOTEL_SECRET_KEY refuses the number and changes nothing.
+    const sealed = typeof patch.documentNumber === 'string' ? this.seal(patch.documentNumber) : null;
     const propertyId = await this.property.id();
     return this.db.transaction(async (tx) => {
       const { rows } = await tx.execute<GuestRow>(
         sql`SELECT ${GUEST_COLUMNS} FROM guest g WHERE g.id = ${id} AND g.property_id = ${propertyId} FOR UPDATE`,
       );
-      if (!rows[0]) throw guestNotFound();
-      const before = viewOf(rows[0]);
-      const columns: Record<keyof GuestInput, string> = {
+      const row = rows[0];
+      if (!row) throw guestNotFound();
+      const before = viewOf(row);
+      const current: Record<Exclude<keyof GuestInput, 'documentNumber'>, unknown> = {
+        firstName: row.first_name,
+        lastName: row.last_name,
+        email: row.email,
+        phone: row.phone,
+        language: row.language,
+        note: row.note,
+        sex: row.sex,
+        birthDate: row.birth_date,
+        citizenship: row.citizenship,
+        documentType: row.document_type,
+        address: row.address,
+      };
+      const columns: Record<Exclude<keyof GuestInput, 'documentNumber'>, string> = {
         firstName: 'first_name',
         lastName: 'last_name',
         email: 'email',
         phone: 'phone',
         language: 'language',
         note: 'note',
+        sex: 'sex',
+        birthDate: 'birth_date',
+        citizenship: 'citizenship',
+        documentType: 'document_type',
+        address: 'address',
       };
-      const fields = (Object.keys(patch) as Array<keyof GuestInput>).filter((k) => patch[k] !== before[k]);
+      // A new document number always counts as a change (the old one is sealed, not compared); null only when one is set.
+      const fields = (Object.keys(patch) as Array<keyof GuestInput>).filter((k) =>
+        k === 'documentNumber' ? patch.documentNumber !== null || row.document_number_set : patch[k] !== current[k],
+      );
       if (fields.length === 0) return before;
-      const sets = fields.map((k) => sql`${sql.identifier(columns[k])} = ${patch[k] ?? null}`);
+      const sets = fields.flatMap((k) => {
+        if (k !== 'documentNumber') return [sql`${sql.identifier(columns[k])} = ${patch[k] ?? null}`];
+        const number = patch.documentNumber ?? null;
+        return [sql`document_number_enc = ${sealed}`, sql`document_last4 = ${number === null ? null : documentLast4(number)}`];
+      });
       const { rows: updated } = await tx.execute<GuestRow>(sql`
         UPDATE guest g SET ${sql.join(sets, sql`, `)}
          WHERE g.id = ${id} AND g.property_id = ${propertyId}
          RETURNING ${GUEST_COLUMNS}`);
       const after = viewOf(updated[0]);
-      // Field names only: e-mail and phone values stay out of the audit trail.
+      // Field names only: e-mail, phone and identity values (document number included, sealed or not) stay out of the
+      // audit trail.
       await this.audit.record(tx, {
         propertyId,
         actorUserId: actor.id,
@@ -371,6 +517,12 @@ export class GuestsService {
   }
 
   // ---- helpers ----
+
+  private seal(documentNumber: string): string {
+    const box = this.config.secretBox;
+    if (!box) throw new DomainError('licensing_not_configured', 'Licenciranje na serveru nije podešeno.', 503);
+    return box.seal(documentNumber);
+  }
 
   private async insertGuest(tx: Tx, propertyId: string, g: GuestInput): Promise<GuestView> {
     const { rows } = await tx.execute<GuestRow>(sql`

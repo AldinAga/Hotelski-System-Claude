@@ -204,7 +204,7 @@ vlasnik (istek, suspenzija i opoziv instalacije daju isti odgovor; test to prove
 | cene i cenovnici | PUT | `/rate-plans/:id/days` (cene po danima, sezone) | `hotel.core` `rate.manage` |
 | rezervacije | POST | `/reservations` (bez `companyId` i `guarantee`, vidi ispod) | `hotel.core` `reservation.create` |
 | rezervacije | POST | `/reservations/:id/cancel` | `hotel.core` `reservation.cancel` |
-| gosti | PATCH | `/guests/:id` (ime, telefon, jezik, napomena; bez `email`) | `hotel.core` `guest.manage` |
+| gosti | PATCH | `/guests/:id` (ime, telefon, jezik, napomena; bez `email` i bez polja za e-Turistu) | `hotel.core` `guest.manage` |
 | sadržaj sajta | POST | `/site/pages` | `hotel.website` `site.edit` |
 | sadržaj sajta | PUT | `/site/pages/:id` | `hotel.website` `site.edit` |
 | sadržaj sajta | PUT | `/site/pages/:id/blocks` | `hotel.website` `site.edit` |
@@ -264,8 +264,18 @@ kontroler zove pre usluge.
 | `POST /reservations` | `companyId`, `guarantee` | vode ka naplati: plaćanje na račun firme, faktura, garancija i link za plaćanje |
 | `PATCH /rate-plans/:id` | `board` | POS veza čita pansion uživo za već prijavljene goste, pa izmena menja šta kasa naplaćuje |
 | `PATCH /guests/:id` | `email` | na tu adresu idu potvrde, linkovi za plaćanje i pozivnice za portal |
+| `PATCH /guests/:id` | `sex`, `birthDate`, `citizenship`, `documentType`, `documentNumber`, `address` | lični podaci za e-Turistu (`docs/contracts/eturista.md`) |
 
-Sva ova polja idu u talas 2.
+Polja `email`, `companyId`, `guarantee` i `board` idu u talas 2. Polja za e-Turistu ostaju zatvorena ključu i u
+talasu 2.
+
+**Lični podaci gosta se ne čitaju ključem.** Odgovor sa gostom (`GET /guests`, gosti boravka u
+`GET /reservations/:id`, odgovor na `PATCH /guests/:id`) ključu nikad ne nosi polja za e-Turistu
+(`sex`, `birthDate`, `citizenship`, `documentType`, `documentNumberSet`, `documentNumberLast4`, `address`); sesija
+ih dobija. Usluga to odlučuje na jednom mestu (`viewOf` u `guests.service.ts`, po `requestContext`). Test čitanja
+ključem (`what a read key can read`) proverava svaku read-ok rutu i na imena tih polja i na izmišljene vrednosti.
+Rezervacija koju ključ pravi ne upisuje ta polja ni kad ih telo nosi u `holder` (čitaju se samo na
+`PATCH /guests/:id`).
 
 Namerno zatvoreno u ovom talasu (u nedoumici zatvoreno):
 

@@ -290,6 +290,50 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
     const { rows } = await pool.query<{ via: string | null; p: string | null }>(`SELECT DISTINCT via, api_key_prefix AS p FROM audit_log`);
     expect(rows).toEqual([{ via: null, p: null }]);
   });
+
+  // Mutation: backfill the old stay_guest rows with 'pending' (or drop the SET DEFAULT 'pending'), or give a new guest
+  // column a default, and this fails.
+  it('0039: 1a guests have no identity data and their stay_guest rows are not_required; a new stay_guest row starts pending', async () => {
+    const { rows: guests } = await pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM guest
+        WHERE sex IS NOT NULL OR birth_date IS NOT NULL OR citizenship IS NOT NULL OR document_type IS NOT NULL
+           OR document_number_enc IS NOT NULL OR document_last4 IS NOT NULL OR address IS NOT NULL`,
+    );
+    expect(guests[0].n).toBe(0);
+    expect((await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM guest`)).rows[0].n).toBeGreaterThanOrEqual(2);
+
+    const { rows: links } = await pool.query(
+      `SELECT DISTINCT eturista_status, eturista_out_status, eturista_checkin_ref, eturista_checkout_ref, eturista_note FROM stay_guest`,
+    );
+    expect(links).toEqual([
+      { eturista_status: 'not_required', eturista_out_status: 'not_required', eturista_checkin_ref: null, eturista_checkout_ref: null, eturista_note: null },
+    ]);
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows: added } = await client.query(
+        `INSERT INTO stay_guest (property_id, stay_id, guest_id) VALUES ($1, $2, $3) RETURNING eturista_status, eturista_out_status`,
+        [seed.propertyId, seed.futureStayId, seed.pastHolderId],
+      );
+      expect(added).toEqual([{ eturista_status: 'pending', eturista_out_status: 'not_required' }]);
+      await client.query('SAVEPOINT s');
+      await expect(
+        client.query(`UPDATE stay_guest SET eturista_status = 'unknown' WHERE stay_id = $1`, [seed.futureStayId]),
+      ).rejects.toMatchObject({ constraint: 'stay_guest_eturista_status_check' });
+      await client.query('ROLLBACK TO SAVEPOINT s');
+      await expect(client.query(`UPDATE guest SET citizenship = 'srb' WHERE id = $1`, [seed.pastHolderId])).rejects.toMatchObject({
+        constraint: 'guest_citizenship_check',
+      });
+      await client.query('ROLLBACK TO SAVEPOINT s');
+      await expect(client.query(`UPDATE guest SET document_last4 = '1234' WHERE id = $1`, [seed.pastHolderId])).rejects.toMatchObject({
+        constraint: 'guest_document_last4_check',
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
 });
 
 // Wave 1 opens writes to automation keys, so 0038 revokes the write keys made before it. A database at 0037 with keys
