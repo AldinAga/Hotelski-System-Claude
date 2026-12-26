@@ -4,13 +4,14 @@
 # schema_migrations is counted there, and only the scratch database is dropped afterwards. The client's
 # live database is never written, dropped or restored over (same approach as infrastructure/nas/restore-proof.sh).
 #
-#   restore-proof-hosted.sh <slug> --file <copy>.sql.gz[.age] [--identity -|<file>]
+#   restore-proof-hosted.sh <slug> --file <copy>.sql.gz[.age] [--identity -]
 #
 #   <slug>       HOTEL_CLIENT_SLUG of the client (lowercase letters, digits and dashes).
-#   --file       a copy made by backup-hosted.sh; its <copy>.sha256 must sit beside it and match.
-#   --identity   only for a .age copy: the age PRIVATE key. "-" reads it from stdin, so it can be piped
-#                in over ssh from the operator's computer and never becomes a file on the VPS (preferred).
-#                The script passes it to `age -d -i` only; it never copies, reads or prints it.
+#   --file       a copy made by backup-hosted.sh (.sql.gz.age, or an old plain .sql.gz); its
+#                <copy>.sha256 must sit beside it and match.
+#   --identity   required for a .age copy, and only "-": the age PRIVATE key is read from stdin, piped in
+#                over ssh from the owner's computer, so it never becomes a file on the VPS. A file path is
+#                refused. The script passes stdin to `age -d -i -` only; it never copies, reads or prints it.
 #
 # Checks (any failure exits non-zero, "RESTORE PROOF FAILED <slug>" is the last stderr line; success
 # prints PASS and exits 0):
@@ -58,7 +59,7 @@ on_exit() {
 trap on_exit EXIT
 
 fail() { echo "restore-proof-hosted: FAIL: $*" >&2; exit 1; }
-usage() { fail "usage: restore-proof-hosted.sh <slug> --file <copy>.sql.gz[.age] [--identity -|<file>]"; }
+usage() { fail "usage: restore-proof-hosted.sh <slug> --file <copy>.sql.gz[.age] [--identity -]"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -73,6 +74,9 @@ case "$SLUG" in
   '' | -* | *[!a-z0-9-]*) SLUG="?"; fail "the slug must be lowercase letters, digits and dashes" ;;
 esac
 [ "${#SLUG}" -le 63 ] || { SLUG="?"; fail "the slug is longer than 63 characters"; }
+if [ "$HAS_IDENTITY" = 1 ] && [ "$IDENTITY" != "-" ]; then
+  fail "--identity accepts only - (the private key piped on stdin); a key file on the server is not allowed"
+fi
 [ -n "$FILE" ] || usage
 case "$FILE" in -*) fail "--file must not start with a dash" ;; esac
 [ -s "$FILE" ] || fail "$FILE is missing or empty"
@@ -82,8 +86,7 @@ case "$FILE" in
   *) fail "--file must be a .sql.gz or .sql.gz.age copy made by backup-hosted.sh" ;;
 esac
 if [ "$ENC" = 1 ]; then
-  [ "$HAS_IDENTITY" = 1 ] && [ -n "$IDENTITY" ] || fail "an encrypted copy needs --identity (- for stdin, preferred)"
-  if [ "$IDENTITY" != "-" ]; then [ -r "$IDENTITY" ] || fail "the identity file is not readable"; fi
+  [ "$HAS_IDENTITY" = 1 ] || fail "an encrypted copy needs --identity - (the private key piped on stdin)"
   command -v "$AGE" > /dev/null 2>&1 || fail "age is not installed, and an encrypted copy needs it"
 else
   [ "$HAS_IDENTITY" = 0 ] || fail "--identity is only for a .age copy"

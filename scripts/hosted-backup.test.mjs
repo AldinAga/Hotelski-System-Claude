@@ -18,7 +18,7 @@ const skip = !hasTools;
 const DUMP = '--\n-- PostgreSQL database dump\n--\nCREATE TABLE t (id int);\n--\n-- PostgreSQL database dump complete\n--\n';
 // A made-up sentinel, assembled so a secret scanner does not read it as a key.
 const PASSWORD = ['sentinel', 'Pw7Qx2'].join('');
-const NAME = /^\d{8}T\d{6}Z\.sql\.gz$/;
+const NAME = /^\d{8}T\d{6}Z\.sql\.gz\.age$/;
 
 // ps answers only for compose project hotel-acme; exec prints the dump file and exits with FAKE_EXEC_EXIT;
 // every call is logged; anything else (run, stop, restart, rm ...) is exit 99.
@@ -79,10 +79,10 @@ function setup(dump = DUMP, execExit = 0) {
       FAKE_AGE_LS: join(dir, 'age-ls.log'),
       FAKE_LIST_DIR: join(backups, 'acme'),
       HOTEL_POSTGRES_PASSWORD: PASSWORD,
+      // Encryption is required, so every call gets the recipients file unless a test overrides it.
+      HOTEL_BACKUP_AGE_RECIPIENTS: recipients,
       ...extra,
     };
-    // The harness decides about encryption, never the caller's shell.
-    if (!('HOTEL_BACKUP_AGE_RECIPIENTS' in extra)) delete env.HOTEL_BACKUP_AGE_RECIPIENTS;
     // A FIFO mistake hangs instead of failing; the timeout turns it into a failure.
     const r = spawnSync('bash', [script, ...args], { encoding: 'utf8', env, timeout: 20000 });
     return {
@@ -116,7 +116,9 @@ test('backup-hosted.sh: writes a checked copy, 600 in a 700 directory, with a ma
   const [name] = copies(client);
   assert.match(name, NAME);
   const file = join(client, name);
-  assert.equal(gunzipSync(readFileSync(file)).toString(), DUMP);
+  const body = readFileSync(file);
+  assert.equal(body.subarray(0, AGE_HEADER.length).toString(), AGE_HEADER, 'not written by age');
+  assert.equal(gunzipSync(body.subarray(AGE_HEADER.length)).toString(), DUMP);
   assert.equal(mode(file), 0o600);
   assert.equal(mode(client), 0o700);
   const sha = join(client, `${name}.sha256`);
@@ -126,9 +128,20 @@ test('backup-hosted.sh: writes a checked copy, 600 in a 700 directory, with a ma
   assert.deepEqual(readdirSync(client).sort(), [name, `${name}.sha256`].sort(), 'no .partial or lock left behind');
   // Only reading calls reach docker: no run, stop or restart.
   assert.deepEqual(r.calls.trim().split('\n').map((l) => l.split(' ')[0]), ['ps', 'inspect', 'exec']);
-  // Without --age-recipients nothing is encrypted, and the output says so.
-  assert.equal(r.ageCalls, '', 'age called without recipients');
-  assert.match(r.stdout, /NOT encrypted/);
+  assert.match(r.stdout, /encrypted with age/);
+});
+
+// Intended mutation (not run): bring back a plain mode (skip age when no recipients are set); the run then dumps
+// and writes a .sql.gz, and this fails.
+test('backup-hosted.sh: without a recipients file nothing runs: no docker call, no file', { skip }, () => {
+  const { backups, run } = setup();
+  const r = run(['acme', '--dir', backups], { HOTEL_BACKUP_AGE_RECIPIENTS: '' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /encryption is required/);
+  assert.match(r.stderr, /BACKUP FAILED acme\s*$/);
+  assert.equal(r.calls, '');
+  assert.equal(r.ageCalls, '');
+  assert.ok(!existsSync(backups), 'a directory or file was created');
 });
 
 test('backup-hosted.sh: an empty dump fails loudly and the old copy stays', { skip }, () => {
@@ -157,7 +170,7 @@ test('backup-hosted.sh: pg_dump exiting non-zero fails even when its output look
   const { backups, client, run } = setup(DUMP, 1);
   const r = run(['acme', '--dir', backups]);
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /pg_dump failed/);
+  assert.match(r.stderr, /pg_dump, gzip or age failed/);
   assert.deepEqual(copies(client), []);
 });
 
@@ -384,7 +397,8 @@ const unwrap = (buf) => {
 // listing taken while age runs then shows the plaintext file and this fails.
 test('backup-hosted.sh: with --age-recipients the copy is .sql.gz.age, its sha256 matches and no plaintext file exists', { skip }, () => {
   const { backups, client, recipients, run } = setup();
-  const r = run(['acme', '--dir', backups, '--age-recipients', recipients]);
+  // The option alone, with the environment variable empty.
+  const r = run(['acme', '--dir', backups, '--age-recipients', recipients], { HOTEL_BACKUP_AGE_RECIPIENTS: '' });
   assert.equal(r.status, 0, r.out);
   const [name] = copies(client);
   assert.match(name, /^\d{8}T\d{6}Z\.sql\.gz\.age$/);
@@ -401,7 +415,7 @@ test('backup-hosted.sh: with --age-recipients the copy is .sql.gz.age, its sha25
   assert.match(r.stdout, /encrypted with age/);
 });
 
-test('backup-hosted.sh: HOTEL_BACKUP_AGE_RECIPIENTS switches encryption on like the option', { skip }, () => {
+test('backup-hosted.sh: HOTEL_BACKUP_AGE_RECIPIENTS works in place of the option', { skip }, () => {
   const { backups, client, recipients, run } = setup();
   const r = run(['acme', '--dir', backups], { HOTEL_BACKUP_AGE_RECIPIENTS: recipients });
   assert.equal(r.status, 0, r.out);
@@ -456,20 +470,13 @@ test('backup-hosted.sh: age failing leaves no copy, no .partial and no FIFO behi
 });
 
 // Intended mutation (not run): drop `wait "$CHECK_PID" || fail`; the cut-off dump is then encrypted and kept, and this fails.
-test('backup-hosted.sh: with age, a dump cut off before its closing line is caught on the stream', { skip }, () => {
+test('backup-hosted.sh: a cut-off dump is caught on the stream next to an old .age copy, which stays', { skip }, () => {
   const { backups, client, recipients, run } = setup('--\n-- PostgreSQL database dump\n--\nCREATE TABLE t (id int);\n');
   const old = seedAge(client, '20260101T031500Z');
   const r = run(['acme', '--dir', backups, '--age-recipients', recipients]);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /incomplete/);
   assert.deepEqual(readdirSync(client).sort(), [old, `${old}.sha256`].sort());
-});
-
-test('backup-hosted.sh: with age, pg_dump exiting non-zero fails even when its output looks complete', { skip }, () => {
-  const { backups, client, recipients, run } = setup(DUMP, 1);
-  const r = run(['acme', '--dir', backups, '--age-recipients', recipients]);
-  assert.notEqual(r.status, 0);
-  assert.deepEqual(copies(client), []);
 });
 
 // Intended mutation (not run): leave "(\.age)?" out of copies(); the old .age copies are then never rotated and this fails.

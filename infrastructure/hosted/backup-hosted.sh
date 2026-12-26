@@ -2,8 +2,8 @@
 # Runs ON THE VPS, one hosted client per call (cron or by hand). Takes a copy of that client's
 # database while the stack keeps running.
 #
-#   backup-hosted.sh <slug> [--env-file <slug>.env] [--dir <backup dir>] [--keep N] [--min-ratio P]
-#                    [--age-recipients <file>]
+#   backup-hosted.sh <slug> --age-recipients <file> [--env-file <slug>.env] [--dir <backup dir>] [--keep N]
+#                    [--min-ratio P]
 #
 #   <slug>       HOTEL_CLIENT_SLUG of the client: lowercase letters, digits and dashes.
 #   --env-file   optional; only its HOTEL_CLIENT_SLUG line is read and must equal <slug>, so a cron
@@ -16,23 +16,23 @@
 #                removes it by hand), nothing is rotated, a WARNING is printed and the run
 #                fails: an emptied database must not push the good copies out. The .gz sizes are compared
 #                (no second decompression). The first copy has nothing to compare with and passes.
-#   --age-recipients  file with the PUBLIC age recipient(s), one age1... per line (or the environment
-#                variable HOTEL_BACKUP_AGE_RECIPIENTS; the option wins). With it the copy is
+#   --age-recipients  REQUIRED: file with the PUBLIC age recipient(s), one age1... per line (or the
+#                environment variable HOTEL_BACKUP_AGE_RECIPIENTS; the option wins). The copy is
 #                <name>.sql.gz.age: pg_dump | gzip | age -R <file>, so no plaintext copy is ever on disk.
-#                The private key never belongs on the server: a file holding AGE-SECRET-KEY- is refused,
-#                as is a file without an age1... line, and a missing `age` binary. Without it the copy is
-#                written unencrypted, and the output says so.
+#                Without it the script stops before any docker call. The private key never belongs on the
+#                server: a file holding AGE-SECRET-KEY- is refused, as is a file without an age1... line,
+#                and a missing `age` binary. Old plain <name>.sql.gz copies are still compared and rotated.
 #
-# Writes <dir>/<slug>/<UTC yyyymmddThhmmssZ>.sql.gz and <same>.sql.gz.sha256 (directory 700, files 600):
-# `pg_dump --clean --if-exists`, gzip, through `docker exec` into the running postgres container of
+# Writes <dir>/<slug>/<UTC yyyymmddThhmmssZ>.sql.gz.age and <same>.sha256 (directory 700, files 600):
+# `pg_dump --clean --if-exists`, gzip, age, through `docker exec` into the running postgres container of
 # compose project hotel-<slug>. Never `docker run`; no container is stopped or restarted. The database
 # user, name and password come from the environment inside the container; none is read or printed here.
 #
-# The copy is written to a hidden .partial file and moved into place only after the checks: the gzip
-# is valid, and the dump has the pg_dump banner and its closing line. With age the dump is checked on
-# the plaintext stream before encryption (tee into a FIFO read by awk), because the encrypted file can
-# not be read back here without the private key; the gzip check then rests on gzip's own exit status,
-# and the file on disk is checked to start with the age header. Older copies are removed only
+# The copy is written to a hidden .partial file and moved into place only after the checks. The dump is
+# checked on the plaintext stream before encryption (tee into a FIFO read by awk) for the pg_dump banner
+# and its closing line, because the encrypted file can not be read back here without the private key;
+# the gzip check rests on gzip's own exit status, and the file on disk must start with the age header.
+# Older copies are removed only
 # after that, so a failed run never costs a good copy. Two runs for one client never overlap (lock
 # directory <dir>/<slug>/.lock).
 #
@@ -61,7 +61,7 @@ on_exit() {
 trap on_exit EXIT
 
 fail() { echo "backup-hosted: $*" >&2; exit 1; }
-usage() { fail "usage: backup-hosted.sh <slug> [--env-file <slug>.env] [--dir <backup dir>] [--keep N] [--min-ratio P] [--age-recipients <file>]"; }
+usage() { fail "usage: backup-hosted.sh <slug> --age-recipients <file> [--env-file <slug>.env] [--dir <backup dir>] [--keep N] [--min-ratio P]"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -94,15 +94,14 @@ if [ -n "$ENV_FILE" ]; then
   [ "$FILE_SLUG" = "$SLUG" ] || fail "the env file is for client '$FILE_SLUG', not '$SLUG'"
 fi
 
-# Checked before any docker call: a bad key setup must not cost a dump.
-if [ -n "$RECIPIENTS" ]; then
-  { [ -r "$RECIPIENTS" ] && [ -s "$RECIPIENTS" ]; } || fail "the age recipients file is missing, empty or not readable"
-  if grep -q 'AGE-SECRET-KEY-' "$RECIPIENTS"; then
-    fail "the age recipients file holds a PRIVATE key; only the public age1... line belongs on the server"
-  fi
-  grep -q '^age1' "$RECIPIENTS" || fail "no age1... public recipient in the age recipients file"
-  command -v "$AGE" > /dev/null 2>&1 || fail "age is not installed, and --age-recipients needs it"
+# Checked before any docker call: a bad key setup must not cost a dump, and there is no unencrypted mode.
+[ -n "$RECIPIENTS" ] || fail "encryption is required: pass --age-recipients <file> (or set HOTEL_BACKUP_AGE_RECIPIENTS)"
+{ [ -r "$RECIPIENTS" ] && [ -s "$RECIPIENTS" ]; } || fail "the age recipients file is missing, empty or not readable"
+if grep -q 'AGE-SECRET-KEY-' "$RECIPIENTS"; then
+  fail "the age recipients file holds a PRIVATE key; only the public age1... line belongs on the server"
 fi
+grep -q '^age1' "$RECIPIENTS" || fail "no age1... public recipient in the age recipients file"
+command -v "$AGE" > /dev/null 2>&1 || fail "age is not installed, and the backup needs it"
 
 # Found by the compose labels (the compose file sets no container_name, so the name is compose's own).
 FOUND="$("$DOCKER" ps -a --filter "label=com.docker.compose.project=hotel-$SLUG" \
@@ -119,8 +118,7 @@ LOCK="$DEST/.lock"
 mkdir "$LOCK" 2>/dev/null || fail "another backup of $SLUG is running (if none is, remove the stale lock $LOCK)"
 LOCKED=1
 
-NAME="$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
-if [ -n "$RECIPIENTS" ]; then NAME="$NAME.age"; fi
+NAME="$(date -u +%Y%m%dT%H%M%SZ).sql.gz.age"
 OUT="$DEST/$NAME"
 [ ! -e "$OUT" ] || fail "$OUT already exists"
 TMP="$DEST/.$NAME.partial"
@@ -134,30 +132,22 @@ dump_complete() { awk '/^-- PostgreSQL database dump$/ { head = 1 } /^-- Postgre
 # pg_dump fail the pipeline even though gzip succeeds.
 dump() { "$DOCKER" exec "$CONTAINER" sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists'; }
 
-if [ -n "$RECIPIENTS" ]; then
-  # awk only watches a copy of the plaintext stream (FIFO in the 700 directory); the stream itself goes
-  # through gzip into age, so the plaintext never lands on disk.
-  FIFO="$DEST/.$NAME.check"
-  mkfifo "$FIFO"
-  dump_complete < "$FIFO" &
-  CHECK_PID=$!
-  if ! dump | tee "$FIFO" | gzip -c | "$AGE" -R "$RECIPIENTS" -o "$TMP"; then
-    # If tee never opened the FIFO the watcher would wait for a writer forever.
-    kill "$CHECK_PID" 2> /dev/null || true
-    wait "$CHECK_PID" 2> /dev/null || true
-    fail "pg_dump, gzip or age failed"
-  fi
-  wait "$CHECK_PID" || fail "the dump is empty or incomplete"
-  rm -f "$FIFO"; FIFO=""
-  [ -s "$TMP" ] || fail "age wrote an empty file"
-  [ "$(head -c 21 "$TMP")" = "age-encryption.org/v1" ] || fail "the encrypted copy does not start with the age header"
-else
-  dump | gzip -c > "$TMP" || fail "pg_dump failed"
-  [ -s "$TMP" ] || fail "the dump file is empty"
-  gzip -t < "$TMP" || fail "the dump is not a valid gzip file"
-  # gzip of nothing is still a 20-byte file, so look inside.
-  gzip -dc "$TMP" | dump_complete || fail "the dump is empty or incomplete"
+# awk only watches a copy of the plaintext stream (FIFO in the 700 directory); the stream itself goes
+# through gzip into age, so the plaintext never lands on disk.
+FIFO="$DEST/.$NAME.check"
+mkfifo "$FIFO"
+dump_complete < "$FIFO" &
+CHECK_PID=$!
+if ! dump | tee "$FIFO" | gzip -c | "$AGE" -R "$RECIPIENTS" -o "$TMP"; then
+  # If tee never opened the FIFO the watcher would wait for a writer forever.
+  kill "$CHECK_PID" 2> /dev/null || true
+  wait "$CHECK_PID" 2> /dev/null || true
+  fail "pg_dump, gzip or age failed"
 fi
+wait "$CHECK_PID" || fail "the dump is empty or incomplete"
+rm -f "$FIFO"; FIFO=""
+[ -s "$TMP" ] || fail "age wrote an empty file"
+[ "$(head -c 21 "$TMP")" = "age-encryption.org/v1" ] || fail "the encrypted copy does not start with the age header"
 
 # "<hash>  <name>": `cd <dir>/<slug> && sha256sum -c <name>.sha256` checks the copy later.
 HASH="$(sha256sum < "$TMP" | cut -d' ' -f1)"
@@ -167,13 +157,9 @@ chmod 600 "$TMP" "$SHATMP"
 mv -f "$SHATMP" "$OUT.sha256"; SHATMP=""
 mv -f "$TMP" "$OUT"; TMP=""
 SIZE="$(wc -c < "$OUT" | tr -d ' ')"
-if [ -n "$RECIPIENTS" ]; then
-  echo "backup-hosted: $OUT ($SIZE bytes, encrypted with age)"
-else
-  echo "backup-hosted: $OUT ($SIZE bytes, NOT encrypted: pass --age-recipients to encrypt)"
-fi
+echo "backup-hosted: $OUT ($SIZE bytes, encrypted with age)"
 
-# This client's copies, plain and encrypted, newest first (names are UTC timestamps, so name order is age order).
+# This client's copies, encrypted and old plain ones, newest first (names are UTC timestamps, so name order is age order).
 copies() { ls -1 "$DEST" | grep -E '^[0-9]{8}T[0-9]{6}Z\.sql\.gz(\.age)?$' | LC_ALL=C sort -r || true; }
 
 # Compared with the newest earlier copy that still matches its sha256 and was not itself marked small,

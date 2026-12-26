@@ -159,7 +159,8 @@ Kontejner `hotel-postgres-test-claude` (projekat `claude-hotel-ci`) na NAS-u vi�
   a primenjuje ga vlasnik kroz `deploy.sh`. Izdanje objavljuje samo vlasnik, uz odobrenje:
   `HOTEL_PUBLISHER_TOKEN=… node scripts/publish-release.mjs --channel stable|beta --ref … --digest sha256:…`.
   Hosted instalacija: `infrastructure/hosted/` (compose, uputstvo, `backup-hosted.sh` za lokalnu kopiju baze po klijentu,
-  šifrovanu `age` javnim ključem uz `--age-recipients`, i `restore-proof-hosted.sh` za mesečni probni povrat;
+  uvek šifrovanu `age` javnim ključevima vlasnika (isti primaoci kao backup Centralnog admina, obavezan
+  `--age-recipients`), i `restore-proof-hosted.sh` za mesečni probni povrat (privatni ključ samo kroz stdin);
   bez kopije van VPS-a; ništa nije postavljeno).
   Svi detalji: `docs/contracts/admin-panel.md`.
 - **E-mail (SMTP), faza 1b:** potvrde i otkazi rezervacija idu kroz izlazno sanduče. Vlasnik sam dopisuje

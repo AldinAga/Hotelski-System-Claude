@@ -151,13 +151,17 @@ test('restore-proof-hosted.sh: an encrypted copy restores with the identity pipe
   scratchOnly(r);
 });
 
-test('restore-proof-hosted.sh: an encrypted copy restores with an identity file', { skip }, () => {
+// Intended mutation (not run): drop the "only -" check; the path then reaches age, the restore passes and this fails.
+test('restore-proof-hosted.sh: --identity with a file path is refused before any docker or age call', { skip }, () => {
   const { dir, file, run } = setup({ encrypted: true });
   const id = join(dir, 'identity.txt');
   writeFileSync(id, `${PRIVATE}\n`, { mode: 0o600 });
   const r = run(['acme', '--file', file, '--identity', id]);
-  assert.equal(r.status, 0, r.out);
-  assert.equal(r.restored, DUMP);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /accepts only -/);
+  assert.match(r.stderr, /RESTORE PROOF FAILED acme\s*$/);
+  assert.equal(r.calls, '');
+  assert.equal(r.ageCalls, '');
 });
 
 test('restore-proof-hosted.sh: an encrypted copy without --identity is refused before any docker call', { skip }, () => {
