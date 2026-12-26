@@ -128,7 +128,7 @@ SHATMP="$DEST/.$NAME.sha256.partial"
 
 # A complete dump starts with the pg_dump banner and ends with its closing line. awk reads to the end
 # (no early exit, so no SIGPIPE upstream).
-complete() { awk '/^-- PostgreSQL database dump$/ { head = 1 } /^-- PostgreSQL database dump complete$/ { tail = 1 } END { exit !(head && tail) }'; }
+dump_complete() { awk '/^-- PostgreSQL database dump$/ { head = 1 } /^-- PostgreSQL database dump complete$/ { tail = 1 } END { exit !(head && tail) }'; }
 
 # The single quotes keep the variables for the shell INSIDE the container. pipefail makes a failed
 # pg_dump fail the pipeline even though gzip succeeds.
@@ -139,7 +139,7 @@ if [ -n "$RECIPIENTS" ]; then
   # through gzip into age, so the plaintext never lands on disk.
   FIFO="$DEST/.$NAME.check"
   mkfifo "$FIFO"
-  complete < "$FIFO" &
+  dump_complete < "$FIFO" &
   CHECK_PID=$!
   if ! dump | tee "$FIFO" | gzip -c | "$AGE" -R "$RECIPIENTS" -o "$TMP"; then
     # If tee never opened the FIFO the watcher would wait for a writer forever.
@@ -156,7 +156,7 @@ else
   [ -s "$TMP" ] || fail "the dump file is empty"
   gzip -t < "$TMP" || fail "the dump is not a valid gzip file"
   # gzip of nothing is still a 20-byte file, so look inside.
-  gzip -dc "$TMP" | complete || fail "the dump is empty or incomplete"
+  gzip -dc "$TMP" | dump_complete || fail "the dump is empty or incomplete"
 fi
 
 # "<hash>  <name>": `cd <dir>/<slug> && sha256sum -c <name>.sha256` checks the copy later.

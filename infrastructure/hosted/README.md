@@ -125,12 +125,19 @@ numbers (rows of `schema_migrations`, number of tables). Any failure exits non-z
 
 Once a month per client, and after any change of the key or of the backup script:
 
-1. Pick the newest copy: `ls -1 <backup dir>/<slug>/ | grep -E 'Z\.sql\.gz(\.age)?$' | tail -n 1`.
+1. Pick the newest copy: `ls -1 <backup dir>/<slug>/ | grep -E 'Z\.sql\.gz(\.age)?$' | tail -n 1`. The scratch
+   database lives on the client's live postgres volume, and a full volume stops the live database too. Compare
+   the free space (`df -h` on the Docker data directory) with the database size (`C` as in "Restore" below:
+   `C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -At -c "SELECT pg_size_pretty(pg_database_size('"'"'hotel'"'"'))"'`)
+   and stop if it is not at least twice that. A run killed with `kill -9` can leave a `proof_…` database behind:
+   list them with `\l` and drop only names of that form.
 2. Run it from the operator's computer, the private key piped over ssh so it never becomes a file on the VPS:
    ```
    ssh <vps> '<hotel dir>/restore-proof-hosted.sh <slug> --file <backup dir>/<slug>/<copy>.sql.gz.age --identity -' < hotel-backup.key
    ```
-   A plain `.sql.gz` copy needs no `--identity`.
+   A plain `.sql.gz` copy needs no `--identity`. `--identity <file>` also works, but then the private key is a
+   file on the VPS: delete it right after the run (the script does not). Check that `--file` is a copy of this
+   `<slug>`: the script restores any copy it is given into that client's container.
 3. Note the date and the PASS line. A FAIL means the backups cannot be trusted: treat it like `BACKUP FAILED`.
 
 The proof runs while the stack runs; it adds load to the client's postgres for the length of the restore, so run
