@@ -505,6 +505,31 @@ describe('guests (e2e)', () => {
       expect(await identityRow(guestId)).toEqual(EMPTY_ROW);
     });
 
+    // Postgres counts document_last4 in code points (CHECK length = 4, migration 0039); UTF-16 .length/.slice would cut a
+    // surrogate pair, the CHECK would fail and the PATCH would be a 500.
+    // Mutation: compute last4, its threshold or the 50 limit with UTF-16 .length/.slice, or move the threshold, and this fails.
+    it('last4 and the length limit count code points: threshold 8, emoji at the end, 50 code points accepted', async () => {
+      const booked = await bookOne();
+      const guestId = await holderOf(booked.reservationId);
+      const cases: Array<[string, string | null]> = [
+        ['ABC1234', null], // 7 code points: below the threshold
+        ['ABCD5678', '5678'], // 8 code points: the threshold
+        ['TESTDOC1\u{1F600}2\u{1F600}', '1\u{1F600}2\u{1F600}'], // 11 code points, 13 UTF-16 units, surrogate pairs in the last 4
+        ['AB\u{1F600}\u{1F600}CD1', null], // 7 code points, 9 UTF-16 units
+        ['X'.repeat(49) + '\u{1F600}', 'XXX\u{1F600}'], // 50 code points, 51 UTF-16 units: the limit
+      ];
+      const wrong: string[] = [];
+      for (const [number, last4] of cases) {
+        const res = await fd.patch(`/guests/${guestId}`, { documentNumber: number });
+        const row = await identityRow(guestId);
+        const got = [res.status, res.body.documentNumberSet, res.body.documentNumberLast4, row.document_last4];
+        if (JSON.stringify(got) !== JSON.stringify([200, true, last4, last4])) wrong.push(`${[...number].length} code points: ${JSON.stringify(got)}`);
+      }
+      expect(wrong).toEqual([]);
+      const tooLong = await fd.patch(`/guests/${guestId}`, { documentNumber: 'X'.repeat(50) + '\u{1F600}' });
+      expect([tooLong.status, tooLong.body.details]).toEqual([422, { field: 'documentNumber' }]);
+    });
+
     it('housekeeping: 403 forbidden_role; safe mode: 403 safe_mode_blocked; nothing is written', async () => {
       const booked = await bookOne();
       const guestId = await holderOf(booked.reservationId);
@@ -517,7 +542,9 @@ describe('guests (e2e)', () => {
       expect(await identityRow(guestId)).toEqual(EMPTY_ROW);
     });
 
-    // Mutation: drop property_id from the SELECT ... FOR UPDATE or the UPDATE in GuestsService.update and this fails.
+    // Mutation: drop property_id from the SELECT ... FOR UPDATE in GuestsService.update and this fails (the foreign guest is
+    // found: a 500 or a change instead of 404). The UPDATE's own property predicate is not reached here, since the SELECT
+    // answers 404 first; dropping only that one leaves this test green.
     it("another property's guest: 404 guest_not_found and its row is unchanged", async () => {
       await fd.withForeignProperty(async (foreign) => {
         const [{ id: foreignGuest }] = await fd.sql<{ id: string }>(`SELECT id FROM guest WHERE property_id = $1`, [foreign.propertyId]);

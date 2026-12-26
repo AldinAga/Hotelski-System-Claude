@@ -68,8 +68,9 @@ export type StayGuestView = GuestView & { isPrimary: boolean };
 
 export const GUEST_NOTE_MAX = 2000;
 export const ADDRESS_MAX = 300;
+/** In code points (Unicode characters), like LAST4_MIN_LENGTH. */
 export const DOCUMENT_NUMBER_MAX = 50;
-/** Shorter numbers get no last4: four characters would give away most of the number. */
+/** Shorter numbers (in code points) get no last4: four characters would give away most of the number. */
 const LAST4_MIN_LENGTH = 8;
 const SEARCH_LIMIT = 50;
 const LANGUAGE = /^[a-z]{2}$/;
@@ -161,13 +162,22 @@ function parseIdentity(b: Body, prefix: string, today: string): Partial<GuestInp
     if (typeof citizenship !== 'string' || !CITIZENSHIP.test(citizenship)) throw validationFailed(prefix + 'citizenship');
     out.citizenship = citizenship;
   }
-  for (const [field, max] of [['documentNumber', DOCUMENT_NUMBER_MAX], ['address', ADDRESS_MAX]] as const) {
+  // The document number is measured in code points, as Postgres length() counts it (CHECK on document_last4, 0039):
+  // optionalText counts UTF-16 units, so it only bounds the input here.
+  for (const [field, max] of [['documentNumber', DOCUMENT_NUMBER_MAX * 2], ['address', ADDRESS_MAX]] as const) {
     const text = at(prefix + field, () => optionalText(b, field, max));
     if (text === undefined) continue;
     if (text !== null && CONTROL.test(text)) throw validationFailed(prefix + field);
+    if (field === 'documentNumber' && text !== null && [...text].length > DOCUMENT_NUMBER_MAX) throw validationFailed(prefix + field);
     out[field] = text;
   }
   return out;
+}
+
+/** The last 4 code points of a document number of at least LAST4_MIN_LENGTH code points, else null. */
+export function documentLast4(number: string): string | null {
+  const chars = [...number];
+  return chars.length >= LAST4_MIN_LENGTH ? chars.slice(-4).join('') : null;
 }
 
 type GuestRow = {
@@ -343,8 +353,7 @@ export class GuestsService {
       const sets = fields.flatMap((k) => {
         if (k !== 'documentNumber') return [sql`${sql.identifier(columns[k])} = ${patch[k] ?? null}`];
         const number = patch.documentNumber ?? null;
-        const last4 = number !== null && number.length >= LAST4_MIN_LENGTH ? number.slice(-4) : null;
-        return [sql`document_number_enc = ${sealed}`, sql`document_last4 = ${last4}`];
+        return [sql`document_number_enc = ${sealed}`, sql`document_last4 = ${number === null ? null : documentLast4(number)}`];
       });
       const { rows: updated } = await tx.execute<GuestRow>(sql`
         UPDATE guest g SET ${sql.join(sets, sql`, `)}

@@ -15,7 +15,7 @@ dokumentacije ministarstva.
 | `birthDate` | `birth_date` | `YYYY-MM-DD`, postojeći datum od 1900-01-01 do današnjeg dana po satu aplikacije |
 | `citizenship` | `citizenship` | dva velika slova (oblik ISO 3166-1 alpha-2); ne proverava se spisak država |
 | `documentType` | `document_type` | `jmbg`, `id_card`, `passport` ili `other` |
-| `documentNumber` (samo ulaz) | `document_number_enc`, `document_last4` | 1–50 znakova, bez kontrolnih znakova |
+| `documentNumber` (samo ulaz) | `document_number_enc`, `document_last4` | 1–50 znakova (kodnih tačaka, kao `length()` u Postgresu), bez kontrolnih znakova |
 | `address` | `address` | do 300 znakova, bez kontrolnih znakova |
 
 `null` (ili prazan tekst) briše polje. Loša vrednost je 422 `validation_failed` sa imenom polja u `details.field`;
@@ -33,7 +33,8 @@ e-Turistu (Task 9) je jedino mesto gde će izaći.
 - U bazi je samo zapečaćen (`SecretBox`, AES-256-GCM pod `HOTEL_SECRET_KEY`), u koloni `document_number_enc`.
   Server bez ključa odbija upis broja sa 503 `licensing_not_configured` i ništa ne menja.
 - `document_last4` su poslednja 4 znaka, i to samo za broj od bar 8 znakova; kraći broj nema prikaz (4 znaka bi
-  otkrila veći deo broja). CHECK u bazi ne dozvoljava `document_last4` bez zapečaćenog broja.
+  otkrila veći deo broja). Znak je kodna tačka (Unicode), ne UTF-16 jedinica, isto kao `length()` u CHECK-u, pa ni
+  emoji na kraju broja ne preseca par. CHECK u bazi ne dozvoljava `document_last4` bez zapečaćenog broja.
 - Nov broj se uvek računa kao izmena (stari se ne otvara radi poređenja).
 
 ## Status po gostu (`stay_guest`)
