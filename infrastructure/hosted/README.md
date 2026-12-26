@@ -39,14 +39,16 @@ nothing with other clients. The repo deploys nothing: the operator runs these st
   (a comma-separated list is allowed; no http, wildcard or path). Compose refuses to start without it, and the
   guard refuses any value that is not a list of https origins.
 - Several clients on one VPS need different `HOTEL_API_PORT` and `HOTEL_WEB_PORT`.
-- Updating is manual: set the new `HOTEL_IMAGE` and run `up -d` again. Run `backup-hosted.sh <slug>` first: the
-  api migrates during its start, and only that copy can undo a migration.
+- Updating is manual: set the new `HOTEL_IMAGE` and run `up -d` again. Run
+  `backup-hosted.sh <slug> --dir <backup dir> --keep 14` first: the api migrates during its start, and only that
+  copy can undo a migration. Before changing `HOTEL_IMAGE`, keep the old value with the date as a comment in
+  `<slug>.env` (`# until <UTC date>: HOTEL_IMAGE=<old ref>`): a restore needs the image that ran with the copy.
   The volume `hotel-<slug>-spool` holds crash reports written while the process was dying; it survives the
   recreated container, so a crash of the old version is still reported by the new one.
 
 ## Backup
 
-`backup-hosted.sh <slug> [--env-file <slug>.env] [--dir <backup dir>] [--keep N]` copies one client's database
+`backup-hosted.sh <slug> [--env-file <slug>.env] [--dir <backup dir>] [--keep N] [--min-ratio P]` copies one client's database
 while the stack runs. It finds the postgres container of compose project `hotel-<slug>` by its labels and runs
 `pg_dump --clean --if-exists` through `docker exec` (never `docker run`, nothing is stopped). User, database and
 password stay inside the container. `--env-file` is optional: only its `HOTEL_CLIENT_SLUG` line is read, and it
@@ -56,7 +58,17 @@ must equal `<slug>`.
   default backup dir is `/var/backups/hotel-hosted`. The client directory is `700` and the files are `600`.
 - A copy lands only after the checks: valid gzip, and the dump has the pg_dump banner and its closing line.
   Until then it is a hidden `.partial` file, removed on failure.
-- The 14 newest copies stay (`--keep`). Old ones are removed only after a new copy passed the checks.
+- The 14 newest copies stay (`--keep`, default 14). Old ones are removed only after a new copy passed the checks.
+  Use the same `--keep 14` in every call, cron, by hand and before a restore: a smaller value in one manual run
+  deletes copies the cron line would have kept.
+- Size check (`--min-ratio`, percent, default 50, `0` switches it off): when the new `.sql.gz` is smaller than 50%
+  of the previous newest good copy (its sha256 still matches), the database was probably emptied. The new copy
+  is kept and marked `<name>.small`, nothing is rotated, stderr says
+  `backup-hosted: WARNING smaller than previous copy…`, and the run fails with `BACKUP FAILED <slug>`. A copy
+  marked `.small` is never the yardstick, so an empty database keeps failing every night. The compressed sizes
+  are compared (simpler than decompressing both; the compression ratio of one client's dump barely changes).
+  The first copy has nothing to compare with and passes. If the data really shrank (a client cleaned up), run
+  once by hand with `--min-ratio 0`.
 - A lock directory `<backup dir>/<slug>/.lock` stops two runs for one client. If a run was killed, the next
   ones fail until the operator removes that directory.
 - Any failure exits non-zero and the last stderr line is `BACKUP FAILED <slug>`.
@@ -65,7 +77,7 @@ Cron, one line per client (all paths are placeholders; the script locks itself, 
 would wait behind a hung one):
 
 ```
-15 3 * * * flock -n /run/lock/hotel-backup-<slug> <hotel dir>/backup-hosted.sh <slug> --env-file <hotel dir>/<slug>.env --dir <backup dir> >> <log dir>/hotel-backup-<slug>.log 2>&1 || <alarm command> "BACKUP FAILED <slug>"
+15 3 * * * flock -n /run/lock/hotel-backup-<slug> <hotel dir>/backup-hosted.sh <slug> --env-file <hotel dir>/<slug>.env --dir <backup dir> --keep 14 >> <log dir>/hotel-backup-<slug>.log 2>&1 || <alarm command> "BACKUP FAILED <slug>"
 ```
 
 The alarm command is the operator's (mail, Telegram, monitoring). The script makes no network calls. Give each
@@ -83,8 +95,11 @@ stopping its api and web is the operator's call. `C` stands for
 
 1. Copy the chosen `<copy>.sql.gz` and its `.sha256` out of `<backup dir>/<slug>/` into a private directory
    (`700`). The next step rotates copies and could remove the oldest one.
-2. Take a copy of the current state: `backup-hosted.sh <slug> --dir <backup dir>`. Then check the copy to
-   restore, in the private directory: `sha256sum -c` and `gzip -t` as above.
+2. Take a copy of the current state: `backup-hosted.sh <slug> --dir <backup dir> --keep 14` (the same `--keep`
+   as cron). If the database was emptied, this ends with the size WARNING and `BACKUP FAILED`; the copy is still
+   kept and nothing is rotated, so go on. Then check the copy to restore, in the private directory:
+   `sha256sum -c` and `gzip -t` as above. Note which `HOTEL_IMAGE` ran when that copy was taken (the dated
+   comments in `<slug>.env`, see "Notes").
 3. Stop api and web, so nothing writes during the restore: `C stop api web`. Never restore under a running api.
 4. Restore into a NEW database, not over the live one (an older `--clean` dump would leave newer tables behind):
    ```
@@ -99,11 +114,15 @@ stopping its api and web is the operator's call. `C` stands for
    ```
    C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE hotel RENAME TO hotel_before_restore" -c "ALTER DATABASE hotel_restore RENAME TO hotel"'
    ```
-7. Start again: `C up -d --wait`. The api applies any newer migrations at start. Check `/health` and log in.
-8. Keep `hotel_before_restore` until the client confirms the data. Then drop it:
+7. Put the old image back: set `HOTEL_IMAGE` in `<slug>.env` to the image that ran when the copy was taken
+   (step 2), and keep the current value as a dated comment. Without this, `up -d` starts the newer image on the
+   older database. Move to the newer image later as a normal update, with a fresh backup first.
+8. Start again: `C up -d --wait`. Check `/health` and log in.
+9. Keep `hotel_before_restore` until the client confirms the data. Then drop it:
    `C exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" hotel_before_restore'`.
 
-To go back on step 6, stop api and web and rename the other way.
+To go back on step 6, stop api and web, rename the other way and set `HOTEL_IMAGE` back to the value from
+before step 7.
 
 ### Not solved yet
 
