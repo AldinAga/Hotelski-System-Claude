@@ -486,6 +486,12 @@ button.bar:focus-visible {
   font-weight: 400;
 }
 
+/* A unit the guest has left: the nights already slept there, quieter than the current bar. */
+.bar.stay.moved-out {
+  opacity: 0.6;
+  border-style: dashed;
+}
+
 /* The stay or block goes on beyond the shown days. */
 .bar.cont-before {
   border-top-left-radius: 0;

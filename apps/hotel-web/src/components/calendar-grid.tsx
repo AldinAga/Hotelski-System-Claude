@@ -90,9 +90,9 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert 
     bar: { reservationId: string | null; number: string | null; guest: string | null; arrival: string; departure: string },
     span: Span,
     row: number,
-    extra: { status?: string; drag?: UnassignedStay; conflict?: boolean },
+    extra: { status?: string; drag?: UnassignedStay; conflict?: boolean; movedOut?: boolean },
   ) {
-    const className = `bar stay${extra.status ? ` status-${extra.status}` : ' unassigned'}${extra.conflict ? ' ical-conflict' : ''}${edges(span)}`;
+    const className = `bar stay${extra.status ? ` status-${extra.status}` : ' unassigned'}${extra.conflict ? ' ical-conflict' : ''}${extra.movedOut ? ' moved-out' : ''}${edges(span)}`;
     // Not by colour alone: a visible mark, and the words in the name.
     const flag = extra.conflict ? (
       <span className="ical-flag" aria-hidden="true">
@@ -125,7 +125,7 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert 
         style={place(span, row)}
         aria-label={`${bar.number} · ${bar.guest}${extra.conflict ? ` · ${CONFLICT_MARK}` : ''}`}
         title={extra.conflict ? [CONFLICT_MARK, continues].filter(Boolean).join(' ') : continues}
-        draggable={drag !== undefined && !readOnly}
+        draggable={drag !== undefined && !readOnly && !extra.movedOut}
         onDragStart={(e: DragEvent) => {
           if (!drag || readOnly) return;
           dragging.current = drag;
@@ -194,10 +194,18 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert 
         {view.units.map((u) => {
           const covered = new Set<string>();
           const bars = u.bars.flatMap((b: CalendarBar) => {
-            const span = b.kind === 'stay' ? spanOf(days, b.arrival, b.departure) : spanOf(days, b.from, b.to);
+            // A moved stay is drawn per segment: the nights on this unit only, not the whole stay.
+            const span =
+              b.kind === 'stay'
+                ? spanOf(days, b.segment?.from ?? b.arrival, b.segment?.to ?? b.departure)
+                : spanOf(days, b.from, b.to);
             if (!span) return [];
             for (let i = 0; i < span.nights; i++) covered.add(days[span.column - 2 + i]);
-            if (b.kind === 'stay') return [stayBar(b.stayId, b, span, 1, { status: b.status, conflict: b.icalConflict === true })];
+            if (b.kind === 'stay') {
+              // One key per segment: A -> B -> A puts the same stay on the same unit twice.
+              const key = b.segment ? `${b.stayId}:${b.segment.from}` : b.stayId;
+              return [stayBar(key, b, span, 1, { status: b.status, conflict: b.icalConflict === true, movedOut: b.movedOut === true })];
+            }
             if (b.reason === 'channel') return [channelBar(b, span, u.name)];
             return [
               <div

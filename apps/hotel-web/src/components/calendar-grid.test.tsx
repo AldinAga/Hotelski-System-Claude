@@ -250,6 +250,78 @@ describe('CalendarGrid', () => {
     expect(screen.queryByRole('button', { name: 'Dodeli' })).toBeNull();
   });
 
+  describe('moved stay (segments)', () => {
+    const stay = (over: Partial<Extract<CalendarBar, { kind: 'stay' }>>): CalendarBar => ({
+      kind: 'stay',
+      stayId: 's7',
+      reservationId: 'r7',
+      number: 'R-2026-000007',
+      guest: 'Jovan Jović',
+      arrival: '2026-11-03',
+      departure: '2026-11-09',
+      status: 'in_house',
+      unitTypeId: DBL,
+      version: 2,
+      ...over,
+    });
+    const rows = (a: CalendarBar[], b: CalendarBar[]): Partial<CalendarView> => ({
+      units: [
+        { id: U101, name: 'Soba 101', unitTypeId: DBL, cleanliness: 'clean', bars: a },
+        { id: U102, name: 'Soba 102', unitTypeId: DBL, cleanliness: 'clean', bars: b },
+      ],
+      unassigned: [],
+    });
+
+    it('draws one bar per room with that room\'s nights, and neither covers the whole stay', () => {
+      // Mutation: draw by arrival/departure and ignore segment -> both bars span 6 nights and this fails.
+      setup(
+        rows(
+          [stay({ segment: { from: '2026-11-03', to: '2026-11-06' }, movedOut: true })],
+          [stay({ segment: { from: '2026-11-06', to: '2026-11-09' } })],
+        ),
+      );
+      const old = within(screen.getByRole('row', { name: 'Soba 101' })).getByRole('link');
+      const current = within(screen.getByRole('row', { name: 'Soba 102' })).getByRole('link');
+      expect(old.style.gridColumn).toBe('4 / span 3');
+      expect(current.style.gridColumn).toBe('7 / span 3');
+      // Both keep the link to the reservation, and the free days of each room stay clickable.
+      expect(old).toHaveAttribute('href', '/rezervacije/r7');
+      expect(current).toHaveAttribute('href', '/rezervacije/r7');
+      expect(within(screen.getByRole('row', { name: 'Soba 101' })).getAllByRole('button')).toHaveLength(DAYS.length - 3);
+      expect(within(screen.getByRole('row', { name: 'Soba 102' })).getAllByRole('button')).toHaveLength(DAYS.length - 3);
+      expect(old).toHaveClass('moved-out');
+      expect(current).not.toHaveClass('moved-out');
+    });
+
+    it('A -> B -> A: three bars and no duplicate-key warning', () => {
+      // Mutation: key the bar by stayId only -> React logs "two children with the same key" on room A and the spy fails.
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        setup(
+          rows(
+            [
+              stay({ segment: { from: '2026-11-03', to: '2026-11-05' }, movedOut: true }),
+              stay({ segment: { from: '2026-11-07', to: '2026-11-09' } }),
+            ],
+            [stay({ segment: { from: '2026-11-05', to: '2026-11-07' }, movedOut: true })],
+          ),
+        );
+        expect(screen.getAllByRole('link')).toHaveLength(3);
+        const a = within(screen.getByRole('row', { name: 'Soba 101' })).getAllByRole('link');
+        expect(a.map((l) => l.style.gridColumn)).toEqual(['4 / span 2', '8 / span 2']);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('a bar of a room the guest has left is not draggable', () => {
+      // Mutation: drop the movedOut check from draggable (only meaningful once Task 7 passes a drag payload for assigned bars).
+      setup(rows([stay({ segment: { from: '2026-11-03', to: '2026-11-06' }, movedOut: true })], []));
+      expect(screen.getByRole('link', { name: /R-2026-000007/ })).not.toHaveAttribute('draggable', 'true');
+    });
+  });
+
   describe('iCal (phase 4i)', () => {
     const FEED = '88888888-8888-4888-8888-888888888888';
     const KEY = 'a'.repeat(64);

@@ -341,6 +341,16 @@ describe('front-desk calendar (e2e)', () => {
       ]);
     });
 
+    it('a move on the departure day leaves the new unit without a bar and the old one with the whole stay, movedOut', async () => {
+      // Mutation: keep the zero-length last segment (drop the "start < departure" test) -> the new unit gets a bar [16, 16) and this fails.
+      const { dbl, stayId } = await movedStay([{ to: 1, day: '2026-11-16' }]);
+      const res = await calendar('2026-11-08', '2026-11-20');
+      expect(barsOn(res.body, dbl.unitIds[0])).toEqual([
+        expect.objectContaining({ stayId, arrival: '2026-11-10', departure: '2026-11-16', segment: { from: '2026-11-10', to: '2026-11-16' }, movedOut: true }),
+      ]);
+      expect(barsOn(res.body, dbl.unitIds[1])).toEqual([]);
+    });
+
     it('two moves make three segments and the middle unit holds only its own nights', async () => {
       // Mutation: end every segment at the stay's departure (or start the next at arrival) -> the middle unit's nights are wrong and this fails.
       const { dbl, stayId } = await movedStay([
