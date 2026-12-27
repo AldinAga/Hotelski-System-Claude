@@ -68,9 +68,10 @@ export default function CalendarPage() {
     setError(null);
     setNotice(null);
     try {
-      await api(`/stays/${stayId}/${path}`, send('POST', { unitId, version }));
+      const result = await api<{ targetCleanliness?: string } | null>(`/stays/${stayId}/${path}`, send('POST', { unitId, version }));
       const name = view?.units.find((u) => u.id === unitId)?.name ?? '';
-      setNotice(`${done} ${name}.`);
+      const dirty = path === 'move-unit' && result?.targetCleanliness === 'dirty' ? ' Jedinica je prljava, još nije očišćena.' : '';
+      setNotice(`${done} ${name}.${dirty}`);
     } catch (err) {
       setError(
         err instanceof ApiError && err.code === 'version_conflict'

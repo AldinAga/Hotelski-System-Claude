@@ -215,6 +215,22 @@ describe('/kalendar', () => {
       expect(calls.filter((c) => c.url.startsWith('/api/calendar'))).toHaveLength(2);
     });
 
+    it.each([
+      ['dirty', 'Gost je premešten u jedinicu Soba 102. Jedinica je prljava, još nije očišćena.'],
+      ['clean', 'Gost je premešten u jedinicu Soba 102.'],
+    ])('move-unit into a %s unit: the notice', async (cleanliness, text) => {
+      // Mutation: ignore targetCleanliness -> the dirty case loses the warning.
+      mockFetch(
+        routes('VALID', {
+          ...withStay('in_house'),
+          'POST /api/stays/s1/move-unit': { body: { stayId: 's1', version: 8, targetCleanliness: cleanliness } },
+        }),
+      );
+      render(<CalendarPage />);
+      await dragToU102();
+      expect((await screen.findByRole('status')).textContent).toBe(text);
+    });
+
     it('an expected stay posts assign-unit with the bar version', async () => {
       const calls = mockFetch(
         routes('VALID', { ...withStay('expected'), 'POST /api/stays/s1/assign-unit': { body: { stayId: 's1', version: 8 } } }),

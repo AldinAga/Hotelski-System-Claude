@@ -156,7 +156,8 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, can
           if (!drag || readOnly || extra.movedOut) return;
           dragging.current = drag;
           // Firefox starts a drag only with data set.
-          e.dataTransfer?.setData('text/plain', drag.stayId);        }}
+          e.dataTransfer?.setData('text/plain', drag.stayId);
+        }}
         onDragEnd={() => {
           dragging.current = null;
           setDropOn(null);
