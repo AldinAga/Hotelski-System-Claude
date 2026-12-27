@@ -406,6 +406,38 @@ describe('ReservationDetail: check-in, check-out, guests and mail', () => {
     expect(calls.filter((c) => c.url === `/api/reservations/${RES}`)).toHaveLength(2);
   });
 
+  it('a successful check-in clears the error an earlier action left on the page', async () => {
+    mockFetch(
+      routes('VALID', {
+        [`POST /api/reservations/${RES}/cancel`]: apiError(409, 'version_conflict', 'x', { version: 3 }),
+        'POST /api/stays/s1/check-in': { body: { stayId: 's1', status: 'in_house', version: 3 } },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    await user.click(await screen.findByRole('button', { name: 'Otkaži rezervaciju' }));
+    await user.click(screen.getByRole('button', { name: 'Da, otkaži' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Rezervaciju je u međuvremenu neko izmenio');
+    await user.click(screen.getByRole('button', { name: 'Prijavi gosta' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Gost je prijavljen.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('when the page cannot be read after a change, the error replaces the success notice', async () => {
+    let reads = 0;
+    mockFetch(
+      routes('VALID', {
+        [`GET /api/reservations/${RES}`]: () => (++reads === 1 ? { body: RESERVATION } : apiError(500, 'unknown', 'x')),
+        'POST /api/stays/s1/check-in': { body: { stayId: 's1', status: 'in_house', version: 3 } },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    await user.click(await screen.findByRole('button', { name: 'Prijavi gosta' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('a business day that lags behind the calendar: the guest arriving today gets the reason and the link (W2)', async () => {
     // Open day 27.10., the calendar says 28.10.: the arrival of 28.10. waits for the close.
     mockFetch(routes('VALID', { 'GET /api/business-day': { body: { day: '2026-10-27', today: '2026-10-28', lagDays: 1 } } }));

@@ -125,8 +125,12 @@ export function ReservationDetail({ id }: { id: string }) {
 
   /** After check-in, check-out or a refusal that means this page is out of date: show the text, read it again. */
   async function changed(text?: string) {
+    setError(null);
     setNotice(text ?? null);
-    await load().catch((err: unknown) => setError(messageFor(err)));
+    await load().catch((err: unknown) => {
+      setNotice(null);
+      setError(messageFor(err));
+    });
     setRefocus((n) => n + 1);
   }
 

@@ -295,6 +295,44 @@ describe('StayDatesPanel: licence', () => {
   });
 });
 
+describe('StayDatesPanel: after the page is read again', () => {
+  it('posle ponovnog čitanja stranice polja panela se vraćaju na datume boravka', async () => {
+    mockFetch({ 'GET /api/stays/s1/change-dates-preview': { body: EXTEND } });
+    const user = userEvent.setup();
+    const { rerender, onChanged } = setup();
+    await preview(user);
+    await screen.findByText('Razlika u ceni: 22.500,00 RSD');
+    fireEvent.change(screen.getByLabelText('Dolazak'), { target: { value: '2026-11-13' } });
+    fireEvent.change(screen.getByLabelText('Odlazak'), { target: { value: '2026-11-18' } });
+
+    rerender(
+      <StayDatesPanel
+        stay={{ ...STAY, arrival: '2026-11-13', departure: '2026-11-20' }}
+        reservation={RESERVATION}
+        businessDate={DAY}
+        licence="full"
+        onChanged={onChanged}
+      />,
+    );
+    expect(screen.getByLabelText('Dolazak')).toHaveValue('2026-11-13');
+    expect(screen.getByLabelText('Odlazak')).toHaveValue('2026-11-20');
+    expect(screen.queryByText(/Razlika u ceni/)).toBeNull();
+  });
+
+  it('the old preview goes too when only the departure of the stay changed', async () => {
+    mockFetch({ 'GET /api/stays/s1/change-dates-preview': { body: EXTEND } });
+    const user = userEvent.setup();
+    const { rerender, onChanged } = setup();
+    await preview(user);
+    await screen.findByText('Razlika u ceni: 22.500,00 RSD');
+    rerender(
+      <StayDatesPanel stay={{ ...STAY, departure: '2026-11-17' }} reservation={RESERVATION} businessDate={DAY} licence="full" onChanged={onChanged} />,
+    );
+    expect(screen.queryByText(/Razlika u ceni/)).toBeNull();
+    expect(screen.getByLabelText('Odlazak')).toHaveValue('2026-11-17');
+  });
+});
+
 describe('StayDatesPanel: focus', () => {
   it('opening moves focus to the heading and Odustani returns it to the button', async () => {
     const user = userEvent.setup();
