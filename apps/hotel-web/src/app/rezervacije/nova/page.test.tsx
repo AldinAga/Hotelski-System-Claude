@@ -143,13 +143,20 @@ describe('/rezervacije/nova', () => {
     });
   });
 
-  it('in safe mode the price can be checked but not confirmed', async () => {
-    mockFetch(routes({}, 'EXPIRED'));
+  // The hint names the real reason: an expiry says "istekla", an invalid licence does not. (Under a suspension the unit
+  // lists are 403 and the form is replaced by the message: suspended-checkout-flow.test.tsx.)
+  // Mutation: the hint as the fixed "Licenca je istekla: …" again: the INVALID row fails.
+  it.each([
+    ['EXPIRED', 'Licenca je istekla: rezervacija se ne može potvrditi.'],
+    ['INVALID', 'Licenca nije ispravna: rezervacija se ne može potvrditi.'],
+  ])('%s: the price can be checked but not confirmed, and the hint says why', async (state, hint) => {
+    mockFetch(routes({}, state));
     const user = userEvent.setup();
     render(<NewReservationPage />);
     const form = await fillForm(user);
     await user.click(within(form).getByRole('button', { name: 'Izračunaj cenu' }));
     await screen.findByText('Ukupno: 20.000,00 RSD');
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Potvrdi rezervaciju' })).toBeDisabled());
+    expect(screen.getByText(hint)).toBeInTheDocument();
   });
 });

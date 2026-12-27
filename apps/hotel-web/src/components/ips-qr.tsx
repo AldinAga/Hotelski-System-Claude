@@ -4,9 +4,11 @@ import QRCode from 'qrcode';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { formatRsd } from '@/lib/format';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import type { Reservation } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
+import { useLicenceAccess } from '@/lib/use-read-only';
 
 interface IpsQrView {
   payload: string;
@@ -21,10 +23,12 @@ interface IpsQrView {
  * GET /reservations/:id/ips-qr, drawn here with qrcode. The payment is then
  * recorded by hand on the folio; nothing here confirms it. The folio API does
  * not take method ips_qr yet (PAY_METHODS), so the hint says "Virman".
- * The props are fixed by the shell (preflight N27).
+ * The props are fixed by the shell (preflight N27). A suspended or revoked licence locks the route (403), so the
+ * button is disabled with the reason instead of offering a click that only fails.
  */
 export function IpsQr({ reservationId }: { reservationId: string; reservation: Reservation }) {
   const modules = useModules();
+  const { mode, lock } = useLicenceAccess();
   const [qr, setQr] = useState<{ view: IpsQrView; src: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,10 +54,20 @@ export function IpsQr({ reservationId }: { reservationId: string; reservation: R
   return (
     <div className="card stack">
       <div className="row">
-        <button type="button" disabled={busy} onClick={() => void show()}>
+        <button
+          type="button"
+          disabled={busy || lock !== null}
+          aria-describedby={lock ? `ips-qr-locked-${reservationId}` : undefined}
+          onClick={() => void show()}
+        >
           IPS QR
         </button>
       </div>
+      {lock && (
+        <p id={`ips-qr-locked-${reservationId}`} className="help">
+          {`${licenceBlockedBy(mode, lock)}: IPS QR nije dostupan.`}
+        </p>
+      )}
       {qr && (
         <figure className="stack">
           <img

@@ -30,6 +30,16 @@ export const REVOKED_TEXT =
 export const REVOKED_HARD_LOCK_TEXT =
   'Instalacija je opozvana i sistem je zaključan: ne rade ni pregled ni bilo koja radnja, ni odjava ni naplata. Obratite se podršci.';
 
+/**
+ * The start of a short hint on a disabled control ("<why>: nova rezervacija nije moguća."), from the licence mode and
+ * lock of use-read-only.ts: a suspension or a revocation is not an expiry, and an invalid licence is neither.
+ */
+export function licenceBlockedBy(mode: 'full' | 'safe' | 'none', lock: 'suspended' | 'revoked' | null): string {
+  if (lock === 'suspended') return 'Pretplata je suspendovana';
+  if (lock === 'revoked') return 'Instalacija je opozvana';
+  return mode === 'none' ? 'Licenca nije ispravna' : 'Licenca je istekla';
+}
+
 /** The 403 codes of the licence guard (hotel-api licence.guard.ts): whatever the reason, a cleaner reads CLEANER_UNAVAILABLE. */
 export const LICENCE_REFUSALS: ReadonlySet<string> = new Set([
   'safe_mode_blocked',
