@@ -46,7 +46,8 @@ Oznake: **V** radi vlasnik (sve što traži token, lozinku, TOTP, Admin UI ili p
 - [ ] (V) Moduli: jezgro (`hotel.core`, `hotel.folio`, `hotel.eturista`, `core: true`) centar dodaje sam. Dodaci se
       biraju samo među onima koji imaju kod: `hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b`, `hotel.pos_link`,
       `hotel.booking_engine`, `hotel.website`, `hotel.guest_portal`, `hotel.card_payments`, `hotel.channels`
-      (spisak ispisuje korak 0). Modul bez koda u planu prodaje ništa.
+      (stanje 2026-12-27; korak 0 u liniji `INFO` navodi module manifesta koji još nemaju kod). Modul bez koda u
+      planu prodaje ništa.
 - [ ] (V) Za sajt i galeriju na hubu i limiti `website_languages` i `gallery_storage_gb` (bez drugog je svaki
       upload 403 `limit_exceeded`).
 - [ ] (V) Režim isteka proizvoda: `safe_mode` (jedini u manifestu).
@@ -89,6 +90,13 @@ Oznake: **V** radi vlasnik (sve što traži token, lozinku, TOTP, Admin UI ili p
 7. Aktivacija kodom u `/aktivacija`, pa veza sa hubom (`tenant-cli create`, `/podesavanja/hub`) (V).
 8. Provere posle (odeljak 9).
 
+**Hosted instalacija (VPS, `infrastructure/hosted`).** Jedan stek po klijentu (api, web, PostgreSQL), bez huba, pa
+korak 6 i hub u koracima 3, 7 i 9 otpadaju. Koraci 2 do 4 važe isto (instalacija vrste `hosted`). Umesto koraka 5 i 6:
+env fajl iz `hotel-hosted.env.example` (`chmod 600`, obavezan `HOTEL_WEB_ORIGIN`), kopija sa
+`backup-hosted.sh <slug> … --age-recipients …` pre svakog `up -d`, pa
+`docker compose -f docker-compose.hosted.yml --env-file <slug>.env up -d --wait`. Compose sam postavlja
+`HOTEL_ENV=production`. Postupak, raspored kopija i povratak: `infrastructure/hosted/README.md`.
+
 ## 8. Šta radi ko
 
 | Vlasnik | Sesija |
@@ -125,5 +133,7 @@ Posle starta (V):
   `HOTEL_ROOT_KEYSET` ili `HUB_ROOT_KEYSET` se zamenjuje u env fajlu, pa restart tog servisa.
 - **Slika:** prethodna oznaka slike i, ako je migracija prošla, vraćanje baze iz kopije iz koraka 7.5
   (`docs/produkcija-licenca.md`, go-live lista tačka 5; za hub i `docs/produkcija-hub.md`, „Povratak slike").
+  Hosted: stari `HOTEL_IMAGE` zapisan u `<slug>.env` i šifrovana kopija iz `backup-hosted.sh`
+  (`infrastructure/hosted/README.md`).
 - **Aktivacija:** kod je potrošen i kad hotel odbije licencu (`activation_rejected`); tada se u Admin Panelu opoziva ta
   instalacija i pravi nova. Izgubljen `HOTEL_SECRET_KEY`: `docs/licenca-pustanje-u-rad.md`, odeljak 4.

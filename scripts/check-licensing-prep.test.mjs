@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./check-licensing-prep.mjs', import.meta.url));
@@ -91,7 +91,8 @@ function fixture(change = () => {}) {
 
 function run(dir) {
   const r = spawnSync(process.execPath, [script, '--root', dir], { encoding: 'utf8', timeout: 20000 });
-  if (dir !== repo) rmSync(dir, { recursive: true, force: true });
+  // Remove only what fixture() made: a licensing-prep-* directory directly under tmpdir(), never the checkout.
+  if (dirname(dir) === tmpdir() && basename(dir).startsWith('licensing-prep-')) rmSync(dir, { recursive: true, force: true });
   const out = r.stdout + r.stderr;
   const line = (name) => out.split('\n').find((l) => l.startsWith(`PASS ${name}:`) || l.startsWith(`FAIL ${name}:`)) ?? '';
   return { status: r.status, out, line };
