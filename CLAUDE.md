@@ -289,6 +289,13 @@ URI je tajna: ne čuva se u logu ni u repou.
   Najavljeni boravak (`expected`) nije prodaja, a noći koje koristi vlasnik (`ownerUse`) nisu raspoložive. Boravišna taksa
   je „zaduženo“ (`chargedMinor`), ne naplaćeno, i do e-Turiste (1c) je nula osim onoga što je ručno uneto.
 
+## Recepcija
+
+- **Gde se vidi:** `/rezervacije` (dolasci, odlasci, kasni dolasci, gosti u kući, pretraga; API `GET /front-desk/board`).
+  Promena datuma i premeštanje su na stranici rezervacije; u kalendaru se dodeljen boravak prevlači na jedinicu istog tipa.
+- **Migracije:** `0035` (`stay_unit_move`), `0036` (kartični link `link_voided`), `0037`–`0038` (MCP ključevi), `0039` (polja gosta za e-Turistu).
+- **Nema još:** e-Turista rute i ekrani (`/eturista/*`); čekaju odgovore vlasnika (`docs/plans/eturista-uvodjenje.md`). Ugovor: `docs/contracts/reception.md`.
+
 ## Portovi
 
 Novi servis dobija sledeći slobodan port iz opsega `4200–4299` i upisuje se u tabelu, `.env.example` i

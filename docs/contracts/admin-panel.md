@@ -744,3 +744,7 @@ za Admin Panel. Detalji: `docs/contracts/ical.md`.
 ### Izveštaji
 
 Izveštaji (`/reports/*`) koriste samo `hotel.core` (popunjenost) i `hotel.folio` (prihod, noćenja i taksa, dnevni izveštaj) i nemaju novi modul ni novi zahtev prema Admin Panelu; manifest ostaje `0.1.0`. Akcije `report.occupancy`, `report.revenue` i `report.tax` su samo za čitanje i rade u sigurnom režimu. Pitanje posebnog modula `hotel.reports` ostaje otvoreno do go-live (odluka vlasnika); dodavanje bi bio zaseban zadatak u Admin Panel repou.
+
+### Recepcija
+
+Kad se e-Turista uključi, plan staging instalacije mora nositi `hotel.eturista`; nema novog zahteva za Admin Panel (rute recepcije koriste samo `hotel.core`, vidi `docs/contracts/reception.md`).

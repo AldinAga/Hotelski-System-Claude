@@ -154,6 +154,57 @@ describe('licensed routes (e2e)', () => {
       }
     });
 
+    // The e-Turista routes (plan tasks 9 and 10) are not on master yet and are not pinned here.
+    // Mutation: remove @LicensedAction from one of these handlers (or change its module or action) and the list below fails;
+    // remove @Roles from a controller and the housekeeping check fails.
+    it('reception: exactly the routes of this plan, with the module and action, closed to housekeeping and to a licence not activated', async () => {
+      const app = await boot(config);
+      try {
+        const planned = [
+          'GET /front-desk/board hotel.core:reservation.view',
+          'GET /stays/:id/change-dates-preview hotel.core:reservation.update',
+          'POST /stays/:id/change-dates hotel.core:reservation.update',
+          'POST /stays/:id/move-unit hotel.core:reservation.update',
+        ];
+        const plannedPaths = planned.map((p) => p.split(' ').slice(0, 2).join(' '));
+        const found = discoverRoutes(app)
+          .filter((r) => plannedPaths.includes(`${r.method} ${r.path}`))
+          .map((r) => `${r.method} ${r.path} ${r.annotated ? `${r.module}:${r.action}` : 'UNCLASSIFIED'}`)
+          .sort();
+        expect(found).toEqual([...planned].sort());
+
+        const server = app.getHttpServer();
+        const id = '00000000-0000-4000-8000-000000000000';
+        const call = (line: string, cookie: string) => {
+          const [method, path] = line.split(' ');
+          const verb = method.toLowerCase() as 'get' | 'post';
+          const req = request(server)[verb](path.replace(':id', id)).set('Cookie', cookie);
+          return verb === 'post' ? req.send({}) : req;
+        };
+        const receptionist = await sessionCookieFor(app, (await seedUser(t, 'receptionist')).id);
+        const housekeeping = await sessionCookieFor(app, (await seedUser(t, 'housekeeping')).id);
+
+        // No licence activated: the front desk is refused by the licence, not by a missing route.
+        await app.get(LicenceService).reload();
+        for (const line of plannedPaths) {
+          const res = await call(line, receptionist);
+          expect([line, res.status, res.body.code]).toEqual([line, 403, 'not_activated']);
+        }
+
+        await app.get(ActivationService).activate(fake.issueCode());
+        await app.get(LicenceService).reload();
+        for (const line of plannedPaths) {
+          const denied = await call(line, housekeeping);
+          expect([line, denied.status, denied.body.code]).toEqual([line, 403, 'forbidden_role']);
+          // Positive control: the same request as a receptionist gets past both guards (whatever the handler then says).
+          const allowed = await call(line, receptionist);
+          expect([line, allowed.status === 403]).toEqual([line, false]);
+        }
+      } finally {
+        await app.close();
+      }
+    });
+
     it('positive control: a controller without an annotation is reported', async () => {
       const app = await boot(config, [ForgottenController]);
       try {
