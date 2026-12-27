@@ -266,7 +266,8 @@ describe('a suspended subscription at the reception screens', () => {
     expect(main().getByRole('button', { name: 'Odjavi gosta' })).toBeEnabled();
     expect(main().getByRole('button', { name: 'Promeni datume' })).toBeDisabled();
     expect(main().getByRole('button', { name: 'Dodaj gosta' })).toBeDisabled();
-    expect(main().getByRole('button', { name: 'Premesti' })).toBeDisabled();
+    // The select, not "Premesti": with the unit list locked the button is disabled under any licence.
+    expect(main().getByRole('combobox', { name: 'Jedinica' })).toBeDisabled();
     expect(main().queryByRole('button', { name: 'Otkaži rezervaciju' })).toBeNull();
     expect(main().queryByRole('alert')).toBeNull();
     await user.click(main().getByRole('button', { name: 'Odjavi gosta' }));
@@ -372,9 +373,24 @@ describe('a suspended subscription at the reception screens', () => {
     expect(screen.getAllByText('Petar Petrović', { selector: 'strong' })).toHaveLength(2);
   });
 
+  // An arrival is not on the board; opened by its URL, GET /reservations/:id is 403 (InHouseGate), and the page says why.
+  // Mutation: ReservationDetail.load swallowing the reservation's error (no alert, "Učitavanje…" stays).
+  it('an arrival opened by its URL shows the suspension message and no check-in or check-out', async () => {
+    mockFetch(suspendedApi().routes);
+    render(
+      <ReservationsLayout>
+        <ReservationDetail id="77777777-7777-4777-8777-777777777777" />
+      </ReservationsLayout>,
+    );
+    expect(await main().findByRole('alert')).toHaveTextContent(LOCKED);
+    await settled();
+    expect(main().queryByText('Učitavanje…')).toBeNull();
+    expect(main().queryByRole('button', { name: 'Prijavi gosta' })).toBeNull();
+    expect(main().queryByRole('button', { name: 'Odjavi gosta' })).toBeNull();
+  });
+
   // New bookings are locked with a message: the menu entry is plain text, and /rezervacije/nova reads the unit lists,
-  // gets 403 and shows the suspension message instead of the form. (An arrival opened by its URL: reservation-detail.test.tsx,
-  // "a suspended subscription shows its message".)
+  // gets 403 and shows the suspension message instead of the form.
   // Mutation: NewReservationLink without its read-only branch (a "Nova rezervacija" link appears), or the page rendering
   // the form without options (the form is found).
   it('a new reservation is not offered: the menu entry is not a link and the form is replaced by the message', async () => {
