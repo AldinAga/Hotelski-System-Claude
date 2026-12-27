@@ -131,6 +131,17 @@ ceo env, i `HOTEL_SECRET_KEY` i lozinke baza.
   `HOTEL_ENV=production` i staging URL-om, ostaje živ sa 503 i navodi razlog). Napisani su za CI
   (GitHub Actions, `pnpm test`); lokalno nisu pokretani, a prolaz potvrđuje tek CI run.
 
+## Prvi hotel: NAS, bez huba (odluka vlasnika 27.12.2026)
+
+Prvi hotel radi iz compose-a instalacije na NAS-u hotela (gornja komanda sa produkcionom dopunom), bez huba i bez
+hosted compose-a (`infrastructure/hosted`). Zato se u listi ispod za njega rade samo delovi za hotel-api: koren u
+`PRODUCTION_ROOT_PUBLIC_KEYS` i `HOTEL_ROOT_KEYSET`, dopuna sa `HOTEL_ENV: production`, `HOTEL_SECRET_KEY`, kopija
+baze instalacije i provera `/health` i `GET /licence` za `api`. Ne rade se: `HUB_ROOT_KEYSET`,
+`HUB_CENTRAL_ADMIN_TOKEN` (`hosted_service` token), `HUB_INTERNAL_TOKEN`, kopija baze huba i provera `/health` huba;
+servis `hub-api` se ne podiže. Plan je „Sve uključeno“ (svi moduli, limit `rooms`; ostali limiti koje hotel
+proverava bez ograničenja), a `hotel.eturista` je dodatak koji taj plan nosi. Detalji: `docs/contracts/admin-panel.md`,
+„Odluke vlasnika od 27.12.2026“.
+
 ## Go-live lista
 
 Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni start oba servisa se odbija

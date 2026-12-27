@@ -327,7 +327,8 @@ Hotel ne postavlja cene; planove pravi vlasnik u UI-ju. Pravila koja važe uvek:
 1. Svaki plan nosi limite `rooms` **i** `users`. Ključ koji licenca ne nosi je zabrana (`assertLimit`).
 2. Plan sadrži samo module koji imaju kod: jezgro (`hotel.core`, `hotel.folio`, `core: true`, pa ih nosi svaka
    licenca) i dodatke iz odeljaka faza 2, 3 i 4i ispod. Manifest navodi svih 18 ključeva i ključevi se ne menjaju
-   (ugovor su), ali Admin Panel nema oznaku „još nije dostupno“: modul bez koda u planu prodaje ništa.
+   (ugovor su), ali Admin Panel nema oznaku „još nije dostupno“: modul bez koda u planu prodaje ništa. Izuzetak je
+   plan „Sve uključeno“ (ispod), koji po odluci vlasnika nosi svih 18.
 3. Hotel sam sprovodi `required_by_profile` (npr. `hotel.fiscal_rs` za pravno lice i preduzetnika). Upozorenje
    u Admin Panelu kad pretplata nema takav modul još ne postoji; to je otvoren zahtev ispod.
 
@@ -343,6 +344,42 @@ smisla uključivati dok ne dobiju kod):
 | Hotel | do 100 soba | Mali + rates_advanced + maintenance + b2b + pos_link + guest_portal + messaging |
 | Pro | bez ograničenja | Hotel + door_locks + kasniji moduli |
 | Custom | po dogovoru | proizvoljno |
+
+`hotel.eturista` je dodatak (vidi ispod), pa ga nijedan paket iz tabele ne nosi sam; dodaje se paketu kad ga hotel
+plati.
+
+### Odluke vlasnika od 27.12.2026: e-Turista, prvi plan, prvi hotel
+
+**e-Turista je dodatak.** `hotel.eturista` je u manifestu `core: false`, `remote_toggle: true`, bez zavisnosti.
+Jezgro su samo `hotel.core` i `hotel.folio`. Hotel plaća e-Turistu samo ako mu treba.
+
+| Modul | Akcije | Šta bez njega |
+|---|---|---|
+| `hotel.eturista` | `eturista.*` (kad modul dobije kod, plan `docs/superpowers/plans/2026-12-23-recepcija-gap.md`, Task 9) | rute `/eturista/*` 403 `module_not_licensed`; prijava gostiju ostaje `not_required`. Danas modul nema rutu, pa njegovo odsustvo ništa ne zatvara |
+
+Manifest ostaje `0.1.0` (manifest `0.1.0` nije objavljen u produkciji; verzija prati `apps/hotel-api/package.json`,
+jer `publish-release.mjs` traži da se poklapaju). Otvoreno: ako staging centar već ima objavljen `0.1.0` sa
+`hotel.eturista` kao `core: true`, ponovna objava istog broja vraća `409 manifest_version_exists` (skripta izlazi
+sa 0), a centar i dalje sam dodaje e-Turistu svakoj licenci. Za staging je tada potrebna nova verzija manifesta i
+paketa; to odlučuje vlasnik.
+
+**Prvi plan: „Sve uključeno“.** Jedan plan sa svih 18 modula iz manifesta (jezgro i svi dodaci, i oni bez koda),
+ograničen samo brojem soba:
+
+- limit `rooms` sa brojem soba hotela;
+- `users`, `gallery_storage_gb` i `website_languages` moraju biti u planu kao **bez ograničenja** (`null`), jer
+  hotel ključ koji licenca ne nosi tumači kao zabranu (`assertLimit`): bez `users` je `POST /users` 403
+  `limit_exceeded`, bez `gallery_storage_gb` svaki upload. Ugovor i dalje podržava brojčani limit `users` za
+  kasnije planove. `devices`, `lock_encoders`, `owners` i `installations` hotel danas ne proverava.
+- Otvoreno (zahtev za Admin Panel, ne implementira se ovde): da li UI Admin Panela može da zada limit bez
+  ograničenja (`null`). Ako ne može, upisuje se dovoljno velik broj, a to treba potvrditi na stagingu
+  (`GET /licence/details`, `limit: null`).
+
+**Prvi hotel radi na NAS-u, bez huba.** Hotel-api, recepcija, baza i Redis rade iz compose-a instalacije na NAS-u
+hotela; hub (javni sajt, online rezervacije, portal za goste, link za karticu) se ne podiže. Dodaci huba
+(`hotel.booking_engine`, `hotel.website`, `hotel.guest_portal`, `hotel.card_payments`) su u planu „Sve uključeno“,
+ali bez huba ne služe ništa javno; podešavanja u recepciji rade. Zato za prvi hotel ne trebaju `hosted_service`
+token, `HUB_*` promenljive ni kopija baze huba (vidi `docs/produkcija-licenca.md`).
 
 ## Šta mora da radi na Admin Panelu (faza 3)
 
@@ -493,9 +530,10 @@ Faza 2 dodaje rute na četiri dodatna modula. Svi su već u `product/manifest.js
 Test `manifest.spec.ts` drži da akcije sa tim prefiksima (`hk.`/`cleaner.`, `maint.`, `company.`/`invoice.`/`sef.`,
 `pos.`) stoje samo na svom modulu.
 
-Core module (`hotel.core`, `hotel.folio`, `hotel.eturista`, `core: true` u manifestu) centar sam dodaje u svaku
+Core module (`hotel.core`, `hotel.folio`, `core: true` u manifestu) centar sam dodaje u svaku
 licencu: efektivni moduli su (plan ∪ dodatni ∪ core) minus uklonjeni, a uklanjanje core modula je greška
-`core_module_removed`. Plan zato ne mora da ih navodi.
+`core_module_removed`. Plan zato ne mora da ih navodi. `hotel.eturista` je od 27.12.2026 dodatak i plan ga mora
+navesti.
 
 Plan staging instalacije iz koraka 4 mora da nosi sva četiri modula (core moduli se dodaju sami), inače se faza 2
 na stagingu ne vidi. Provera: `GET /licence` mora da navede `hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b` i
