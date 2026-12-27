@@ -132,7 +132,7 @@ function suspendedApi() {
   const known: Routes = {
     'GET /api/licence': { body: LICENCE },
     'GET /api/auth/me': { body: { role: 'receptionist' } },
-    // Only the guests in the house: arrivals and late arrivals come back empty (FrontDeskService.board, inHouseOnly).
+    // Only the guests in the house: arrivals and late arrivals come back empty and arrivalsHidden says why (FrontDeskService.board).
     'GET /api/front-desk/board': {
       body: {
         day: '2026-11-02',
@@ -141,6 +141,7 @@ function suspendedApi() {
         departures: [boardRow(STAY, RES, 'R-2026-000011', 'Petar Petrović', '2026-11-02')],
         inHouse: [boardRow(STAYING, STAYING_RES, 'R-2026-000012', 'Ana Anić', '2026-11-04')],
         truncated: false,
+        arrivalsHidden: 'licence_suspended',
       },
     },
     [`GET /api/reservations/${RES}`]: inHouse(() => IN_HOUSE_VIEW),
@@ -231,7 +232,8 @@ describe('a suspended subscription at the reception screens', () => {
   // - ReservationDetail.changed dropping the notice when the re-read after the check-out is 403 (as before this fix):
   //   "Gost je odjavljen." is gone and the LOCKED alert is found; without the local checked_out patch "Odjavi gosta"
   //   is still there and the badge is not "Odjavljen";
-  // - FrontDeskBoardView's arrivals without the lock branch: NO_ARRIVALS is not found, "Nema dolazaka za ovaj dan." is;
+  // - FrontDeskBoardView's arrivals without the arrivalsHidden branch: NO_ARRIVALS is not found, "Nema dolazaka za ovaj
+  //   dan." is (front-desk-board.test.tsx proves the text follows the board, not GET /licence);
   // - FolioActions' hint with a fixed "Licenca je istekla": the "Pretplata je suspendovana: naplata ..." text is not
   //   found (the expired control is folio-view.test.tsx "in safe mode Naplati and the documents work");
   // - IpsQr without `lock !== null` in disabled: the "IPS QR" button is enabled; without the hint its description fails;

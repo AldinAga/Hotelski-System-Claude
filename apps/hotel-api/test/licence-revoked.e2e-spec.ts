@@ -262,7 +262,8 @@ describe('a revoked installation across the application (e2e)', () => {
           expect((await fd.get('/reservations')).body.code).toBe('licence_revoked');
           expect((await fd.get('/guests')).body.code).toBe('licence_revoked');
           const board = await fd.get('/front-desk/board');
-          expect([board.status, board.body.arrivals]).toEqual([200, []]);
+          // Mutation: arrivalsHidden missing, null, or a fixed 'licence_suspended' (the third value differs).
+          expect([board.status, board.body.arrivals, board.body.arrivalsHidden]).toEqual([200, [], 'licence_revoked']);
 
           const preview = await fd.get(`/stays/${s.guest.stayId}/check-out-preview`);
           expect(preview.status).toBe(200);

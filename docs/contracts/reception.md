@@ -14,7 +14,8 @@ i `receptionist` (`housekeeping` dobija 403 `forbidden_role`). Spisak ruta sa mo
 
 Pod suspendovanom ili otkazanom pretplatom i pod opozivom instalacije tabla dana vraća samo goste u kući (`departures`,
 `inHouse`), a `arrivals` i `overdueArrivals` su prazni (odluka vlasnika 2026-12-27, „Recepcija sme da vidi goste radi
-odjave"; `docs/contracts/admin-panel.md`). Ključ za automatizaciju tada dobija 403 kao i pre. Promena datuma i
+odjave"; `docs/contracts/admin-panel.md`). Polje `arrivalsHidden` tada kaže zašto (`licence_suspended` ili
+`licence_revoked`), inače je `null`; ekran po njemu bira tekst prazne liste dolazaka. Ključ za automatizaciju tada dobija 403 kao i pre. Promena datuma i
 premeštanje ostaju zaključani.
 
 ## Odluke kako su implementirane
@@ -58,8 +59,8 @@ proverava podatke. Nepotvrđeno: da `ExportProvider` odgovara onome što portal 
 ## Tabla dana i kalendar
 
 `GET /front-desk/board` vraća `day` (traženi, inače otvoreni poslovni dan, inače današnji datum objekta), `arrivals`,
-`overdueArrivals` (očekivani sa dolaskom pre dana), `departures` (u kući, odlazak do dana uključujući), `inHouse` i
-`truncated`. Svaka lista ima najviše 500 redova. Otkazani, `no_show` i odjavljeni boravci nisu ni u jednoj. Neispravan
+`overdueArrivals` (očekivani sa dolaskom pre dana), `departures` (u kući, odlazak do dana uključujući), `inHouse`,
+`truncated` i `arrivalsHidden`. Svaka lista ima najviše 500 redova. Otkazani, `no_show` i odjavljeni boravci nisu ni u jednoj. Neispravan
 `day` je 422 `validation_failed`. Red nosi `version` rezervacije i ime jedinice.
 
 `GET /calendar` crta premešten boravak segmentima: stara jedinica ima traku `[dolazak, dan premeštanja)` sa
