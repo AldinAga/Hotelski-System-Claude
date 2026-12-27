@@ -132,6 +132,31 @@ export interface CheckOutPreview {
   balanceMinor: number;
 }
 
+/** GET /stays/:id/change-dates-preview (stay-dates.service.ts): what the new dates would do, nothing is written. */
+export interface ChangeDatesPreview {
+  businessDate: string;
+  current: { arrival: string; departure: string };
+  proposed: { arrival: string; departure: string };
+  /** Nights priced today; the nights the stay already has keep their agreed price. */
+  nightsToAdd: Array<{ night: string; priceMinor: number }>;
+  nightsToRemove: string[];
+  /** Nights to remove that already carry an accommodation line on the folio; not empty = the change is refused. */
+  postedNights: string[];
+  /** Price of the added nights minus the agreed price of the removed ones. */
+  deltaMinor: number;
+}
+
+/** POST /stays/:id/move-unit (stay-unit-move.service.ts). */
+export interface MoveUnitResult {
+  stayId: string;
+  fromUnitId: string;
+  toUnitId: string;
+  effectiveDay: string;
+  version: number;
+  /** Cleanliness of the target before the move: 'dirty' is allowed, the screen only warns. */
+  targetCleanliness: string;
+}
+
 /** GET /stays/:id/folio and the lines and payments in it (folio.service.ts). Totals come from the server. */
 export type FolioStatus = 'none' | 'open' | 'closed';
 

@@ -8,6 +8,7 @@ import {
   RESERVATION_STATUS_LABELS,
   STAY_STATUS_LABELS,
   typeLabel,
+  type MoveUnitResult,
   type Reservation,
   type Unit,
   type UnitType,
@@ -20,6 +21,7 @@ import { OnlineCheckinPanel } from './online-checkin-panel';
 import { ReservationCompany } from './reservation-company';
 import { ReservationMessages } from './reservation-messages';
 import { StayActions } from './stay-actions';
+import { StayDatesPanel } from './stay-dates-panel';
 import { StayGuests } from './stay-guests';
 
 const CANCELLABLE = new Set(['requested', 'confirmed']);
@@ -98,9 +100,14 @@ export function ReservationDetail({ id }: { id: string }) {
     setError(null);
     setNotice(null);
     try {
-      await api(`/stays/${stayId}/${inHouse ? 'move-unit' : 'assign-unit'}`, send('POST', { unitId, version: r.version }));
+      const result = await api<Partial<MoveUnitResult> | undefined>(
+        `/stays/${stayId}/${inHouse ? 'move-unit' : 'assign-unit'}`,
+        send('POST', { unitId, version: r.version }),
+      );
       const name = names.units.get(unitId)?.name ?? '';
-      setNotice(assigned ? `Boravak je premešten na jedinicu ${name}.` : `Boravku je dodeljena jedinica ${name}.`);
+      // The move is allowed into a dirty unit; the desk is told so it can ask for cleaning.
+      const dirty = inHouse && result?.targetCleanliness === 'dirty' ? ' Jedinica je prljava, još nije očišćena.' : '';
+      setNotice(assigned ? `Boravak je premešten na jedinicu ${name}.${dirty}` : `Boravku je dodeljena jedinica ${name}.`);
     } catch (err) {
       // version_conflict, unit_taken, unit_blocked, …: the dictionary message,
       // then the current state (new version, where the stay really is).
@@ -118,8 +125,12 @@ export function ReservationDetail({ id }: { id: string }) {
 
   /** After check-in, check-out or a refusal that means this page is out of date: show the text, read it again. */
   async function changed(text?: string) {
+    setError(null);
     setNotice(text ?? null);
-    await load().catch((err: unknown) => setError(messageFor(err)));
+    await load().catch((err: unknown) => {
+      setNotice(null);
+      setError(messageFor(err));
+    });
     setRefocus((n) => n + 1);
   }
 
@@ -202,6 +213,7 @@ export function ReservationDetail({ id }: { id: string }) {
                       onMove={(unitId) => void moveStay(s.id, unitId, s.unitId !== null, s.status === 'in_house')}
                     />
                   )}
+                  <StayDatesPanel stay={s} reservation={r} businessDate={businessDate} licence={licence} onChanged={changed} />
                   <StayActions
                     stay={s}
                     reservation={r}
