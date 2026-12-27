@@ -181,6 +181,89 @@ describe('/kalendar', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Jedinica je već zauzeta u tom periodu.');
   });
 
+  describe('dragging an assigned stay', () => {
+    function withStay(status: string) {
+      return {
+        'GET /api/calendar': (c: Call) => {
+          const q = new URLSearchParams(c.url.split('?')[1]);
+          const v = calendar(q.get('from')!, 14);
+          v.units[0].bars = [
+            { ...(v.units[0].bars[0] as object), status, unitTypeId: DBL, version: 7 },
+          ] as never;
+          return { body: v };
+        },
+      };
+    }
+    const dragToU102 = async () => {
+      const bar = await screen.findByRole('link', { name: /R-2026-000001/ });
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Nova rezervacija' })).toBeEnabled());
+      fireEvent.dragStart(bar);
+      fireEvent.dragOver(screen.getByRole('row', { name: 'Soba 102' }));
+      fireEvent.drop(screen.getByRole('row', { name: 'Soba 102' }));
+    };
+
+    it('an in-house stay posts move-unit with the bar version, then reloads', async () => {
+      const calls = mockFetch(
+        routes('VALID', { ...withStay('in_house'), 'POST /api/stays/s1/move-unit': { body: { stayId: 's1', version: 8 } } }),
+      );
+      render(<CalendarPage />);
+      await dragToU102();
+      expect(await screen.findByRole('status')).toHaveTextContent('Gost je premešten u jedinicu Soba 102.');
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([
+        { method: 'POST', url: '/api/stays/s1/move-unit', body: { unitId: U102, version: 7 } },
+      ]);
+      expect(calls.filter((c) => c.url.startsWith('/api/calendar'))).toHaveLength(2);
+    });
+
+    it('an expected stay posts assign-unit with the bar version', async () => {
+      const calls = mockFetch(
+        routes('VALID', { ...withStay('expected'), 'POST /api/stays/s1/assign-unit': { body: { stayId: 's1', version: 8 } } }),
+      );
+      render(<CalendarPage />);
+      await dragToU102();
+      expect(await screen.findByRole('status')).toHaveTextContent('Boravak je dodeljen jedinici Soba 102.');
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([
+        { method: 'POST', url: '/api/stays/s1/assign-unit', body: { unitId: U102, version: 7 } },
+      ]);
+    });
+
+    it('a second drop while the first is running sends one request', async () => {
+      // Mutation: drop the inFlight check and the busy lock -> two POSTs.
+      const calls = mockFetch(
+        routes('VALID', { ...withStay('in_house'), 'POST /api/stays/s1/move-unit': { body: { stayId: 's1', version: 8 } } }),
+      );
+      render(<CalendarPage />);
+      await dragToU102();
+      fireEvent.dragStart(screen.getByRole('link', { name: /R-2026-000001/ }));
+      fireEvent.drop(screen.getByRole('row', { name: 'Soba 102' }));
+      await screen.findByRole('status');
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    });
+
+    it('version_conflict shows the message and reads the calendar again', async () => {
+      const calls = mockFetch(
+        routes('VALID', {
+          ...withStay('in_house'),
+          'POST /api/stays/s1/move-unit': apiError(409, 'version_conflict', 'x', { version: 8 }),
+        }),
+      );
+      render(<CalendarPage />);
+      await dragToU102();
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Rezervacija je promenjena u međuvremenu. Kalendar je osvežen; proverite i pokušajte ponovo.',
+      );
+      await vi.waitFor(() => expect(calls.filter((c) => c.url.startsWith('/api/calendar'))).toHaveLength(2));
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it('409 unit_taken shows the dictionary message', async () => {
+      mockFetch(routes('VALID', { ...withStay('in_house'), 'POST /api/stays/s1/move-unit': apiError(409, 'unit_taken') }));
+      render(<CalendarPage />);
+      await dragToU102();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Jedinica je već zauzeta u tom periodu.');
+    });
+  });
+
   describe('iCal (hotel.channels)', () => {
     const FEED = '77777777-7777-4777-8777-777777777777';
     const KEY = 'b'.repeat(64);
