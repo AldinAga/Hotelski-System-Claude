@@ -1,6 +1,6 @@
 /**
  * Automation keys (MCP) of the owner: the shapes of /mcp-keys and the one source of the scope texts.
- * What each scope may do follows docs/contracts/mcp-keys.md ("Talas 1", "Talas 2", "Polja zatvorena ključu").
+ * What each scope may do follows docs/contracts/mcp-keys.md ("Talas 1", "Talas 2", "Dodela sobe", "Polja zatvorena ključu").
  */
 
 export type McpKeyScope = 'read' | 'write';
@@ -58,7 +58,7 @@ export const SCOPE_LABEL: Record<McpKeyScope, string> = {
 export const READ_TEXT = 'Ključ sme samo da čita podatke koje vidi vlasnik, osim šifara, tokena i licence. Ne može ništa da promeni.';
 
 /**
- * Waves 1 and 2: what a write key may change (the 29 routes of both "Write-open" tables and the fields closed on them). Switching off
+ * Waves 1 and 2 and the room assignment: what a write key may change (the 30 routes of the "Write-open" tables and the fields closed on them). Switching off
  * is PATCH units, unit-types and rate-plans with active: false; a booking or a cancel queues the guest's e-mail.
  */
 export const WRITE_OPEN: readonly string[] = [
@@ -66,6 +66,7 @@ export const WRITE_OPEN: readonly string[] = [
   'čistoću sobe',
   'cenovnike i dnevne cene, uključujući isključivanje cenovnika, bez promene pansiona',
   'pravljenje i otkazivanje rezervacije, bez firme i garancije, a rezervaciju sa uplatom ne otkazuje; gost tada dobija e-poruku sa potvrdom ili otkazom',
+  'dodelu sobe rezervaciji pre prijave gosta (soba istog tipa, cena ostaje ista), bez premeštanja gosta koji je u kući',
   'osnovne podatke gosta, bez e-adrese',
   'sadržaj sajta (stranice i blokovi), bez objave',
   'zadatke čišćenja i kvarove (pravljenje, dodela čistačici, završetak, status)',

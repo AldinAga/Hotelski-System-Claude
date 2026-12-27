@@ -22,7 +22,7 @@ import { discoverRoutes, type RouteInfo } from './routes';
 // Automation keys (MCP), docs/contracts/mcp-keys.md. The key is "Authorization: Bearer mk_<43>"; it acts as the
 // owner who made it, inside the key's property, and only while that user is an active owner. Every route of the
 // application is classified below by hand (R read-ok, X rejected for any key, W closed to keys because it writes,
-// A a write open to a write key: waves 1 and 2, @AllowApiKey); the classification is compared with the decorators the running
+// A a write open to a write key: waves 1 and 2 and the room assignment, @AllowApiKey); the classification is compared with the decorators the running
 // app carries, then each class is called with a real read key and a real write key. A new route fails the first tests
 // until it gets a row.
 //
@@ -69,8 +69,11 @@ const WAVE_2 = [
   'PUT /companies/:id',
 ];
 
+/** Room assignment (no money, docs/contracts/mcp-keys.md "Dodela sobe"): an expected stay gets a unit of its type. */
+const ROOM_ASSIGN = ['POST /stays/:id/assign-unit'];
+
 /** Every production route a write key may change. */
-const OPEN = [...WAVE_1, ...WAVE_2];
+const OPEN = [...WAVE_1, ...WAVE_2, ...ROOM_ASSIGN];
 
 const TABLE_TEXT = `
 R GET /health
@@ -197,7 +200,7 @@ R GET /reservations
 R GET /reservations/:id
 W POST /reservations/:id/company
 A POST /reservations/:id/cancel
-W POST /stays/:id/assign-unit
+A POST /stays/:id/assign-unit
 W POST /stays/:id/move-unit
 X POST /documents/:id/sef
 X GET /documents/:id/sef
@@ -401,11 +404,13 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(disagree).toEqual([]);
     });
 
-    // Opening a route to keys is a separate, approved step (docs/contracts/mcp-keys.md); waves 1 and 2 are pinned here.
-    // Mutation: put @AllowApiKey on any other production handler (e.g. POST /business-day/close), or take it off one of
-    // waves 1 and 2, and this fails naming it.
-    it('the production routes marked @AllowApiKey are exactly waves 1 and 2 (the probe is the positive control)', () => {
-      expect(WAVE_1.filter((k) => WAVE_2.includes(k))).toEqual([]);
+    // Opening a route to keys is a separate, approved step (docs/contracts/mcp-keys.md); waves 1 and 2 and the room
+    // assignment are pinned here.
+    // Mutation: put @AllowApiKey on any other production handler (e.g. POST /business-day/close or POST
+    // /stays/:id/move-unit), or take it off one of the pinned routes, and this fails naming it.
+    it('the production routes marked @AllowApiKey are exactly waves 1 and 2 and the room assignment (the probe is the positive control)', () => {
+      expect(WAVE_1.filter((k) => WAVE_2.includes(k) || ROOM_ASSIGN.includes(k))).toEqual([]);
+      expect(WAVE_2.filter((k) => ROOM_ASSIGN.includes(k))).toEqual([]);
       expect(served.filter((r) => r.allowApiKey).map((r) => r.key).sort()).toEqual([...OPEN].sort());
       const probe = discoverRoutes(fd.app).filter(isProbe);
       expect(probe.filter((r) => r.allowApiKey).map((r) => `${r.method} ${r.path}`)).toEqual(['POST /mcp-probe/allowed']);
@@ -1093,6 +1098,50 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(await fd.sql(`SELECT 1 FROM rate_plan WHERE code = 'KEY'`)).toHaveLength(1);
     });
 
+    // Rates are a tariff, not a bill ("Novac"): a booked night keeps the price it was sold at (stay_night.price_minor),
+    // so a key changing day prices or the long-stay discount never changes a reservation already made. The key's own
+    // booking afterwards, at the new price, is the positive control: the change was live.
+    // Mutation: make RatesService (setDays or update) also rewrite stay_night of existing stays, or price the nights of
+    // GET /reservations/:id from rate_day instead of stay_night, and this fails. Characterization test: it passes on the
+    // code before the room assignment too (written, not mutation-run; no Docker on the machine that wrote it).
+    it('rates changed by a key leave an existing reservation alone: its nights and total keep their price; a new booking gets the new one', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 2);
+      const old = await fd.bookStay({ typeId, planId }, '2026-12-01', '2026-12-08');
+      const nights = async (stayId: string) =>
+        fd.sql<{ day: string; p: string }>(`SELECT day::text AS day, price_minor::text AS p FROM stay_night WHERE stay_id = $1 ORDER BY day`, [stayId]);
+      const total = async (reservationId: string) =>
+        (await request(server()).get(`/reservations/${reservationId}`).set('Authorization', bearer(r.key))).body.totalMinor as number;
+      const before = await nights(old.stayId);
+      expect(before).toHaveLength(7);
+      expect(before.every((n) => n.p === '1000000')).toBe(true); // the oracle: pricedType's day price, no discount yet
+      expect(await total(old.reservationId)).toBe(7_000_000);
+
+      expect((await send('PATCH', `/rate-plans/${planId}`, w.key, { discount7Pct: 10 })).status).toBe(200);
+      const days = await send('PUT', `/rate-plans/${planId}/days`, w.key, {
+        scope: { kind: 'unit_type', id: typeId },
+        from: '2026-11-25',
+        to: '2026-12-15',
+        priceMinor: 2_000_000,
+      });
+      expect(days.status).toBe(200);
+
+      expect(await nights(old.stayId)).toEqual(before);
+      expect(await total(old.reservationId)).toBe(7_000_000);
+      expect(await fd.sql(`SELECT version FROM reservation WHERE id = $1`, [old.reservationId])).toEqual([{ version: old.version }]);
+
+      const fresh = await send('POST', '/reservations', w.key, {
+        source: 'front_desk',
+        holder: DEFAULT_HOLDER,
+        stays: [{ unitTypeId: typeId, arrival: '2026-12-01', departure: '2026-12-08', adults: 2, children: 0, ratePlanId: planId }],
+      });
+      expect(fresh.status).toBe(201);
+      const [{ id: freshStay }] = await fd.sql<{ id: string }>(`SELECT id FROM stay WHERE reservation_id = $1`, [fresh.body.reservationId]);
+      const after = await nights(freshStay);
+      expect(after).toHaveLength(7);
+      // The new day price (2 000 000) took effect, the 10 % discount may lower it; never the old 1 000 000.
+      expect(after.filter((n) => Number(n.p) <= 1_000_000 || Number(n.p) > 2_000_000)).toEqual([]);
+    });
+
     // Mutation: drop @AllowApiKey from POST /reservations or POST /reservations/:id/cancel and this fails.
     it('reservations: a write key books and cancels; the rows say so, made by the owner and marked via mcp', async () => {
       const { typeId, planId } = await fd.pricedType('DBL', 2);
@@ -1207,6 +1256,46 @@ describe('automation keys (MCP) (e2e)', () => {
       expect([cancelled, paid]).toEqual([{ status: 200, code: undefined }, { status: 201, code: undefined }]);
       expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n).toBe(paymentsBefore + 1);
       expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [res.reservationId])).toEqual([{ status: 'cancelled' }]);
+    });
+
+    // Room assignment (docs/contracts/mcp-keys.md, "Dodela sobe"): an expected stay booked by type gets a unit of that
+    // type. It writes stay.unit_id, the reservation version and an audit row, nothing of money: the deposit the front
+    // desk took stays as it was, and so do the folio lines and the sold nights' prices. In-house moves stay closed.
+    // Mutation: drop @AllowApiKey from POST /stays/:id/assign-unit (the key's call answers 403 api_key_write_closed), let
+    // a read key through (its call stops being api_key_read_only), or open POST /stays/:id/move-unit, and this fails.
+    it('assign unit: a read key gets api_key_read_only; a write key gives an expected stay its unit, the money rows do not move; move-unit stays closed', async () => {
+      const { typeId, planId, unitIds } = await fd.pricedType('DBL', 2);
+      const res = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const deposit = await fd.post(`/stays/${res.stayId}/folio/payments`, { method: 'cash', amountMinor: 100_000, key: 'dep-mcp-assign-0001' });
+      expect(deposit.status).toBe(201);
+      const money = async () => ({
+        payments: await fd.sql<{ r: string }>(`SELECT row_to_json(p)::text AS r FROM payment p ORDER BY id`),
+        lines: await fd.sql<{ r: string }>(`SELECT row_to_json(l)::text AS r FROM folio_line l ORDER BY id`),
+        nights: await fd.sql<{ r: string }>(`SELECT row_to_json(n)::text AS r FROM stay_night n WHERE stay_id = $1 ORDER BY day`, [res.stayId]),
+      });
+      const before = await money();
+      expect([before.payments.length, before.nights.length]).toEqual([1, 2]); // not vacuous: money is on the reservation
+      const unitOf = async () => (await fd.sql<{ unit_id: string | null }>(`SELECT unit_id FROM stay WHERE id = $1`, [res.stayId]))[0].unit_id;
+      expect(await unitOf()).toBeNull();
+      const [{ version }] = await fd.sql<{ version: number }>(`SELECT version FROM reservation WHERE id = $1`, [res.reservationId]);
+      const path = `/stays/${res.stayId}/assign-unit`;
+
+      const byRead = await send('POST', path, r.key, { unitId: unitIds[1], version });
+      expect([byRead.status, byRead.body.code]).toEqual([403, 'api_key_read_only']);
+      expect(await unitOf()).toBeNull();
+
+      const byKey = await send('POST', path, w.key, { unitId: unitIds[1], version });
+      expect([byKey.status, byKey.body.unitId, byKey.body.version]).toEqual([200, unitIds[1], version + 1]);
+      expect(await unitOf()).toBe(unitIds[1]);
+      expect(await money()).toEqual(before);
+      expect(await fd.sql(`SELECT via, api_key_prefix AS p FROM audit_log WHERE action = 'stay.assign_unit' AND entity_id = $1`, [res.stayId])).toEqual([
+        { via: 'mcp', p: w.keyPrefix },
+      ]);
+
+      // A guest in the house changes unit through move-unit, which moves where the POS posts: closed to a key.
+      const moved = await send('POST', `/stays/${res.stayId}/move-unit`, w.key, { unitId: unitIds[0], version: version + 1 });
+      expect([moved.status, moved.body.code]).toEqual([403, 'api_key_write_closed']);
+      expect(await unitOf()).toBe(unitIds[1]);
     });
 
     // "MCP ne sme da dira novac": every route that charges, pays, refunds, voids, corrects or documents a folio, bills a
@@ -1445,7 +1534,8 @@ describe('automation keys (MCP) (e2e)', () => {
     });
 
     // The property comes from the key's row; another property's ids are not found and its rows do not change.
-    // Mutation: drop the property predicate from cancel, guests.update, setCleanliness, updateUnit or updateType and this fails.
+    // Mutation: drop the property predicate from cancel, guests.update, setCleanliness, updateUnit, updateType or
+    // the property predicates of assignUnit (stay lookup and reservation lock together) and this fails.
     it("another property's rows: a write key gets 404 on each open route and nothing changes there", async () => {
       await fd.withForeignProperty(async (foreign) => {
         const [{ id: foreignGuest }] = await fd.sql<{ id: string }>(`SELECT id FROM guest WHERE property_id = $1`, [foreign.propertyId]);
@@ -1455,6 +1545,7 @@ describe('automation keys (MCP) (e2e)', () => {
           ['PUT', `/units/${foreign.unitId}/cleanliness`, { status: 'dirty' }],
           ['PATCH', `/units/${foreign.unitId}`, { name: 'Oteta' }],
           ['PATCH', `/unit-types/${foreign.typeId}`, { capacity: 5 }],
+          ['POST', `/stays/${foreign.stayId}/assign-unit`, { unitId: foreign.unitId, version: foreign.version }],
         ];
         const wrong: string[] = [];
         for (const [method, path, body] of cases) {

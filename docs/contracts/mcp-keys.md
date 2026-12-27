@@ -1,7 +1,7 @@
 # Ključevi za automatizaciju (MCP)
 
 Vlasnik objekta pravi ključ kojim MCP server (ili druga skripta) čita podatke hotela bez prijave u recepciju, a ključ
-`write` menja i rute talasa 1 i 2 (ispod).
+`write` menja i rute talasa 1 i 2 i dodelu sobe (ispod).
 Ugovor važi za `apps/hotel-api`. Uzor je POS-ov dizajn MCP ključeva, prilagođen hotelu: jedna instalacija ima
 jedan objekat (`property`), a uloge su `owner`, `manager`, `receptionist` i `housekeeping`.
 
@@ -81,8 +81,9 @@ rutu. Nova ruta pada u testu dok ne dobije red. Kategorije:
 - **rejected (X):** `@RejectApiKey`, 403 za oba opsega, svaki metod.
 - **write-closed (W):** menja podatke, nema `@AllowApiKey`. `read` dobija `api_key_read_only`, `write`
   `api_key_write_closed`.
-- **write-open (A):** menja podatke i ima `@AllowApiKey` (talas 1 i 2, ispod). `read` dobija `api_key_read_only`,
-  `write` stiže do rute kao vlasnik. Spisak je u testu tačno pinovan (`WAVE_1` i `WAVE_2`).
+- **write-open (A):** menja podatke i ima `@AllowApiKey` (talas 1 i 2 i dodela sobe, ispod). `read` dobija
+  `api_key_read_only`, `write` stiže do rute kao vlasnik. Spisak je u testu tačno pinovan (`WAVE_1`, `WAVE_2` i
+  `ROOM_ASSIGN`).
 
 Ruta za audit log ne postoji (test to drži); kad nastane, ide u rejected.
 
@@ -181,7 +182,7 @@ izdaju trajan pristup ni fiskalni dokument, pa je njihovo otvaranje odluka kasni
 | POST | `/messages/:id/resend` |
 | POST | `/pos/charges`, `/pos/charges/:key/void` (javne; ključ je ipak zatvara) |
 | POST | `/reservations/quote` (samo računa cenu, ali je POST), `/reservations/:id/company` |
-| POST | `/stays/:id/assign-unit`, `/stays/:id/move-unit`, `/stays/:id/change-dates`, `/stays/:id/check-in`, `/stays/:id/check-out` |
+| POST | `/stays/:id/move-unit`, `/stays/:id/change-dates`, `/stays/:id/check-in`, `/stays/:id/check-out` |
 | PUT, POST, DELETE | `/site/settings` (PUT), `/site/pages/:id` (DELETE), `/site/publish`, `/site/rollback` |
 
 ### Write-open (talas 1)
@@ -229,6 +230,35 @@ opoziv daju isti odgovor; test petlja po svakoj ruti sa `A`). Spisak je u testu 
 | iCal | POST | `/ical/events/:feedId/:key/convert` | `hotel.channels` `ical.convert` |
 | iCal | POST | `/ical/feeds/:id/refresh` | `hotel.channels` `ical.refresh` |
 
+### Write-open (dodela sobe, bez novca)
+
+Isto pravilo kao za talase 1 i 2. Spisak je u testu pinovan (`ROOM_ASSIGN`), jedna ruta.
+
+| Grupa | Metod | Ruta | Licenca |
+|---|---|---|---|
+| rezervacije | POST | `/stays/:id/assign-unit` (samo boravak u statusu `expected`, jedinica istog tipa) | `hotel.core` `reservation.update` |
+
+## Dodela sobe
+
+Sobe, tipovi soba, cenovnici (`/rate-plans`), pravljenje i otkaz rezervacije bili su otvoreni već u talasu 1, pa ih ovaj
+korak ne dira. Nova je samo dodela sobe: rezervacija napravljena po tipu dobija konkretnu jedinicu tog tipa pre
+prijave gosta. Usluga upisuje `stay.unit_id`, novu verziju rezervacije i audit (`stay.assign_unit`, `via = 'mcp'` i
+prefiks); ne dira folio, uplate, stavke ni cene noći (`stay_night.price_minor`). Gost u kući dobija `409
+stay_in_house_use_move`, kao i sesija.
+
+Rezervacija sa uplatom sme da dobije sobu i preko ključa: dodela ne prenosi novac i ne menja iznos, pa ovde nema
+provere `api_key_reservation_has_payment` (ona važi samo za otkaz). Test to pokazuje na rezervaciji sa depozitom:
+redovi `payment`, `folio_line` i `stay_night` posle dodele su isti. Ruta nije nova, pa red u
+`licence-states.e2e-spec.ts` ostaje (`B`, blokirana posle isteka), a ključ pod istekom dobija isti odgovor kao vlasnik.
+
+Ostaje zatvoreno:
+
+- `POST /stays/:id/move-unit`: premešta gosta koji je u kući, a POS kasa traži goste po broju sobe
+  (`GET /pos/in-house`), pa premeštanje menja kuda idu zaduženja kase;
+- `POST /stays/:id/change-dates`: dodaje i skida noći sa cenom;
+- `POST /reservations/quote`, `POST /reservations/:id/company`, prijava i odjava: talas 3;
+- `DELETE /units/:unitId/blocks/:blockId`: čeka opseg `sensitive`.
+
 ## Šta ključ nikad ne može
 
 Ne menja e-adresu ni nalog, ne pravi vlasnika, ne dira vlasnički nalog, licencu, pretplatu, module, instalaciju,
@@ -251,7 +281,7 @@ Ostale uloge koje otvore adresu dobijaju rečenicu da ključeve vidi samo vlasni
 Lista pokazuje ime, opseg, `mk_` i prefiks, rok, poslednju upotrebu i stanje (aktivan, istekao, opozvan). Opoziv
 traži potvrdu sa imenom ključa i napomenom da se ne može poništiti, pa šalje `DELETE` i ponovo čita listu. Forma
 „Novi ključ“ šalje ime, opseg i rok (1–365 dana, podrazumevano 90). Opis opsega „Pisanje“ nabraja otvorene stavke
-talasa 1 i 2 i zatvorene radnje iz ovog dokumenta, uz to da ključ može da isključi sobu, tip sobe i cenovnik
+talasa 1 i 2 i dodele sobe i zatvorene radnje iz ovog dokumenta, uz to da ključ može da isključi sobu, tip sobe i cenovnik
 (`active: false`), da ključ ne otkazuje rezervaciju sa uplatom i da pravljenje i otkaz rezervacije šalju gostu e-poruku (potvrda ili otkaz iz izlaznog
 sandučeta). Izmena tog spiska ide zajedno sa izmenom ovog dokumenta (test ekrana drži oba spiska doslovno). U
 `safe_mode` pravljenje je odbijeno porukom licence, a lista i opoziv rade.
@@ -306,7 +336,8 @@ Namerno zatvoreno u ovom talasu (u nedoumici zatvoreno):
 - `DELETE /site/pages/:id`, `POST /site/publish`, `POST /site/rollback`: brisanje i objava javnog sajta;
 - galerija (`/gallery/*`): sirovi upload slike i javni sadržaj;
 - `POST /reservations/:id/company`: firma na rezervaciji vezana je za plaćanje na račun firme i fakturu;
-- `POST /stays/:id/change-dates`, `/assign-unit`, `/move-unit`: menjaju boravak, noći, zaduženja i linkove za plaćanje;
+- `POST /stays/:id/change-dates`, `/move-unit`: promena datuma menja noći i njihove cene, a premeštanje gosta u kući
+  menja sobu na koju POS kasa knjiži (`/assign-unit` je otvoren kasnije, vidi „Dodela sobe“);
 - `POST /guests` i gosti na boravku (`/stays/:id/guests…`): zadatak traži samo izmenu postojećeg gosta;
 - `PUT /hub/online-plan`;
 - zadaci čišćenja, blokade jedinica i zahtevi za rezervaciju su ovde bili zatvoreni; otvoreni su u talasu 2 (ispod).
@@ -341,7 +372,8 @@ pečatom, i negativnu kontrolu za susede.
 - brisanje blokade (`DELETE /units/:unitId/blocks/:blockId`) i izmena ili brisanje iCal kanala (`PATCH`, `DELETE
   /ical/feeds/:id`): čekaju opseg `sensitive`;
 - sve što je novac ili dokument: folio, uplate, povraćaji, nefiskalni računi, faktura firmi, prijava i odjava,
-  dodela i premeštanje jedinice, promena datuma, zatvaranje dana, POS rute i javne rute (`/public/cleaning/…`);
+  premeštanje jedinice, promena datuma, zatvaranje dana, POS rute i javne rute (`/public/cleaning/…`); dodela
+  jedinice je otvorena posle talasa 2 („Dodela sobe“);
 - sve što je već `@RejectApiKey` (iCal token, linkovi čistačica, POS kasa, SEF…).
 
 Posebne napomene:
@@ -378,7 +410,9 @@ plaćanje koji čeka, bez prenosa novca).
 
 Granični slučaj: cenovnici (`rate.manage`, `POST /rate-plans`, `PATCH /rate-plans/:id`, `PUT /rate-plans/:id/days`)
 su tarifa, ne račun. Cena nove rezervacije se iz njih računa, ali ključ ne menja nijedan već napravljen boravak ni
-folio. Ostaju otvoreni; polje `board` je i dalje zatvoreno.
+folio. Ostaju otvoreni; polje `board` je i dalje zatvoreno. Test (`rates changed by a key leave an existing reservation
+alone`) to drži: posle izmene dnevne cene i popusta ključem noći postojeće rezervacije i njen zbir u
+`GET /reservations/:id` ostaju isti, a nova rezervacija dobija novu cenu.
 
 ## Talas 3 (nije sada)
 
