@@ -161,7 +161,9 @@ describe('/rezervacije: pretraga', () => {
     await screen.findByRole('heading', { name: 'Dolasci (2)' });
     await userEvent.type(screen.getByLabelText(/Broj, ime gosta/), '  Ana Anić ');
     await userEvent.click(screen.getByRole('button', { name: 'Traži' }));
-    const link = await screen.findByRole('link', { name: /R-2026-000007/ });
+    // The board above already lists R-2026-000007 (a guest in the house), so the answer is looked up inside the search section.
+    const searchSection = within(screen.getByRole('heading', { name: 'Pretraga rezervacija' }).closest('section') as HTMLElement);
+    const link = await searchSection.findByRole('link', { name: /R-2026-000007/ });
     expect(link).toHaveAttribute('href', '/rezervacije/res-7');
     const search = calls.filter((c) => c.url.startsWith('/api/reservations'));
     expect(search).toHaveLength(1);
