@@ -204,6 +204,41 @@ describe('a suspended subscription: the front desk finds the guest in the house,
     expect(locked.body.version).toBe(open.version);
   });
 
+  // Of the people on it, the locked view keeps only what the check-out shows: the names (and language) of the holder and
+  // of the stay's guests. Checked: the holder's e-mail and phone, the reservation note, and on the stay guests e-mail,
+  // phone, note and the e-Turista identity fields (sex, birthDate, citizenship, documentType, documentNumberSet,
+  // documentNumberLast4, address). Mutation: return the in-house stays without inHouseViewOf's field cut (holder.email,
+  // holder.phone and note come back), or keep any identity or contact field on a stay guest (the key lists differ).
+  it('under a suspension GET /reservations/:id leaves out contact data, notes and identity data; with an active licence they are there', async () => {
+    await fd.reset({ expiry_mode: 'safe_mode' });
+    const { planId, unitIds } = await fd.pricedType('DBL', 1);
+    const booked = await fd.post('/reservations', {
+      source: 'front_desk',
+      holder: { firstName: 'Mila', lastName: 'Milić', email: 'mila@example.com', phone: '+381601234567' },
+      note: 'Kasni dolazak, napomena recepcije',
+      stays: [{ unitId: unitIds[0], arrival: '2026-11-02', departure: '2026-11-03', adults: 1, children: 0, ratePlanId: planId }],
+    });
+    expect(booked.status).toBe(201);
+    const id = booked.body.reservationId as string;
+    const before = (await fd.get(`/reservations/${id}`)).body;
+    expect((await fd.post(`/stays/${before.stays[0].id}/check-in`, { version: before.version })).status).toBe(200);
+    // Control: with an active licence the session gets them.
+    const open = (await fd.get(`/reservations/${id}`)).body;
+    expect([open.holder.email, open.holder.phone, open.note]).toEqual(['mila@example.com', '+381601234567', 'Kasni dolazak, napomena recepcije']);
+
+    await suspend();
+    const locked = await fd.get(`/reservations/${id}`);
+    expect(locked.status).toBe(200);
+    expect(Object.keys(locked.body.holder).sort()).toEqual(['firstName', 'id', 'language', 'lastName']);
+    expect(locked.body).not.toHaveProperty('note');
+    for (const g of locked.body.stays[0].guests as Array<Record<string, unknown>>) {
+      expect(Object.keys(g).sort()).toEqual(['firstName', 'id', 'isPrimary', 'language', 'lastName']);
+    }
+    const text = JSON.stringify(locked.body);
+    for (const secret of ['mila@example.com', '+381601234567', 'Kasni dolazak']) expect([secret, text.includes(secret)]).toEqual([secret, false]);
+    expect([locked.body.holder.firstName, locked.body.version]).toEqual(['Mila', open.version]);
+  });
+
   // Who else asks. The role guard runs before the licence guard, so housekeeping never reaches the in-house reads
   // (forbidden_role, as with an active licence) and its own board is licence_suspended. An automation key gets nothing
   // new: the same reads of the same guest are licence_suspended for it.
