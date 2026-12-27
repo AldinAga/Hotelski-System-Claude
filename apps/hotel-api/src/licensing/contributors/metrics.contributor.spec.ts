@@ -123,7 +123,7 @@ describe('MetricsContributor', () => {
 
   // The agreed fleet metrics (H16, docs/contracts/admin-panel.md): counts and the licence state only.
   // Exact list, so a new key (or one that carries guest data) fails here before it leaves the hotel.
-  // product/manifest.json stays 0.1.0 (metric_types: []) until the owner publishes 0.2.0 with these keys.
+  // product/manifest.json (0.1.1) keeps metric_types: [] until the owner publishes 0.2.0 with these keys.
   it('reports exactly the agreed metric keys and nothing else', async () => {
     await t.pool.query(`INSERT INTO business_day (property_id, day, status) VALUES ($1, ${TODAY}, 'open')`, [propertyId]);
     expect(Object.keys(await metrics()).sort()).toEqual(

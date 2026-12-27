@@ -139,7 +139,9 @@ hosted compose-a (`infrastructure/hosted`). Zato se u listi ispod za njega rade 
 baze instalacije i provera `/health` i `GET /licence` za `api`. Ne rade se: `HUB_ROOT_KEYSET`,
 `HUB_CENTRAL_ADMIN_TOKEN` (`hosted_service` token), `HUB_INTERNAL_TOKEN`, kopija baze huba i provera `/health` huba;
 servis `hub-api` se ne podiže. Plan je „Sve uključeno“ (svi moduli, limit `rooms`; ostali limiti koje hotel
-proverava bez ograničenja), a `hotel.eturista` je dodatak koji taj plan nosi. Detalji: `docs/contracts/admin-panel.md`,
+proverava bez ograničenja), a `hotel.eturista` je dodatak koji taj plan nosi. Manifest za to je `0.1.1`: objavljuje se na staging, a na
+produkcioni Centralni Admin tek uz posebno odobrenje vlasnika (`0.1.0` sa e-Turistom kao jezgrom ne ide u
+produkciju). Detalji: `docs/contracts/admin-panel.md`,
 „Odluke vlasnika od 27.12.2026“.
 
 ## Go-live lista

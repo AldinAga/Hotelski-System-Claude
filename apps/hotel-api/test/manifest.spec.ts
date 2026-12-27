@@ -131,10 +131,11 @@ describe('product manifest', () => {
     ]);
   });
 
-  it('has the Admin Panel shape: known fields, x.y.z version 0.1.0, safe_mode expiry, no metrics', () => {
+  it('has the Admin Panel shape: known fields, x.y.z version 0.1.1, safe_mode expiry, no metrics', () => {
     expect(Object.keys(manifest).sort()).toEqual([...TOP_FIELDS].sort());
     expect(manifest.version).toMatch(SEMVER);
-    expect(manifest.version).toBe('0.1.0');
+    // Mutation: leave product/manifest.json at 0.1.0 (the version staging already holds, with hotel.eturista as core) -> this fails.
+    expect(manifest.version).toBe('0.1.1');
     expect(manifest.expiry_modes).toEqual(['safe_mode']);
     expect(manifest.metric_types).toEqual([]);
     for (const m of manifest.modules) {
