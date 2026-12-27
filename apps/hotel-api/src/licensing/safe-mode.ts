@@ -81,8 +81,11 @@ export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
 // Owner decision of 2026-12-27 ("Recepcija sme da vidi goste radi odjave"): under a suspension or a revocation the
 // front desk may read the guests in the house and their folios, as far as the check-out and payment screens need.
 // Only on routes marked @InHouseRead (an action alone would also open the search, the quote and the other lists),
-// only for a signed-in person, and the handler answers for in-house stays only (InHouseGate). Not in
+// only for a signed-in person, and the handler answers for in-house stays only (InHouseGate), without the holder's
+// e-mail, phone or note. Everything else stays locked: arrivals, new reservations, changes and check-in. Not in
 // SUSPENDED_STILL_ALLOWED: these keep going through the resolver too, so hard_lock still locks them.
+// Owner decision of 2026-12-27 as well: "MCP must not touch money" (automation keys never reach the payment, refund
+// or document routes: none of them carries @AllowApiKey). Do not add it to a route for the actions listed above.
 export const SUSPENDED_IN_HOUSE_READ: ReadonlySet<string> = new Set(['reservation.view', 'folio.view']);
 
 /** subscription_status values that lock the licence whatever its dates (the library evaluates them as EXPIRED). */
