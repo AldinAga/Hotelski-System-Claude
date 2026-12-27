@@ -272,6 +272,33 @@ describe('e-Turista (e2e)', () => {
     });
   });
 
+  describe('statuses on the guests of a stay', () => {
+    // Mutation: always add the statuses (drop the eturista option) and the answer without the module carries them;
+    // never add them, or add the reference or note, and the answer with the module fails.
+    it('GET /reservations/:id and the guest routes carry eturistaStatus and eturistaOutStatus only with the module, nothing else of the report', async () => {
+      await setUp(WITHOUT_MODULE);
+      const plain = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const plainGuest = (await fd.get(`/reservations/${plain.reservationId}`)).body.stays[0].guests[0];
+      expect(plainGuest).not.toHaveProperty('eturistaStatus');
+      expect(plainGuest).not.toHaveProperty('eturistaOutStatus');
+
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-5', note: 'Uneto ručno' }).expect(200);
+      const view = await fd.get(`/reservations/${s.reservationId}`);
+      expect(view.body.stays[0].guests[0]).toMatchObject({ id: holder, eturistaStatus: 'sent', eturistaOutStatus: 'not_required' });
+      for (const value of ['et-ref-5', 'Uneto ručno']) expect(view.text).not.toContain(value);
+
+      const added = await fd.post(`/stays/${s.stayId}/guests`, { guest: { firstName: 'Ana', lastName: 'Gostić' } });
+      expect(added.status).toBe(201);
+      expect((added.body as Array<Record<string, unknown>>).map((g) => [g.isPrimary, g.eturistaStatus, g.eturistaOutStatus])).toEqual([
+        [true, 'sent', 'not_required'],
+        [false, 'pending', 'not_required'],
+      ]);
+    });
+  });
+
   describe('list and export', () => {
     // Mutation: compute missingFields from the wrong column (or drop one field) and the first guest's list fails; drop the
     // "older and still open" part of the day filter and the earlier pending guest disappears; drop its status condition

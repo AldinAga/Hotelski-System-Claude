@@ -130,7 +130,9 @@ export interface Guest {
   address?: string | null;
 }
 
-export type StayGuest = Guest & { isPrimary: boolean };
+export type EturistaStatus = 'pending' | 'sent' | 'failed' | 'not_required';
+/** eturistaStatus and eturistaOutStatus come only when the licence carries hotel.eturista. */
+export type StayGuest = Guest & { isPrimary: boolean; eturistaStatus?: EturistaStatus; eturistaOutStatus?: EturistaStatus };
 
 /** GET /stays/:id/check-out-preview: what check-out would do now (stay-lifecycle.service.ts). */
 export interface CheckOutPreview {

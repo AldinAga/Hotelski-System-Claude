@@ -120,6 +120,11 @@ export class EturistaService {
     @Inject(LICENSING_CONFIG) private readonly config: LicensingConfig,
   ) {}
 
+  /** Whether answers with the guests of a stay carry their report statuses (licenceIncludes: reading works in safe mode). */
+  showsStatus(): boolean {
+    return this.licence.licenceIncludes(ETURISTA_MODULE);
+  }
+
   // ---- hooks (inside the caller's transaction) ----
 
   /** Check-in: the guests of the stay start their check-in report (see initialStatus). */

@@ -76,6 +76,13 @@ ili gost tuđeg objekta, je 404 `stay_guest_not_found`.
 - Gost čija je prijava `sent` ne može se ukloniti sa boravka (`DELETE /stays/:id/guests/:guestId`): 409
   `guest_reported_eturista`, jer bi brisanje reda izgubilo prijavu (odluka vlasnika Q4).
 
+### Status na gostima boravka
+
+Gosti boravka u odgovorima (`GET /reservations/:id` → `stays[].guests[]` i odgovori `POST /stays/:id/guests`,
+`DELETE /stays/:id/guests/:guestId`, `POST /stays/:id/guests/:guestId/primary`) nose `eturistaStatus` i
+`eturistaOutStatus` (`pending`, `sent`, `failed`, `not_required`) samo kad licenca nosi `hotel.eturista`
+(`licenceIncludes`, pa i u sigurnom režimu); bez modula polja izostaju. Nikad referencu, napomenu ni vrednost polja gosta.
+
 ### Obveznik prijave po jedinici (migracija `0041`)
 
 `unit.registration_party`: `operator` (podrazumevano, i sve postojeće jedinice; hotel prijavljuje kroz sistem) ili
