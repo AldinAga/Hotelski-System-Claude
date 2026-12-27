@@ -345,15 +345,16 @@ describe('MCP ključevi: revoke', () => {
 });
 
 describe('MCP ključevi: the scope texts', () => {
-  // The oracle is docs/contracts/mcp-keys.md ("Talas 1", "Talas 2", "Polja zatvorena ključu"), written out here, not
+  // The oracle is docs/contracts/mcp-keys.md ("Talas 1", "Talas 2", "Dodela sobe", "Polja zatvorena ključu"), written out here, not
   // imported: changing the lists in the code without the contract fails this test.
   // Mutation: drop or add an item in WRITE_OPEN or WRITE_CLOSED, or render the write option without them -> this fails.
-  it('the write scope lists exactly the wave 1 and wave 2 changes and the closed actions', async () => {
+  it('the write scope lists exactly the wave 1, wave 2 and room assignment changes and the closed actions', async () => {
     expect(WRITE_OPEN).toEqual([
       'tipove soba i jedinice, uključujući isključivanje sobe i tipa sobe',
       'čistoću sobe',
       'cenovnike i dnevne cene, uključujući isključivanje cenovnika, bez promene pansiona',
       'pravljenje i otkazivanje rezervacije, bez firme i garancije, a rezervaciju sa uplatom ne otkazuje; gost tada dobija e-poruku sa potvrdom ili otkazom',
+      'dodelu sobe rezervaciji pre prijave gosta (soba istog tipa, cena ostaje ista), bez premeštanja gosta koji je u kući',
       'osnovne podatke gosta, bez e-adrese',
       'sadržaj sajta (stranice i blokovi), bez objave',
       'zadatke čišćenja i kvarove (pravljenje, dodela čistačici, završetak, status)',

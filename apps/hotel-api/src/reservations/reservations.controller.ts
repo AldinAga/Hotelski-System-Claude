@@ -57,8 +57,8 @@ export class ReservationsController {
     private readonly inHouse: InHouseGate,
   ) {}
 
-  // A write automation key may book and cancel (wave 1, docs/contracts/mcp-keys.md); quote, the company and the
-  // stay routes stay closed to keys, and so are the company and the guarantee of a new booking (wave 2, with payments).
+  // A write automation key may book and cancel (wave 1, docs/contracts/mcp-keys.md) and assign a unit (below); quote,
+  // the company and the other stay routes stay closed to keys, and so are the company and the guarantee of a new booking.
   @Post()
   @AllowApiKey()
   @LicensedAction('hotel.core', 'reservation.create')
@@ -121,7 +121,10 @@ export class ReservationsController {
 export class StaysController {
   constructor(private readonly reservations: ReservationsService) {}
 
+  // Open to a write key (docs/contracts/mcp-keys.md, "Dodela sobe"): only an expected stay, a unit of the booked type;
+  // writes stay.unit_id and the version, never the folio, a payment or a night's price.
   @Post(':id/assign-unit')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction('hotel.core', 'reservation.update')
   assignUnit(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {
