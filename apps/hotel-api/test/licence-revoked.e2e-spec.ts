@@ -123,8 +123,9 @@ describe('a revoked installation across the application (e2e)', () => {
       'GET /rate-plans': '/rate-plans',
       'GET /business-day': '/business-day',
       'GET /reservations': '/reservations',
-      'GET /reservations/:id': `/reservations/${guest.reservationId}`,
-      'GET /stays/:id/folio': `/stays/${guest.stayId}/folio`,
+      // The arrival, not the guest in the house: those two stay readable under a revocation (owner decision 2026-12-27).
+      'GET /reservations/:id': `/reservations/${incoming.reservationId}`,
+      'GET /stays/:id/folio': `/stays/${incoming.stayId}/folio`,
       'GET /cleaners': '/cleaners',
       'GET /hub/status': '/hub/status',
       'GET /booking-requests': '/booking-requests',
@@ -250,11 +251,18 @@ describe('a revoked installation across the application (e2e)', () => {
       // returning before the resolver for these actions (hard_lock + expired would be let through); the revoked branch
       // placed after the resolver (reading would answer expired_hard_lock or work in safe mode).
       if (!locked) {
-        it('check-out, payment of the exact balance and the document work; the folio and the document cannot be read', async () => {
+        // Mutation (2026-12-27): InHouseGate passing every id (the arrival's reservation and folio answer 200, and the
+        // folio and the document after the check-out), or the guard's @InHouseRead branch removed (the guest's reads 403).
+        it('check-out, payment of the exact balance and the document work; only the guest in the house is readable, until the check-out', async () => {
           const s = await arrange('2026-11-03', false);
-          expect((await fd.get(`/stays/${s.guest.stayId}/folio`)).body.code).toBe('licence_revoked');
-          expect((await fd.get(`/reservations/${s.guest.reservationId}`)).body.code).toBe('licence_revoked');
+          expect((await fd.get(`/stays/${s.guest.stayId}/folio`)).status).toBe(200);
+          expect((await fd.get(`/reservations/${s.guest.reservationId}`)).status).toBe(200);
+          expect((await fd.get(`/stays/${s.incoming.stayId}/folio`)).body.code).toBe('licence_revoked');
+          expect((await fd.get(`/reservations/${s.incoming.reservationId}`)).body.code).toBe('licence_revoked');
+          expect((await fd.get('/reservations')).body.code).toBe('licence_revoked');
           expect((await fd.get('/guests')).body.code).toBe('licence_revoked');
+          const board = await fd.get('/front-desk/board');
+          expect([board.status, board.body.arrivals]).toEqual([200, []]);
 
           const preview = await fd.get(`/stays/${s.guest.stayId}/check-out-preview`);
           expect(preview.status).toBe(200);
@@ -264,13 +272,15 @@ describe('a revoked installation across the application (e2e)', () => {
           expect((await fd.post(`/stays/${s.guest.stayId}/folio/payments`, { method: 'cash', amountMinor: due, key: 'pay-revoked-0002' })).status).toBe(201);
           const receipt = await fd.post(`/stays/${s.guest.stayId}/folio/documents`, { kind: 'receipt', key: 'doc-revoked-0001' });
           expect(receipt.status).toBe(201);
-          // An issued document is a folio.view read: locked, as the contract says.
-          expect((await fd.get(`/folio-documents/${receipt.body.id}`)).body.code).toBe('licence_revoked');
+          // An issued document is a folio.view read: readable while the guest is in the house.
+          expect((await fd.get(`/folio-documents/${receipt.body.id}`)).status).toBe(200);
           expect((await counts()).payments).toBe(before.payments + 1);
 
           const out = await fd.post(`/stays/${s.guest.stayId}/check-out`, { version: s.guest.version });
           expect(out.status).toBe(200);
           expect(await stayStatus(s.guest.stayId)).not.toBe('in_house');
+          expect((await fd.get(`/folio-documents/${receipt.body.id}`)).body.code).toBe('licence_revoked');
+          expect((await fd.get(`/stays/${s.guest.stayId}/folio`)).body.code).toBe('licence_revoked');
           expect((await counts()).stays_in_house).toBe(before.stays_in_house - 1);
           // New work stays refused for the rest of the house.
           expect(answer(await fd.post(`/stays/${s.incoming.stayId}/check-in`, { version: s.incoming.version }))).toEqual([403, 'licence_revoked']);

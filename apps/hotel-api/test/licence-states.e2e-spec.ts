@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { SAFE_MODE_ALLOWED, SUSPENDED_STILL_ALLOWED } from '../src/licensing/safe-mode';
+import { SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_STILL_ALLOWED } from '../src/licensing/safe-mode';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LICENSING_CONFIG } from '../src/licensing/licensing.config';
 import { sessionCookieFor } from './auth-helpers';
@@ -235,11 +235,25 @@ interface Scenario {
   prepare(fd: FrontDesk): Promise<void>;
 }
 
+/**
+ * The @InHouseRead routes (owner decision 2026-12-27): under a suspension or revocation they pass the guard for a
+ * session and answer for guests in the house only. With the zero ids of this table no stay is in the house, so the
+ * id routes give the lock code (InHouseGate) and only the board, which has no id, is let through.
+ */
+const IN_HOUSE_READ_ROUTES = ['GET /folio-documents/:id', 'GET /front-desk/board', 'GET /reservations/:id', 'GET /stays/:id/folio', 'GET /stays/:id/folio/documents'];
+const IN_HOUSE_LET_THROUGH = new Set(['GET /front-desk/board']);
+
 /** The answer a route of class `cls` must get in `scenario`: a refusal code, or null when the licence lets it through. */
 function wantFor(scenario: Scenario, r: Served, cls: RouteClass): string | null {
   if (cls === 'O') return null;
   if (cls === 'B') return scenario.B;
-  return SUSPENDED_STILL_ALLOWED.has(r.action ?? '') ? (scenario.H === undefined ? scenario.S : scenario.H) : scenario.S;
+  const house = scenario.H === undefined ? scenario.S : scenario.H;
+  if (SUSPENDED_STILL_ALLOWED.has(r.action ?? '')) return house;
+  // Locked by a suspension or revocation: the in-house reads go on to the resolver like the house actions (H), then the gate.
+  if (r.inHouseRead && (scenario.S === 'licence_suspended' || scenario.S === 'licence_revoked')) {
+    return house !== null ? house : IN_HOUSE_LET_THROUGH.has(r.key) ? null : scenario.S;
+  }
+  return scenario.S;
 }
 
 const withModules = (expiry_mode: 'safe_mode' | 'hard_lock') => ({ modules: ALL_MODULES, expiry_mode });
@@ -388,6 +402,13 @@ describe('licence states across every route (e2e)', () => {
         })
         .map((r) => `${r.key} is ${TABLE.get(r.key)} in the table; code: ${r.unlicensed ? '@Unlicensed' : r.action}`);
       expect(disagree).toEqual([]);
+    });
+
+    // Mutation: put @InHouseRead on another route (GET /reservations, GET /calendar, ...) or drop it from one of these.
+    it('@InHouseRead is on exactly the five reads of the check-out screens, all class S with an action in SUSPENDED_IN_HOUSE_READ', () => {
+      const marked = served.filter((r) => r.inHouseRead);
+      expect(marked.map((r) => r.key).sort()).toEqual(IN_HOUSE_READ_ROUTES);
+      for (const r of marked) expect([r.key, TABLE.get(r.key), SUSPENDED_IN_HOUSE_READ.has(r.action ?? '')]).toEqual([r.key, 'S', true]);
     });
 
     it('every module the routes ask for is one of the modules these tests license', () => {

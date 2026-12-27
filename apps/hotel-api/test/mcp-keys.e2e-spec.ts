@@ -11,6 +11,7 @@ import { McpKeysService } from '../src/auth/mcp-keys.service';
 import { DB, type Db } from '../src/db/tokens';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
+import { INVENTORY_SCOPE_LOCK_NS } from '../src/inventory/inventory.service';
 import { SessionsService } from '../src/auth/sessions.service';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LicensedAction } from '../src/licensing/licensed-action';
@@ -1116,6 +1117,132 @@ describe('automation keys (MCP) (e2e)', () => {
       ]);
     });
 
+    // "MCP ne sme da dira novac" (owner decision): a key cancels only a reservation without money on it. The deposit is
+    // taken by the front desk (a session) on the expected stay; a voided payment no longer counts.
+    // Mutation: drop the byApiKey check in ReservationsService.cancel (the key's cancel answers 200 and the reservation,
+    // its stay and the sold night change), or pass byApiKey: true for a session (the receptionist's cancel answers 409).
+    it('cancel: a write key gets 409 api_key_reservation_has_payment on a reservation with a payment and changes nothing; a session cancels it; without money the key cancels', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 2);
+      const paid = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const deposit = await fd.post(`/stays/${paid.stayId}/folio/payments`, { method: 'cash', amountMinor: 100_000, key: 'dep-mcp-cancel-0001' });
+      expect(deposit.status).toBe(201);
+      const state = async (reservationId: string, stayId: string) => ({
+        reservation: (await fd.sql(`SELECT status, version FROM reservation WHERE id = $1`, [reservationId]))[0],
+        stay: (await fd.sql(`SELECT status FROM stay WHERE id = $1`, [stayId]))[0],
+        sold: await fd.sql<{ day: string; sold: number }>(`SELECT day::text AS day, sold FROM inventory_day WHERE scope_id = $1 ORDER BY day`, [typeId]),
+        payments: (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n,
+      });
+      const before = await state(paid.reservationId, paid.stayId);
+      expect(before.reservation).toEqual({ status: 'confirmed', version: paid.version });
+      expect(before.sold.filter((d) => d.sold > 0)).toHaveLength(2); // not vacuous: the nights are sold
+
+      const byKey = await send('POST', `/reservations/${paid.reservationId}/cancel`, w.key, { version: paid.version });
+      expect([byKey.status, byKey.body.code]).toEqual([409, 'api_key_reservation_has_payment']);
+      expect(await state(paid.reservationId, paid.stayId)).toEqual(before);
+      expect(await fd.sql(`SELECT 1 FROM audit_log WHERE entity_id = $1 AND action = 'reservation.cancel'`, [paid.reservationId])).toEqual([]);
+
+      // The front desk may: the same reservation, the same version, a session.
+      const bySession = await fd.post(`/reservations/${paid.reservationId}/cancel`, { version: paid.version });
+      expect(bySession.status).toBe(200);
+      expect((await state(paid.reservationId, paid.stayId)).reservation).toEqual({ status: 'cancelled', version: paid.version + 1 });
+
+      // Without money the key still cancels (wave 1 is unchanged otherwise).
+      const free = await fd.bookStay({ typeId, planId }, '2026-11-20', '2026-11-21');
+      const freeByKey = await send('POST', `/reservations/${free.reservationId}/cancel`, w.key, { version: free.version });
+      expect(freeByKey.status).toBe(200);
+      expect((await state(free.reservationId, free.stayId)).stay).toEqual({ status: 'cancelled' });
+    });
+
+    // The race behind the rule above: the key's cancel checks for payments under the reservation FOR UPDATE, so a cash
+    // payment must take the reservation lock too, or it lands between the check and the commit and both succeed. The
+    // cancel is held after its check (the type's inventory scope lock is taken by a side connection, and the cancel waits
+    // for it when it gives the nights back); the payment starts meanwhile. The folio exists beforehand (a charge made it),
+    // so the only lock the payment can wait on is the reservation's. Deterministic claim, checked while the cancel is
+    // still held: the payment has NOT finished and waits on a lock (two waiters: the cancel and the payment). So the
+    // payment can only commit after the cancel committed: the key's 200 was decided with no payment on the reservation.
+    // A payment on a cancelled reservation is allowed (folio.e2e-spec.ts), so afterwards both answer 2xx, in that order.
+    // Mutation: take the reservation FOR SHARE in FolioService.pay only for company_account again (the payment finishes
+    // while the cancel is held: payDone is true and there is one waiter, so the expect inside the try fails).
+    it('cancel by a key and a cash payment at once: the payment waits for the cancel, never lands between its check and its commit', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 2);
+      const res = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const charged = await fd.post(`/stays/${res.stayId}/folio/charges`, { kind: 'service', description: 'Mini bar', amountMinor: 5_000, key: 'chg-race-cancel-0001' });
+      expect(charged.status).toBe(201);
+      expect(await fd.sql(`SELECT 1 FROM folio WHERE stay_id = $1`, [res.stayId])).toHaveLength(1);
+      const paymentsBefore = (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n;
+      const gate = await fd.ta.testDb.pool.connect();
+      const settle = (p: PromiseLike<request.Response>) =>
+        Promise.resolve(p).then((r) => ({ status: r.status, code: r.body?.code as string | undefined }));
+      let cancel: Promise<{ status: number; code?: string }> | undefined;
+      let pay: Promise<{ status: number; code?: string }> | undefined;
+      try {
+        await gate.query('BEGIN');
+        await gate.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [INVENTORY_SCOPE_LOCK_NS, `unit_type:${typeId}`]);
+        const gatePid = (await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+        const waiting = async () =>
+          (
+            await fd.sql<{ n: number }>(
+              `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> $1 AND datname = current_database()`,
+              [gatePid],
+            )
+          )[0].n;
+        cancel = settle(send('POST', `/reservations/${res.reservationId}/cancel`, w.key, { version: res.version }));
+        // The cancel is past its payment check and waits on the scope lock.
+        for (let i = 0; i < 250 && (await waiting()) < 1; i += 1) await new Promise((r) => setTimeout(r, 20));
+        expect(await waiting()).toBe(1);
+        let payDone = false;
+        pay = settle(fd.post(`/stays/${res.stayId}/folio/payments`, { method: 'cash', amountMinor: 100_000, key: 'pay-race-cancel-0001' }));
+        void pay.then(() => (payDone = true));
+        // With the lock the payment queues behind the cancel (two waiters); without it the payment finishes on its own.
+        for (let i = 0; i < 250 && !payDone && (await waiting()) < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
+        // The claim, while the cancel is still held: the payment has not finished, nothing was paid, and it waits.
+        expect([payDone, await waiting()]).toEqual([false, 2]);
+        expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n).toBe(paymentsBefore);
+      } finally {
+        await gate.query('COMMIT');
+        gate.release();
+      }
+      const [cancelled, paid] = await Promise.all([cancel!, pay!]);
+      // The cancel committed first with no payment on the reservation; the payment then went through (allowed).
+      expect([cancelled, paid]).toEqual([{ status: 200, code: undefined }, { status: 201, code: undefined }]);
+      expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n).toBe(paymentsBefore + 1);
+      expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [res.reservationId])).toEqual([{ status: 'cancelled' }]);
+    });
+
+    // "MCP ne sme da dira novac": every route that charges, pays, refunds, voids, corrects or documents a folio, bills a
+    // company, checks a guest out (posts the nights) or closes the day refuses a write key in AuthGuard, before any
+    // licence or body check. The list is also derived from the served routes, so a new money route fails here until listed.
+    // Mutation: add @AllowApiKey to any W route below (e.g. POST /stays/:id/folio/payments): it answers 404/422 instead.
+    it('a write key never reaches money: every money route is 403 api_key_write_closed (api_key_rejected where @RejectApiKey)', async () => {
+      const MONEY: Record<string, 'api_key_write_closed' | 'api_key_rejected'> = {
+        'POST /stays/:id/folio/charges': 'api_key_write_closed',
+        'POST /folio-lines/:id/reverse': 'api_key_write_closed',
+        'POST /stays/:id/folio/payments': 'api_key_write_closed',
+        'POST /stays/:id/folio/refunds': 'api_key_write_closed',
+        'POST /payments/:id/void': 'api_key_write_closed',
+        'POST /stays/:id/folio/documents': 'api_key_write_closed',
+        'POST /stays/:id/folio/company-invoice': 'api_key_rejected',
+        'POST /documents/:id/sef': 'api_key_rejected',
+        'POST /reservations/:id/card-link': 'api_key_rejected',
+        'POST /business-day/close': 'api_key_write_closed',
+        'POST /stays/:id/check-out': 'api_key_write_closed',
+        'POST /pos/charges': 'api_key_write_closed',
+        'POST /pos/charges/:key/void': 'api_key_write_closed',
+      };
+      const MONEY_PATH = /folio|payment|refund|business-day\/close|check-out$|\/pos\/charges|\/sef$|card-link$/;
+      const found = served.filter((r) => !API_KEY_READ_METHODS.has(r.method) && MONEY_PATH.test(r.path)).map((r) => r.key);
+      expect(found.sort()).toEqual(Object.keys(MONEY).sort());
+      const wrong: string[] = [];
+      for (const [route, code] of Object.entries(MONEY)) {
+        const [method, path] = route.split(' ');
+        const res = await send(method, path.replace(/:[A-Za-z0-9]+/g, ZERO_UUID), w.key, {});
+        if (res.status !== 403 || res.body.code !== code) wrong.push(`${route}: ${res.status} ${res.body.code ?? ''}`);
+      }
+      expect(wrong).toEqual([]);
+      // None of them is open to a key in the code either.
+      expect(served.filter((r) => r.key in MONEY && r.allowApiKey).map((r) => r.key)).toEqual([]);
+    });
+
     // companyId and guarantee touch billing (wave 2): a key may not send them at all, null included; a session still may.
     // Mutation: drop the req.apiKey check in ReservationsController.book, or a field from KEY_CLOSED_BOOK_FIELDS, or
     // test the value instead of the field's presence, and this fails.
@@ -1905,7 +2032,11 @@ describe('automation keys (MCP) (e2e)', () => {
           differ.push(`${r.key}: owner ${asOwner.status} ${asOwner.body?.code ?? ''}, key ${asKey.status} ${asKey.body?.code ?? ''}`);
         }
       }
-      expect(differ).toEqual([]);
+      // The one difference (owner decision 2026-12-27): under a suspension or revocation a session reads the guests in the
+      // house (the board needs no id; the zero ids are not in the house, so the id reads answer alike), a key does not.
+      // Mutation: drop the req.apiKey condition in LicenceGuard (the key's board answers 200 and this list is empty).
+      const locked = refusal === 'licence_suspended' || refusal === 'licence_revoked';
+      expect(differ).toEqual(locked ? [`GET /front-desk/board: owner 200 , key 403 ${refusal}`] : []);
       // Not vacuous: the state really locked routes, and only with licence codes.
       expect(refused).toBeGreaterThanOrEqual(min);
       expect(reads.length).toBeGreaterThanOrEqual(40);

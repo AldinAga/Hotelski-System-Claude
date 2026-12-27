@@ -74,7 +74,8 @@ export class FrontDeskService {
     private readonly property: PropertyContext,
   ) {}
 
-  async board(query: unknown): Promise<FrontDeskBoard> {
+  /** `inHouseOnly`: under a suspension or revocation (InHouseGate) the two lists of arrivals stay empty, nothing else changes. */
+  async board(query: unknown, { inHouseOnly }: { inHouseOnly: boolean }): Promise<FrontDeskBoard> {
     const raw = asBody(query).day;
     const asked = raw === undefined ? undefined : requireDate({ day: raw }, 'day');
     const propertyId = await this.property.id();
@@ -82,8 +83,8 @@ export class FrontDeskService {
       async (tx) => {
         const day = asked ?? (await this.defaultDay(tx, propertyId));
         const [arrivals, overdueArrivals, departures, inHouse] = await Promise.all([
-          this.list(tx, propertyId, 'expected', sql`s.arrival = ${day}::date`),
-          this.list(tx, propertyId, 'expected', sql`s.arrival < ${day}::date`),
+          inHouseOnly ? [] : this.list(tx, propertyId, 'expected', sql`s.arrival = ${day}::date`),
+          inHouseOnly ? [] : this.list(tx, propertyId, 'expected', sql`s.arrival < ${day}::date`),
           this.list(tx, propertyId, 'in_house', sql`s.departure <= ${day}::date`),
           this.list(tx, propertyId, 'in_house', sql`s.departure > ${day}::date`),
         ]);

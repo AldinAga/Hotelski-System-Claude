@@ -623,7 +623,13 @@ export class ReservationsService {
 
   // ---- cancel ----
 
-  async cancel(id: string, expectedVersion: unknown, actor: Actor): Promise<{ id: string; status: 'cancelled'; version: number }> {
+  /** `byApiKey`: the caller is an automation key (req.apiKey), which may not cancel a reservation with money on it. */
+  async cancel(
+    id: string,
+    expectedVersion: unknown,
+    actor: Actor,
+    { byApiKey }: { byApiKey: boolean },
+  ): Promise<{ id: string; status: 'cancelled'; version: number }> {
     if (!isUuid(id)) throw reservationNotFound();
     const version = versionOf(expectedVersion);
     const propertyId = await this.property.id();
@@ -641,6 +647,23 @@ export class ReservationsService {
         throw new DomainError('reservation_not_cancellable', 'Gost je već prijavljen; rezervacija se ne može otkazati.', 409, {
           status: r.status,
         });
+      }
+      // "MCP ne sme da dira novac" (owner decision, docs/contracts/mcp-keys.md): a key leaves a reservation that holds a
+      // payment, deposit or refund nobody voided to the front desk, which decides what happens to the money. Under the
+      // reservation FOR UPDATE, before anything changes; the same query as company_account_in_use without the method.
+      if (byApiKey) {
+        const { rows: paid } = await tx.execute(sql`
+          SELECT 1 FROM payment p JOIN folio f ON f.id = p.folio_id AND f.property_id = p.property_id
+           WHERE p.property_id = ${propertyId} AND f.reservation_id = ${id} AND p.reverses_payment_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM payment v WHERE v.property_id = p.property_id AND v.reverses_payment_id = p.id)
+           LIMIT 1`);
+        if (paid[0]) {
+          throw new DomainError(
+            'api_key_reservation_has_payment',
+            'Rezervacija ima uplatu; otkazuje je recepcija, ne ključ za automatizaciju.',
+            409,
+          );
+        }
       }
       const live = stays.filter((s) => s.status === 'expected').map((s) => ({ ...s, scope: scopeOfStay(s) }));
       for (const s of inventoryOrder(live)) {

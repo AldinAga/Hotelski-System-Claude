@@ -165,7 +165,7 @@ describe('an expired licence in a running hotel (e2e)', () => {
       const guest = await house({ expiry_mode: 'safe_mode' }, '2026-11-03', false);
       const incoming = await fd.bookStay({ typeId, planId, unitId: unitIds[1] }, '2026-11-02', '2026-11-03');
       // Control: before the suspension the same reads are plain 200s, so the refusal below is the licence.
-      for (const path of ['/guests', `/stays/${guest.stayId}/folio`]) expect([path, (await fd.get(path)).status]).toEqual([path, 200]);
+      for (const path of ['/guests', `/stays/${incoming.stayId}/folio`]) expect([path, (await fd.get(path)).status]).toEqual([path, 200]);
       await suspend();
       const before = (await counts())[0];
       const quiet = await fingerprint(fd);
@@ -173,7 +173,8 @@ describe('an expired licence in a running hotel (e2e)', () => {
 
       const refused = {
         'GET /guests': await fd.get('/guests'),
-        'GET /stays/:id/folio': await fd.get(`/stays/${guest.stayId}/folio`),
+        // The arrival is not in the house: its folio stays locked (only the guest in the house is readable, 2026-12-27).
+        'GET /stays/:id/folio': await fd.get(`/stays/${incoming.stayId}/folio`),
         'GET /business-day': await fd.get('/business-day'),
         'POST /reservations': await fd.post('/reservations', {
           source: 'front_desk',
@@ -198,11 +199,14 @@ describe('an expired licence in a running hotel (e2e)', () => {
       expect((await fd.post(`/stays/${guest.stayId}/folio/payments`, { method: 'cash', amountMinor: due, key: 'pay-suspended-0002' })).status).toBe(201);
       const receipt = await fd.post(`/stays/${guest.stayId}/folio/documents`, { kind: 'receipt', key: 'doc-suspended-0001' });
       expect(receipt.status).toBe(201);
-      // An issued document is a folio.view read: locked, as for a revocation.
-      expect(answer(await fd.get(`/folio-documents/${receipt.body.id}`))).toEqual([403, 'licence_suspended']);
+      // An issued document is a folio.view read: readable while the guest is in the house (owner decision 2026-12-27).
+      expect((await fd.get(`/folio-documents/${receipt.body.id}`)).status).toBe(200);
       expect((await counts())[0].payments).toBe(before.payments + 1);
       expect((await fd.post(`/stays/${guest.stayId}/check-out`, { version: guest.version })).status).toBe(200);
       expect(await stayStatus(guest.stayId)).not.toBe('in_house');
+      // After the check-out the guest is not in the house: the document and the folio lock again.
+      expect(answer(await fd.get(`/folio-documents/${receipt.body.id}`))).toEqual([403, 'licence_suspended']);
+      expect(answer(await fd.get(`/stays/${guest.stayId}/folio`))).toEqual([403, 'licence_suspended']);
     });
 
     // Mutations: business_day.close leaving SUSPENDED_STILL_ALLOWED (the close answers licence_suspended and no night is

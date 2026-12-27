@@ -12,6 +12,11 @@ i `receptionist` (`housekeeping` dobija 403 `forbidden_role`). Spisak ruta sa mo
 | `POST /stays/:id/change-dates` | `reservation.update` | 403 `safe_mode_blocked` |
 | `POST /stays/:id/move-unit` | `reservation.update` | 403 `safe_mode_blocked` |
 
+Pod suspendovanom ili otkazanom pretplatom i pod opozivom instalacije tabla dana vraća samo goste u kući (`departures`,
+`inHouse`), a `arrivals` i `overdueArrivals` su prazni (odluka vlasnika 2026-12-27, „Recepcija sme da vidi goste radi
+odjave"; `docs/contracts/admin-panel.md`). Ključ za automatizaciju tada dobija 403 kao i pre. Promena datuma i
+premeštanje ostaju zaključani.
+
 ## Odluke kako su implementirane
 
 **R1: ko menja šta.** `change-dates` menja dolazak i odlazak boravka koji se očekuje, a boravku u kući samo odlazak

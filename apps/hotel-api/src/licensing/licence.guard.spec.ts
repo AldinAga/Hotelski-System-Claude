@@ -4,8 +4,8 @@ import type { LicenseEvaluation, LicensePayload } from '@platform/licensing';
 import { DomainError } from '../common/domain-error';
 import { LicenceGuard } from './licence.guard';
 import type { LicenceService } from './licence.service';
-import { LicensedAction, Unlicensed } from './licensed-action';
-import { SAFE_MODE_ALLOWED, SUSPENDED_STILL_ALLOWED } from './safe-mode';
+import { InHouseRead, LicensedAction, Unlicensed } from './licensed-action';
+import { SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 // Routes as a controller would declare them.
 class Reservations {
@@ -28,6 +28,22 @@ class Reservations {
 class InHouse {
   @LicensedAction('hotel.core', 'stay.check_out')
   checkOut(): void {}
+}
+
+// The reads a front desk makes before a check-out, marked as the real routes are (GET /reservations/:id, the folio).
+class Desk {
+  @InHouseRead()
+  @LicensedAction('hotel.core', 'reservation.view')
+  reservation(): void {}
+
+  @InHouseRead()
+  @LicensedAction('hotel.folio', 'folio.view')
+  folio(): void {}
+
+  // Marked, but its action is not one the owner opened: stays locked.
+  @InHouseRead()
+  @LicensedAction('hotel.core', 'guest.view')
+  guests(): void {}
 }
 
 // The cleaners controller: the class action is cleaner.manage, rotate and deactivate override it.
@@ -155,6 +171,90 @@ describe('LicenceGuard', () => {
     const hardLock: LicenseEvaluation = { state: 'EXPIRED', payload: payload({ expiry_mode: 'hard_lock' }), memory };
     expect(decide(hardLock, InHouse, 'checkOut', true)).toBe('expired_hard_lock');
     expect(decide(valid, Reservations, 'view', false)).toBe('allow');
+  });
+
+  // Owner decision 2026-12-27 ("Recepcija sme da vidi goste radi odjave"): under a suspension or revocation a marked
+  // read (@InHouseRead) with an action in SUSPENDED_IN_HOUSE_READ passes for a session, and the request carries the
+  // refusal the handler gives for anything not in the house (InHouseGate). The in-house filter itself is e2e
+  // (suspended-checkout-flow.e2e-spec.ts).
+  describe('in-house reads under a suspension or revocation', () => {
+    /** The guard's answer for one request object (it may be written to). */
+    function pass(evaluation: LicenseEvaluation, cls: new () => object, method: string, req: Record<string, unknown>, revoked = false): string {
+      const handler = (cls.prototype as Record<string, () => void>)[method];
+      const ctx = new ExecutionContextHost([req, {}], cls as never, handler);
+      ctx.setType('http');
+      try {
+        guardFor(evaluation, revoked).canActivate(ctx);
+        return 'allow';
+      } catch (err) {
+        if (err instanceof DomainError && err.status === 403) return err.code;
+        throw err;
+      }
+    }
+    const session = () => ({ user: { id: 'u1', role: 'receptionist' } });
+    const suspendedIn = (expiry_mode: 'safe_mode' | 'hard_lock'): LicenseEvaluation => ({
+      state: 'EXPIRED',
+      payload: payload({ subscription_status: 'suspended', expiry_mode, modules: ['hotel.core', 'hotel.folio'] }),
+      memory,
+    });
+    const validWithFolio: LicenseEvaluation = { state: 'VALID', payload: payload({ modules: ['hotel.core', 'hotel.folio'] }), memory };
+
+    // Mutation: drop the @InHouseRead branch from the guard (the two reads answer licence_suspended / licence_revoked),
+    // or set licenceInHouseOnly without the lock code (the toEqual on the request fails).
+    it('a session passes the marked reads and the request names the lock; suspended and revoked', () => {
+      for (const method of ['reservation', 'folio']) {
+        const req: Record<string, unknown> = session();
+        expect(pass(suspendedIn('safe_mode'), Desk, method, req)).toBe('allow');
+        expect(req.licenceInHouseOnly).toEqual({
+          code: 'licence_suspended',
+          module: method === 'folio' ? 'hotel.folio' : 'hotel.core',
+          action: method === 'folio' ? 'folio.view' : 'reservation.view',
+        });
+        const revokedReq: Record<string, unknown> = session();
+        expect(pass(validWithFolio, Desk, method, revokedReq, true)).toBe('allow');
+        expect(revokedReq.licenceInHouseOnly).toMatchObject({ code: 'licence_revoked' });
+      }
+    });
+
+    // Mutation: drop the req.apiKey or the signed-in condition (a key or an anonymous call passes), the
+    // SUSPENDED_IN_HOUSE_READ check (the marked guest.view passes), or the marker check (the unmarked view passes).
+    it('an automation key, a call without a session, an unmarked read and a marked read of another action stay locked', () => {
+      const evaluation = suspendedIn('safe_mode');
+      const key: Record<string, unknown> = { ...session(), apiKey: { id: 'k1', scope: 'read', keyPrefix: 'abcd1234' } };
+      expect(pass(evaluation, Desk, 'reservation', key)).toBe('licence_suspended');
+      expect(key.licenceInHouseOnly).toBeUndefined();
+      expect(pass(validWithFolio, Desk, 'folio', { ...key }, true)).toBe('licence_revoked');
+      expect(pass(evaluation, Desk, 'reservation', {})).toBe('licence_suspended');
+      expect(pass(evaluation, Reservations, 'view', session())).toBe('licence_suspended');
+      expect(pass(evaluation, Desk, 'guests', session())).toBe('licence_suspended');
+    });
+
+    // Mutation: return before the resolver for a marked read (hard_lock would let it through).
+    it('hard_lock still locks them (expired_hard_lock), as it locks check-out', () => {
+      expect(pass(suspendedIn('hard_lock'), Desk, 'reservation', session())).toBe('expired_hard_lock');
+      expect(pass(suspendedIn('hard_lock'), Desk, 'folio', session())).toBe('expired_hard_lock');
+    });
+
+    // Mutation: set licenceInHouseOnly outside the `lock !== null` branch (a VALID or merely expired licence would
+    // mark the request and InHouseGate would hide every guest not in the house).
+    it('without a lock nothing is marked: a valid licence and a real expiry in safe mode read as before', () => {
+      const valid: Record<string, unknown> = session();
+      expect(pass(validWithFolio, Desk, 'reservation', valid)).toBe('allow');
+      expect(valid.licenceInHouseOnly).toBeUndefined();
+      const expired: Record<string, unknown> = session();
+      expect(pass({ state: 'EXPIRED', payload: payload({ modules: ['hotel.core', 'hotel.folio'] }), memory }, Desk, 'folio', expired)).toBe('allow');
+      expect(expired.licenceInHouseOnly).toBeUndefined();
+    });
+
+    // Mutation: add any action to SUSPENDED_IN_HOUSE_READ (e.g. guest.view, calendar.view, business_day.view), or move
+    // one of the two into SUSPENDED_STILL_ALLOWED (then hard_lock and keys would no longer lock it as above).
+    it('SUSPENDED_IN_HOUSE_READ is the reservation and folio reads only, inside SAFE_MODE_ALLOWED and apart from SUSPENDED_STILL_ALLOWED', () => {
+      expect([...SUSPENDED_IN_HOUSE_READ].sort()).toEqual(['folio.view', 'reservation.view']);
+      for (const action of SUSPENDED_IN_HOUSE_READ) {
+        expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
+        expect(SUSPENDED_STILL_ALLOWED.has(action)).toBe(false);
+      }
+    });
   });
 
   it('an ordinary expiry and past_due are not a suspension: reading stays in safe mode', () => {

@@ -571,6 +571,26 @@ describe('ReservationDetail: licence modes on the stay actions', () => {
     expect(screen.getByRole('button', { name: 'Odjavi gosta' })).toBeEnabled();
   });
 
+  // Owner decision 2026-12-27: under a suspension the API answers GET /reservations/:id for a guest in the house, while
+  // the unit lists and the business day stay locked. The page must still offer the check-out.
+  // Mutation: drop the .catch on /unit-types or /units in ReservationDetail.load (the page shows only the error and no
+  // Odjavi gosta), or show "Jedinica nije dodeljena" for a stay whose unit name is unknown (the second expect fails).
+  it('suspended, guest in the house: the unit lists are locked, Odjavi gosta is still offered and no unit is invented', async () => {
+    mockFetch(
+      routes('EXPIRED', {
+        'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'EXPIRED', subscriptionStatus: 'suspended' } },
+        [`GET /api/reservations/${RES}`]: { body: { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], status: 'in_house', unitId: 'u1' }] } },
+        'GET /api/unit-types': apiError(403, 'licence_suspended'),
+        'GET /api/units': apiError(403, 'licence_suspended'),
+        'GET /api/business-day': apiError(403, 'licence_suspended'),
+      }),
+    );
+    render(<ReservationDetail id={RES} />);
+    expect(await screen.findByRole('button', { name: 'Odjavi gosta' })).toBeEnabled();
+    const stay = screen.getByRole('listitem', { name: 'Boravak 28.10.2026 – 3.11.2026' });
+    expect(stay).not.toHaveTextContent('Jedinica nije dodeljena');
+  });
+
   it('EXPIRED (safe mode): Prijavi gosta is disabled', async () => {
     mockFetch(routes('EXPIRED'));
     render(<ReservationDetail id={RES} />);
