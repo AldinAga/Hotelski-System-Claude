@@ -1,6 +1,7 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
+import { refuseKeyFields } from '../auth/api-key-fields';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { MAINTENANCE_MODULE, MaintenanceService, type IssueView } from './maintenance.service';
@@ -18,6 +19,7 @@ export class MaintenanceController {
   }
 
   @Post()
+  @AllowApiKey()
   @LicensedAction(MAINTENANCE_MODULE, 'maint.manage')
   @Roles('owner', 'manager', 'receptionist', 'housekeeping')
   async create(@CurrentUser() user: AuthUser, @Body() body: unknown, @Res() res: Response): Promise<void> {
@@ -26,10 +28,13 @@ export class MaintenanceController {
   }
 
   @Post(':id/status')
+  @AllowApiKey()
   @HttpCode(200)
   @LicensedAction(MAINTENANCE_MODULE, 'maint.manage')
   @Roles('owner', 'manager')
-  setStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<IssueView> {
+  setStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: AuthRequest): Promise<IssueView> {
+    // `resolved` also removes the unit's block, which a person may have made: closed to a key (open and in_progress work).
+    if (typeof body === 'object' && body !== null && (body as { status?: unknown }).status === 'resolved') refuseKeyFields(req, body, ['status']);
     return this.maintenance.setStatus(id, body, user);
   }
 }

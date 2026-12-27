@@ -1,5 +1,5 @@
 import { Body, Controller, Param, Post } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import type { BookResult } from '../reservations/reservations.service';
@@ -13,6 +13,7 @@ export class IcalConvertController {
 
   /** `{ holder, adults, children?, ratePlanId, note? }`; 201 `{ reservationId, number }`, the same again for a converted event. */
   @Post(':feedId/:key/convert')
+  @AllowApiKey()
   @Roles('owner', 'manager', 'receptionist')
   @LicensedAction(ICAL_MODULE, 'ical.convert')
   run(

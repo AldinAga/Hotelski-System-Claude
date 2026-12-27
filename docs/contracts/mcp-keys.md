@@ -1,7 +1,7 @@
 # Ključevi za automatizaciju (MCP)
 
 Vlasnik objekta pravi ključ kojim MCP server (ili druga skripta) čita podatke hotela bez prijave u recepciju, a ključ
-`write` menja i rute talasa 1 (ispod).
+`write` menja i rute talasa 1 i 2 (ispod).
 Ugovor važi za `apps/hotel-api`. Uzor je POS-ov dizajn MCP ključeva, prilagođen hotelu: jedna instalacija ima
 jedan objekat (`property`), a uloge su `owner`, `manager`, `receptionist` i `housekeeping`.
 
@@ -81,8 +81,8 @@ rutu. Nova ruta pada u testu dok ne dobije red. Kategorije:
 - **rejected (X):** `@RejectApiKey`, 403 za oba opsega, svaki metod.
 - **write-closed (W):** menja podatke, nema `@AllowApiKey`. `read` dobija `api_key_read_only`, `write`
   `api_key_write_closed`.
-- **write-open (A):** menja podatke i ima `@AllowApiKey` (talas 1, ispod). `read` dobija `api_key_read_only`,
-  `write` stiže do rute kao vlasnik. Spisak je u testu tačno pinovan (`WAVE_1`).
+- **write-open (A):** menja podatke i ima `@AllowApiKey` (talas 1 i 2, ispod). `read` dobija `api_key_read_only`,
+  `write` stiže do rute kao vlasnik. Spisak je u testu tačno pinovan (`WAVE_1` i `WAVE_2`).
 
 Ruta za audit log ne postoji (test to drži); kad nastane, ide u rejected.
 
@@ -165,24 +165,20 @@ TOTP tajnu, token čistačice, akreditiv kase, token sesije).
 
 Zatvoreno dok se ruta ne označi `@AllowApiKey`. Razlog je isti za sve: menja podatke. Nefiskalni računi
 (`POST /stays/:id/folio/documents`) i zatvaranje dana (`POST /business-day/close`) su ovde, a ne u rejected: ne
-izdaju trajan pristup ni fiskalni dokument, pa je njihovo otvaranje odluka talasa 2.
+izdaju trajan pristup ni fiskalni dokument, pa je njihovo otvaranje odluka kasnijeg talasa (novac, talas 3).
 
 | Metod | Ruta |
 |---|---|
-| POST | `/booking-requests/:id/confirm`, `/booking-requests/:id/offer-alternative`, `/booking-requests/:id/decline` |
 | POST | `/business-day/close` |
-| POST, PUT | `/companies`, `/companies/:id`, `/companies/:id/deactivate` |
 | POST | `/stays/:id/folio/charges`, `/folio-lines/:id/reverse`, `/stays/:id/folio/payments`, `/stays/:id/folio/refunds`, `/payments/:id/void`, `/stays/:id/folio/documents` |
 | POST, PUT, DELETE | `/gallery/photos`, `/gallery/photos/:id`, `/gallery/categories`, `/gallery/categories/:id`, `/gallery/order` |
 | POST, PUT | `/reservations/:id/online-checkin/apply`, `/settings/portal` |
 | POST, DELETE | `/guests` (POST), `/stays/:id/guests`, `/stays/:id/guests/:guestId`, `/stays/:id/guests/:guestId/primary` |
-| POST | `/housekeeping/tasks`, `/housekeeping/tasks/:id/assign`, `/housekeeping/tasks/:id/done` |
 | POST | `/public/cleaning/:token/tasks/:id/done` (javna; ključ je ipak zatvara) |
 | PUT | `/hub/online-plan` |
-| POST, PATCH, DELETE | `/ical/conflicts/:id/resolve`, `/ical/events/:feedId/:key/convert`, `/ical/feeds/:id` (PATCH, DELETE), `/ical/feeds/:id/refresh` |
-| POST, DELETE | `/units/:unitId/blocks`, `/units/:unitId/blocks/:blockId` |
+| PATCH, DELETE | `/ical/feeds/:id` |
+| DELETE | `/units/:unitId/blocks/:blockId` (brisanje, čeka opseg `sensitive`) |
 | POST | `/messages/:id/resend` |
-| POST | `/maintenance/issues`, `/maintenance/issues/:id/status` |
 | POST | `/pos/charges`, `/pos/charges/:key/void` (javne; ključ je ipak zatvara) |
 | POST | `/reservations/quote` (samo računa cenu, ali je POST), `/reservations/:id/company` |
 | POST | `/stays/:id/assign-unit`, `/stays/:id/move-unit`, `/stays/:id/change-dates`, `/stays/:id/check-in`, `/stays/:id/check-out` |
@@ -210,6 +206,29 @@ vlasnik (istek, suspenzija i opoziv instalacije daju isti odgovor; test to prove
 | sadržaj sajta | PUT | `/site/pages/:id` | `hotel.website` `site.edit` |
 | sadržaj sajta | PUT | `/site/pages/:id/blocks` | `hotel.website` `site.edit` |
 
+### Write-open (talas 2, bez novca)
+
+Isto pravilo kao za talas 1: samo ključ `write`, isti `@Roles` i isti `LicenceGuard` kao vlasnik (istek, suspenzija i
+opoziv daju isti odgovor; test petlja po svakoj ruti sa `A`). Spisak je u testu pinovan (`WAVE_2`), 15 ruta.
+
+| Grupa | Metod | Ruta | Licenca |
+|---|---|---|---|
+| domaćinstvo | POST | `/housekeeping/tasks` | `hotel.housekeeping` `hk.update` |
+| domaćinstvo | POST | `/housekeeping/tasks/:id/assign` | `hotel.housekeeping` `cleaner.manage` |
+| domaćinstvo | POST | `/housekeeping/tasks/:id/done` | `hotel.housekeeping` `hk.update` |
+| održavanje | POST | `/maintenance/issues` | `hotel.maintenance` `maint.manage` |
+| održavanje | POST | `/maintenance/issues/:id/status` | `hotel.maintenance` `maint.manage` |
+| blokade jedinica | POST | `/units/:unitId/blocks` (ne i `DELETE`) | `hotel.core` `unit.manage` |
+| zahtevi za rezervaciju | POST | `/booking-requests/:id/confirm` (ključ samo sa `guarantee: pay_at_hotel`; šalje e-poruku gostu, admin-mcp je uvek traži uz potvrdu) | `hotel.booking_engine` `request.decide` |
+| zahtevi za rezervaciju | POST | `/booking-requests/:id/offer-alternative` (šalje e-poruku gostu, admin-mcp je uvek traži uz potvrdu) | `hotel.booking_engine` `request.decide` |
+| zahtevi za rezervaciju | POST | `/booking-requests/:id/decline` (šalje e-poruku gostu, admin-mcp je uvek traži uz potvrdu) | `hotel.booking_engine` `request.decide` |
+| firme | POST | `/companies` (bez `sefEnabled` i `paymentTermsDays`) | `hotel.b2b` `company.manage` |
+| firme | PUT | `/companies/:id` (bez `sefEnabled` i `paymentTermsDays`; ostaju kakvi su) | `hotel.b2b` `company.manage` |
+| firme | POST | `/companies/:id/deactivate` | `hotel.b2b` `company.manage` |
+| iCal | POST | `/ical/conflicts/:id/resolve` | `hotel.channels` `ical.convert` |
+| iCal | POST | `/ical/events/:feedId/:key/convert` | `hotel.channels` `ical.convert` |
+| iCal | POST | `/ical/feeds/:id/refresh` | `hotel.channels` `ical.refresh` |
+
 ## Šta ključ nikad ne može
 
 Ne menja e-adresu ni nalog, ne pravi vlasnika, ne dira vlasnički nalog, licencu, pretplatu, module, instalaciju,
@@ -232,7 +251,7 @@ Ostale uloge koje otvore adresu dobijaju rečenicu da ključeve vidi samo vlasni
 Lista pokazuje ime, opseg, `mk_` i prefiks, rok, poslednju upotrebu i stanje (aktivan, istekao, opozvan). Opoziv
 traži potvrdu sa imenom ključa i napomenom da se ne može poništiti, pa šalje `DELETE` i ponovo čita listu. Forma
 „Novi ključ“ šalje ime, opseg i rok (1–365 dana, podrazumevano 90). Opis opsega „Pisanje“ nabraja otvorene stavke
-talasa 1 i zatvorene radnje iz ovog dokumenta, uz to da ključ može da isključi sobu, tip sobe i cenovnik
+talasa 1 i 2 i zatvorene radnje iz ovog dokumenta, uz to da ključ može da isključi sobu, tip sobe i cenovnik
 (`active: false`) i da pravljenje i otkaz rezervacije šalju gostu e-poruku (potvrda ili otkaz iz izlaznog
 sandučeta). Izmena tog spiska ide zajedno sa izmenom ovog dokumenta (test ekrana drži oba spiska doslovno). U
 `safe_mode` pravljenje je odbijeno porukom licence, a lista i opoziv rade.
@@ -266,9 +285,12 @@ kontroler zove pre usluge.
 | `PATCH /rate-plans/:id` | `board` | POS veza čita pansion uživo za već prijavljene goste, pa izmena menja šta kasa naplaćuje |
 | `PATCH /guests/:id` | `email` | na tu adresu idu potvrde, linkovi za plaćanje i pozivnice za portal |
 | `PATCH /guests/:id` | `sex`, `birthDate`, `citizenship`, `documentType`, `documentNumber`, `address` | lični podaci za e-Turistu (`docs/contracts/eturista.md`) |
+| `POST /booking-requests/:id/confirm` | `guarantee` osim vrednosti `pay_at_hotel` (talas 2) | `card_link` i `bank_transfer` vode ka plaćanju |
+| `POST /maintenance/issues/:id/status` | `status: resolved` (talas 2) | `resolved` skida i blokadu jedinice koju je možda napravila osoba; `open` i `in_progress` rade |
+| `POST /companies`, `PUT /companies/:id` | `sefEnabled`, `paymentTermsDays` (talas 2) | podešavanja faktura i SEF-a; `PUT` ključa ih ne dira |
 
-Polja `email`, `companyId`, `guarantee` i `board` idu u talas 2. Polja za e-Turistu ostaju zatvorena ključu i u
-talasu 2.
+Polja `email`, `companyId`, `guarantee` i `board` ostaju zatvorena i u talasu 2 (idu uz novac, talas 3). Polja za
+e-Turistu ostaju zatvorena ključu i dalje.
 
 **Lični podaci gosta se ne čitaju ključem.** Odgovor sa gostom (`GET /guests`, gosti boravka u
 `GET /reservations/:id`, odgovor na `PATCH /guests/:id`) ključu nikad ne nosi polja za e-Turistu
@@ -286,7 +308,8 @@ Namerno zatvoreno u ovom talasu (u nedoumici zatvoreno):
 - `POST /reservations/:id/company`: firma na rezervaciji vezana je za plaćanje na račun firme i fakturu;
 - `POST /stays/:id/change-dates`, `/assign-unit`, `/move-unit`: menjaju boravak, noći, zaduženja i linkove za plaćanje;
 - `POST /guests` i gosti na boravku (`/stays/:id/guests…`): zadatak traži samo izmenu postojećeg gosta;
-- zadaci čišćenja (`/housekeeping/tasks…`), blokade jedinica, `PUT /hub/online-plan` i zahtevi za rezervaciju.
+- `PUT /hub/online-plan`;
+- zadaci čišćenja, blokade jedinica i zahtevi za rezervaciju su ovde bili zatvoreni; otvoreni su u talasu 2 (ispod).
 
 **Audit oznaka.** `audit_log` ima dve nove kolone (migracija `0038_mcp_write_wave1.sql`): `via` (`'mcp'` ili NULL)
 i `api_key_prefix` (8 znakova posle `mk_`), uvek zajedno (CHECK). `configureHttp` pokreće svaki zahtev u
@@ -304,7 +327,39 @@ redove drugog objekta (test: 404 i red nepromenjen). Obrnut slučaj, ključ drug
 ne postoji zbog indeksa `property_singleton`; kad instalacija dobije više objekata, usluge moraju da čitaju objekat
 iz `req.user`.
 
-## Talas 2 (nije sada)
+## Talas 2 (bez novca)
+
+Ključ `write` sme dodatnih 15 ruta iz druge tabele „Write-open“: domaćinstvo (zadatak, dodela čistačici, završetak),
+održavanje (kvar i status), pravljenje blokade jedinice, odluke o zahtevima za rezervaciju, firme (pravljenje, izmena,
+deaktivacija; bez faktura) i iCal razrešenje (zatvaranje sukoba, pretvaranje u rezervaciju, osvežavanje kanala). Svaka
+nosi `@AllowApiKey`, `@Roles` i licencna radnja su nepromenjeni, a audit nosi isti pečat kao u talasu 1 (`via = 'mcp'`
+i prefiks; isti mehanizam, bez nove migracije). Test drži tačan spisak (`WAVE_2`), po grupi s tačnim redovima i
+pečatom, i negativnu kontrolu za susede.
+
+Šta ključ pri tome ne dobija:
+
+- brisanje blokade (`DELETE /units/:unitId/blocks/:blockId`) i izmena ili brisanje iCal kanala (`PATCH`, `DELETE
+  /ical/feeds/:id`): čekaju opseg `sensitive`;
+- sve što je novac ili dokument: folio, uplate, povraćaji, nefiskalni računi, faktura firmi, prijava i odjava,
+  dodela i premeštanje jedinice, promena datuma, zatvaranje dana, POS rute i javne rute (`/public/cleaning/…`);
+- sve što je već `@RejectApiKey` (iCal token, linkovi čistačica, POS kasa, SEF…).
+
+Posebne napomene:
+
+- `confirm` zahtevu traži polje `guarantee`. Ključ sme samo `pay_at_hotel`: `card_link` i `bank_transfer` su 403
+  `api_key_field_closed` (`details.field = guarantee`), isti kod kao na `POST /reservations`, pre nego što se zahtev
+  potraži. Sesija sme sve vrednosti koje je vlasnik dozvolio.
+- `confirm`, `offer-alternative` i `decline` šalju e-poruku gostu (izlazno sanduče). Ostaju otvoreni, a admin-mcp ih
+  uvek traži uz potvrdu.
+- `POST /ical/events/:feedId/:key/convert` pravi rezervaciju iz `holder`, `adults`, `children`, `ratePlanId` i
+  `note`; firma i garancija se ne čitaju iz tela, pa ne postoji put do plaćanja na račun firme. Poruka gostu se ne
+  šalje (kanal je već potvrdio boravak).
+- `sefEnabled` i `paymentTermsDays` na `POST /companies` i `PUT /companies/:id` ključ ne sme da pošalje (403
+  `api_key_field_closed`, polje je i `null` dovoljno). `POST` bez njih uzima podrazumevane vrednosti nove firme.
+  `PUT` je pun opis, pa za ključ servis zadrži postojeće vrednosti ta dva polja (ne postaju `false` i 15); sesija
+  se ponaša kao pre.
+
+## Talas 3 (nije sada)
 
 Ostaje zatvoreno dok vlasnik ne odobri posebno, svaku rutu uz test: folio stavke i storno
 (`/stays/:id/folio/charges`, `/folio-lines/:id/reverse`), uplate i poništavanje uplata (`/stays/:id/folio/payments`,

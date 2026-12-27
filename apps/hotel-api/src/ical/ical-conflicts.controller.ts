@@ -1,5 +1,5 @@
 import { Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { CurrentUser, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { IcalConflictsService, type IcalConflictView } from './ical-conflicts.service';
@@ -22,6 +22,7 @@ export class IcalConflictsController {
 
   /** Only cancelled_on_channel: 204; 409 ical_conflict_automatic for the kinds the sync closes itself. */
   @Post(':id/resolve')
+  @AllowApiKey()
   @HttpCode(204)
   @Roles('owner', 'manager', 'receptionist')
   @LicensedAction(ICAL_MODULE, 'ical.convert')

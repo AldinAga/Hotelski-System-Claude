@@ -1,6 +1,6 @@
 /**
  * Automation keys (MCP) of the owner: the shapes of /mcp-keys and the one source of the scope texts.
- * What each scope may do follows docs/contracts/mcp-keys.md ("Talas 1", "Polja zatvorena ključu").
+ * What each scope may do follows docs/contracts/mcp-keys.md ("Talas 1", "Talas 2", "Polja zatvorena ključu").
  */
 
 export type McpKeyScope = 'read' | 'write';
@@ -58,7 +58,7 @@ export const SCOPE_LABEL: Record<McpKeyScope, string> = {
 export const READ_TEXT = 'Ključ sme samo da čita podatke koje vidi vlasnik, osim šifara, tokena i licence. Ne može ništa da promeni.';
 
 /**
- * Wave 1: what a write key may change (the 14 routes of "Write-open" and the fields closed on them). Switching off
+ * Waves 1 and 2: what a write key may change (the 29 routes of both "Write-open" tables and the fields closed on them). Switching off
  * is PATCH units, unit-types and rate-plans with active: false; a booking or a cancel queues the guest's e-mail.
  */
 export const WRITE_OPEN: readonly string[] = [
@@ -68,6 +68,11 @@ export const WRITE_OPEN: readonly string[] = [
   'pravljenje i otkazivanje rezervacije, bez firme i garancije; gost tada dobija e-poruku sa potvrdom ili otkazom',
   'osnovne podatke gosta, bez e-adrese',
   'sadržaj sajta (stranice i blokovi), bez objave',
+  'zadatke čišćenja i kvarove (pravljenje, dodela čistačici, završetak, status)',
+  'blokade jedinica (pravljenje, bez brisanja)',
+  'zahteve za rezervaciju (potvrda samo uz plaćanje u objektu, ponuda druge opcije, odbijanje; gost dobija e-poruku)',
+  'firme (pravljenje, izmena i deaktivacija), bez faktura, SEF podešavanja i rokova plaćanja',
+  'razrešavanje iCal sukoba, pretvaranje iCal blokade u rezervaciju i osvežavanje kanala',
 ];
 
 /** What a write key may not do, in the owner's words (write-closed, rejected and "Šta ključ nikad ne može"). */

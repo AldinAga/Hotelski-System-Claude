@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
-import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { LicensedAction } from '../licensing/licensed-action';
 import { ICAL_MODULE, IcalFeedsService, type IcalFeedView } from './ical-feeds.service';
@@ -48,6 +48,7 @@ export class IcalFeedsController {
 
   /** Pull now (the front desk too). 429 ical_refresh_too_soon, 409 ical_pull_in_progress; 403 licence_expired_refresh from the service; not in safe mode (owner decision 20.12.2026). */
   @Post(':id/refresh')
+  @AllowApiKey()
   @HttpCode(200)
   @Roles('owner', 'manager', 'receptionist')
   @LicensedAction(ICAL_MODULE, 'ical.refresh')

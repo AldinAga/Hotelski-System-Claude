@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
-import { CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
+import { AllowApiKey, CurrentUser, RejectApiKey, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody, requireText } from '../common/input';
 import { LicensedAction } from '../licensing/licensed-action';
@@ -51,7 +51,9 @@ export class CleanersController {
     return this.cleaners.deactivate(id, user);
   }
 
+  // Assigning an open task to a cleaner changes no link or token (wave 2, docs/contracts/mcp-keys.md).
   @Post('housekeeping/tasks/:id/assign')
+  @AllowApiKey()
   @HttpCode(200)
   assign(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown) {
     const cleanerId = asBody(body).cleanerId;

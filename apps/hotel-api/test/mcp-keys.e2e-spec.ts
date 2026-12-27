@@ -1,8 +1,16 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
+import type { RequestOptions } from 'node:https';
+import { Readable } from 'node:stream';
+import type { RequestNew } from '@hotel/hub-protocol';
 import { Controller, Get, Logger, Post, Req } from '@nestjs/common';
 import request from 'supertest';
 import { AllowApiKey, API_KEY_READ_METHODS, type AuthRequest } from '../src/auth/auth.guard';
 import { McpKeysService } from '../src/auth/mcp-keys.service';
+import { DB, type Db } from '../src/db/tokens';
+import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
+import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
 import { SessionsService } from '../src/auth/sessions.service';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LicensedAction } from '../src/licensing/licensed-action';
@@ -13,7 +21,7 @@ import { discoverRoutes, type RouteInfo } from './routes';
 // Automation keys (MCP), docs/contracts/mcp-keys.md. The key is "Authorization: Bearer mk_<43>"; it acts as the
 // owner who made it, inside the key's property, and only while that user is an active owner. Every route of the
 // application is classified below by hand (R read-ok, X rejected for any key, W closed to keys because it writes,
-// A a write open to a write key: wave 1, @AllowApiKey); the classification is compared with the decorators the running
+// A a write open to a write key: waves 1 and 2, @AllowApiKey); the classification is compared with the decorators the running
 // app carries, then each class is called with a real read key and a real write key. A new route fails the first tests
 // until it gets a row.
 //
@@ -41,6 +49,28 @@ const WAVE_1 = [
   'PUT /units/:id/cleanliness',
 ];
 
+/** Wave 2 (no money): housekeeping, maintenance, unit blocks, booking requests, companies, iCal resolving. */
+const WAVE_2 = [
+  'POST /booking-requests/:id/confirm',
+  'POST /booking-requests/:id/decline',
+  'POST /booking-requests/:id/offer-alternative',
+  'POST /companies',
+  'POST /companies/:id/deactivate',
+  'POST /housekeeping/tasks',
+  'POST /housekeeping/tasks/:id/assign',
+  'POST /housekeeping/tasks/:id/done',
+  'POST /ical/conflicts/:id/resolve',
+  'POST /ical/events/:feedId/:key/convert',
+  'POST /ical/feeds/:id/refresh',
+  'POST /maintenance/issues',
+  'POST /maintenance/issues/:id/status',
+  'POST /units/:unitId/blocks',
+  'PUT /companies/:id',
+];
+
+/** Every production route a write key may change. */
+const OPEN = [...WAVE_1, ...WAVE_2];
+
 const TABLE_TEXT = `
 R GET /health
 X GET /auth/config
@@ -62,9 +92,9 @@ X GET /mcp-keys
 X DELETE /mcp-keys/:id
 R GET /booking-requests
 R GET /booking-requests/count
-W POST /booking-requests/:id/confirm
-W POST /booking-requests/:id/offer-alternative
-W POST /booking-requests/:id/decline
+A POST /booking-requests/:id/confirm
+A POST /booking-requests/:id/offer-alternative
+A POST /booking-requests/:id/decline
 R GET /settings/online
 X PUT /settings/online
 X POST /settings/online/rotate-key
@@ -78,9 +108,9 @@ R GET /calendar
 R GET /front-desk/board
 R GET /companies
 R GET /companies/:id
-W POST /companies
-W PUT /companies/:id
-W POST /companies/:id/deactivate
+A POST /companies
+A PUT /companies/:id
+A POST /companies/:id/deactivate
 X POST /stays/:id/folio/company-invoice
 R GET /stays/:id/folio
 W POST /stays/:id/folio/charges
@@ -115,34 +145,34 @@ X POST /cleaners
 R GET /cleaners
 X POST /cleaners/:id/rotate
 X POST /cleaners/:id/deactivate
-W POST /housekeeping/tasks/:id/assign
+A POST /housekeeping/tasks/:id/assign
 R GET /housekeeping/board
 A PUT /units/:id/cleanliness
-W POST /housekeeping/tasks
-W POST /housekeeping/tasks/:id/done
+A POST /housekeeping/tasks
+A POST /housekeeping/tasks/:id/done
 R GET /public/cleaning/:token
 W POST /public/cleaning/:token/tasks/:id/done
 X POST /hub/pair
 R GET /hub/status
 W PUT /hub/online-plan
 R GET /ical/conflicts
-W POST /ical/conflicts/:id/resolve
-W POST /ical/events/:feedId/:key/convert
+A POST /ical/conflicts/:id/resolve
+A POST /ical/events/:feedId/:key/convert
 R GET /ical/feeds
 X POST /ical/feeds
 W PATCH /ical/feeds/:id
 W DELETE /ical/feeds/:id
-W POST /ical/feeds/:id/refresh
+A POST /ical/feeds/:id/refresh
 X POST /ical/feeds/:id/rotate
-W POST /units/:unitId/blocks
+A POST /units/:unitId/blocks
 W DELETE /units/:unitId/blocks/:blockId
 R GET /legal-profile
 X PUT /legal-profile
 R GET /reservations/:id/messages
 W POST /messages/:id/resend
 R GET /maintenance/issues
-W POST /maintenance/issues
-W POST /maintenance/issues/:id/status
+A POST /maintenance/issues
+A POST /maintenance/issues/:id/status
 R GET /reservations/:id/card-links
 X POST /reservations/:id/card-link
 R GET /pos/in-house
@@ -350,8 +380,8 @@ describe('automation keys (MCP) (e2e)', () => {
       const count = (c: KeyClass) => [...TABLE.values()].filter((v) => v === c).length;
       expect(count('R')).toBeGreaterThanOrEqual(45);
       expect(count('X')).toBeGreaterThanOrEqual(30);
-      expect(count('W')).toBeGreaterThanOrEqual(50);
-      expect(count('A')).toBe(WAVE_1.length);
+      expect(count('W')).toBeGreaterThanOrEqual(35);
+      expect(count('A')).toBe(OPEN.length);
     });
 
     // A route added without a row fails here, and so does a row whose route is gone.
@@ -370,30 +400,31 @@ describe('automation keys (MCP) (e2e)', () => {
       expect(disagree).toEqual([]);
     });
 
-    // Opening a route to keys is a separate, approved step (docs/contracts/mcp-keys.md); wave 1 is pinned here.
+    // Opening a route to keys is a separate, approved step (docs/contracts/mcp-keys.md); waves 1 and 2 are pinned here.
     // Mutation: put @AllowApiKey on any other production handler (e.g. POST /business-day/close), or take it off one of
-    // wave 1, and this fails naming it.
-    it('the production routes marked @AllowApiKey are exactly wave 1 (the probe is the positive control)', () => {
-      expect(served.filter((r) => r.allowApiKey).map((r) => r.key).sort()).toEqual([...WAVE_1].sort());
+    // waves 1 and 2, and this fails naming it.
+    it('the production routes marked @AllowApiKey are exactly waves 1 and 2 (the probe is the positive control)', () => {
+      expect(WAVE_1.filter((k) => WAVE_2.includes(k))).toEqual([]);
+      expect(served.filter((r) => r.allowApiKey).map((r) => r.key).sort()).toEqual([...OPEN].sort());
       const probe = discoverRoutes(fd.app).filter(isProbe);
       expect(probe.filter((r) => r.allowApiKey).map((r) => `${r.method} ${r.path}`)).toEqual(['POST /mcp-probe/allowed']);
     });
 
     // @RejectApiKey wins in AuthGuard anyway; a route carrying both is a mistake in review, so none may.
     // Mutation: add @AllowApiKey to PUT /settings/online (or any rejected route) and this fails naming it.
-    it('no route is both @RejectApiKey and @AllowApiKey, and wave 1 opens only writes', () => {
+    it('no route is both @RejectApiKey and @AllowApiKey, and waves 1 and 2 open only writes', () => {
       expect(served.filter((r) => r.rejectApiKey && r.allowApiKey).map((r) => r.key)).toEqual([]);
-      const open = served.filter((r) => WAVE_1.includes(r.key));
-      expect(open).toHaveLength(WAVE_1.length);
+      const open = served.filter((r) => OPEN.includes(r.key));
+      expect(open).toHaveLength(OPEN.length);
       expect(open.filter((r) => API_KEY_READ_METHODS.has(r.method) || r.isPublic).map((r) => r.key)).toEqual([]);
     });
 
     // A write key passes the same LicenceGuard as the owner: every open route keeps a licence module and action. (That
     // @Roles admits the owner is shown by the write-key tests of each group below, which reach the handler.)
     // Mutation: make an open route @Unlicensed or drop its @LicensedAction and this fails.
-    it('every wave 1 route carries a licence module and action', () => {
+    it('every wave 1 and wave 2 route carries a licence module and action', () => {
       const wrong = served
-        .filter((r) => WAVE_1.includes(r.key))
+        .filter((r) => OPEN.includes(r.key))
         .filter((r) => !r.annotated || r.unlicensed || !r.module || !r.action)
         .map((r) => r.key);
       expect(wrong).toEqual([]);
@@ -482,7 +513,7 @@ describe('automation keys (MCP) (e2e)', () => {
       const count = (c: KeyClass) => [...TABLE.values()].filter((v) => v === c).length;
       expect(passed).toBe(count('R') + (scope === 'write' ? count('A') : 0));
       expect(refused).toBe(served.length - passed);
-      expect(refused).toBeGreaterThanOrEqual(scope === 'write' ? 80 : 95);
+      expect(refused).toBeGreaterThanOrEqual(scope === 'write' ? 65 : 95);
     });
 
     // Positive control of the mechanism: only the marked probe write is open, and only to a write key.
@@ -1317,6 +1348,414 @@ describe('automation keys (MCP) (e2e)', () => {
     });
   });
 
+  // Wave 2 (docs/contracts/mcp-keys.md, "Talas 2"): the routes that carry no money. One test for the gate of every
+  // route, one per group with a valid body (the stored rows change, the audit row is marked), one for the neighbours.
+  describe('wave 2: housekeeping, maintenance, blocks, booking requests, companies, iCal resolving', () => {
+    let w: Created;
+    let r: Created;
+    beforeEach(async () => {
+      await fd.reset({ modules: ALL_MODULES, limits: { rooms: 20, users: 10 } });
+      w = await makeKey('write');
+      r = await makeKey('read');
+    });
+
+    function send(method: string, path: string, key: string, body: object = {}) {
+      const s = request(server());
+      const t = method === 'POST' ? s.post(path) : method === 'PUT' ? s.put(path) : method === 'PATCH' ? s.patch(path) : s.delete(path);
+      return t.set('Authorization', bearer(key)).send(body);
+    }
+    const marked = async (action: string) =>
+      fd.sql<{ via: string | null; api_key_prefix: string | null }>(`SELECT via, api_key_prefix FROM audit_log WHERE action = $1 ORDER BY id`, [action]);
+
+    // Mutation: drop @AllowApiKey from any wave 2 handler and its write-key line answers api_key_write_closed; let a read
+    // key through and its line stops being api_key_read_only.
+    it('every wave 2 route: a read key gets api_key_read_only, a write key reaches the handler (no key code, no 401, no crash)', async () => {
+      expect(WAVE_2).toHaveLength(15);
+      const wrong: string[] = [];
+      for (const route of WAVE_2) {
+        const [method, template] = route.split(' ');
+        const path = template.replace(/:[A-Za-z0-9]+/g, ZERO_UUID);
+        const asRead = await send(method, path, r.key);
+        if (asRead.status !== 403 || asRead.body.code !== 'api_key_read_only') wrong.push(`read ${route}: ${asRead.status} ${asRead.body.code}`);
+        const asWrite = await send(method, path, w.key);
+        if (asWrite.status === 401 || asWrite.status >= 500 || KEY_CODES.has(asWrite.body?.code ?? '')) wrong.push(`write ${route}: ${asWrite.status} ${asWrite.body?.code}`);
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    // Mutation: drop @AllowApiKey from POST /housekeeping/tasks, .../assign or .../done and its call answers 403.
+    it('housekeeping: a write key makes a task, gives it to a cleaner and marks it done; the rows and the audit say so', async () => {
+      const { unitIds } = await fd.pricedType('DBL', 1);
+      const cleaner = await fd.post('/cleaners', { name: 'Ana' }, fd.manager);
+      expect(cleaner.status).toBe(201);
+      const task = await send('POST', '/housekeeping/tasks', w.key, { unitId: unitIds[0], note: 'Iz ključa' });
+      expect(task.status).toBe(201);
+      expect((await send('POST', `/housekeeping/tasks/${task.body.id}/assign`, w.key, { cleanerId: cleaner.body.id })).status).toBe(200);
+      expect(await fd.sql(`SELECT cleaner_id FROM housekeeping_task WHERE id = $1`, [task.body.id])).toEqual([{ cleaner_id: cleaner.body.id }]);
+      expect((await send('POST', `/housekeeping/tasks/${task.body.id}/done`, w.key)).status).toBe(200);
+      expect(await fd.sql(`SELECT status FROM housekeeping_task WHERE id = $1`, [task.body.id])).toEqual([{ status: 'done' }]);
+      for (const action of ['housekeeping.task_created', 'housekeeping.task_assigned', 'housekeeping.task_done']) {
+        expect([action, await marked(action)]).toEqual([action, [{ via: 'mcp', api_key_prefix: w.keyPrefix }]]);
+      }
+      // Assigning issued no link: rotating the cleaner's token stays for people only.
+      expect((await send('POST', `/cleaners/${cleaner.body.id}/rotate`, w.key)).body.code).toBe('api_key_rejected');
+    });
+
+    // Mutation: drop @AllowApiKey from POST /maintenance/issues or POST /maintenance/issues/:id/status and this fails.
+    it('maintenance: a write key reports an issue and changes its status', async () => {
+      const { unitIds } = await fd.pricedType('DBL', 1);
+      const issue = await send('POST', '/maintenance/issues', w.key, { key: 'mcp-issue-00001', unitId: unitIds[0], title: 'Curi slavina', severity: 'normal' });
+      expect(issue.status).toBe(201);
+      expect((await send('POST', `/maintenance/issues/${issue.body.id}/status`, w.key, { status: 'in_progress' })).status).toBe(200);
+      expect(await fd.sql(`SELECT status FROM maintenance_issue WHERE id = $1`, [issue.body.id])).toEqual([{ status: 'in_progress' }]);
+      expect(await marked('maintenance.issue_created')).toEqual([{ via: 'mcp', api_key_prefix: w.keyPrefix }]);
+      expect(await marked('maintenance.issue_status')).toEqual([{ via: 'mcp', api_key_prefix: w.keyPrefix }]);
+    });
+
+    // Mutation: drop @AllowApiKey from POST /units/:unitId/blocks (403), or add it to the DELETE (the delete is 204 and
+    // the row is gone), and this fails.
+    it('unit blocks: a write key makes a block; deleting one stays closed and the row remains', async () => {
+      const { unitIds } = await fd.pricedType('DBL', 1);
+      const made = await send('POST', `/units/${unitIds[0]}/blocks`, w.key, { from: '2026-12-10', to: '2026-12-12', reason: 'other' });
+      expect(made.status).toBe(201);
+      expect(await fd.sql(`SELECT reason FROM unit_block WHERE id = $1`, [made.body.id])).toEqual([{ reason: 'other' }]);
+      expect(await marked('unit_block.create')).toEqual([{ via: 'mcp', api_key_prefix: w.keyPrefix }]);
+      const del = await send('DELETE', `/units/${unitIds[0]}/blocks/${made.body.id}`, w.key);
+      expect([del.status, del.body.code]).toEqual([403, 'api_key_write_closed']);
+      expect(await fd.sql(`SELECT 1 FROM unit_block WHERE id = $1`, [made.body.id])).toHaveLength(1);
+      // Positive control: the owner's session removes it.
+      expect((await fd.del(`/units/${unitIds[0]}/blocks/${made.body.id}`, fd.owner)).status).toBe(204);
+    });
+
+    // Mutation: drop @AllowApiKey from POST /companies, PUT /companies/:id or POST /companies/:id/deactivate and this fails.
+    it('companies: a write key makes, changes and deactivates a company; the row follows and the audit is marked', async () => {
+      const made = await send('POST', '/companies', w.key, { name: 'Alfa d.o.o.', pib: '100002887' });
+      expect(made.status).toBe(201);
+      expect((await send('PUT', `/companies/${made.body.id}`, w.key, { name: 'Alfa promet d.o.o.', pib: '100002887' })).status).toBe(200);
+      expect(await fd.sql(`SELECT name, active FROM company WHERE id = $1`, [made.body.id])).toEqual([{ name: 'Alfa promet d.o.o.', active: true }]);
+      expect((await send('POST', `/companies/${made.body.id}/deactivate`, w.key)).status).toBe(200);
+      expect(await fd.sql(`SELECT active FROM company WHERE id = $1`, [made.body.id])).toEqual([{ active: false }]);
+      for (const action of ['company.create', 'company.update', 'company.deactivate']) {
+        expect([action, await marked(action)]).toEqual([action, [{ via: 'mcp', api_key_prefix: w.keyPrefix }]]);
+      }
+    });
+
+    // A key confirms a booking request only with pay_at_hotel; card_link and bank_transfer are the same refusal as on
+    // POST /reservations (403 api_key_field_closed, details.field guarantee), given before the request is looked up, so
+    // an unknown id is enough to tell the refusal from the pass. A session keeps every guarantee.
+    // Mutation: drop the guarantee check in BookingRequestsController.confirm, or test only for presence of the field
+    // (pay_at_hotel refused too), and a line of this fails.
+    it('booking request confirm: a key with card_link or bank_transfer gets api_key_field_closed; pay_at_hotel reaches the request; a session is untouched', async () => {
+      const confirm = (key: string, guarantee: unknown) =>
+        send('POST', `/booking-requests/${ZERO_UUID}/confirm`, key, { key: 'mcp-confirm-0001', guarantee, ratePlanId: ZERO_UUID });
+      for (const guarantee of ['card_link', 'bank_transfer']) {
+        const res = await confirm(w.key, guarantee);
+        expect([guarantee, res.status, res.body.code, res.body.details?.field]).toEqual([guarantee, 403, 'api_key_field_closed', 'guarantee']);
+      }
+      // Same code and field as the refusal on POST /reservations.
+      const booked = await send('POST', '/reservations', w.key, { guarantee: 'card_link' });
+      expect([booked.status, booked.body.code, booked.body.details?.field]).toEqual([403, 'api_key_field_closed', 'guarantee']);
+      // pay_at_hotel passes the key rule (the unknown request is then 404, not a key refusal).
+      const ok = await confirm(w.key, 'pay_at_hotel');
+      expect([ok.status === 403, ok.body.code === 'api_key_field_closed']).toEqual([false, false]);
+      // A session sends card_link as before: not the key refusal.
+      for (const guarantee of ['card_link', 'bank_transfer']) {
+        const res = await fd.post(`/booking-requests/${ZERO_UUID}/confirm`, { key: 'mcp-confirm-0001', guarantee, ratePlanId: ZERO_UUID }, fd.owner);
+        expect([guarantee, res.body.code === 'api_key_field_closed']).toEqual([guarantee, false]);
+      }
+      expect(await fd.sql(`SELECT 1 FROM audit_log WHERE via = 'mcp' AND action LIKE 'booking_request.%'`)).toEqual([]);
+    });
+
+    // SEF and payment terms are invoice settings: a key may not send them, null included; a PUT by a key (a full
+    // description) keeps the stored values instead of resetting them to the defaults; a session sets and resets as before.
+    // Mutation: drop refuseKeyFields from CompaniesController.create or update, or a name from KEY_CLOSED_COMPANY_FIELDS,
+    // or ignore keepTerms in CompaniesService.update (sef_enabled falls to false, terms to 15), and this fails.
+    it('companies: a key may not send sefEnabled or paymentTermsDays; its PUT keeps both; a session still changes them', async () => {
+      const made = await fd.post('/companies', { name: 'Alfa d.o.o.', pib: '100002887', sefEnabled: true, paymentTermsDays: 45 }, fd.owner);
+      expect(made.status).toBe(201);
+      const id = made.body.id as string;
+      const terms = async () => (await fd.sql<{ sef_enabled: boolean; payment_terms_days: number; name: string }>(`SELECT sef_enabled, payment_terms_days, name FROM company WHERE id = $1`, [id]))[0];
+      expect(await terms()).toEqual({ sef_enabled: true, payment_terms_days: 45, name: 'Alfa d.o.o.' });
+
+      const wrong: string[] = [];
+      for (const extra of [{ sefEnabled: false }, { sefEnabled: null }, { paymentTermsDays: 0 }, { paymentTermsDays: null }, { sefEnabled: true, paymentTermsDays: 45 }]) {
+        for (const [method, path, body] of [
+          ['POST', '/companies', { name: 'Beta d.o.o.', country: 'DE', ...extra }],
+          ['PUT', `/companies/${id}`, { name: 'Alfa d.o.o.', pib: '100002887', ...extra }],
+        ] as Array<[string, string, object]>) {
+          const res = await send(method, path, w.key, body);
+          if (res.status !== 403 || res.body.code !== 'api_key_field_closed') wrong.push(`${method} ${JSON.stringify(extra)}: ${res.status} ${res.body.code}`);
+        }
+      }
+      expect(wrong).toEqual([]);
+      expect(await terms()).toEqual({ sef_enabled: true, payment_terms_days: 45, name: 'Alfa d.o.o.' });
+      expect(await fd.sql(`SELECT 1 FROM company WHERE name = 'Beta d.o.o.'`)).toEqual([]);
+
+      // A PUT by the key without those fields changes the name and leaves SEF and the terms as they were.
+      expect((await send('PUT', `/companies/${id}`, w.key, { name: 'Alfa promet d.o.o.', pib: '100002887' })).status).toBe(200);
+      expect(await terms()).toEqual({ sef_enabled: true, payment_terms_days: 45, name: 'Alfa promet d.o.o.' });
+      // A POST by the key without them takes the defaults of a new company.
+      const created = await send('POST', '/companies', w.key, { name: 'Gama d.o.o.', country: 'DE' });
+      expect(created.status).toBe(201);
+      expect(await fd.sql(`SELECT sef_enabled, payment_terms_days FROM company WHERE id = $1`, [created.body.id])).toEqual([{ sef_enabled: false, payment_terms_days: 15 }]);
+
+      // Positive control: the owner's session changes both, and a session PUT without them still resets to the defaults.
+      expect((await fd.put(`/companies/${id}`, { name: 'Alfa promet d.o.o.', pib: '100002887', sefEnabled: false, paymentTermsDays: 30 }, fd.owner)).status).toBe(200);
+      expect(await terms()).toEqual({ sef_enabled: false, payment_terms_days: 30, name: 'Alfa promet d.o.o.' });
+      expect((await fd.put(`/companies/${id}`, { name: 'Alfa promet d.o.o.', pib: '100002887' }, fd.owner)).status).toBe(200);
+      expect(await terms()).toEqual({ sef_enabled: false, payment_terms_days: 15, name: 'Alfa promet d.o.o.' });
+    });
+
+    // `resolved` also removes the unit's block, which a person may have made: closed to a key, before any change. The
+    // other statuses work for a key; a session resolves as before and the block goes.
+    // Mutation: drop the status check from MaintenanceController.setStatus (the key's resolved is 200 and the block is
+    // gone), or refuse every status (in_progress fails), and this fails.
+    it('maintenance status: a key may not set resolved (403 api_key_field_closed, issue and block untouched); in_progress works; a session resolves and the block goes', async () => {
+      const { unitIds } = await fd.pricedType('DBL', 1);
+      const issue = await fd.post('/maintenance/issues', { key: 'mcp-issue-00002', unitId: unitIds[0], title: 'Klima', severity: 'high', outOfOrderUntil: '2026-11-20' });
+      expect(issue.status).toBe(201);
+      const state = async () => fd.sql<{ status: string; has_block: boolean }>(`SELECT status, block_id IS NOT NULL AS has_block FROM maintenance_issue WHERE id = $1`, [issue.body.id]);
+      const blocks = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM unit_block WHERE unit_id = $1`, [unitIds[0]]))[0].n;
+      expect(await state()).toEqual([{ status: 'open', has_block: true }]);
+      expect(await blocks()).toBe(1);
+
+      const audits = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM audit_log`))[0].n;
+      const before = await audits();
+      const refused = await send('POST', `/maintenance/issues/${issue.body.id}/status`, w.key, { status: 'resolved' });
+      expect([refused.status, refused.body.code, refused.body.details?.field]).toEqual([403, 'api_key_field_closed', 'status']);
+      expect(await state()).toEqual([{ status: 'open', has_block: true }]);
+      expect(await blocks()).toBe(1);
+      expect(await audits()).toBe(before);
+
+      expect((await send('POST', `/maintenance/issues/${issue.body.id}/status`, w.key, { status: 'in_progress' })).status).toBe(200);
+      expect(await state()).toEqual([{ status: 'in_progress', has_block: true }]);
+      expect(await blocks()).toBe(1);
+
+      expect((await fd.post(`/maintenance/issues/${issue.body.id}/status`, { status: 'resolved' }, fd.owner)).status).toBe(200);
+      expect(await state()).toEqual([{ status: 'resolved', has_block: false }]);
+      expect(await blocks()).toBe(0);
+    });
+
+    // Booking requests arrive from the hub; the request is handed to the installation's own request.new handler, as
+    // test/booking-requests.e2e-spec.ts does.
+    describe('booking requests and iCal, with the real flows', () => {
+      const GUEST = { firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com', language: 'en' };
+      let typeId: string;
+      let planId: string;
+      let unitIds: string[];
+
+      beforeEach(async () => {
+        ({ typeId, planId, unitIds } = await fd.pricedType('DBL', 2));
+      });
+
+      async function receive(): Promise<string> {
+        const propertyId = (await fd.sql<{ id: string }>(`SELECT id FROM property`))[0].id;
+        const requestId = randomUUID();
+        const msg: RequestNew = {
+          id: randomUUID(),
+          type: 'request.new',
+          at: NOW.toISOString(),
+          payload: {
+            requestId,
+            source: 'website',
+            guest: GUEST,
+            unitTypeId: typeId,
+            arrival: '2026-11-10',
+            departure: '2026-11-12',
+            adults: 2,
+            children: 0,
+            note: 'Kasni dolazak',
+            quotedTotalMinor: 2_000_000,
+            receivedAt: NOW.toISOString(),
+          },
+        };
+        const handler = fd.app.get(HubInboundRegistry).get('request.new');
+        if (!handler) throw new Error('no request.new handler is registered');
+        await fd.app.get<Db>(DB).transaction((tx) => handler(tx, propertyId, msg));
+        return (await fd.sql<{ id: string }>(`SELECT id FROM booking_request WHERE hub_request_id = $1`, [requestId]))[0].id;
+      }
+      const requestRow = async (id: string) =>
+        (await fd.sql<{ status: string; reservation_id: string | null; guarantee: string | null }>(`SELECT status, reservation_id, guarantee FROM booking_request WHERE id = $1`, [id]))[0];
+
+      // Mutation: drop @AllowApiKey from confirm, offer-alternative or decline (403), the via mark from the audit row, or the
+      // pay_at_hotel exception in the controller (confirm 403), and this fails.
+      it('a write key confirms (pay_at_hotel), offers an alternative and declines; the rows, the guest mail and the audit via mcp say so', async () => {
+        const toConfirm = await receive();
+        const toOffer = await receive();
+        const toDecline = await receive();
+
+        const confirmed = await send('POST', `/booking-requests/${toConfirm}/confirm`, w.key, { key: 'mcp-confirm-0002', guarantee: 'pay_at_hotel', ratePlanId: planId });
+        expect([confirmed.status, confirmed.body.status]).toEqual([200, 'confirmed']);
+        const row = await requestRow(toConfirm);
+        expect([row.status, row.guarantee, row.reservation_id === null]).toEqual(['confirmed', 'pay_at_hotel', false]);
+        expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [row.reservation_id])).toEqual([{ status: 'confirmed' }]);
+
+        const offered = await send('POST', `/booking-requests/${toOffer}/offer-alternative`, w.key, {
+          key: 'mcp-offer-0002',
+          message: 'Imamo slobodnu sobu nedelju dana kasnije.',
+          arrival: '2026-11-17',
+          departure: '2026-11-19',
+        });
+        expect([offered.status, offered.body.status]).toEqual([200, 'offered_alternative']);
+        expect((await requestRow(toOffer)).status).toBe('offered_alternative');
+
+        const declined = await send('POST', `/booking-requests/${toDecline}/decline`, w.key, { key: 'mcp-decline-0002', reason: 'Popunjeni smo.' });
+        expect([declined.status, declined.body.status]).toEqual([200, 'declined']);
+        expect((await requestRow(toDecline)).status).toBe('declined');
+
+        for (const [action, id] of [['booking_request.confirmed', toConfirm], ['booking_request.offered_alternative', toOffer], ['booking_request.declined', toDecline]]) {
+          expect([action, await fd.sql(`SELECT via, api_key_prefix FROM audit_log WHERE action = $1 AND entity_id = $2`, [action, id])]).toEqual([action, [{ via: 'mcp', api_key_prefix: w.keyPrefix }]]);
+        }
+        // The guest got the mail of the decline and of the offer (the outbox), as with a session.
+        expect(await fd.sql(`SELECT recipient FROM outbox_message WHERE template = 'booking_request_declined'`)).toEqual([{ recipient: 'ana@example.com' }]);
+        expect(await fd.sql(`SELECT recipient FROM outbox_message WHERE template = 'booking_request_alternative'`)).toEqual([{ recipient: 'ana@example.com' }]);
+      });
+
+      // The iCal pull runs through the real scheduler with a fake resolver and transport (no network), as in
+      // test/ical-calendar.e2e-spec.ts.
+      let calendar = '';
+      const fakeRequest = (options: RequestOptions, cb: (res: IncomingMessage) => void) => {
+        const req = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
+        req.destroy = () => undefined;
+        req.end = () => {
+          (options.lookup as unknown as (host: string, opts: object, cb: (err: Error | null, address: unknown) => void) => void)(String(options.hostname), {}, (err) => {
+            if (err) {
+              req.emit('error', err);
+              return;
+            }
+            cb(Object.assign(Readable.from([Buffer.from(calendar)]), { statusCode: 200, headers: {} }) as unknown as IncomingMessage);
+          });
+        };
+        return req;
+      };
+      const cal = (events: Array<[string, string, string, string?]>) =>
+        [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//test//EN',
+          ...events.flatMap(([uid, from, to, status]) => [
+            'BEGIN:VEVENT',
+            `UID:${uid}`,
+            `DTSTART;VALUE=DATE:${from.split('-').join('')}`,
+            `DTEND;VALUE=DATE:${to.split('-').join('')}`,
+            ...(status ? [`STATUS:${status}`] : []),
+            'END:VEVENT',
+          ]),
+          'END:VCALENDAR',
+          '',
+        ].join('\r\n');
+      const FEED_URL = 'https://cal.example.test/airbnb/SECRET-mcp-2.ics';
+      async function feed(unitId: string): Promise<string> {
+        fd.app.get(IcalFetcher).deps = {
+          lookup: async () => [{ address: '93.184.216.34', family: 4 as const }],
+          request: fakeRequest as unknown as typeof import('node:https').request,
+        };
+        // Making a feed is for a person only (a key gets api_key_rejected), so the session does it.
+        const res = await fd.post('/ical/feeds', { unitId, direction: 'import', channel: 'airbnb', url: FEED_URL }, fd.manager);
+        expect(res.status).toBe(201);
+        return res.body.feed.id as string;
+      }
+      async function pull(events: Array<[string, string, string, string?]>): Promise<void> {
+        calendar = cal(events);
+        await fd.sql(`UPDATE ical_feed SET next_pull_at = '2000-01-01', lease_until = NULL`);
+        expect((await fd.app.get(IcalSyncScheduler).runOnce()).pulled).toBe(1);
+      }
+      const keyOf = async (feedId: string, from: string) =>
+        (await fd.sql<{ key: string }>(`SELECT key FROM ical_event WHERE feed_id = $1 AND night_from = $2::date`, [feedId, from]))[0].key;
+
+      // Mutation: drop @AllowApiKey from POST /ical/feeds/:id/refresh (403), or the key's path to the pull, and this fails.
+      it('iCal refresh: a write key pulls the feed now; the event and its block are stored (refresh writes no audit row of its own)', async () => {
+        const feedId = await feed(unitIds[0]);
+        calendar = cal([['a1', '2026-11-10', '2026-11-13']]);
+        expect(await fd.sql(`SELECT 1 FROM ical_event WHERE feed_id = $1`, [feedId])).toEqual([]);
+        const res = await send('POST', `/ical/feeds/${feedId}/refresh`, w.key);
+        expect([res.status, res.body.id, res.body.status, res.body.activeEvents]).toEqual([200, feedId, 'ok', 1]);
+        expect(await fd.sql(`SELECT 1 FROM ical_event WHERE feed_id = $1`, [feedId])).toHaveLength(1);
+        expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM unit_block WHERE unit_id = $1`, [unitIds[0]]))[0].n).toBe(1);
+      });
+
+      // Mutation: drop @AllowApiKey from POST /ical/events/:feedId/:key/convert, or the via mark, and this fails.
+      it('iCal convert: a write key turns a channel block into a reservation; the row exists, made by the owner, audit via mcp', async () => {
+        const feedId = await feed(unitIds[0]);
+        await pull([['a1', '2026-11-10', '2026-11-13']]);
+        const res = await send('POST', `/ical/events/${feedId}/${await keyOf(feedId, '2026-11-10')}/convert`, w.key, {
+          holder: { firstName: 'Ana', lastName: 'Anić' },
+          adults: 2,
+          ratePlanId: planId,
+        });
+        expect(res.status).toBe(201);
+        const id = res.body.reservationId as string;
+        expect(await fd.sql(`SELECT status, source, created_by FROM reservation WHERE id = $1`, [id])).toEqual([{ status: 'confirmed', source: 'ota', created_by: await ownerId() }]);
+        expect(await fd.sql(`SELECT via, api_key_prefix FROM audit_log WHERE action = 'reservation.create' AND entity_id = $1`, [id])).toEqual([{ via: 'mcp', api_key_prefix: w.keyPrefix }]);
+      });
+
+      // Mutation: drop @AllowApiKey from POST /ical/conflicts/:id/resolve, or the via mark, and this fails.
+      it('iCal conflict resolve: a write key closes "cancelled on channel"; the conflict row is resolved, audit via mcp, the reservation untouched', async () => {
+        const feedId = await feed(unitIds[0]);
+        await pull([['a1', '2026-11-10', '2026-11-13']]);
+        const converted = await fd.post(`/ical/events/${feedId}/${await keyOf(feedId, '2026-11-10')}/convert`, { holder: { firstName: 'Ana', lastName: 'Anić' }, adults: 2, ratePlanId: planId }, fd.owner);
+        expect(converted.status).toBe(201);
+        await pull([['a1', '2026-11-10', '2026-11-13', 'CANCELLED']]);
+        const [conflict] = await fd.sql<{ id: string; kind: string }>(`SELECT id, kind FROM ical_conflict WHERE resolved_at IS NULL`);
+        expect(conflict.kind).toBe('cancelled_on_channel');
+
+        const res = await send('POST', `/ical/conflicts/${conflict.id}/resolve`, w.key);
+        expect(res.status).toBe(204);
+        expect(await fd.sql(`SELECT resolved_at IS NOT NULL AS resolved FROM ical_conflict WHERE id = $1`, [conflict.id])).toEqual([{ resolved: true }]);
+        expect(await fd.sql(`SELECT via, api_key_prefix FROM audit_log WHERE action = 'ical.conflict_resolve' AND entity_id = $1`, [conflict.id])).toEqual([{ via: 'mcp', api_key_prefix: w.keyPrefix }]);
+        expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [converted.body.reservationId])).toEqual([{ status: 'confirmed' }]);
+      });
+    });
+
+    // Negative control: the money, fiscal, check-in and delete neighbours of these groups are still closed, and the
+    // lasting-access neighbours still rejected; nothing changes. The audit count is the oracle.
+    // Mutation: put @AllowApiKey on any route below (or drop @RejectApiKey from a rejected one) and its line fails.
+    it('neighbours stay closed: blocks delete, feed change and delete, check-in, folio, closing the day, POS, public cleaning', async () => {
+      const closed: Array<[string, string]> = [
+        ['DELETE', `/units/${ZERO_UUID}/blocks/${ZERO_UUID}`],
+        ['PATCH', `/ical/feeds/${ZERO_UUID}`],
+        ['DELETE', `/ical/feeds/${ZERO_UUID}`],
+        ['POST', `/stays/${ZERO_UUID}/check-in`],
+        ['POST', `/stays/${ZERO_UUID}/check-out`],
+        ['POST', `/stays/${ZERO_UUID}/folio/charges`],
+        ['POST', `/stays/${ZERO_UUID}/folio/payments`],
+        ['POST', `/stays/${ZERO_UUID}/folio/refunds`],
+        ['POST', `/stays/${ZERO_UUID}/folio/documents`],
+        ['POST', `/payments/${ZERO_UUID}/void`],
+        ['POST', `/folio-lines/${ZERO_UUID}/reverse`],
+        ['POST', '/business-day/close'],
+        ['POST', '/pos/charges'],
+        ['POST', `/public/cleaning/${ZERO_UUID}/tasks/${ZERO_UUID}/done`],
+        ['POST', `/reservations/${ZERO_UUID}/company`],
+      ];
+      const rejected: Array<[string, string]> = [
+        ['POST', '/ical/feeds'],
+        ['POST', `/ical/feeds/${ZERO_UUID}/rotate`],
+        ['POST', '/cleaners'],
+        ['POST', `/stays/${ZERO_UUID}/folio/company-invoice`],
+        ['POST', `/documents/${ZERO_UUID}/sef`],
+      ];
+      const audits = async () => (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM audit_log`))[0].n;
+      const before = await audits();
+      const wrong: string[] = [];
+      for (const [method, path] of closed) {
+        const res = await send(method, path, w.key);
+        if (res.status !== 403 || res.body.code !== 'api_key_write_closed') wrong.push(`${method} ${path}: ${res.status} ${res.body.code}`);
+      }
+      for (const [method, path] of rejected) {
+        const res = await send(method, path, w.key);
+        if (res.status !== 403 || res.body.code !== 'api_key_rejected') wrong.push(`${method} ${path}: ${res.status} ${res.body.code}`);
+      }
+      expect(wrong).toEqual([]);
+      expect(await audits()).toBe(before);
+      // The production table agrees: none of the closed ones is in the open list.
+      const open = new Set(served.filter((x) => x.allowApiKey).map((x) => x.key));
+      expect(open.has('DELETE /units/:unitId/blocks/:blockId')).toBe(false);
+      expect(open.has('PATCH /ical/feeds/:id')).toBe(false);
+      expect(open.has('DELETE /ical/feeds/:id')).toBe(false);
+    });
+  });
+
   // Reading with a key must not hand out credentials: every R route, on a house with data, with real ids where the
   // path has them. Any field named like a credential, and any known secret value, fails the route.
   describe('what a read key can read', () => {
@@ -1438,7 +1877,7 @@ describe('automation keys (MCP) (e2e)', () => {
       const keyWrite = await request(server()).post('/mcp-probe/allowed').set('Authorization', bearer(w.key)).send({});
       expect([keyWrite.status, keyWrite.body.code]).toEqual([ownerWrite.status, ownerWrite.body.code]);
       expect([ownerWrite.status, LICENCE_CODES.has(ownerWrite.body.code)]).toEqual([403, true]);
-      // Every wave 1 route answers the write key as it answers the owner's session (empty body: the licence decides first).
+      // Every wave 1 and wave 2 route answers the write key as it answers the owner's session (empty body: the licence decides first).
       const openDiffer: string[] = [];
       let openLocked = 0;
       const open = served.filter((x) => TABLE.get(x.key) === 'A');
@@ -1452,7 +1891,7 @@ describe('automation keys (MCP) (e2e)', () => {
         }
       }
       expect(openDiffer).toEqual([]);
-      expect(open).toHaveLength(WAVE_1.length);
+      expect(open).toHaveLength(OPEN.length);
       expect(openLocked).toBeGreaterThanOrEqual(1);
       const differ: string[] = [];
       let refused = 0;
