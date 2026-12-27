@@ -200,7 +200,7 @@ vlasnik (istek, suspenzija i opoziv instalacije daju isti odgovor; test to prove
 | cene i cenovnici | PATCH | `/rate-plans/:id` (i popusti `discount7Pct`, `discount30Pct`; bez `board`) | `hotel.core` `rate.manage` |
 | cene i cenovnici | PUT | `/rate-plans/:id/days` (cene po danima, sezone) | `hotel.core` `rate.manage` |
 | rezervacije | POST | `/reservations` (bez `companyId` i `guarantee`, vidi ispod) | `hotel.core` `reservation.create` |
-| rezervacije | POST | `/reservations/:id/cancel` | `hotel.core` `reservation.cancel` |
+| rezervacije | POST | `/reservations/:id/cancel` (ne kad rezervacija ima uplatu, vidi „Novac“) | `hotel.core` `reservation.cancel` |
 | gosti | PATCH | `/guests/:id` (ime, telefon, jezik, napomena; bez `email` i bez polja za e-Turistu) | `hotel.core` `guest.manage` |
 | sadržaj sajta | POST | `/site/pages` | `hotel.website` `site.edit` |
 | sadržaj sajta | PUT | `/site/pages/:id` | `hotel.website` `site.edit` |
@@ -358,6 +358,24 @@ Posebne napomene:
   `api_key_field_closed`, polje je i `null` dovoljno). `POST` bez njih uzima podrazumevane vrednosti nove firme.
   `PUT` je pun opis, pa za ključ servis zadrži postojeće vrednosti ta dva polja (ne postaju `false` i 15); sesija
   se ponaša kao pre.
+
+## Novac (odluka vlasnika: „MCP ne sme da dira novac“)
+
+Ključ nema nijednu rutu koja naplaćuje, stornira, menja folio ili cenu računa ili zatvara dan. Proverili smo svaku
+rutu sa `@AllowApiKey` i njen servis: nijedna ne piše u `folio`, `folio_line`, `payment`, `folio_document` ni
+`business_day`. Test `a write key never reaches money` drži spisak novčanih ruta (izveden i iz rute koje aplikacija
+služi, pa nova novčana ruta pada dok se ne upiše) i za svaku traži 403 `api_key_write_closed`, odnosno
+`api_key_rejected` za fakturu firmi, SEF i link za plaćanje (`@RejectApiKey`).
+
+Jedini dodir bio je otkaz: `POST /reservations/:id/cancel` ne gleda uplate, a ključ je sme. Zato ključ dobija 409
+`api_key_reservation_has_payment` kad bilo koji boravak rezervacije ima uplatu, depozit ili povraćaj koji nije
+poništen (`payment` bez `reverses_payment_id` i bez kasnijeg storna), pre bilo kakve izmene. Rezervaciju sa novcem
+otkazuje recepcija; sesija radi kao pre. Rezervaciju bez uplate ključ i dalje otkazuje (to poništava i link za
+plaćanje koji čeka, bez prenosa novca).
+
+Granični slučaj: cenovnici (`rate.manage`, `POST /rate-plans`, `PATCH /rate-plans/:id`, `PUT /rate-plans/:id/days`)
+su tarifa, ne račun. Cena nove rezervacije se iz njih računa, ali ključ ne menja nijedan već napravljen boravak ni
+folio. Ostaju otvoreni; polje `board` je i dalje zatvoreno.
 
 ## Talas 3 (nije sada)
 

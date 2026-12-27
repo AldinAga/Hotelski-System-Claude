@@ -2,7 +2,7 @@ import { RequestMethod, type INestApplication } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { DiscoveryService, MetadataScanner } from '@nestjs/core';
 import { ALLOW_API_KEY, IS_PUBLIC, REJECT_API_KEY } from '../src/auth/auth.guard';
-import { LICENSED_ACTION, UNLICENSED, type LicensedActionMeta } from '../src/licensing/licensed-action';
+import { IN_HOUSE_READ, LICENSED_ACTION, UNLICENSED, type LicensedActionMeta } from '../src/licensing/licensed-action';
 
 /** The actions phase 1b added (the specs that pin 1b routes share this one pattern). */
 export const ACTIONS_1B = /^(guest\.|stay\.check_|folio\.|business_day\.|settings\.|legal_profile\.|message\.)/;
@@ -24,6 +24,8 @@ export interface RouteInfo {
   isPublic: boolean;
   rejectApiKey: boolean;
   allowApiKey: boolean;
+  /** @InHouseRead on the handler (LicenceGuard reads it from the handler only). */
+  inHouseRead: boolean;
 }
 
 /** LicenceGuard's order: the handler's annotation, else the controller's; true when that one is @Unlicensed. */
@@ -73,6 +75,7 @@ export function discoverRoutes(app: INestApplication): RouteInfo[] {
         isPublic: flag(IS_PUBLIC),
         rejectApiKey: flag(REJECT_API_KEY),
         allowApiKey: flag(ALLOW_API_KEY),
+        inHouseRead: Reflect.getMetadata(IN_HOUSE_READ, handler) === true,
       });
     }
   }

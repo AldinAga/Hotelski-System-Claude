@@ -404,20 +404,51 @@ instalacije, a hotel ga pretvara u zaključavanje (odeljak niže).
 **Odluka vlasnika potvrđena (2026-12-23): odjava, naplata, računi i zatvaranje dana gostiju koji su već u kući pod
 suspenzijom ostaju kako su, bez širenja API-ja (isto važi za opoziv).**
 Ostavljeno je kako je bilo (`SUSPENDED_STILL_ALLOWED` u `safe-mode.ts`: `stay.check_out`, `folio.pay`,
-`folio.document`, `business_day.close`), pa rade u `safe_mode`, a u `hard_lock` su zatvoreni kao pre. Pod suspenzijom
-nije otvoreno ni čitanje računa gosta (`folio.view`), pa ekran ne može da ga prikaže (`GET /stays/:id/check-out-preview` nosi `stay.check_out` i radi); ako vlasnik želi da ta četiri toka rade
-celovito, treba dodati `folio.view` (i verovatno `reservation.view`) u taj skup, ili ih zatvoriti zajedno sa ostalim.
+`folio.document`, `business_day.close`), pa rade u `safe_mode`, a u `hard_lock` su zatvoreni kao pre.
 Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
 
-API se ne širi; ekrani i tekstovi prate stvarno stanje. Baner i ekran Licenca razlikuju suspenziju
-(isto važi za opoziv) sa `safe_mode` (pregled i nove radnje ne rade; odjava, naplata, računi i zatvaranje dana su na serveru dozvoljeni, ali
-tekst to ne obećava kao tok: ekrani prvo čitaju zaključane prikaze, pa se neki možda neće otvoriti dok se pretplata ne
-obnovi, a izdat račun se ne može otvoriti) od suspenzije sa `hard_lock` (ne radi ništa,
-ni odjava ni naplata, jer guard zatvara i te četiri akcije). Ekrani rezervacije i poslovnog dana ne mogu da pročitaju
-zaključano (`reservation.view`, `business_day.view`, `folio.view`): umesto prazne strane ili šifre greške prikazuju
-poruku „Pretplata je suspendovana ili otkazana. Obratite se podršci.", bez dugmeta za zatvaranje dana koji ne mogu da
-prikažu. Odjava ide kroz `GET /stays/:id/check-out-preview` i `POST /stays/:id/check-out` samo dok ekran koji ih
-poziva može da se otvori.
+**Odluka vlasnika (2026-12-27): „Recepcija sme da vidi goste radi odjave."** Pod suspenzijom, otkazom i opozivom
+instalacije recepcija čita goste koji su sada u kući (`stay.status = in_house`) i njihove račune, koliko ekran odjave i
+naplate traži. Otvoreno je tačno pet čitanja, označenih `@InHouseRead` (akcije `reservation.view` i `folio.view`,
+`SUSPENDED_IN_HOUSE_READ`):
+
+| Ruta | Šta vraća pod zaključavanjem |
+|---|---|
+| `GET /front-desk/board` | samo gosti u kući (odlasci i u kući); dolasci i zakasneli dolasci su prazni |
+| `GET /reservations/:id` | rezervacija koja ima boravak u kući (sa svim boravcima, kao i inače); daje `version` za odjavu |
+| `GET /stays/:id/folio` | folio boravka u kući |
+| `GET /stays/:id/folio/documents` | dokumenti boravka u kući |
+| `GET /folio-documents/:id` | dokument čiji je boravak u kući (prikaz izdate potvrde) |
+
+Za sve drugo isti je odgovor kao pre: 403 `licence_suspended` (opoziv: `licence_revoked`), sa istim `details`
+(`module`, `action`). To važi i za nepoznat id, pa odgovor ne otkriva da li nešto postoji. Ostaje zaključano:
+dolasci (`expected`), gosti koji nisu u kući i oni koji su odjavljeni (posle odjave njihov folio i potvrda više se ne
+čitaju), pretraga i lista rezervacija (`GET /reservations`, i sa `q`), cena (`POST /reservations/quote`), nove
+rezervacije, kalendar, lista gostiju, jedinice i tipovi, poslovni dan (`GET /business-day`), izveštaji i sve ostalo.
+Čitanja prolaze samo za prijavljenu osobu: ključ za automatizaciju (MCP) ne dobija ništa novo, a domaćinstvo do njih
+ne stiže zbog uloge (`forbidden_role`, kao i pre). Čitanja idu i kroz resolver, pa `hard_lock` (suspendovana licenca
+sa `hard_lock`, opozvana i istekla sa `hard_lock`) i dalje daje `expired_hard_lock`.
+
+Kako je urađeno: guard je po akciji, a jedna akcija pokriva više ruta (`reservation.view` je i pretraga i cena), pa
+spisak akcija ne bi bio dovoljan. Guard propušta samo rutu sa oznakom i na zahtev upisuje kod zaključavanja
+(`licenceInHouseOnly`); `InHouseGate` pre čitanja proverava da li je boravak u kući, a tabla tada ne čita dolaske.
+Testovi: `licence.guard.spec.ts`, `suspended-checkout-flow.e2e-spec.ts`, `licence-states.e2e-spec.ts` (spisak
+pet ruta), `licence-revoked.e2e-spec.ts`, `licence-expiry-flows.e2e-spec.ts`, `mcp-keys.e2e-spec.ts`.
+
+Ekran rezervacije (`components/reservation-detail.tsx`) jedinice i tipove sada čita uz `.catch`: pod suspenzijom su
+zaključani, a stranica i dugme „Odjavi gosta" moraju da se otvore; ime nepoznate jedinice se ne prikazuje (umesto
+pogrešnog „Jedinica nije dodeljena"). Poznata ograničenja koja nismo širili: posle odjave ekran ponovo čita
+rezervaciju i dobija 403 (gost više nije u kući), pa poruka o odjavi ustupa mesto poruci o suspenziji; izdatu potvrdu
+treba otvoriti pre odjave. Ekran poslovnog dana i dalje ne može da pročita dan, pa zatvaranje dana pod suspenzijom
+ostaje dostupno samo kroz API (`POST /business-day/close`, dan iz `check-out-preview`).
+
+Baner i ekran Licenca razlikuju suspenziju (isto važi za opoziv) sa `safe_mode` (pregled i nove radnje ne rade;
+odjava, naplata, računi i zatvaranje dana su na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti; tekst
+banera nije menjan u ovom zadatku) od
+suspenzije sa `hard_lock` (ne radi ništa, ni odjava ni naplata, jer guard zatvara i te četiri akcije). Ekrani koji
+čitaju zaključano (lista rezervacija, poslovni dan, rezervacija gosta koji nije u kući) umesto prazne strane ili šifre
+greške prikazuju poruku „Pretplata je suspendovana ili otkazana. Obratite se podršci.", bez dugmeta za zatvaranje
+dana koji ne mogu da prikažu.
 
 Link čistačice: javno čitanje `GET /public/cleaning/:token` ostaje otvoreno pod pravim istekom (`cleaner.task.view`),
 pa su rotiranje i deaktivacija linka (`POST /cleaners/:id/rotate`, `POST /cleaners/:id/deactivate`) izdvojeni u akciju

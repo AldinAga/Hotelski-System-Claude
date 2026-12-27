@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUser, Roles } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
-import { LicensedAction } from '../licensing/licensed-action';
+import { InHouseGate } from '../licensing/in-house-gate';
+import type { LicenceRequest } from '../licensing/licence.guard';
+import { InHouseRead, LicensedAction } from '../licensing/licensed-action';
 import { DocumentsService, type DocumentListItem, type DocumentView } from './documents.service';
 import { FolioService, type FolioView, type Written } from './folio.service';
 
@@ -26,11 +28,16 @@ export class FolioController {
   constructor(
     private readonly folio: FolioService,
     private readonly documents: DocumentsService,
+    private readonly inHouse: InHouseGate,
   ) {}
 
+  // The three reads below: under a suspension or revocation only for a stay in the house (InHouseGate), so the desk
+  // can show the bill, take the payment and show the receipt before the check-out.
   @Get('stays/:id/folio')
+  @InHouseRead()
   @LicensedAction('hotel.folio', 'folio.view')
-  view(@Param('id') id: string): Promise<FolioView> {
+  async view(@Param('id') id: string, @Req() req: LicenceRequest): Promise<FolioView> {
+    await this.inHouse.stay(req, id);
     return this.folio.view(id);
   }
 
@@ -75,14 +82,18 @@ export class FolioController {
   }
 
   @Get('stays/:id/folio/documents')
+  @InHouseRead()
   @LicensedAction('hotel.folio', 'folio.view')
-  documentsOf(@Param('id') id: string): Promise<DocumentListItem[]> {
+  async documentsOf(@Param('id') id: string, @Req() req: LicenceRequest): Promise<DocumentListItem[]> {
+    await this.inHouse.stay(req, id);
     return this.documents.list(id);
   }
 
   @Get('folio-documents/:id')
+  @InHouseRead()
   @LicensedAction('hotel.folio', 'folio.view')
-  document(@Param('id') id: string): Promise<DocumentView> {
+  async document(@Param('id') id: string, @Req() req: LicenceRequest): Promise<DocumentView> {
+    await this.inHouse.document(req, id);
     return this.documents.get(id);
   }
 }

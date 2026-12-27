@@ -58,8 +58,9 @@ export function ReservationDetail({ id }: { id: string }) {
   const load = useCallback(async () => {
     const [res, types, units, view] = await Promise.all([
       api<Reservation>(`/reservations/${id}`),
-      api<UnitType[]>('/unit-types'),
-      api<Unit[]>('/units'),
+      // Names only: a suspended or revoked licence locks these lists but not a guest in the house, who must still check out.
+      api<UnitType[]>('/unit-types').catch(() => [] as UnitType[]),
+      api<Unit[]>('/units').catch(() => [] as Unit[]),
       // Without the open day check-in is simply not offered; the page still works.
       api<{ day: string; today?: string; lagDays?: number }>('/business-day').catch(() => null),
     ]);
@@ -192,7 +193,8 @@ export function ReservationDetail({ id }: { id: string }) {
                     {[
                       nightsLabel(nightsBetween(s.arrival, s.departure)),
                       type ? typeLabel(type) : null,
-                      unit ? unit.name : 'Jedinica nije dodeljena',
+                      // An unknown name (list not readable) is not "no unit".
+                      unit ? unit.name : s.unitId ? null : 'Jedinica nije dodeljena',
                       `${s.adults} odr.${s.children ? ` + ${s.children} dece` : ''}`,
                     ]
                       .filter(Boolean)

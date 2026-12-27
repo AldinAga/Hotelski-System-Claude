@@ -1116,6 +1116,76 @@ describe('automation keys (MCP) (e2e)', () => {
       ]);
     });
 
+    // "MCP ne sme da dira novac" (owner decision): a key cancels only a reservation without money on it. The deposit is
+    // taken by the front desk (a session) on the expected stay; a voided payment no longer counts.
+    // Mutation: drop the byApiKey check in ReservationsService.cancel (the key's cancel answers 200 and the reservation,
+    // its stay and the sold night change), or pass byApiKey: true for a session (the receptionist's cancel answers 409).
+    it('cancel: a write key gets 409 api_key_reservation_has_payment on a reservation with a payment and changes nothing; a session cancels it; without money the key cancels', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 2);
+      const paid = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const deposit = await fd.post(`/stays/${paid.stayId}/folio/payments`, { method: 'cash', amountMinor: 100_000, key: 'dep-mcp-cancel-0001' });
+      expect(deposit.status).toBe(201);
+      const state = async (reservationId: string, stayId: string) => ({
+        reservation: (await fd.sql(`SELECT status, version FROM reservation WHERE id = $1`, [reservationId]))[0],
+        stay: (await fd.sql(`SELECT status FROM stay WHERE id = $1`, [stayId]))[0],
+        sold: await fd.sql<{ day: string; sold: number }>(`SELECT day::text AS day, sold FROM inventory_day WHERE scope_id = $1 ORDER BY day`, [typeId]),
+        payments: (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n,
+      });
+      const before = await state(paid.reservationId, paid.stayId);
+      expect(before.reservation).toEqual({ status: 'confirmed', version: paid.version });
+      expect(before.sold.filter((d) => d.sold > 0)).toHaveLength(2); // not vacuous: the nights are sold
+
+      const byKey = await send('POST', `/reservations/${paid.reservationId}/cancel`, w.key, { version: paid.version });
+      expect([byKey.status, byKey.body.code]).toEqual([409, 'api_key_reservation_has_payment']);
+      expect(await state(paid.reservationId, paid.stayId)).toEqual(before);
+      expect(await fd.sql(`SELECT 1 FROM audit_log WHERE entity_id = $1 AND action = 'reservation.cancel'`, [paid.reservationId])).toEqual([]);
+
+      // The front desk may: the same reservation, the same version, a session.
+      const bySession = await fd.post(`/reservations/${paid.reservationId}/cancel`, { version: paid.version });
+      expect(bySession.status).toBe(200);
+      expect((await state(paid.reservationId, paid.stayId)).reservation).toEqual({ status: 'cancelled', version: paid.version + 1 });
+
+      // Without money the key still cancels (wave 1 is unchanged otherwise).
+      const free = await fd.bookStay({ typeId, planId }, '2026-11-20', '2026-11-21');
+      const freeByKey = await send('POST', `/reservations/${free.reservationId}/cancel`, w.key, { version: free.version });
+      expect(freeByKey.status).toBe(200);
+      expect((await state(free.reservationId, free.stayId)).stay).toEqual({ status: 'cancelled' });
+    });
+
+    // "MCP ne sme da dira novac": every route that charges, pays, refunds, voids, corrects or documents a folio, bills a
+    // company, checks a guest out (posts the nights) or closes the day refuses a write key in AuthGuard, before any
+    // licence or body check. The list is also derived from the served routes, so a new money route fails here until listed.
+    // Mutation: add @AllowApiKey to any W route below (e.g. POST /stays/:id/folio/payments): it answers 404/422 instead.
+    it('a write key never reaches money: every money route is 403 api_key_write_closed (api_key_rejected where @RejectApiKey)', async () => {
+      const MONEY: Record<string, 'api_key_write_closed' | 'api_key_rejected'> = {
+        'POST /stays/:id/folio/charges': 'api_key_write_closed',
+        'POST /folio-lines/:id/reverse': 'api_key_write_closed',
+        'POST /stays/:id/folio/payments': 'api_key_write_closed',
+        'POST /stays/:id/folio/refunds': 'api_key_write_closed',
+        'POST /payments/:id/void': 'api_key_write_closed',
+        'POST /stays/:id/folio/documents': 'api_key_write_closed',
+        'POST /stays/:id/folio/company-invoice': 'api_key_rejected',
+        'POST /documents/:id/sef': 'api_key_rejected',
+        'POST /reservations/:id/card-link': 'api_key_rejected',
+        'POST /business-day/close': 'api_key_write_closed',
+        'POST /stays/:id/check-out': 'api_key_write_closed',
+        'POST /pos/charges': 'api_key_write_closed',
+        'POST /pos/charges/:key/void': 'api_key_write_closed',
+      };
+      const MONEY_PATH = /folio|payment|refund|business-day\/close|check-out$|\/pos\/charges|\/sef$|card-link$/;
+      const found = served.filter((r) => !API_KEY_READ_METHODS.has(r.method) && MONEY_PATH.test(r.path)).map((r) => r.key);
+      expect(found.sort()).toEqual(Object.keys(MONEY).sort());
+      const wrong: string[] = [];
+      for (const [route, code] of Object.entries(MONEY)) {
+        const [method, path] = route.split(' ');
+        const res = await send(method, path.replace(/:[A-Za-z0-9]+/g, ZERO_UUID), w.key, {});
+        if (res.status !== 403 || res.body.code !== code) wrong.push(`${route}: ${res.status} ${res.body.code ?? ''}`);
+      }
+      expect(wrong).toEqual([]);
+      // None of them is open to a key in the code either.
+      expect(served.filter((r) => r.key in MONEY && r.allowApiKey).map((r) => r.key)).toEqual([]);
+    });
+
     // companyId and guarantee touch billing (wave 2): a key may not send them at all, null included; a session still may.
     // Mutation: drop the req.apiKey check in ReservationsController.book, or a field from KEY_CLOSED_BOOK_FIELDS, or
     // test the value instead of the field's presence, and this fails.
@@ -1905,7 +1975,11 @@ describe('automation keys (MCP) (e2e)', () => {
           differ.push(`${r.key}: owner ${asOwner.status} ${asOwner.body?.code ?? ''}, key ${asKey.status} ${asKey.body?.code ?? ''}`);
         }
       }
-      expect(differ).toEqual([]);
+      // The one difference (owner decision 2026-12-27): under a suspension or revocation a session reads the guests in the
+      // house (the board needs no id; the zero ids are not in the house, so the id reads answer alike), a key does not.
+      // Mutation: drop the req.apiKey condition in LicenceGuard (the key's board answers 200 and this list is empty).
+      const locked = refusal === 'licence_suspended' || refusal === 'licence_revoked';
+      expect(differ).toEqual(locked ? [`GET /front-desk/board: owner 200 , key 403 ${refusal}`] : []);
       // Not vacuous: the state really locked routes, and only with licence codes.
       expect(refused).toBeGreaterThanOrEqual(min);
       expect(reads.length).toBeGreaterThanOrEqual(40);

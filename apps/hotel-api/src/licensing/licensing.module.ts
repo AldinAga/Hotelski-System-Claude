@@ -6,6 +6,7 @@ import { UpdateContributor } from './contributors/update.contributor';
 import { CrashModule } from './crash/crash.module';
 import { HEARTBEAT_CONTRIBUTORS } from './heartbeat-payload';
 import { LicenceController } from './licence.controller';
+import { InHouseGate } from './in-house-gate';
 import { LicenceService } from './licence.service';
 import { LicenceStore } from './licence.store';
 import { LICENSING_CONFIG, loadLicensingConfig, type LicensingConfig } from './licensing.config';
@@ -36,7 +37,8 @@ import { LICENSING_CONFIG, loadLicensingConfig, type LicensingConfig } from './l
       inject: [TelemetryContributor, MetricsContributor, UpdateContributor],
     },
     LicenceService,
+    InHouseGate,
   ],
-  exports: [LICENSING_CONFIG, LicenceStore, ActivationService, LicenceService],
+  exports: [LICENSING_CONFIG, LicenceStore, ActivationService, LicenceService, InHouseGate],
 })
 export class LicensingModule {}

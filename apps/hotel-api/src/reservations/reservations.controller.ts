@@ -3,7 +3,9 @@ import { refuseKeyFields } from '../auth/api-key-fields';
 import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody } from '../common/input';
-import { LicensedAction } from '../licensing/licensed-action';
+import { InHouseGate } from '../licensing/in-house-gate';
+import type { LicenceRequest } from '../licensing/licence.guard';
+import { InHouseRead, LicensedAction } from '../licensing/licensed-action';
 import {
   ReservationsService,
   type BookInput,
@@ -22,7 +24,10 @@ export const KEY_CLOSED_BOOK_FIELDS = ['companyId', 'guarantee'] as const;
 @Controller('reservations')
 @Roles('owner', 'manager', 'receptionist')
 export class ReservationsController {
-  constructor(private readonly reservations: ReservationsService) {}
+  constructor(
+    private readonly reservations: ReservationsService,
+    private readonly inHouse: InHouseGate,
+  ) {}
 
   // A write automation key may book and cancel (wave 1, docs/contracts/mcp-keys.md); quote, the company and the
   // stay routes stay closed to keys, and so are the company and the guarantee of a new booking (wave 2, with payments).
@@ -55,9 +60,12 @@ export class ReservationsController {
     return this.reservations.list({ from, to, status, q });
   }
 
+  // Under a suspension or revocation: only a reservation with a guest in the house (InHouseGate), for the check-out screen.
   @Get(':id')
+  @InHouseRead()
   @LicensedAction('hotel.core', 'reservation.view')
-  get(@Param('id') id: string): Promise<ReservationView> {
+  async get(@Param('id') id: string, @Req() req: LicenceRequest): Promise<ReservationView> {
+    await this.inHouse.reservation(req, id);
     return this.reservations.get(id);
   }
 
@@ -69,12 +77,13 @@ export class ReservationsController {
     return this.reservations.setCompany(id, b.companyId, b.version, actor);
   }
 
+  // A key may not cancel a reservation with money on it ("MCP ne sme da dira novac"): the service answers 409.
   @Post(':id/cancel')
   @AllowApiKey()
   @HttpCode(200)
   @LicensedAction('hotel.core', 'reservation.cancel')
-  cancel(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {
-    return this.reservations.cancel(id, asBody(body).version, actor);
+  cancel(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: AuthRequest) {
+    return this.reservations.cancel(id, asBody(body).version, actor, { byApiKey: req.apiKey !== undefined });
   }
 }
 

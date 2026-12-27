@@ -1,13 +1,15 @@
+import request from 'supertest';
 import { LicenceService } from '../src/licensing/licence.service';
 import { startFrontDesk, type FrontDesk } from './front-desk';
 
-// A suspended subscription (safe_mode) and one front desk that knows only the stay ids from before the suspension.
-// The owner's decision of 2026-12-23 (docs/contracts/admin-panel.md): check-out, payment, documents and the day close of
-// the guests in the house keep working (SUSPENDED_STILL_ALLOWED), reading does not, and the API is not widened.
-// licence-expiry-flows.e2e-spec.ts proves the four actions answer 2xx. This spec proves where each one gets its
-// inputs from: every value a step sends comes from an allowed route, never from a locked read, and it records which
-// reads the reception screens make first (all locked, so the web flow cannot reach the four actions; see the todo).
-describe('a suspended subscription: the front desk lets the guest pay and leave without a locked read (e2e)', () => {
+// A suspended subscription (safe_mode) and one front desk. Owner decisions: 2026-12-23, check-out, payment, documents
+// and the day close of the guests in the house keep working (SUSPENDED_STILL_ALLOWED); 2026-12-27, "Recepcija sme da
+// vidi goste radi odjave": the reads the check-out screens make are open for a guest in the house and nothing else
+// (SUSPENDED_IN_HOUSE_READ, routes marked @InHouseRead, InHouseGate; docs/contracts/admin-panel.md).
+// licence-expiry-flows.e2e-spec.ts proves the four actions answer 2xx. This spec walks the screen's flow: every value a
+// step sends comes from a route the licence lets through, and every read that is not about a guest in the house stays
+// 403 licence_suspended.
+describe('a suspended subscription: the front desk finds the guest in the house, lets them pay and leave (e2e)', () => {
   let fd: FrontDesk;
 
   beforeAll(async () => {
@@ -28,112 +30,178 @@ describe('a suspended subscription: the front desk lets the guest pay and leave 
     expect((await fd.get('/licence')).body).toMatchObject({ state: 'EXPIRED', subscriptionStatus: 'suspended' });
   }
   const answer = (res: { status: number; body: { code?: string } }) => [res.status, res.body.code];
+  const answers = (all: Record<string, { status: number; body: { code?: string } }>) =>
+    Object.fromEntries(Object.entries(all).map(([route, res]) => [route, answer(res)]));
+  const every = (all: Record<string, unknown>, want: unknown[]) => Object.fromEntries(Object.keys(all).map((route) => [route, want]));
   const counts = async () =>
     (
-      await fd.sql<{ lines: number; payments: number }>(
-        `SELECT (SELECT count(*) FROM folio_line)::int AS lines, (SELECT count(*) FROM payment)::int AS payments`,
+      await fd.sql<{ lines: number; payments: number; reservations: number }>(
+        `SELECT (SELECT count(*) FROM folio_line)::int AS lines, (SELECT count(*) FROM payment)::int AS payments,
+                (SELECT count(*) FROM reservation)::int AS reservations`,
       )
     )[0];
   const stayStatus = async (stayId: string) => (await fd.sql<{ status: string }>('SELECT status FROM stay WHERE id = $1', [stayId]))[0].status;
+  /** An automation key of the owner, made while the licence is active (making one is locked under a suspension). */
+  async function readKey(): Promise<string> {
+    const res = await fd.post('/mcp-keys', { name: 'Ključ za čitanje', scope: 'read' }, fd.owner);
+    expect(res.status).toBe(201);
+    return res.body.key as string;
+  }
+  const withKey = (path: string, key: string) => request(fd.app.getHttpServer()).get(path).set('Authorization', `Bearer ${key}`);
 
-  // Mutations (written, not run here): SUSPENDED_STILL_ALLOWED losing stay.check_out (preview and check-out become
-  // licence_suspended), folio.pay (the payment), folio.document (the receipt) or business_day.close (the close, and the
-  // staying guest's night is not posted); folio.view, reservation.view or business_day.view entering it (the locked
-  // reads below answer 200); check-out-preview moved to a view action (step 1 is licence_suspended); version added to
-  // the preview (step 1's not.toHaveProperty fails: then step 4 no longer needs the 409 and this spec is updated).
-  it('safe_mode: preview, payment, receipt, check-out and the day close pass; every read the screens make first is 403 licence_suspended', async () => {
+  // Mutations (written, not run here): SUSPENDED_STILL_ALLOWED losing stay.check_out, folio.pay, folio.document or
+  // business_day.close (that step answers licence_suspended); the guard's @InHouseRead branch removed (step 0's
+  // in-house reads answer licence_suspended); InHouseGate.stay / .reservation / .document passing every id, i.e. the
+  // guard not checking in_house (the arrival's reads, and the folio and receipt after the check-out, answer 200);
+  // FrontDeskService.board ignoring inHouseOnly (arrivals is not empty); business_day.view, guest.view, unit.view or
+  // calendar.view opened under a suspension (the locked list answers 200).
+  it('safe_mode: the guest in the house is read, pays, gets the receipt and leaves; every other read stays 403 licence_suspended', async () => {
     await fd.reset({ expiry_mode: 'safe_mode' });
     const { typeId, planId, unitIds } = await fd.pricedType('DBL', 3);
     // Leaves on the open day's next morning and has paid nothing; the other guest stays, so the close has a night to post.
     const leaving = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
     const staying = await fd.inHouse({ typeId, planId, unitId: unitIds[1] }, '2026-11-02', '2026-11-04');
-    // Control: before the suspension these reads are plain 200s, so the refusals below are the licence.
-    for (const path of [`/reservations/${leaving.reservationId}`, `/stays/${leaving.stayId}/folio`, '/business-day']) {
+    // Arrives today and is not checked in: not in the house, so nothing of it opens.
+    const arriving = await fd.bookStay({ typeId, planId, unitId: unitIds[2] }, '2026-11-02', '2026-11-03');
+    // Controls: before the suspension these reads are plain 200s, and the board lists the arrival.
+    for (const path of [`/reservations/${arriving.reservationId}`, `/stays/${arriving.stayId}/folio`, '/business-day', '/reservations']) {
       expect([path, (await fd.get(path)).status]).toEqual([path, 200]);
     }
+    expect((await fd.get('/front-desk/board')).body.arrivals.map((s: { stayId: string }) => s.stayId)).toEqual([arriving.stayId]);
     await suspend();
     const before = await counts();
 
-    // Step 0, the reads the reception screens make before they offer any of the four actions:
-    // - ReservationDetail.load (components/reservation-detail.tsx) awaits GET /reservations/:id; without it StayActions
-    //   (the check-out button) never renders, and the check-out body's version comes only from that read;
-    // - FolioView.read (components/folio-view.tsx) awaits GET /stays/:id/folio; the pay dialog opens only after it
-    //   succeeds (openDialog -> refresh), and FolioActions (pay and document buttons) render only once it has a folio;
-    // - the business day page (app/poslovni-dan/page.tsx) awaits GET /business-day for the day it sends and shows no
-    //   close button without it (pinned in page.test.tsx);
-    // - the front desk board and the calendar (app/kalendar/page.tsx: GET /calendar, calendar.view) are how a stay
-    //   is found at all.
+    // Step 0, the reads the reception screens make before they offer the four actions:
+    // - the front desk board (components/front-desk-board.tsx) is how the stay is found: only the guests in the house;
+    // - ReservationDetail.load (components/reservation-detail.tsx) awaits GET /reservations/:id, which gives the stays
+    //   and the version the check-out sends (the unit lists and the business day it also reads are caught there);
+    // - FolioView.read (components/folio-view.tsx) awaits GET /stays/:id/folio and reads the documents list.
+    const board = await fd.get('/front-desk/board');
+    expect(board.status).toBe(200);
+    expect(board.body.arrivals).toEqual([]);
+    expect(board.body.overdueArrivals).toEqual([]);
+    const listed = [...board.body.departures, ...board.body.inHouse] as Array<{ stayId: string; reservationId: string; version: number }>;
+    expect(listed.map((s) => s.stayId).sort()).toEqual([leaving.stayId, staying.stayId].sort());
+    const reservation = await fd.get(`/reservations/${leaving.reservationId}`);
+    expect(reservation.status).toBe(200);
+    expect(reservation.body.version).toBe(leaving.version);
+    expect((await fd.get(`/stays/${leaving.stayId}/folio`)).status).toBe(200);
+    expect((await fd.get(`/stays/${leaving.stayId}/folio/documents`)).body).toEqual([]);
+
+    // Everything else stays locked: the arrival (not in the house), the lists, the search, the calendar, the day, a new booking.
     const locked = {
-      'GET /reservations/:id': await fd.get(`/reservations/${leaving.reservationId}`),
-      'GET /stays/:id/folio': await fd.get(`/stays/${leaving.stayId}/folio`),
-      'GET /stays/:id/folio/documents': await fd.get(`/stays/${leaving.stayId}/folio/documents`),
-      'GET /business-day': await fd.get('/business-day'),
-      'GET /front-desk/board': await fd.get('/front-desk/board'),
+      'GET /reservations/:id (arrival)': await fd.get(`/reservations/${arriving.reservationId}`),
+      'GET /stays/:id/folio (arrival)': await fd.get(`/stays/${arriving.stayId}/folio`),
+      'GET /stays/:id/folio/documents (arrival)': await fd.get(`/stays/${arriving.stayId}/folio/documents`),
+      'GET /reservations/:id (unknown id)': await fd.get('/reservations/00000000-0000-4000-8000-000000000000'),
+      'GET /reservations': await fd.get('/reservations'),
+      'GET /reservations?q=': await fd.get(`/reservations?q=${encodeURIComponent('Petrović')}`),
       'GET /calendar': await fd.get('/calendar?from=2026-11-01&to=2026-11-08'),
+      'GET /business-day': await fd.get('/business-day'),
+      'GET /guests': await fd.get('/guests'),
+      'GET /units': await fd.get('/units'),
+      'POST /reservations': await fd.post('/reservations', {
+        source: 'front_desk',
+        holder: { firstName: 'Nova', lastName: 'Rezervacija' },
+        stays: [{ unitTypeId: typeId, arrival: '2026-11-05', departure: '2026-11-06', adults: 2, children: 0, ratePlanId: planId }],
+      }),
     };
-    expect(Object.fromEntries(Object.entries(locked).map(([route, res]) => [route, answer(res)]))).toEqual(
-      Object.fromEntries(Object.keys(locked).map((route) => [route, [403, 'licence_suspended']])),
-    );
+    expect(answers(locked)).toEqual(every(locked, [403, 'licence_suspended']));
+    // The same refusal as the guard's, with its details: the screen cannot tell "not in the house" from "locked".
+    expect(locked['GET /reservations/:id (arrival)'].body.details).toEqual({ module: 'hotel.core', action: 'reservation.view' });
     expect(await counts()).toEqual(before);
 
-    // Step 1, GET /stays/:id/check-out-preview (stay.check_out): passes. It is the one read left, and it gives the
-    // amount (balanceMinor) and the open day (businessDate) without a locked read. It does not give the version.
+    // Step 1, GET /stays/:id/check-out-preview (stay.check_out): the amount and the open day.
     const preview = await fd.get(`/stays/${leaving.stayId}/check-out-preview`);
     expect(preview.status).toBe(200);
     expect(preview.body.businessDate).toBe('2026-11-02');
     const due = preview.body.balanceMinor as number;
     expect(due).toBeGreaterThan(0);
-    expect(preview.body).not.toHaveProperty('version');
 
-    // Step 2, POST /stays/:id/folio/payments (folio.pay): passes. Amount from the preview, key made by the client.
+    // Step 2, POST /stays/:id/folio/payments (folio.pay): amount from the preview, key made by the client.
     const paid = await fd.post(`/stays/${leaving.stayId}/folio/payments`, { method: 'cash', amountMinor: due, key: 'pay-susp-flow-0001' });
     expect(paid.status).toBe(201);
     expect((await counts()).payments).toBe(before.payments + 1);
     expect((await fd.get(`/stays/${leaving.stayId}/check-out-preview`)).body.balanceMinor).toBe(0);
+    expect((await fd.get(`/stays/${leaving.stayId}/folio`)).body.payments).toHaveLength(1);
 
-    // Step 3, POST /stays/:id/folio/documents (folio.document): passes, and its answer is the whole document. That
-    // answer is the only copy the client gets: GET /folio-documents/:id is folio.view, locked, and the web's
-    // /dokumenti/:id page reads exactly that (components/document-view.tsx), so the issued receipt cannot be shown.
+    // Step 3, POST /stays/:id/folio/documents (folio.document), then the /dokumenti/:id page (components/document-view.tsx)
+    // reads GET /folio-documents/:id: open while the guest is in the house.
     const receipt = await fd.post(`/stays/${leaving.stayId}/folio/documents`, { kind: 'receipt', key: 'doc-susp-flow-0001' });
     expect(receipt.status).toBe(201);
-    expect(receipt.body).toMatchObject({ kind: 'receipt', number: expect.any(String), content: expect.any(Object) });
-    expect(answer(await fd.get(`/folio-documents/${receipt.body.id}`))).toEqual([403, 'licence_suspended']);
+    const shown = await fd.get(`/folio-documents/${receipt.body.id}`);
+    expect([shown.status, shown.body.number]).toEqual([200, receipt.body.number]);
+    expect((await fd.get(`/stays/${leaving.stayId}/folio/documents`)).body.map((d: { id: string }) => d.id)).toEqual([receipt.body.id]);
 
-    // Step 4, POST /stays/:id/check-out (stay.check_out): passes, but it needs the reservation's version, which only
-    // the locked GET /reservations/:id gives. The API's own way out is the 409: a wrong version answers version_conflict
-    // with the current one (oracle: the version this test held from before the suspension).
-    const guessed = await fd.post(`/stays/${leaving.stayId}/check-out`, { version: leaving.version + 100 });
-    expect(answer(guessed)).toEqual([409, 'version_conflict']);
-    expect(guessed.body.details.version).toBe(leaving.version);
-    expect(await stayStatus(leaving.stayId)).toBe('in_house');
-    const out = await fd.post(`/stays/${leaving.stayId}/check-out`, { version: guessed.body.details.version });
+    // Step 4, POST /stays/:id/check-out (stay.check_out) with the version of step 0: no 409 detour any more.
+    const out = await fd.post(`/stays/${leaving.stayId}/check-out`, { version: reservation.body.version });
     expect(out.status).toBe(200);
     expect(await stayStatus(leaving.stayId)).toBe('checked_out');
+    // Gone from the house, so gone from the reads too (known limit: the screen's re-read after the check-out is 403).
+    const after = {
+      'GET /reservations/:id': await fd.get(`/reservations/${leaving.reservationId}`),
+      'GET /stays/:id/folio': await fd.get(`/stays/${leaving.stayId}/folio`),
+      'GET /folio-documents/:id': await fd.get(`/folio-documents/${receipt.body.id}`),
+    };
+    expect(answers(after)).toEqual(every(after, [403, 'licence_suspended']));
 
-    // Step 5, POST /business-day/close (business_day.close): passes with the day from the preview, and posts the
-    // night of the guest who stays (the line count is the evidence, not the status alone).
+    // Step 5, POST /business-day/close (business_day.close): passes with the day from the preview, and posts the night
+    // of the guest who stays (the line count is the evidence). GET /business-day stays locked (the web's day screen
+    // cannot offer the close under a suspension; known limit, not widened).
     const linesBefore = (await counts()).lines;
     const closed = await fd.post('/business-day/close', { day: preview.body.businessDate });
     expect(closed.status).toBe(200);
     expect(closed.body.alreadyClosed).toBe(false);
     expect((await counts()).lines).toBeGreaterThan(linesBefore);
     expect(await stayStatus(staying.stayId)).toBe('in_house');
-    // Still locked after the work: nothing above opened a read.
     expect(answer(await fd.get('/business-day'))).toEqual([403, 'licence_suspended']);
+    expect((await counts()).reservations).toBe(before.reservations);
   });
 
-  // Known limit, accepted by the owner on 2026-12-23 ("bez širenja API-ja"): the server lets the four actions through,
-  // but no reception screen can reach them, because each first awaits a read locked above (step 0) and the stay itself
-  // cannot be found (calendar and board are locked). A change needs the owner's decision; options are in the A11 report.
-  // The body is the API half of the wanted flow: an in-house list and the version without a locked read.
-  it.skip('known limit (owner 2026-12-23, no API widening): the front desk finds the in-house stay and its version under a suspension', async () => {
+  // Was it.skip ("known limit, owner 2026-12-23, no API widening"); the owner's decision of 2026-12-27 opened it.
+  // Mutation: drop @InHouseRead from GET /front-desk/board or GET /reservations/:id (403 licence_suspended here).
+  it('the front desk finds the in-house stay and its version under a suspension', async () => {
     await fd.reset({ expiry_mode: 'safe_mode' });
     const { typeId, planId, unitIds } = await fd.pricedType('DBL', 1);
     const guest = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
     await suspend();
-    // Today both are licence_suspended (board) or absent (version), which is why this is skipped.
     const board = await fd.get('/front-desk/board');
     expect(board.status).toBe(200);
-    expect((await fd.get(`/stays/${guest.stayId}/check-out-preview`)).body.version).toBe(guest.version);
+    const row = [...board.body.departures, ...board.body.inHouse].find((s: { stayId: string }) => s.stayId === guest.stayId);
+    expect(row).toMatchObject({ reservationId: guest.reservationId, version: guest.version });
+    expect((await fd.get(`/reservations/${guest.reservationId}`)).body.version).toBe(guest.version);
+  });
+
+  // Who else asks. The role guard runs before the licence guard, so housekeeping never reaches the in-house reads
+  // (forbidden_role, as with an active licence) and its own board is licence_suspended. An automation key gets nothing
+  // new: the same reads of the same guest are licence_suspended for it.
+  // Mutation: drop the req.apiKey condition in LicenceGuard (the key's three reads answer 200), or open hk.view under a
+  // suspension (GET /housekeeping/board answers 200).
+  it('housekeeping and an automation key do not get the in-house reads', async () => {
+    await fd.reset({ expiry_mode: 'safe_mode', modules: ['hotel.core', 'hotel.folio', 'hotel.housekeeping'] });
+    const { typeId, planId, unitIds } = await fd.pricedType('DBL', 1);
+    const guest = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+    const key = await readKey();
+    // Control: with an active licence the key reads the guest and housekeeping its board.
+    expect((await withKey(`/reservations/${guest.reservationId}`, key)).status).toBe(200);
+    expect((await fd.get('/housekeeping/board', fd.housekeeping)).status).toBe(200);
+    await suspend();
+
+    const housekeeping = {
+      'GET /front-desk/board': await fd.get('/front-desk/board', fd.housekeeping),
+      'GET /reservations/:id': await fd.get(`/reservations/${guest.reservationId}`, fd.housekeeping),
+      'GET /stays/:id/folio': await fd.get(`/stays/${guest.stayId}/folio`, fd.housekeeping),
+    };
+    expect(answers(housekeeping)).toEqual(every(housekeeping, [403, 'forbidden_role']));
+    expect(answer(await fd.get('/housekeeping/board', fd.housekeeping))).toEqual([403, 'licence_suspended']);
+
+    const byKey = {
+      'GET /front-desk/board': await withKey('/front-desk/board', key),
+      'GET /reservations/:id': await withKey(`/reservations/${guest.reservationId}`, key),
+      'GET /stays/:id/folio': await withKey(`/stays/${guest.stayId}/folio`, key),
+    };
+    expect(answers(byKey)).toEqual(every(byKey, [403, 'licence_suspended']));
+    // The receptionist's session reads the same guest: the refusals above are who asks, not the guest.
+    expect((await fd.get(`/reservations/${guest.reservationId}`)).status).toBe(200);
   });
 });
