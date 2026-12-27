@@ -2327,3 +2327,21 @@ table.report-table {
   margin-inline-start: 0;
   overflow-wrap: anywhere;
 }
+
+/* Reservations page: one stay per row, wraps instead of scrolling at 375 px. */
+.board-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.board-row a {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.board-row a:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
