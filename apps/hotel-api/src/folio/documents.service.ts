@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { add, fromMinor, mulDivRound, subtract, zero, type Money } from '@platform/money';
 import { sql } from 'drizzle-orm';
 import { BusinessDayService } from '../business-day/business-day.service';
-import { SettingsService } from '../business-day/settings.service';
+import { SettingsService, type TouristTaxMode, type TouristTaxOnReceipt } from '../business-day/settings.service';
 import { AuditService } from '../common/audit.service';
 import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
@@ -94,6 +94,11 @@ export interface DocumentContent {
   vat: Array<{ rateBp: number; baseMinor: number; vatMinor: number }> | null;
   /** Only on a company invoice. */
   company?: CompanySnapshot;
+  /**
+   * The tourist tax settings when the document was issued (0040); absent while the mode is none. A copy: changing
+   * the settings later never changes an issued document. It does not move or hide any line yet.
+   */
+  touristTax?: { mode: Exclude<TouristTaxMode, 'none'>; amountMinor: number; onReceipt: TouristTaxOnReceipt };
 }
 
 export interface DocumentView {
@@ -327,10 +332,11 @@ export class DocumentsService {
       expected: false,
     }));
     const lines = [...posted];
+    const settings = await this.settings.read(tx, propertyId);
     if (kind === 'proforma') {
       const { status } = await this.stay(tx, propertyId, stayId);
       if (CHARGEABLE.has(status)) {
-        const { accommodationVatBp } = await this.settings.read(tx, propertyId);
+        const { accommodationVatBp } = settings;
         for (const n of await this.folio.unpostedNights(tx, propertyId, stayId)) {
           lines.push({ description: nightDescription(n.night), night: n.night, amountMinor: n.priceMinor, vatRateBp: accommodationVatBp, expected: true });
         }
@@ -390,6 +396,10 @@ export class DocumentsService {
       paidMinor: paid.amount_minor,
       dueMinor: subtract(total, paid).amount_minor,
       vat: vatOf(lines, seller.vatPayer),
+      // The DB CHECK (0040) keeps an amount with every mode but none.
+      ...(settings.touristTaxMode !== 'none' && settings.touristTaxAmountMinor !== null
+        ? { touristTax: { mode: settings.touristTaxMode, amountMinor: settings.touristTaxAmountMinor, onReceipt: settings.touristTaxOnReceipt } }
+        : {}),
     };
   }
 }

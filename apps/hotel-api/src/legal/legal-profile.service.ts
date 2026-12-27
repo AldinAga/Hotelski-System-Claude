@@ -27,7 +27,9 @@ export const ACCOMMODATION_CATEGORIES = [
   'other',
 ] as const;
 export type AccommodationCategory = (typeof ACCOMMODATION_CATEGORIES)[number];
-export const FISCAL_COMPLIANCE_MODES = ['required', 'invoice_only', 'disabled'] as const;
+// 'optional' (owner decision E5, 0040): a household that may issue fiscal receipts. Until a fiscal provider exists
+// it behaves like 'disabled': no notice and no call to any fiscal service.
+export const FISCAL_COMPLIANCE_MODES = ['required', 'optional', 'invoice_only', 'disabled'] as const;
 export type FiscalComplianceMode = (typeof FISCAL_COMPLIANCE_MODES)[number];
 
 export interface LegalProfileView {

@@ -467,4 +467,33 @@ describe('folio documents (e2e)', () => {
     expect((await fd.put('/legal-profile', { ...profile, fiscalComplianceMode: 'disabled' })).status).toBe(200);
     expect((await fd.get(`/stays/${b.stayId}/folio`)).body.fiscalNotice).toBeNull();
   });
+
+  it('a document keeps the tourist tax settings it was issued under; a later change reaches only new documents (E4, 0040)', async () => {
+    // Mutation: drop the touristTax spread in contentOf (first expectation fails), or read the settings when the
+    // document is shown instead of when it is issued (the old document would show the new values).
+    const FAKE_TAX = 12_345; // invented, not any municipality's rate
+    const s = await inHouse(0, '2026-11-02', '2026-11-03');
+    await pay(s.stayId, 10_000, 'pay-tax-000001');
+
+    const noTax = (await issue(s.stayId, 'receipt', 'doc-tax-000000')).body;
+    expect(noTax.content).not.toHaveProperty('touristTax');
+
+    await fd.put('/settings/business', { touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'line' });
+    const first = (await issue(s.stayId, 'receipt', 'doc-tax-000001')).body;
+    const issuedUnder = { mode: 'per_guest_night', amountMinor: FAKE_TAX, onReceipt: 'line' };
+    expect(first.content.touristTax).toEqual(issuedUnder);
+
+    await fd.put('/settings/business', { touristTaxMode: 'flat_per_stay', touristTaxAmountMinor: FAKE_TAX * 2, touristTaxOnReceipt: 'excluded' });
+    const second = (await issue(s.stayId, 'receipt', 'doc-tax-000002')).body;
+    expect(second.content.touristTax).toEqual({ mode: 'flat_per_stay', amountMinor: FAKE_TAX * 2, onReceipt: 'excluded' });
+
+    // The issued documents, read again, are as they were issued.
+    expect((await fd.get(`/folio-documents/${first.id}`)).body.content).toEqual(first.content);
+    expect((await fd.get(`/folio-documents/${noTax.id}`)).body.content).not.toHaveProperty('touristTax');
+
+    await fd.put('/settings/business', { touristTaxMode: 'none', touristTaxAmountMinor: null });
+    expect((await fd.get(`/folio-documents/${second.id}`)).body.content.touristTax).toEqual({
+      mode: 'flat_per_stay', amountMinor: FAKE_TAX * 2, onReceipt: 'excluded',
+    });
+  });
 });

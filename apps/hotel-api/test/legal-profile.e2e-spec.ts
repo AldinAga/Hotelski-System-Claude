@@ -197,6 +197,26 @@ describe('legal profile (e2e)', () => {
     expect((await put({ fiscalComplianceMode: 'required' })).body.fiscalNotice).toBe('not_available_yet');
   });
 
+  it('a household switches fiscal receipts to optional and back (owner decision E5, 0040): stored, no notice, audited', async () => {
+    // Mutation: drop 'optional' from FISCAL_COMPLIANCE_MODES (422) or from the 0040 CHECK (500), or let viewOf
+    // give the notice for every mode but disabled (fiscalNotice not null).
+    await seedProfile('natural_person', { registryId: JMBG });
+    const optional = await put({ fiscalComplianceMode: 'optional' });
+    expect(optional.status).toBe(200);
+    expect(optional.body).toMatchObject({ kind: 'natural_person', fiscalComplianceMode: 'optional', fiscalNotice: null });
+    expect(await stored()).toMatchObject({ fiscal_compliance_mode: 'optional' });
+    expect((await put({ fiscalComplianceMode: 'disabled' })).body.fiscalComplianceMode).toBe('disabled');
+    const audit = await fd.sql<{ before: { fiscalComplianceMode: string; registryId: string }; after: { fiscalComplianceMode: string } }>(
+      `SELECT before, after FROM audit_log WHERE action = 'legal_profile.update' ORDER BY id`,
+    );
+    expect(audit.map((a) => [a.before.fiscalComplianceMode, a.after.fiscalComplianceMode])).toEqual([
+      ['disabled', 'optional'],
+      ['optional', 'disabled'],
+    ]);
+    // The audit row carries the JMBG masked, never in full.
+    expect(audit[0].before.registryId).toBe(MASKED_JMBG);
+  });
+
   it('missing names the empty fields an invoice needs, and complete turns true when none is left', async () => {
     await seedProfile('legal_entity');
     const empty = await fd.get('/legal-profile', fd.manager);

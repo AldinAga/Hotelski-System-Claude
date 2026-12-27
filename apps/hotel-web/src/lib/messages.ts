@@ -293,6 +293,9 @@ export const FIELD_LABELS: Record<string, string> = {
   noShowCharge: 'Kad gost ne dođe',
   accommodationVatBp: 'PDV stopa smeštaja',
   vatRatesBp: 'Dozvoljene stope za zaduženja',
+  touristTaxMode: 'Način obračuna boravišne takse',
+  touristTaxAmountMinor: 'Iznos boravišne takse',
+  touristTaxOnReceipt: 'Boravišna taksa na računu',
   day: 'Poslovni dan',
   // maintenance
   title: 'Naslov',
