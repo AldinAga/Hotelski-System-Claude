@@ -396,6 +396,7 @@ describe('Poslovanje: tourist tax', () => {
   });
 
   it('switching the tax off with the amount cleared sends null', async () => {
+    // Mutation: send the typed text, or 0, instead of null for an empty amount in save() and toMatchObject fails.
     const calls = setup({ 'PUT /api/settings/business': { body: SETTINGS } }, { settings: TAXED });
     const user = userEvent.setup();
     await open();

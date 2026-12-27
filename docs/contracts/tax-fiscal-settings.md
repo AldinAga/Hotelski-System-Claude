@@ -1,10 +1,9 @@
 # Ugovor: boravišna taksa i fiskalni račun po objektu
 
-Odluke vlasnika od 27.12.2026:
-
-- **E4, boravišna taksa:** sva podešavanja su po objektu i menjaju se kad god vlasnik želi. Već izdati računi i
-  dokumenti ostaju kakvi su izdati; nikad se ne preračunavaju.
-- **E5, domaća radinost:** fiskalni račun je opcion. Prekidač je po objektu i menja ga vlasnik.
+Vlasnik je 27.12.2026. odlučio dve stvari. Po odluci E4, sva podešavanja boravišne takse su po objektu i
+menjaju se kad god vlasnik želi, a već izdati računi i dokumenti ostaju kakvi su izdati i nikad se ne
+preračunavaju. Po odluci E5, fiskalni račun je u domaćoj radinosti opcion; prekidač je po objektu i menja ga
+vlasnik.
 
 Migracija `0040_tourist_tax_fiscal_optional.sql`. Nova ruta ne postoji: oba podešavanja idu kroz postojeće rute.
 
@@ -29,7 +28,7 @@ automatizacionom ključu, u sigurnom režimu `PUT` je 403 `safe_mode_blocked`). 
   njima.
 - Iznos dolazi iz odluke opštine i upisuje ga vlasnik. U kodu i u testovima nema pravih iznosa.
 
-**Šta podešavanje danas radi.** Taksa se još ne knjiži: noćni audit knjiži samo smeštaj, a red `tourist_tax`
+Danas podešavanje ne menja knjiženje. Taksa se još ne knjiži: noćni audit knjiži samo smeštaj, a red `tourist_tax`
 na foliju nastaje samo ručno. Prikaz `excluded` još ne pomera i ne skriva nijednu stavku.
 
 Svaki dokument folija (`N-`, `P-`, `F-`) izdat dok način nije `none` nosi u `content` kopiju podešavanja:
