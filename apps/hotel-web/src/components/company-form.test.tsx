@@ -126,6 +126,22 @@ describe('CompanyForm', () => {
     expect(await screen.findByText('Neaktivna')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sačuvaj' })).toBeDisabled();
   });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to company.manage. The
+  // reason is the licence banner of the app shell (REVOKED_TEXT); the form has no hint of its own, as in safe mode.
+  // Mutation: readOnly from the mode alone (useReadOnly without the lock): Sačuvaj, the fields and Deaktiviraj stay enabled.
+  it('revoked but still VALID: the fields, Sačuvaj and Deaktiviraj are disabled', async () => {
+    mockFetch({
+      ...BASE,
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.b2b'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+      [`GET /api/companies/${ID}`]: { body: COMPANY },
+    });
+    render(<CompanyForm id={ID} />);
+    await screen.findByDisplayValue('Alfa d.o.o.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sačuvaj' })).toBeDisabled());
+    expect(screen.getByLabelText('Naziv')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Deaktiviraj' })).toBeDisabled();
+  });
 });
 
 describe('CompaniesList', () => {
