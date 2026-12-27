@@ -17,9 +17,10 @@ import ReservationsPage from './page';
 // 2xx only for /licence, /auth/me, the @InHouseRead reads (front desk board, GET /reservations/:id, GET /stays/:id/folio
 // and its documents, all for a guest in the house) and the four SUSPENDED_STILL_ALLOWED actions (check-out preview and
 // check-out, folio payment, folio document). Every other route answers 403 licence_suspended, as the guard does.
-// Known limits this file pins instead of hiding: after the check-out the page reads the reservation again and gets 403,
-// so "Gost je odjavljen." is replaced by the suspension message (issue the receipt before the check-out); the day is
-// closed under a suspension only through the API (the day screen's read is locked: poslovni-dan/page.test.tsx).
+// After the check-out the page reads the reservation again and gets 403: the notice "Gost je odjavljen." stays and the
+// stay is shown as checked out from what the screen knew (issue the receipt before the check-out: afterwards the folio
+// is 403 too). Known limit this file pins instead of hiding: the day is closed under a suspension only through the API
+// (the day screen's read is locked: poslovni-dan/page.test.tsx), and the check-out preview says the lag was not checked.
 
 const RES = '71111111-1111-4111-8111-111111111111';
 const STAYING_RES = '72222222-2222-4222-8222-222222222222';
@@ -29,6 +30,8 @@ const TYPE = '75555555-5555-4555-8555-555555555555';
 const UNIT = '76666666-6666-4666-8666-666666666666';
 const KEY = /^[A-Za-z0-9_-]{8,100}$/;
 const LOCKED = 'Pretplata je suspendovana ili otkazana. Obratite se podršci.';
+const NO_ARRIVALS = 'Pretplata je suspendovana: dolasci se ne prikazuju, samo gosti u kući.';
+const DAY_UNCHECKED = `Ne može se proveriti da li poslovni dan kasni, pa ni da li će neka noć ostati nenaplaćena. ${LOCKED}`;
 const NIGHT_MINOR = 1_200_000;
 
 const LICENCE = {
@@ -225,15 +228,21 @@ describe('a suspended subscription at the reception screens', () => {
   // - FolioActions "Dodaj zaduženje" disabled with licence === 'none' only: it is enabled under the suspension;
   // - FolioView.read without the .catch on /units: the folio shows only LOCKED and no totals;
   // - the check-out sending another version than the page read: the POST body is not { version: 4 };
-  // - ReservationDetail.changed keeping the notice when the re-read fails: "Gost je odjavljen." is still there (the
-  //   pinned limit would then have changed, and this test with it).
+  // - ReservationDetail.changed dropping the notice when the re-read after the check-out is 403 (as before this fix):
+  //   "Gost je odjavljen." is gone and the LOCKED alert is found; without the local checked_out patch "Odjavi gosta"
+  //   is still there and the badge is not "Odjavljen";
+  // - FrontDeskBoardView's arrivals without the lock branch: NO_ARRIVALS is not found, "Nema dolazaka za ovaj dan." is;
+  // - FolioActions' hint with a fixed "Licenca je istekla": the "Pretplata je suspendovana: naplata ..." text is not
+  //   found (the expired control is folio-view.test.tsx "in safe mode Naplati and the documents work");
+  // - IpsQr without `lock !== null` in disabled: the "IPS QR" button is enabled; without the hint its description fails;
+  // - ReservationDetail.load swallowing the /business-day refusal as null again (or StayActions without the dayCheck
+  //   paragraph): DAY_UNCHECKED is not in the check-out preview.
   it('finds the guest on the board, opens the reservation, pays on the folio, issues the receipt and checks the guest out', async () => {
     const api = suspendedApi();
     const calls = mockFetch(api.routes);
     const user = setupUser();
 
-    // 1. /rezervacije: only the guests in the house; the arrivals list is empty and says nothing about the lock
-    //    (only the banner does); the search is locked and says so.
+    // 1. /rezervacije: only the guests in the house; the empty arrivals list says why; the search is locked and says so.
     const boardPage = render(
       <ReservationsLayout>
         <ReservationsPage />
@@ -242,7 +251,8 @@ describe('a suspended subscription at the reception screens', () => {
     expect(await screen.findByRole('heading', { name: 'Odlasci (1)' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'U kući (1)' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Dolasci (0)' })).toBeInTheDocument();
-    expect(screen.getByText('Nema dolazaka za ovaj dan.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(NO_ARRIVALS)).toBeInTheDocument());
+    expect(screen.queryByText('Nema dolazaka za ovaj dan.')).toBeNull();
     expect(screen.queryByRole('heading', { name: /Kasni dolasci/ })).toBeNull();
     await waitFor(() => expect(banner()?.textContent).toContain(SUSPENDED_TEXT));
     await user.type(screen.getByLabelText(/Broj, ime gosta/), 'Petrović');
@@ -270,9 +280,15 @@ describe('a suspended subscription at the reception screens', () => {
     expect(main().getByRole('combobox', { name: 'Jedinica' })).toBeDisabled();
     expect(main().queryByRole('button', { name: 'Otkaži rezervaciju' })).toBeNull();
     expect(main().queryByRole('alert')).toBeNull();
+    // IPS QR reads a locked route: disabled, with the reason, and never asked.
+    const ips = main().getByRole('button', { name: 'IPS QR' });
+    expect(ips).toBeDisabled();
+    expect(ips).toHaveAccessibleDescription('Pretplata je suspendovana: IPS QR nije dostupan.');
     await user.click(main().getByRole('button', { name: 'Odjavi gosta' }));
     const unpaid = within(screen.getByRole('region', { name: 'Pregled odjave' }));
     expect(unpaid.getByText('Saldo: 12.000,00 RSD')).toBeInTheDocument();
+    // /business-day is locked: the lost-nights check could not run, and the preview says so instead of staying silent.
+    expect(unpaid.getByText(DAY_UNCHECKED)).toBeInTheDocument();
     expect(unpaid.queryByRole('button', { name: 'Potvrdi odjavu' })).toBeNull();
     const folioHref = hrefOf(unpaid.getByRole('link', { name: 'Folio' }));
     expect(folioHref).toBe(`/folio/${STAY}`);
@@ -289,7 +305,8 @@ describe('a suspended subscription at the reception screens', () => {
     await screen.findByText('Ukupno');
     await settled();
     expect(main().getByRole('button', { name: 'Dodaj zaduženje' })).toBeDisabled();
-    expect(main().getByText('Licenca je istekla: naplata i dokumenti rade, zaduženja i storno ne.')).toBeInTheDocument();
+    expect(main().getByText('Pretplata je suspendovana: naplata i dokumenti rade, zaduženja i storno ne.')).toBeInTheDocument();
+    expect(main().queryByText(/Licenca je istekla/)).toBeNull();
     expect(main().getByRole('button', { name: 'Naplati' })).toBeEnabled();
     await user.click(main().getByRole('button', { name: 'Naplati' }));
     const pay = within(screen.getByRole('dialog', { name: 'Naplata' }));
@@ -316,15 +333,22 @@ describe('a suspended subscription at the reception screens', () => {
     const paid = within(screen.getByRole('region', { name: 'Pregled odjave' }));
     expect(paid.getByText('Saldo: 0,00 RSD')).toBeInTheDocument();
     expect(paid.getByRole('button', { name: 'Potvrdi odjavu' })).toBeEnabled();
+    const reservationReads = () => calls.filter((c) => c.method === 'GET' && c.url === `/api/reservations/${RES}`).length;
+    const readsBeforeCheckOut = reservationReads();
     await user.click(paid.getByRole('button', { name: 'Potvrdi odjavu' }));
     await waitFor(() => expect(api.state.out).toBe(true));
     expect(calls.filter((c) => c.method === 'POST').at(-1)).toEqual({ method: 'POST', url: `/api/stays/${STAY}/check-out`, body: { version: 4 } });
 
-    // Known limit: the re-read after the check-out is 403, so the success notice gives way to the suspension message
-    // and the screen keeps the old stay (still "Odjavi gosta"). The check-out itself went through (state.out above).
-    expect(await main().findByRole('alert')).toHaveTextContent(LOCKED);
-    expect(main().queryByText('Gost je odjavljen.')).toBeNull();
-    expect(main().getByRole('button', { name: 'Odjavi gosta' })).toBeInTheDocument();
+    // The re-read after the check-out is 403 (the guest is no longer in the house): the notice stays, no suspension
+    // alert replaces it, and the stay shows as checked out with no "Odjavi gosta" to press again.
+    expect(await main().findByText('Gost je odjavljen.')).toBeInTheDocument();
+    await settled();
+    // The re-read did happen (once, after the check-out) and was refused.
+    expect(reservationReads()).toBe(readsBeforeCheckOut + 1);
+    expect(main().getByText('Gost je odjavljen.')).toBeInTheDocument();
+    expect(main().queryByRole('alert')).toBeNull();
+    expect(main().queryByRole('button', { name: 'Odjavi gosta' })).toBeNull();
+    expect(within(main().getByRole('listitem', { name: 'Boravak 1.11.2026 – 2.11.2026' })).getByText('Odjavljen')).toBeInTheDocument();
 
     // The only writes were the three the suspension allows, in this order.
     expect(posts(calls)).toEqual([`/api/stays/${STAY}/folio/payments`, `/api/stays/${STAY}/folio/documents`, `/api/stays/${STAY}/check-out`]);
@@ -391,8 +415,8 @@ describe('a suspended subscription at the reception screens', () => {
 
   // New bookings are locked with a message: the menu entry is plain text, and /rezervacije/nova reads the unit lists,
   // gets 403 and shows the suspension message instead of the form.
-  // Mutation: NewReservationLink without its read-only branch (a "Nova rezervacija" link appears), or the page rendering
-  // the form without options (the form is found).
+  // Mutation: NewReservationLink without its read-only branch (a "Nova rezervacija" link appears), or with a fixed
+  // "Licenca je istekla" title (the title assert fails), or the page rendering the form without options (the form is found).
   it('a new reservation is not offered: the menu entry is not a link and the form is replaced by the message', async () => {
     mockFetch(suspendedApi().routes);
     render(
@@ -405,6 +429,8 @@ describe('a suspended subscription at the reception screens', () => {
     expect(screen.queryByRole('form', { name: 'Nova rezervacija' })).toBeNull();
     const navigationBar = within(screen.getByRole('navigation', { name: 'Glavni meni' }));
     expect(navigationBar.queryByRole('link', { name: 'Nova rezervacija' })).toBeNull();
-    expect(navigationBar.getByText('Nova rezervacija')).toHaveAttribute('aria-disabled', 'true');
+    const entry = navigationBar.getByText('Nova rezervacija');
+    expect(entry).toHaveAttribute('aria-disabled', 'true');
+    expect(entry).toHaveAttribute('title', 'Pretplata je suspendovana: nova rezervacija nije moguća.');
   });
 });

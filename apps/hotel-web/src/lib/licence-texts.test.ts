@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
-import { INVALID_LICENCE_GENERIC, INVALID_LICENCE_REASONS, RENEWAL_ERRORS, REVOKED_HARD_LOCK_TEXT, SUSPENDED_HARD_LOCK_TEXT, renewalFailureText } from './licence-texts';
+import { INVALID_LICENCE_GENERIC, INVALID_LICENCE_REASONS, RENEWAL_ERRORS, REVOKED_HARD_LOCK_TEXT, SUSPENDED_HARD_LOCK_TEXT, licenceBlockedBy, renewalFailureText } from './licence-texts';
 import { MESSAGES, messageFor } from './messages';
 
 const API = resolve(__dirname, '../../../hotel-api/src/licensing');
@@ -88,6 +88,18 @@ describe('licence texts: every code and reason ends as a sentence, never as a ra
     expect(messageFor(new ApiError(403, 'expired_hard_lock', '', { licenceStatus: 'revoked' }))).toBe(REVOKED_HARD_LOCK_TEXT);
     expect(messageFor(new ApiError(403, 'expired_hard_lock', '', { licenceStatus: 'active' }))).toBe(MESSAGES.expired_hard_lock);
     expect(messageFor(new ApiError(403, 'expired_hard_lock', '', null))).toBe(MESSAGES.expired_hard_lock);
+  });
+
+  // The hints on disabled controls (folio, menu, new reservation, IPS QR, arrivals) start with this.
+  // Mutation: licenceBlockedBy ignoring the lock (always "Licenca je istekla" in safe mode): the suspended and revoked
+  // rows fail; checking the lock after the mode: the suspended row with mode none fails.
+  it('a hint says "suspendovana" or "opozvana" for a lock, "istekla" only for a plain expiry', () => {
+    expect(licenceBlockedBy('safe', 'suspended')).toBe('Pretplata je suspendovana');
+    expect(licenceBlockedBy('none', 'suspended')).toBe('Pretplata je suspendovana');
+    expect(licenceBlockedBy('safe', 'revoked')).toBe('Instalacija je opozvana');
+    expect(licenceBlockedBy('full', 'revoked')).toBe('Instalacija je opozvana');
+    expect(licenceBlockedBy('safe', null)).toBe('Licenca je istekla');
+    expect(licenceBlockedBy('none', null)).toBe('Licenca nije ispravna');
   });
 
   it('module_not_licensed names the module the screen knows, and every manifest module is named', () => {

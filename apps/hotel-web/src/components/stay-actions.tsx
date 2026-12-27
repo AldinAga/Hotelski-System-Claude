@@ -16,12 +16,17 @@ interface Props {
   /** The property's calendar date and how far the business day lags behind it (GET /business-day); 0 while unknown. */
   today?: string | null;
   lagDays?: number;
+  /** Why the lag could not be read (the licence locks GET /business-day), or null: the preview then says it was not checked. */
+  dayCheck?: string | null;
   /** The signed-in role, or null while it is not known. */
   role?: UserRole | null;
   /** Check-out works in safe mode (EXPIRED), nothing at all without a usable licence, check-in only with a full one. */
   licence: LicenceMode;
-  /** Called after the action (with the text to show) or after a refusal that means the page is out of date. */
-  onChanged: (notice?: string) => void | Promise<void>;
+  /**
+   * Called after the action (with the text to show) or after a refusal that means the page is out of date. After a
+   * check-out the stay's id comes too, so the page can show it as checked out when it cannot read it again.
+   */
+  onChanged: (notice?: string, checkedOutStayId?: string) => void | Promise<void>;
 }
 
 /** "2026-11-13" → "13.11." */
@@ -35,7 +40,7 @@ function dayMonth(day: string): string {
  * arrival day of the open business day; check-out opens a preview of what it
  * will post and release, and confirms only with a zero balance.
  */
-export function StayActions({ stay, reservation, businessDate, today = null, lagDays = 0, role = null, licence, onChanged }: Props) {
+export function StayActions({ stay, reservation, businessDate, today = null, lagDays = 0, dayCheck = null, role = null, licence, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   // The night(s) lost to an unclosed day were read and understood (asked again for every preview).
   const [understood, setUnderstood] = useState(false);
@@ -120,7 +125,7 @@ export function StayActions({ stay, reservation, businessDate, today = null, lag
       try {
         await api(`/stays/${stay.id}/check-out`, send('POST', { version: reservation.version }));
         setPreview(null);
-        await onChanged('Gost je odjavljen.');
+        await onChanged('Gost je odjavljen.', stay.id);
       } catch (err) {
         await refused(err);
       }
@@ -214,6 +219,9 @@ export function StayActions({ stay, reservation, businessDate, today = null, lag
                 {`Razumem da ${plural ? 'noći neće biti naplaćene' : 'noć neće biti naplaćena'} i odjavljujem gosta.`}
               </label>
             </div>
+          )}
+          {dayCheck && (
+            <p className="warn">{`Ne može se proveriti da li poslovni dan kasni, pa ni da li će neka noć ostati nenaplaćena. ${dayCheck}`}</p>
           )}
           <div>
             <strong>{`Saldo: ${formatRsd(preview.balanceMinor)}`}</strong>
