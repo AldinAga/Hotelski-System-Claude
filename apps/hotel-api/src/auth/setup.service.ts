@@ -153,7 +153,8 @@ export class SetupService {
       const propertyId = existing
         ? (await tx.update(property).set({ name: propertyName }).returning({ id: property.id }))[0].id
         : (await tx.insert(property).values({ name: propertyName }).returning({ id: property.id }))[0].id;
-      // Fiscalisation is required of companies and entrepreneurs, not of a natural person (0011).
+      // The mode moves with the kind (defaultFiscalComplianceMode): a natural person starts optional, a company or an
+      // entrepreneur required, so a household's 'optional' never stays behind on a company.
       const fiscalComplianceMode = defaultFiscalComplianceMode(legalKind);
       await tx
         .insert(legalProfile)

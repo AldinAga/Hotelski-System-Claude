@@ -254,6 +254,9 @@ export default function BusinessSettingsPage() {
 
               <fieldset className="fieldset" disabled={locked || busy}>
                 <legend>Boravišna taksa</legend>
+                <p className="muted">
+                  Taksu plaćaju odrasli gosti. Recepcija je ručno upisuje na račun gosta kao zaduženje „Boravišna taksa“; program je ne knjiži sam.
+                </p>
                 <SelectField
                   id="touristTaxMode"
                   label="Način obračuna"
@@ -279,7 +282,7 @@ export default function BusinessSettingsPage() {
                   value={taxOnReceipt}
                   onChange={(v) => setTaxOnReceipt(v as BusinessSettings['touristTaxOnReceipt'])}
                   options={TOURIST_TAX_ON_RECEIPT}
-                  help="Izmena važi za dokumente izdate posle čuvanja. Već izdati računi ostaju kakvi su izdati. Taksa se još ne knjiži automatski."
+                  help="„Van računa“: na računu gosta taksa stoji odvojeno, ispod ukupnog iznosa. Izmena važi za dokumente izdate posle čuvanja; već izdati računi ostaju kakvi su izdati."
                 />
               </fieldset>
 

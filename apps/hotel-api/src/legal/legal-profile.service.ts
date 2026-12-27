@@ -136,9 +136,19 @@ function missingOf(s: Stored): string[] {
   return missing;
 }
 
-/** Fiscalisation is required of companies and entrepreneurs, not of a natural person (same rule as the 0011 backfill). */
+/**
+ * Fiscalisation is required of companies and entrepreneurs. A new natural person starts as optional (owner decision
+ * E5, 2026-12-27); profiles made before keep their mode (the 0011 backfill still gives them disabled).
+ */
 export function defaultFiscalComplianceMode(kind: LegalKind): FiscalComplianceMode {
-  return kind === 'natural_person' ? 'disabled' : 'required';
+  return kind === 'natural_person' ? 'optional' : 'required';
+}
+
+/** 'optional' is for a household (natural person) only; a company or an entrepreneur choosing it is 422. */
+function checkFiscalModeForKind(s: Stored): void {
+  if (s.fiscalComplianceMode === 'optional' && s.kind !== 'natural_person') {
+    throw refuse('fiscalComplianceMode', 'Fiskalni račun po izboru važi samo za fizičko lice (domaća radinost).');
+  }
 }
 
 /** What GET answers before the profile exists (F30). A fresh object each time: callers may not share it. */
@@ -330,6 +340,7 @@ export class LegalProfileService {
       }
       const patch = parseLegalProfileInput(body, before.kind);
       const after: Stored = { ...before, ...patch };
+      checkFiscalModeForKind(after);
       if (after.kind !== 'natural_person') {
         if (!after.taxId) throw refuse('taxId', 'PIB je obavezan.');
         if (!after.registryId) throw refuse('registryId', 'Matični broj je obavezan.');

@@ -742,6 +742,8 @@ function ChargeDialog({ stayId, rates, ...handlers }: DialogHandlers & { stayId:
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [rate, setRate] = useState('');
+  // The tourist tax carries no VAT (the API refuses a rate on it); the reception enters it by hand.
+  const withVat = rates.length > 0 && kind !== 'tourist_tax';
   return (
     <FormDialog
       {...handlers}
@@ -752,18 +754,26 @@ function ChargeDialog({ stayId, rates, ...handlers }: DialogHandlers & { stayId:
         if (!text) return { error: 'Unesite opis zaduženja.' };
         const parsed = amountFrom(amount);
         if ('error' in parsed) return parsed;
-        if (rates.length > 0 && rate === '') return { error: 'Izaberite PDV stopu.' };
+        if (withVat && rate === '') return { error: 'Izaberite PDV stopu.' };
         return {
           path: `/stays/${stayId}/folio/charges`,
-          body: { kind, description: text, amountMinor: parsed.minor, vatRateBp: rates.length > 0 ? Number(rate) : null },
+          body: { kind, description: text, amountMinor: parsed.minor, vatRateBp: withVat ? Number(rate) : null },
         };
       }}
     >
       <Field label="Vrsta">
         {(id) => (
-          <select id={id} value={kind} onChange={(e) => setKind(e.target.value)}>
+          <select
+            id={id}
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value);
+              if (e.target.value === 'tourist_tax' && description.trim() === '') setDescription('Boravišna taksa');
+            }}
+          >
             <option value="service">Usluga</option>
             <option value="fee">Naknada</option>
+            <option value="tourist_tax">Boravišna taksa</option>
           </select>
         )}
       </Field>
@@ -783,7 +793,7 @@ function ChargeDialog({ stayId, rates, ...handlers }: DialogHandlers & { stayId:
           />
         )}
       </Field>
-      {rates.length > 0 && (
+      {withVat && (
         <Field label="PDV stopa">
           {(id) => (
             <select id={id} value={rate} onChange={(e) => setRate(e.target.value)}>

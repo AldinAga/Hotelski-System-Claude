@@ -217,6 +217,16 @@ describe('legal profile (e2e)', () => {
     expect(audit[0].before.registryId).toBe(MASKED_JMBG);
   });
 
+  // Mutation: drop checkFiscalModeForKind(after) in update(), or let it pass the entrepreneur, and the PUT answers 200.
+  it.each(['legal_entity', 'entrepreneur'] as const)('a %s cannot choose fiscal receipts optional: 422, nothing changes', async (kind) => {
+    await seedProfile(kind, { taxId: PIB, registryId: MB });
+    const res = await put({ fiscalComplianceMode: 'optional' });
+    expect(res.status).toBe(422);
+    expect(res.body).toMatchObject({ code: 'validation_failed', details: { field: 'fiscalComplianceMode' } });
+    expect(await stored()).toMatchObject({ kind, fiscal_compliance_mode: 'required' });
+    expect(await fd.sql(`SELECT 1 FROM audit_log WHERE action = 'legal_profile.update'`)).toHaveLength(0);
+  });
+
   it('missing names the empty fields an invoice needs, and complete turns true when none is left', async () => {
     await seedProfile('legal_entity');
     const empty = await fd.get('/legal-profile', fd.manager);
@@ -305,10 +315,19 @@ describe('legal profile (e2e)', () => {
       expect((await fd.get('/legal-profile', fd.manager)).body).toEqual(res.body);
     });
 
-    it('PUT creates a natural person with fiscalisation disabled and the JMBG masked', async () => {
+    // Owner decision E5. Mutation: return 'disabled' for a natural person in defaultFiscalComplianceMode.
+    it('PUT creates a natural person with fiscal receipts optional and the JMBG masked', async () => {
       const res = await put({ kind: 'natural_person', registryId: JMBG });
       expect(res.status).toBe(200);
-      expect(res.body).toMatchObject({ kind: 'natural_person', registryId: MASKED_JMBG, fiscalComplianceMode: 'disabled', fiscalNotice: null });
+      expect(res.body).toMatchObject({ kind: 'natural_person', registryId: MASKED_JMBG, fiscalComplianceMode: 'optional', fiscalNotice: null });
+    });
+
+    // Mutation: drop checkFiscalModeForKind(after) in update() and the company row is created with 'optional'.
+    it('PUT creating a company with fiscal receipts optional is 422 and creates nothing', async () => {
+      const res = await put({ ...entityBody, kind: 'legal_entity', fiscalComplianceMode: 'optional' });
+      expect(res.status).toBe(422);
+      expect(res.body.details).toEqual({ field: 'fiscalComplianceMode' });
+      expect(await rows()).toHaveLength(0);
     });
 
     it('a PUT that fails validation does not leave a row behind', async () => {

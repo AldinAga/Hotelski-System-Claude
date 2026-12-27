@@ -346,6 +346,15 @@ describe('Poslovanje: the list of rates', () => {
 describe('Poslovanje: tourist tax', () => {
   const TAXED: BusinessSettings = { ...SETTINGS, touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'excluded' };
 
+  it('says plainly that adults pay the tax and the reception writes it by hand', async () => {
+    // Mutation: drop the paragraph under the "Boravišna taksa" legend.
+    setup();
+    await open();
+    expect(
+      screen.getByText('Taksu plaćaju odrasli gosti. Recepcija je ručno upisuje na račun gosta kao zaduženje „Boravišna taksa“; program je ne knjiži sam.'),
+    ).toBeInTheDocument();
+  });
+
   it('shows the stored tax settings, the amount in dinars', async () => {
     // Mutation: drop the three setTax* calls in show() and the fields keep their empty defaults.
     setup({}, { settings: TAXED });
