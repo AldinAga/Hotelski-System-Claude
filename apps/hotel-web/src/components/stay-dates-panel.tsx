@@ -60,6 +60,10 @@ export function StayDatesPanel({ stay, reservation, businessDate, licence, onCha
   const usable = licence === 'full';
   const valid = arrival !== '' && departure !== '' && departure > arrival;
   const unchanged = arrival === stay.arrival && departure === stay.departure;
+  // The API refuses a departure of a guest in the house before the open business day (422 departure_before_business_date).
+  const dayAfterArrival = arrival ? addDays(arrival, 1) : undefined;
+  const departureMin =
+    inHouse && businessDate && (!dayAfterArrival || businessDate > dayAfterArrival) ? businessDate : dayAfterArrival;
 
   async function once(action: () => Promise<void>) {
     if (inFlight.current) return;
@@ -169,7 +173,7 @@ export function StayDatesPanel({ stay, reservation, businessDate, licence, onCha
               <input
                 type="date"
                 value={departure}
-                min={arrival ? addDays(arrival, 1) : undefined}
+                min={departureMin}
                 disabled={busy || !usable}
                 onChange={(e) => edit(() => setDeparture(e.target.value))}
               />

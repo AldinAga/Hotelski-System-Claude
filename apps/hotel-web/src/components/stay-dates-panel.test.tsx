@@ -93,6 +93,27 @@ describe('StayDatesPanel: fields', () => {
     expect(calls).toEqual([{ method: 'GET', url: '/api/stays/s1/change-dates-preview?departure=2026-11-17', body: undefined }]);
   });
 
+  // A guest in the house may leave on the open business day at the earliest; an expected stay on the day after its arrival.
+  // Mutation (written, not run): put `min={arrival ? addDays(arrival, 1) : undefined}` back on the departure input; the
+  // in-house case then has min 2026-11-11 and the first toHaveAttribute fails.
+  it('the departure picker starts at the business day for a guest in the house, at the day after arrival otherwise', async () => {
+    const user = userEvent.setup();
+    const { unmount } = setup({ stay: { ...inHouse, arrival: '2026-11-10' } });
+    await user.click(screen.getByRole('button', { name: 'Promeni datume' }));
+    expect(screen.getByLabelText('Odlazak')).toHaveAttribute('min', DAY);
+    unmount();
+
+    // Checked in on the business day itself: the day after arrival is later, so it wins.
+    const sameDay = setup({ stay: inHouse });
+    await user.click(screen.getByRole('button', { name: 'Promeni datume' }));
+    expect(screen.getByLabelText('Odlazak')).toHaveAttribute('min', '2026-11-13');
+    sameDay.unmount();
+
+    setup({ stay: { arrival: '2026-11-14', departure: '2026-11-16' } });
+    await user.click(screen.getByRole('button', { name: 'Promeni datume' }));
+    expect(screen.getByLabelText('Odlazak')).toHaveAttribute('min', '2026-11-15');
+  });
+
   it('offers nothing for a stay that is not expected or in the house, or a reservation that is not confirmed', () => {
     const done = setup({ stay: { status: 'checked_out' } });
     expect(screen.queryByRole('button', { name: 'Promeni datume' })).toBeNull();
