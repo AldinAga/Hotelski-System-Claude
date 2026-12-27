@@ -253,8 +253,9 @@ redovi `payment`, `folio_line` i `stay_night` posle dodele su isti. Ruta nije no
 
 Ostaje zatvoreno:
 
-- `POST /stays/:id/move-unit`: premešta gosta koji je u kući, a POS kasa traži goste po broju sobe
-  (`GET /pos/in-house`), pa premeštanje menja kuda idu zaduženja kase;
+- `POST /stays/:id/move-unit`: radi nad gostom koji je u kući, upisuje premeštaj, pravi zadatak čišćenja stare sobe i
+  menja broj sobe po kom kasa nalazi gosta (`GET /pos/in-house`); zaduženje kase ide na boravak, ne na sobu, ali
+  kasir bira gosta po sobi;
 - `POST /stays/:id/change-dates`: dodaje i skida noći sa cenom;
 - `POST /reservations/quote`, `POST /reservations/:id/company`, prijava i odjava: talas 3;
 - `DELETE /units/:unitId/blocks/:blockId`: čeka opseg `sensitive`.
@@ -336,8 +337,8 @@ Namerno zatvoreno u ovom talasu (u nedoumici zatvoreno):
 - `DELETE /site/pages/:id`, `POST /site/publish`, `POST /site/rollback`: brisanje i objava javnog sajta;
 - galerija (`/gallery/*`): sirovi upload slike i javni sadržaj;
 - `POST /reservations/:id/company`: firma na rezervaciji vezana je za plaćanje na račun firme i fakturu;
-- `POST /stays/:id/change-dates`, `/move-unit`: promena datuma menja noći i njihove cene, a premeštanje gosta u kući
-  menja sobu na koju POS kasa knjiži (`/assign-unit` je otvoren kasnije, vidi „Dodela sobe“);
+- `POST /stays/:id/change-dates`, `/move-unit`: promena datuma menja noći i njihove cene, a premeštanje radi nad
+  gostom u kući (`/assign-unit` je otvoren kasnije, vidi „Dodela sobe“);
 - `POST /guests` i gosti na boravku (`/stays/:id/guests…`): zadatak traži samo izmenu postojećeg gosta;
 - `PUT /hub/online-plan`;
 - zadaci čišćenja, blokade jedinica i zahtevi za rezervaciju su ovde bili zatvoreni; otvoreni su u talasu 2 (ispod).

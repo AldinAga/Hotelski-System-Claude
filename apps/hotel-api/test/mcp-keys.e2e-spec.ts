@@ -418,7 +418,7 @@ describe('automation keys (MCP) (e2e)', () => {
 
     // @RejectApiKey wins in AuthGuard anyway; a route carrying both is a mistake in review, so none may.
     // Mutation: add @AllowApiKey to PUT /settings/online (or any rejected route) and this fails naming it.
-    it('no route is both @RejectApiKey and @AllowApiKey, and waves 1 and 2 open only writes', () => {
+    it('no route is both @RejectApiKey and @AllowApiKey, and the open routes are only writes', () => {
       expect(served.filter((r) => r.rejectApiKey && r.allowApiKey).map((r) => r.key)).toEqual([]);
       const open = served.filter((r) => OPEN.includes(r.key));
       expect(open).toHaveLength(OPEN.length);
@@ -428,7 +428,7 @@ describe('automation keys (MCP) (e2e)', () => {
     // A write key passes the same LicenceGuard as the owner: every open route keeps a licence module and action. (That
     // @Roles admits the owner is shown by the write-key tests of each group below, which reach the handler.)
     // Mutation: make an open route @Unlicensed or drop its @LicensedAction and this fails.
-    it('every wave 1 and wave 2 route carries a licence module and action', () => {
+    it('every open route (waves 1 and 2, room assignment) carries a licence module and action', () => {
       const wrong = served
         .filter((r) => OPEN.includes(r.key))
         .filter((r) => !r.annotated || r.unlicensed || !r.module || !r.action)
@@ -1292,7 +1292,8 @@ describe('automation keys (MCP) (e2e)', () => {
         { via: 'mcp', p: w.keyPrefix },
       ]);
 
-      // A guest in the house changes unit through move-unit, which moves where the POS posts: closed to a key.
+      // A guest in the house changes unit through move-unit (a move row, a cleaning task, the room the POS finds the
+      // guest by): closed to a key.
       const moved = await send('POST', `/stays/${res.stayId}/move-unit`, w.key, { unitId: unitIds[0], version: version + 1 });
       expect([moved.status, moved.body.code]).toEqual([403, 'api_key_write_closed']);
       expect(await unitOf()).toBe(unitIds[1]);
@@ -1545,7 +1546,6 @@ describe('automation keys (MCP) (e2e)', () => {
           ['PUT', `/units/${foreign.unitId}/cleanliness`, { status: 'dirty' }],
           ['PATCH', `/units/${foreign.unitId}`, { name: 'Oteta' }],
           ['PATCH', `/unit-types/${foreign.typeId}`, { capacity: 5 }],
-          ['POST', `/stays/${foreign.stayId}/assign-unit`, { unitId: foreign.unitId, version: foreign.version }],
         ];
         const wrong: string[] = [];
         for (const [method, path, body] of cases) {
@@ -1553,6 +1553,10 @@ describe('automation keys (MCP) (e2e)', () => {
           if (res.status !== 404) wrong.push(`${method} ${path}: ${res.status} ${res.body.code}`);
         }
         expect(wrong).toEqual([]);
+        // The code, not only 404: the foreign unit has its own property predicate, so unit_not_found would hide a stay
+        // lookup without one.
+        const assign = await send('POST', `/stays/${foreign.stayId}/assign-unit`, w.key, { unitId: foreign.unitId, version: foreign.version });
+        expect([assign.status, assign.body.code]).toEqual([404, 'stay_not_found']);
         expect(
           await fd.sql(
             `SELECT r.status, g.phone, u.name, u.cleanliness, t.capacity
@@ -2095,7 +2099,7 @@ describe('automation keys (MCP) (e2e)', () => {
       const keyWrite = await request(server()).post('/mcp-probe/allowed').set('Authorization', bearer(w.key)).send({});
       expect([keyWrite.status, keyWrite.body.code]).toEqual([ownerWrite.status, ownerWrite.body.code]);
       expect([ownerWrite.status, LICENCE_CODES.has(ownerWrite.body.code)]).toEqual([403, true]);
-      // Every wave 1 and wave 2 route answers the write key as it answers the owner's session (empty body: the licence decides first).
+      // Every open route (waves 1 and 2, room assignment) answers the write key as it answers the owner's session (empty body: the licence decides first).
       const openDiffer: string[] = [];
       let openLocked = 0;
       const open = served.filter((x) => TABLE.get(x.key) === 'A');
