@@ -355,6 +355,11 @@ function licenceRefusal(err: ApiError): string | null {
     const name = ownEntry(MODULE_NAMES, d.module);
     if (name) return `Modul „${name}“ nije uključen u licencu. Za uključivanje se obratite podršci.`;
   }
+  // assertLimit sends the limit key (users, rooms, ...): say which limit is full, not only its number.
+  if (err.code === 'limit_exceeded' && typeof d?.key === 'string' && typeof d.limit === 'number' && typeof d.wanted === 'number') {
+    const name = ownEntry(LIMIT_NAMES, d.key);
+    if (name) return `Licenca dozvoljava najviše ${d.limit} (${name}), a traženo je ${d.wanted}. Za više se obratite podršci.`;
+  }
   return null;
 }
 
