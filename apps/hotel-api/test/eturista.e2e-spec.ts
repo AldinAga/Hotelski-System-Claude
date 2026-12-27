@@ -66,7 +66,7 @@ describe('e-Turista (e2e)', () => {
   /** Pays the one night and checks the stay out (arrival 2026-11-02, departure 2026-11-03). */
   async function checkOut(s: { stayId: string; version: number }) {
     payments += 1;
-    const paid = await fd.post(`/stays/${s.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: `et-pay-${payments}` });
+    const paid = await fd.post(`/stays/${s.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: `et-pay-${String(payments).padStart(5, '0')}` });
     expect(paid.status).toBe(201);
     const res = await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version });
     expect(res.status).toBe(200);
@@ -260,6 +260,8 @@ describe('e-Turista (e2e)', () => {
 
       // E6: a failed report is marked again.
       expect((await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'failed', note: 'Portal nije radio' })).body.status).toBe('failed');
+      // The stored note of the failed attempt is not a reason for not_required.
+      expect((await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'not_required' })).body.details).toEqual({ field: 'note' });
       const retried = await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'sent' });
       expect([retried.status, retried.body.status, retried.body.note]).toEqual([200, 'sent', 'Portal nije radio']);
 

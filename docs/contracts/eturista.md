@@ -104,7 +104,8 @@ u zajedničku `eturista_note`.
 
 - `sent` je konačan: svaki dalji upis te vrste je 409 `eturista_status_final`.
 - Odjava se označava tek kad je prijava `sent` ili `not_required`, inače 409 `eturista_not_reported`.
-- `not_required` traži napomenu (poslatu ili već upisanu), inače 422 `validation_failed` (`details.field = note`).
+- `not_required` traži napomenu u istom zahtevu (stara napomena se ne računa), inače 422 `validation_failed`
+  (`details.field = note`), pre bilo kakvog čitanja ili upisa.
 - `failed` se može označiti ponovo bilo kojim statusom (ponavljanje, E6).
 - Prijava označena `sent` posle odjave gosta otvara i odjavu (`pending`), kao što bi to uradio hook odjave.
 - Zaključava se samo red `stay_guest` (`FOR UPDATE`), ne rezervacija; `reservation.version` se ne menja. Audit

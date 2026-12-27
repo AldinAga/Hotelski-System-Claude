@@ -221,16 +221,17 @@ export class EturistaService {
     const status = requireOneOf(b, 'status', ETURISTA_STATUSES);
     const reference = optionalText(b, 'reference', MARK_REFERENCE_MAX);
     const note = optionalText(b, 'note', MARK_NOTE_MAX);
+    // The reason is given with this mark: an older note (say, of a failed attempt) is not a reason for not_required.
+    if (status === 'not_required' && (note === undefined || note === null)) throw validationFailed('note');
     const propertyId = await this.property.id();
 
     return this.db.transaction(async (tx) => {
-      const { rows: locked } = await tx.execute<{ eturista_status: EturistaStatus; eturista_out_status: EturistaStatus; eturista_note: string | null }>(sql`
-        SELECT eturista_status, eturista_out_status, eturista_note FROM stay_guest
+      const { rows: locked } = await tx.execute<{ eturista_status: EturistaStatus; eturista_out_status: EturistaStatus }>(sql`
+        SELECT eturista_status, eturista_out_status FROM stay_guest
          WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND guest_id = ${guestId}
            FOR UPDATE`);
       const row = locked[0];
       if (!row) throw stayGuestNotFound();
-      if (status === 'not_required' && (note === undefined ? row.eturista_note : note) === null) throw validationFailed('note');
       const current = kind === 'check_in' ? row.eturista_status : row.eturista_out_status;
       if (current === 'sent') {
         throw new DomainError('eturista_status_final', 'Prijava je već uneta na e-Turistu i više se ne menja.', 409, { kind, status: current });

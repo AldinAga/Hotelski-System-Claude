@@ -119,6 +119,10 @@ Ruta za audit log ne postoji (test to drži); kad nastane, ide u rejected.
 | POST | `/ical/feeds` | token iCal izvoza |
 | POST | `/ical/feeds/:id/rotate` | novi token iCal izvoza |
 | PUT | `/legal-profile` | pravni i fiskalni profil |
+| GET | `/eturista/queue` | e-Turista, podaci gosta (`docs/contracts/eturista.md`) |
+| GET | `/eturista/export` | e-Turista, podaci gosta i broj dokumenta |
+| POST | `/eturista/check-in/:stayGuestId` | e-Turista, prijava gosta |
+| POST | `/eturista/check-out/:stayGuestId` | e-Turista, odjava gosta |
 | POST | `/reservations/:id/card-link` | link za plaćanje, trajni pristup |
 | POST | `/pos/devices` | akreditiv POS kase |
 | POST | `/pos/devices/:id/revoke` | upravljanje POS kasom |
