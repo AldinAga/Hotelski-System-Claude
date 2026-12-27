@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
-import { BusinessMenu, ReportsMenu, UsersMenu } from './nav-links';
+import { BusinessMenu, ReportsMenu, ReservationsMenu, UsersMenu } from './nav-links';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -104,5 +104,21 @@ describe('ReportsMenu: the Izveštaji link', () => {
     await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByRole('link', { name: 'Izveštaji' })).toBeNull();
+  });
+});
+describe('ReservationsMenu: the Rezervacije link', () => {
+  it.each(['owner', 'manager', 'receptionist'])('%s sees it', async (role) => {
+    const calls = mockFetch({ 'GET /api/auth/me': { body: { role } } });
+    render(<ReservationsMenu />);
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(screen.getByRole('link', { name: 'Rezervacije' })).toHaveAttribute('href', '/rezervacije');
+  });
+
+  // Mutation: show it to every role -> the link never goes away and this fails. It is visible until the role is known.
+  it('housekeeping does not keep it', async () => {
+    mockFetch({ 'GET /api/auth/me': { body: { role: 'housekeeping' } } });
+    render(<ReservationsMenu />);
+    await vi.waitFor(() => expect(screen.queryByRole('link', { name: 'Rezervacije' })).toBeNull());
   });
 });

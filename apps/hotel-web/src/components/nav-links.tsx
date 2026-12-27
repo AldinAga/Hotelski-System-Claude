@@ -33,6 +33,12 @@ export function OnlineMenu() {
   );
 }
 
+/** "Rezervacije" (arrivals, departures, search) is for the front desk: hidden only for a role known to be housekeeping. */
+export function ReservationsMenu() {
+  const role = useRole();
+  return role === 'housekeeping' ? null : <a href="/rezervacije">Rezervacije</a>;
+}
+
 /** "Čišćenje" is in the menu only when the licence includes hotel.housekeeping. */
 export function HousekeepingMenu() {
   const modules = useModules();

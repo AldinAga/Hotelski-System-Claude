@@ -505,3 +505,47 @@ export function persons(n: number): string {
   if (ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14)) return `${n} osobe`;
   return `${n} osoba`;
 }
+
+/** One stay on the front desk board (GET /front-desk/board). */
+export interface BoardStay {
+  stayId: string;
+  reservationId: string;
+  number: string;
+  guest: string;
+  unitId: string | null;
+  unitName: string | null;
+  unitTypeId: string | null;
+  arrival: string;
+  departure: string;
+  adults: number;
+  children: number;
+  status: 'expected' | 'in_house';
+  reservationStatus: string;
+  version: number;
+}
+
+/** GET /front-desk/board?day=YYYY-MM-DD; each list is cut at 500 rows and `truncated` says so. */
+export interface FrontDeskBoard {
+  day: string;
+  arrivals: BoardStay[];
+  overdueArrivals: BoardStay[];
+  departures: BoardStay[];
+  inHouse: BoardStay[];
+  truncated: boolean;
+}
+
+/** GET /reservations?q=: one row per reservation, at most RESERVATION_LIST_LIMIT rows. */
+export interface ReservationSummary {
+  id: string;
+  number: string;
+  status: ReservationStatus;
+  source: string;
+  holderName: string;
+  arrival: string;
+  departure: string;
+  stayCount: number;
+  version: number;
+}
+
+/** The API's cap on GET /reservations (LIST_LIMIT in hotel-api); a list of exactly this length is cut. */
+export const RESERVATION_LIST_LIMIT = 500;
