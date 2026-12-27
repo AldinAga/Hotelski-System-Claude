@@ -65,7 +65,7 @@ export const WRITE_OPEN: readonly string[] = [
   'tipove soba i jedinice, uključujući isključivanje sobe i tipa sobe',
   'čistoću sobe',
   'cenovnike i dnevne cene, uključujući isključivanje cenovnika, bez promene pansiona',
-  'pravljenje i otkazivanje rezervacije, bez firme i garancije; gost tada dobija e-poruku sa potvrdom ili otkazom',
+  'pravljenje i otkazivanje rezervacije, bez firme i garancije, a rezervaciju sa uplatom ne otkazuje; gost tada dobija e-poruku sa potvrdom ili otkazom',
   'osnovne podatke gosta, bez e-adrese',
   'sadržaj sajta (stranice i blokovi), bez objave',
   'zadatke čišćenja i kvarove (pravljenje, dodela čistačici, završetak, status)',

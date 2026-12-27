@@ -252,7 +252,7 @@ Lista pokazuje ime, opseg, `mk_` i prefiks, rok, poslednju upotrebu i stanje (ak
 traži potvrdu sa imenom ključa i napomenom da se ne može poništiti, pa šalje `DELETE` i ponovo čita listu. Forma
 „Novi ključ“ šalje ime, opseg i rok (1–365 dana, podrazumevano 90). Opis opsega „Pisanje“ nabraja otvorene stavke
 talasa 1 i 2 i zatvorene radnje iz ovog dokumenta, uz to da ključ može da isključi sobu, tip sobe i cenovnik
-(`active: false`) i da pravljenje i otkaz rezervacije šalju gostu e-poruku (potvrda ili otkaz iz izlaznog
+(`active: false`), da ključ ne otkazuje rezervaciju sa uplatom i da pravljenje i otkaz rezervacije šalju gostu e-poruku (potvrda ili otkaz iz izlaznog
 sandučeta). Izmena tog spiska ide zajedno sa izmenom ovog dokumenta (test ekrana drži oba spiska doslovno). U
 `safe_mode` pravljenje je odbijeno porukom licence, a lista i opoziv rade.
 
