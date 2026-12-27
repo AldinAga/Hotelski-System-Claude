@@ -259,6 +259,14 @@ describe('messageFor', () => {
     expect(messageFor(new ApiError(422, 'validation_failed', 'x', { field: 'role' }))).toBe('Proverite polje „Uloga“.');
   });
 
+  // Mutation: drop the limit_exceeded branch of licenceRefusal -> the plain template comes back without "Korisnici".
+  it('limit_exceeded names the full limit (details.key of assertLimit), and an unknown key keeps the plain text', () => {
+    const full = new ApiError(403, 'limit_exceeded', 'x', { key: 'users', limit: 10, wanted: 11 });
+    expect(messageFor(full)).toBe('Licenca dozvoljava najviše 10 (Korisnici), a traženo je 11. Za više se obratite podršci.');
+    const unknown = new ApiError(403, 'limit_exceeded', 'x', { key: 'constructor', limit: 2, wanted: 3 });
+    expect(messageFor(unknown)).toBe('Licenca dozvoljava najviše 2 (traženo 3). Za više se obratite podršci.');
+  });
+
   it('has a banner text for every iCal conflict kind of the API', () => {
     const src = readFileSync(resolve(__dirname, '../../../hotel-api/src/ical/ical-conflicts.service.ts'), 'utf8');
     const union = /export type IcalConflictKind =([^;]+);/.exec(src)?.[1] ?? '';
