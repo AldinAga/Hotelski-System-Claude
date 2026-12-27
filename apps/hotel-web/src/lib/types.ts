@@ -24,6 +24,8 @@ export interface Unit {
   address: string | null;
   municipality: string | null;
   eturistaObjectId: string | null;
+  /** Who reports the unit's guests to e-Turista (API since migration 0041; the settings screen is Task 10). */
+  registrationParty?: 'owner' | 'operator';
   active: boolean;
   cleanliness: 'clean' | 'dirty' | 'inspected';
 }

@@ -457,6 +457,10 @@ export class GuestsService {
       if (row.is_primary) {
         throw new DomainError('primary_guest_required', 'Nosilac boravka se ne može ukloniti; prvo odredite drugog nosioca.', 409);
       }
+      // A guest reported to e-Turista stays on the stay: deleting the row would lose the report (owner decision Q4).
+      if (row.eturista_status === 'sent') {
+        throw new DomainError('guest_reported_eturista', 'Gost je već prijavljen na e-Turistu i ne može se ukloniti sa boravka.', 409);
+      }
       await tx.execute(
         sql`DELETE FROM stay_guest WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND guest_id = ${guestId}`,
       );
@@ -557,9 +561,9 @@ export class GuestsService {
     return stay;
   }
 
-  private async stayGuest(tx: Tx, propertyId: string, stayId: string, guestId: string): Promise<{ is_primary: boolean }> {
-    const { rows } = await tx.execute<{ is_primary: boolean }>(sql`
-      SELECT is_primary FROM stay_guest
+  private async stayGuest(tx: Tx, propertyId: string, stayId: string, guestId: string): Promise<{ is_primary: boolean; eturista_status: string }> {
+    const { rows } = await tx.execute<{ is_primary: boolean; eturista_status: string }>(sql`
+      SELECT is_primary, eturista_status FROM stay_guest
        WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND guest_id = ${guestId}
          FOR UPDATE`);
     if (!rows[0]) throw guestNotOnStay();

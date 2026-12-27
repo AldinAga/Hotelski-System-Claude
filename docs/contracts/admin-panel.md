@@ -405,6 +405,8 @@ instalacije, a hotel ga pretvara u zaključavanje (odeljak niže).
 suspenzijom ostaju kako su, bez širenja API-ja (isto važi za opoziv).**
 Ostavljeno je kako je bilo (`SUSPENDED_STILL_ALLOWED` u `safe-mode.ts`: `stay.check_out`, `folio.pay`,
 `folio.document`, `business_day.close`), pa rade u `safe_mode`, a u `hard_lock` su zatvoreni kao pre.
+Odlukom vlasnika od 2026-12-28 (Q3) dodata je `eturista.check_out` (odjava gosta na e-Turisti, `POST
+/eturista/check-out/:stayGuestId`) po istom pravilu; `eturista.check_in` i lista ostaju zaključani.
 Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
 
 **Odluka vlasnika (2026-12-27): „Recepcija sme da vidi goste radi odjave."** Pod suspenzijom, otkazom i opozivom

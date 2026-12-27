@@ -189,6 +189,8 @@ export const unitType = pgTable('unit_type', {
 });
 
 export const CLEANLINESS = ['clean', 'dirty', 'inspected'] as const;
+/** owner: the unit's owner reports its guests to e-Turista himself; operator: the hotel does, through this system. */
+export const REGISTRATION_PARTIES = ['owner', 'operator'] as const;
 
 export const unit = pgTable('unit', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -200,6 +202,8 @@ export const unit = pgTable('unit', {
   address: text('address'),
   municipality: text('municipality'),
   eturistaObjectId: text('eturista_object_id'),
+  /** Who reports the unit's guests to e-Turista (migration 0041). */
+  registrationParty: text('registration_party', { enum: REGISTRATION_PARTIES }).notNull().default('operator'),
   active: boolean('active').notNull().default(true),
   cleanliness: text('cleanliness', { enum: CLEANLINESS }).notNull().default('clean'),
 });

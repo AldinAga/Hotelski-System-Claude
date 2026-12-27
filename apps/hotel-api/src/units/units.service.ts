@@ -14,7 +14,7 @@ import {
   type Body,
 } from '../common/input';
 import { PropertyContext } from '../common/property-context';
-import { unit, unitType, type LocalizedText } from '../db/schema';
+import { REGISTRATION_PARTIES, unit, unitType, type LocalizedText } from '../db/schema';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { InventoryService, scopeFor, scopeOrder, type Scope } from '../inventory/inventory.service';
 import { LicenceService } from '../licensing/licence.service';
@@ -45,6 +45,8 @@ export interface UnitView {
   address: string | null;
   municipality: string | null;
   eturistaObjectId: string | null;
+  /** Who reports the unit's guests to e-Turista: 'owner' makes their check-in report not_required (eturista.service.ts). */
+  registrationParty: (typeof REGISTRATION_PARTIES)[number];
   active: boolean;
   cleanliness: 'clean' | 'dirty' | 'inspected';
 }
@@ -72,6 +74,7 @@ function unitView(r: UnitRow): UnitView {
     address: r.address,
     municipality: r.municipality,
     eturistaObjectId: r.eturistaObjectId,
+    registrationParty: r.registrationParty,
     active: r.active,
     cleanliness: r.cleanliness,
   };
@@ -84,6 +87,14 @@ function capacityOf(b: Body): number {
   const c = b.capacity;
   if (typeof c !== 'number' || !Number.isInteger(c) || c < 1 || c > MAX_CAPACITY) throw validationFailed('capacity');
   return c;
+}
+
+/** undefined (not sent) or 'owner' | 'operator'; anything else, null included, is 422 naming the field. */
+function registrationPartyOf(b: Body): (typeof REGISTRATION_PARTIES)[number] | undefined {
+  const v = b.registrationParty;
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !(REGISTRATION_PARTIES as readonly string[]).includes(v)) throw validationFailed('registrationParty');
+  return v as (typeof REGISTRATION_PARTIES)[number];
 }
 
 function activeOf(b: Body): boolean | undefined {
@@ -222,6 +233,7 @@ export class UnitsService {
     const address = optionalText(b, 'address') ?? null;
     const municipality = optionalText(b, 'municipality') ?? null;
     const eturistaObjectId = optionalText(b, 'eturistaObjectId', 100) ?? null;
+    const registrationParty = registrationPartyOf(b) ?? 'operator';
     const propertyId = await this.property.id();
 
     try {
@@ -231,7 +243,7 @@ export class UnitsService {
         await this.assertRoomForOneMore(tx, propertyId);
         const [row] = await tx
           .insert(unit)
-          .values({ propertyId, name, unitTypeId, address, municipality, eturistaObjectId })
+          .values({ propertyId, name, unitTypeId, address, municipality, eturistaObjectId, registrationParty })
           .returning();
         await this.inventory.recomputeTotal(tx, propertyId, scopeFor(row.id, row.unitTypeId));
         const view = unitView(row);
@@ -272,6 +284,8 @@ export class UnitsService {
       const v = optionalText(b, field, max);
       if (v !== undefined) patch[field] = v;
     }
+    const registrationParty = registrationPartyOf(b);
+    if (registrationParty !== undefined) patch.registrationParty = registrationParty;
     const active = activeOf(b);
     if (active !== undefined) patch.active = active;
     if (Object.keys(patch).length === 0) throw validationFailed('name', 'Nema izmena.');

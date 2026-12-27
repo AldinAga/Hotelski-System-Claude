@@ -38,6 +38,8 @@ export const ETURISTA_MODULE = 'hotel.eturista';
 // - mark locks the stay_guest row (FOR UPDATE), not the reservation: a report status is not a booking change and does
 //   not move reservation.version. The check-out hook updates the same row, so the two serialise on it.
 
+/** The reason written on the check-in report of a guest whose unit its owner reports (owner decision Q1, 28.12.2026). */
+export const OWNER_REPORTS = 'Prijavu radi vlasnik';
 const MARK_REFERENCE_MAX = 100;
 const MARK_NOTE_MAX = 500;
 
@@ -137,6 +139,9 @@ export class EturistaService {
    */
   async onCheckOut(tx: Tx, propertyId: string, stayId: string): Promise<void> {
     if (!this.licence.licenceIncludes(ETURISTA_MODULE)) return;
+    // The stay's guest rows are locked first, so a mark of the check-in that runs at the same time either finished
+    // before (this UPDATE sees its sent) or waits for this commit and then reads the stay as checked_out (mark).
+    await tx.execute(sql`SELECT 1 FROM stay_guest WHERE property_id = ${propertyId} AND stay_id = ${stayId} FOR UPDATE`);
     await tx.execute(sql`
       UPDATE stay_guest SET eturista_out_status = 'pending'
        WHERE property_id = ${propertyId} AND stay_id = ${stayId}
@@ -144,19 +149,26 @@ export class EturistaService {
   }
 
   /**
-   * With the module, a row still at not_required without a note (written before migration 0039, or while the
-   * module was off) becomes pending; a row the front desk already decided keeps its status. Without the module the
-   * hotel does not report through this system: pending (the column default since 0039) becomes not_required, so the
-   * list and the business-day count never fill with guests nobody could report.
+   * With the module, an undecided row (pending, or not_required without a note: written before migration 0039, or
+   * while the module was off) becomes pending, or not_required with the reason OWNER_REPORTS when the stay's unit is
+   * reported by its owner (unit.registration_party, migration 0041); a row the front desk already decided (sent,
+   * failed, not_required with a note) keeps its status. Without the module the hotel does not report through this
+   * system: pending (the column default since 0039) becomes not_required, so the list and the business-day count
+   * never fill with guests nobody could report.
    */
   private async initialStatus(tx: Tx, propertyId: string, stayId: string, guestId: string | null): Promise<void> {
-    const guest = guestId ? sql`AND guest_id = ${guestId}` : sql``;
     if (this.licence.isModuleEnabled(ETURISTA_MODULE)) {
+      const guest = guestId ? sql`AND sg.guest_id = ${guestId}` : sql``;
       await tx.execute(sql`
-        UPDATE stay_guest SET eturista_status = 'pending'
-         WHERE property_id = ${propertyId} AND stay_id = ${stayId} ${guest}
-           AND eturista_status = 'not_required' AND eturista_note IS NULL`);
+        UPDATE stay_guest sg
+           SET eturista_status = CASE WHEN u.registration_party = 'owner' THEN 'not_required' ELSE 'pending' END,
+               eturista_note = CASE WHEN u.registration_party = 'owner' THEN ${OWNER_REPORTS} ELSE sg.eturista_note END
+          FROM stay s JOIN unit u ON u.property_id = s.property_id AND u.id = s.unit_id
+         WHERE s.property_id = sg.property_id AND s.id = sg.stay_id
+           AND sg.property_id = ${propertyId} AND sg.stay_id = ${stayId} ${guest}
+           AND (sg.eturista_status = 'pending' OR (sg.eturista_status = 'not_required' AND sg.eturista_note IS NULL))`);
     } else {
+      const guest = guestId ? sql`AND guest_id = ${guestId}` : sql``;
       await tx.execute(sql`
         UPDATE stay_guest SET eturista_status = 'not_required'
          WHERE property_id = ${propertyId} AND stay_id = ${stayId} ${guest} AND eturista_status = 'pending'`);
@@ -246,6 +258,9 @@ export class EturistaService {
       const sets: SQL[] = [sql`${sql.identifier(cols.status)} = ${status}`];
       if (reference !== undefined) sets.push(sql`${sql.identifier(cols.ref)} = ${reference}`);
       if (note !== undefined) sets.push(sql`eturista_note = ${note}`);
+      // Read after the row lock: a check-out that locked the stay's guest rows first (onCheckOut) has committed by
+      // now, so its checked_out is seen here and its hook saw this row before the change; one way or the other the
+      // check-out report opens.
       if (kind === 'check_in' && status === 'sent') {
         const { rows: stay } = await tx.execute<{ status: string }>(
           sql`SELECT status FROM stay WHERE id = ${stayId} AND property_id = ${propertyId}`,
