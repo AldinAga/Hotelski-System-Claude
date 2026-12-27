@@ -234,6 +234,27 @@ describe('Izveštaji: licence', () => {
     expect(await screen.findByText('Licenca je istekla: izveštaji su samo za pregled.')).toBeInTheDocument();
   });
 
+  // A suspension or a revocation locks reading too (licence.guard.ts), so the strip names it and says nothing is readable.
+  // Mutation: the strip as the fixed expiry sentence (or shown for mode 'safe' only): the suspended row shows "istekla"
+  // and the revoked VALID row shows no strip, so the findByText fails in both.
+  it.each([
+    ['EXPIRED', 'suspended', 'Pretplata je suspendovana: izveštaji nisu dostupni.'],
+    ['VALID', 'revoked', 'Instalacija je opozvana: izveštaji nisu dostupni.'],
+  ])('%s and %s: the strip names the lock, not an expiry', async (state, subscriptionStatus, strip) => {
+    const refused = apiError(403, subscriptionStatus === 'revoked' ? 'licence_revoked' : 'licence_suspended');
+    setup({
+      routes: {
+        'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.folio'], limits: {}, state, expiryMode: 'safe_mode', subscriptionStatus } },
+        'GET /api/reports/occupancy': refused,
+        'GET /api/reports/revenue': refused,
+        'GET /api/reports/tourist-tax': refused,
+      },
+    });
+    page();
+    expect(await screen.findByText(strip)).toBeInTheDocument();
+    expect(screen.queryByText('Licenca je istekla: izveštaji su samo za pregled.')).toBeNull();
+  });
+
   it('no strip while the licence is valid', async () => {
     setup();
     page();

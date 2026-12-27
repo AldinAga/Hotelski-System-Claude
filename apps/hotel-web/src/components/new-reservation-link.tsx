@@ -3,10 +3,13 @@
 import { licenceBlockedBy } from '@/lib/licence-texts';
 import { useLicenceAccess } from '@/lib/use-read-only';
 
-/** "Nova rezervacija" in the top menu: plain text, not a link, while changes are refused (safe mode, suspension). */
+/**
+ * "Nova rezervacija" in the top menu: plain text, not a link, while changes are refused (safe mode, suspension, and a
+ * revocation even while the licence is still VALID: the guard answers licence_revoked).
+ */
 export function NewReservationLink() {
   const { mode, lock } = useLicenceAccess();
-  if (mode !== 'full') {
+  if (mode !== 'full' || lock !== null) {
     return (
       <span className="nav-disabled" aria-disabled="true" title={`${licenceBlockedBy(mode, lock)}: nova rezervacija nije moguća.`}>
         Nova rezervacija
