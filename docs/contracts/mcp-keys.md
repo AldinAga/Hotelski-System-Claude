@@ -370,7 +370,9 @@ služi, pa nova novčana ruta pada dok se ne upiše) i za svaku traži 403 `api_
 Jedini dodir bio je otkaz: `POST /reservations/:id/cancel` ne gleda uplate, a ključ je sme. Zato ključ dobija 409
 `api_key_reservation_has_payment` kad bilo koji boravak rezervacije ima uplatu, depozit ili povraćaj koji nije
 poništen (`payment` bez `reverses_payment_id` i bez kasnijeg storna), pre bilo kakve izmene. Rezervaciju sa novcem
-otkazuje recepcija; sesija radi kao pre. Rezervaciju bez uplate ključ i dalje otkazuje (to poništava i link za
+otkazuje recepcija; sesija radi kao pre. Uplata (`POST /stays/:id/folio/payments`, svaki način plaćanja) uzima
+rezervaciju `FOR SHARE` pre folija, kao zaduženje, pa ne može da upadne između provere i potvrde otkaza: čeka ga i
+posle otkaza dobija 409 `reservation_cancelled` (test sa dve istovremene transakcije). Rezervaciju bez uplate ključ i dalje otkazuje (to poništava i link za
 plaćanje koji čeka, bez prenosa novca).
 
 Granični slučaj: cenovnici (`rate.manage`, `POST /rate-plans`, `PATCH /rate-plans/:id`, `PUT /rate-plans/:id/days`)

@@ -22,7 +22,7 @@ import type { Actor } from '../reservations/reservations.service';
 //
 // Every writing transaction takes its locks in the global order
 // (constraints): the open business_day row FOR SHARE (lockOpen, which also
-// gives the posting's business date), then for a charge the reservation row
+// gives the posting's business date), then for a charge or a payment the reservation row
 // FOR SHARE (preflight F22: a cancel holds it FOR UPDATE), then the folio row
 // FOR UPDATE (ensureFolio, or by id for a reversal or void). Under the folio
 // lock, in this order: the request key is looked up (a retry returns the
@@ -499,18 +499,20 @@ export class FolioService {
 
     return this.write(async (tx) => {
       const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
-      // Lock order point 1: the reservation row (FOR SHARE) before the folio row.
-      let companyId: string | null = null;
-      if (method === 'company_account') {
-        const found = await this.stay(tx, propertyId, stayId);
-        const { rows } = await tx.execute<{ company_id: string | null }>(sql`
-          SELECT company_id FROM reservation WHERE id = ${found.reservation_id} AND property_id = ${propertyId} FOR SHARE`);
-        companyId = rows[0]?.company_id ?? null;
-      }
+      // Lock order point 1: the reservation row (FOR SHARE) before the folio row, for every method. A cancel holds it
+      // FOR UPDATE and checks for payments first (a key may not cancel with money on it), so a payment waits for the
+      // cancel and then sees it, instead of landing between the cancel's check and its commit.
+      const found = await this.stay(tx, propertyId, stayId);
+      const { rows: held } = await tx.execute<{ company_id: string | null; status: string }>(sql`
+        SELECT company_id, status FROM reservation WHERE id = ${found.reservation_id} AND property_id = ${propertyId} FOR SHARE`);
+      const companyId = method === 'company_account' ? (held[0]?.company_id ?? null) : null;
       const folio = await this.ensureFolio(tx, propertyId, stayId);
       const replayed = await this.replay(tx, propertyId, key, 'payment', hash);
       if (replayed) return { created: false, view: await this.payment(tx, propertyId, replayed) };
       if (folio.status === 'closed') throw folioClosed();
+      if (held[0]?.status === 'cancelled') {
+        throw new DomainError('reservation_cancelled', 'Rezervacija je otkazana; uplata nije moguća.', 409);
+      }
       if (method === 'company_account' && companyId === null) {
         throw new DomainError('no_company', 'Rezervacija nema firmu; plaćanje na račun firme nije moguće.', 422);
       }

@@ -11,6 +11,7 @@ import { McpKeysService } from '../src/auth/mcp-keys.service';
 import { DB, type Db } from '../src/db/tokens';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
+import { INVENTORY_SCOPE_LOCK_NS } from '../src/inventory/inventory.service';
 import { SessionsService } from '../src/auth/sessions.service';
 import { LicenceService } from '../src/licensing/licence.service';
 import { LicensedAction } from '../src/licensing/licensed-action';
@@ -1150,6 +1151,52 @@ describe('automation keys (MCP) (e2e)', () => {
       const freeByKey = await send('POST', `/reservations/${free.reservationId}/cancel`, w.key, { version: free.version });
       expect(freeByKey.status).toBe(200);
       expect((await state(free.reservationId, free.stayId)).stay).toEqual({ status: 'cancelled' });
+    });
+
+    // The race behind the rule above: the key's cancel checks for payments under the reservation FOR UPDATE, so a cash
+    // payment must take the reservation lock too, or it lands between the check and the commit and both succeed. The
+    // cancel is held after its check (the type's inventory scope lock is taken by a side connection, and the cancel waits
+    // for it when it gives the nights back); the payment starts meanwhile. Either the payment waits for the cancel and is
+    // refused (409 reservation_cancelled), or, without the lock, it commits at once; never both.
+    // Mutation: take the reservation FOR SHARE in FolioService.pay only for company_account again (the payment answers 201
+    // while the cancel waits, then the cancel answers 200 too), or drop the cancelled check in pay (the payment is 201 after the cancel).
+    it('cancel by a key and a cash payment at once: never both succeed', async () => {
+      const { typeId, planId } = await fd.pricedType('DBL', 2);
+      const res = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const paymentsBefore = (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n;
+      const gate = await fd.ta.testDb.pool.connect();
+      const settle = (p: PromiseLike<request.Response>) =>
+        Promise.resolve(p).then((r) => ({ status: r.status, code: r.body?.code as string | undefined }));
+      let cancel: Promise<{ status: number; code?: string }> | undefined;
+      let pay: Promise<{ status: number; code?: string }> | undefined;
+      try {
+        await gate.query('BEGIN');
+        await gate.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [INVENTORY_SCOPE_LOCK_NS, `unit_type:${typeId}`]);
+        const gatePid = (await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+        const waiting = async () =>
+          (
+            await fd.sql<{ n: number }>(
+              `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> $1 AND datname = current_database()`,
+              [gatePid],
+            )
+          )[0].n;
+        cancel = settle(send('POST', `/reservations/${res.reservationId}/cancel`, w.key, { version: res.version }));
+        // The cancel is past its payment check and waits on the scope lock.
+        for (let i = 0; i < 250 && (await waiting()) < 1; i += 1) await new Promise((r) => setTimeout(r, 20));
+        expect(await waiting()).toBe(1);
+        let payDone = false;
+        pay = settle(fd.post(`/stays/${res.stayId}/folio/payments`, { method: 'cash', amountMinor: 100_000, key: 'pay-race-cancel-0001' }));
+        void pay.then(() => (payDone = true));
+        // With the lock the payment queues behind the cancel (two waiters); without it the payment finishes on its own.
+        for (let i = 0; i < 250 && !payDone && (await waiting()) < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
+      } finally {
+        await gate.query('COMMIT');
+        gate.release();
+      }
+      const [cancelled, paid] = await Promise.all([cancel!, pay!]);
+      expect([cancelled, paid]).toEqual([{ status: 200, code: undefined }, { status: 409, code: 'reservation_cancelled' }]);
+      expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n).toBe(paymentsBefore);
+      expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [res.reservationId])).toEqual([{ status: 'cancelled' }]);
     });
 
     // "MCP ne sme da dira novac": every route that charges, pays, refunds, voids, corrects or documents a folio, bills a
