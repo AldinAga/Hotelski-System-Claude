@@ -48,6 +48,32 @@ describe('IpsQr', () => {
     expect(screen.queryByRole('img')).toBeNull();
   });
 
+  // A suspended or revoked licence locks GET /reservations/:id/ips-qr (403); a plain expiry (safe mode) does not.
+  // Mutation: IpsQr disabled on mode !== 'full' instead of on the lock: the expired control is disabled;
+  // without `lock !== null`: the suspended and revoked buttons are enabled.
+  it('is disabled with the reason under a suspension or revocation, and stays usable after a plain expiry', async () => {
+    const at = (body: object) => ({ 'GET /api/licence': { body: { activated: true, modules: ['hotel.folio'], limits: {}, ...body } } });
+    for (const [body, hint] of [
+      [{ state: 'EXPIRED', subscriptionStatus: 'suspended', expiryMode: 'safe_mode' }, 'Pretplata je suspendovana: IPS QR nije dostupan.'],
+      [{ state: 'EXPIRED', subscriptionStatus: 'cancelled', expiryMode: 'safe_mode' }, 'Pretplata je suspendovana: IPS QR nije dostupan.'],
+      [{ state: 'VALID', subscriptionStatus: 'revoked' }, 'Instalacija je opozvana: IPS QR nije dostupan.'],
+    ] as const) {
+      const calls = mockFetch(at(body));
+      const view = render(<IpsQr reservationId="r1" reservation={RES} />);
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      const button = screen.getByRole('button', { name: 'IPS QR' });
+      expect([body.subscriptionStatus, (button as HTMLButtonElement).disabled]).toEqual([body.subscriptionStatus, true]);
+      expect(button).toHaveAccessibleDescription(hint);
+      expect(calls.some((c) => c.url.includes('/ips-qr'))).toBe(false);
+      view.unmount();
+    }
+    mockFetch({ ...at({ state: 'EXPIRED', subscriptionStatus: 'active', expiryMode: 'safe_mode' }), 'GET /api/reservations/r1/ips-qr': { body: VIEW } });
+    render(<IpsQr reservationId="r1" reservation={RES} />);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByRole('button', { name: 'IPS QR' })).toBeEnabled();
+    expect(screen.queryByText(/IPS QR nije dostupan/)).toBeNull();
+  });
+
   it('without hotel.folio nothing is shown', async () => {
     const calls = mockFetch(licence(['hotel.core']));
     const { container } = render(<IpsQr reservationId="r1" reservation={RES} />);

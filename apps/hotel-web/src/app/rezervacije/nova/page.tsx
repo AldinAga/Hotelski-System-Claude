@@ -5,7 +5,8 @@ import { api, navigation, send } from '@/lib/api';
 import { addDays, formatDay, formatRsd, isDay, nightsBetween, nightsLabel, today } from '@/lib/format';
 import { messageFor } from '@/lib/messages';
 import { typeLabel, type Quote, type RatePlan, type Unit, type UnitType } from '@/lib/types';
-import { useReadOnly } from '@/lib/use-read-only';
+import { licenceBlockedBy } from '@/lib/licence-texts';
+import { useLicenceAccess } from '@/lib/use-read-only';
 
 interface Options {
   types: UnitType[];
@@ -17,7 +18,8 @@ interface Options {
 type Target = string;
 
 export default function NewReservationPage() {
-  const readOnly = useReadOnly();
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full';
   const [options, setOptions] = useState<Options | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -264,7 +266,7 @@ export default function NewReservationPage() {
               <p>
                 <strong>{`Ukupno: ${formatRsd(current.totalMinor)}`}</strong>
               </p>
-              {readOnly && <p className="muted">Licenca je istekla: rezervacija se ne može potvrditi.</p>}
+              {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: rezervacija se ne može potvrditi.`}</p>}
               <div className="row">
                 <button type="button" disabled={busy || readOnly} onClick={confirm}>
                   Potvrdi rezervaciju

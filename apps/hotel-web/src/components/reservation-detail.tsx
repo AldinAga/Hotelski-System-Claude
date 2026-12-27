@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, send } from '@/lib/api';
 import { formatDate, formatDay, formatRsd, nightsBetween, nightsLabel } from '@/lib/format';
+import { LICENCE_REFUSALS } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import {
   RESERVATION_STATUS_LABELS,
@@ -46,6 +47,8 @@ export function ReservationDetail({ id }: { id: string }) {
   const [businessDate, setBusinessDate] = useState<string | null>(null);
   // The calendar date and the lag of the business day behind it: a late day holds back check-in and costs a night at check-out.
   const [lateness, setLateness] = useState<{ today: string | null; lagDays: number }>({ today: null, lagDays: 0 });
+  // Why the lag could not be read (the licence locks /business-day): the check-out preview says the check was not made.
+  const [dayCheck, setDayCheck] = useState<string | null>(null);
   const [names, setNames] = useState<{ types: Map<string, UnitType>; units: Map<string, Unit> }>({
     types: new Map(),
     units: new Map(),
@@ -62,11 +65,13 @@ export function ReservationDetail({ id }: { id: string }) {
       api<UnitType[]>('/unit-types').catch(() => [] as UnitType[]),
       api<Unit[]>('/units').catch(() => [] as Unit[]),
       // Without the open day check-in is simply not offered; the page still works.
-      api<{ day: string; today?: string; lagDays?: number }>('/business-day').catch(() => null),
+      api<{ day: string; today?: string; lagDays?: number }>('/business-day').catch((err: unknown) => (isLicenceRefusal(err) ? err : null)),
     ]);
     setR(res);
-    setBusinessDate(view?.day ?? null);
-    setLateness({ today: view?.today ?? null, lagDays: view?.lagDays ?? 0 });
+    setDayCheck(view instanceof ApiError ? messageFor(view) : null);
+    const day = view instanceof ApiError ? null : view;
+    setBusinessDate(day?.day ?? null);
+    setLateness({ today: day?.today ?? null, lagDays: day?.lagDays ?? 0 });
     setNames({ types: new Map(types.map((t) => [t.id, t])), units: new Map(units.map((u) => [u.id, u])) });
   }, [id]);
 
@@ -124,11 +129,19 @@ export function ReservationDetail({ id }: { id: string }) {
     }
   }
 
-  /** After check-in, check-out or a refusal that means this page is out of date: show the text, read it again. */
-  async function changed(text?: string) {
+  /**
+   * After check-in, check-out or a refusal that means this page is out of date: show the text, read it again.
+   * Under a suspension the reservation of a guest who just left is no longer readable (403): the check-out went
+   * through, so its notice stays and the stay is shown as checked out from what this screen already knows.
+   */
+  async function changed(text?: string, checkedOutStayId?: string) {
     setError(null);
     setNotice(text ?? null);
     await load().catch((err: unknown) => {
+      if (checkedOutStayId && isLicenceRefusal(err)) {
+        setR((prev) => prev && { ...prev, stays: prev.stays.map((s) => (s.id === checkedOutStayId ? { ...s, status: 'checked_out' as const } : s)) });
+        return;
+      }
       setNotice(null);
       setError(messageFor(err));
     });
@@ -224,6 +237,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     lagDays={lateness.lagDays}
                     role={role}
                     licence={licence}
+                    dayCheck={dayCheck}
                     onChanged={changed}
                   />
                   <StayGuests stay={s} readOnly={readOnly} />
@@ -269,6 +283,10 @@ export function ReservationDetail({ id }: { id: string }) {
       )}
     </main>
   );
+}
+
+function isLicenceRefusal(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 403 && LICENCE_REFUSALS.has(err.code);
 }
 
 /** The unit select of one stay: "Dodeli" when it has none yet, "Premesti" when it has one. Wraps at 375 px. */

@@ -22,7 +22,8 @@ import {
   type Unit,
 } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { licenceBlockedBy } from '@/lib/licence-texts';
+import { useLicenceAccess, type LicenceLock } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { CompanyInvoiceButton } from './company-invoice-button';
 import { Modal } from './modal';
@@ -75,7 +76,7 @@ function creditOf(folio: Folio): number {
  * manager) and the licence (safe mode: payments and documents only).
  */
 export function FolioView({ stayId }: { stayId: string }) {
-  const licence = useLicenceMode();
+  const { mode: licence, lock } = useLicenceAccess();
   const role = useRole();
   const modules = useModules();
   const [folio, setFolio] = useState<Folio | null>(null);
@@ -285,6 +286,7 @@ export function FolioView({ stayId }: { stayId: string }) {
           <FolioActions
             folio={folio}
             licence={licence}
+            lock={lock}
             canCorrect={canCorrect}
             chargeable={chargeable}
             issuing={issuing}
@@ -409,6 +411,7 @@ export function FolioView({ stayId }: { stayId: string }) {
 function FolioActions({
   folio,
   licence,
+  lock,
   canCorrect,
   chargeable,
   issuing,
@@ -420,6 +423,7 @@ function FolioActions({
   invoice: ReactNode;
   folio: Folio;
   licence: 'full' | 'safe' | 'none';
+  lock: LicenceLock;
   canCorrect: boolean;
   chargeable: boolean;
   issuing: DocumentKind | null;
@@ -430,7 +434,7 @@ function FolioActions({
   const open = folio.status !== 'closed';
   const hint =
     licence === 'safe'
-      ? 'Licenca je istekla: naplata i dokumenti rade, zaduženja i storno ne.'
+      ? `${licenceBlockedBy(licence, lock)}: naplata i dokumenti rade, zaduženja i storno ne.`
       : licence === 'none'
         ? 'Licenca nije ispravna: izmene i dokumenti nisu dostupni.'
         : open

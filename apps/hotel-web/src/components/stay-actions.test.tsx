@@ -188,7 +188,7 @@ describe('StayActions: check-out', () => {
     expect(screen.queryByRole('link', { name: 'Folio' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Potvrdi odjavu' }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledWith('Gost je odjavljen.'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith('Gost je odjavljen.', 's1'));
     expect(calls.filter((c) => c.method === 'POST')).toEqual([
       { method: 'POST', url: '/api/stays/s1/check-out', body: { version: 4 } },
     ]);
@@ -328,7 +328,7 @@ describe('StayActions: check-out', () => {
     await open(user);
     expect(screen.getByRole('button', { name: 'Potvrdi odjavu' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Potvrdi odjavu' }));
-    await waitFor(() => expect(out.onChanged).toHaveBeenCalledWith('Gost je odjavljen.'));
+    await waitFor(() => expect(out.onChanged).toHaveBeenCalledWith('Gost je odjavljen.', 's1'));
     expect(calls.some((c) => c.method === 'POST')).toBe(true);
     out.unmount();
 
@@ -484,7 +484,7 @@ describe('StayActions: a business day that was not closed (W2)', () => {
       await user.click(within(panel).getByRole('checkbox', { name: 'Razumem da noć neće biti naplaćena i odjavljujem gosta.' }));
       expect(confirm).toBeEnabled();
       await user.click(confirm);
-      await waitFor(() => expect(onChanged).toHaveBeenCalledWith('Gost je odjavljen.'));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledWith('Gost je odjavljen.', 's1'));
       expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
     });
 
