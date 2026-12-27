@@ -19,7 +19,8 @@ type Target = string;
 
 export default function NewReservationPage() {
   const licence = useLicenceAccess();
-  const readOnly = licence.mode !== 'full';
+  // A revoked installation locks booking even while the licence is still VALID (licence.guard.ts: licence_revoked).
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
   const [options, setOptions] = useState<Options | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

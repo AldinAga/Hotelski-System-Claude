@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, send } from '@/lib/api';
 import { formatDay, formatRsd } from '@/lib/format';
 import { messageFor } from '@/lib/messages';
-import type { LicenceMode } from '@/lib/use-read-only';
+import { licenceBlockedBy } from '@/lib/licence-texts';
+import type { LicenceLock, LicenceMode } from '@/lib/use-read-only';
 import type { UserRole } from '@/lib/use-role';
 import type { CheckOutPreview, Reservation, ReservationStay } from '@/lib/types';
 
@@ -22,6 +23,8 @@ interface Props {
   role?: UserRole | null;
   /** Check-out works in safe mode (EXPIRED), nothing at all without a usable licence, check-in only with a full one. */
   licence: LicenceMode;
+  /** A suspension or revocation (use-read-only.ts): check-in is refused whatever the mode, and the reason names it. */
+  lock?: LicenceLock;
   /**
    * Called after the action (with the text to show) or after a refusal that means the page is out of date. After a
    * check-out the stay's id comes too, so the page can show it as checked out when it cannot read it again.
@@ -40,7 +43,8 @@ function dayMonth(day: string): string {
  * arrival day of the open business day; check-out opens a preview of what it
  * will post and release, and confirms only with a zero balance.
  */
-export function StayActions({ stay, reservation, businessDate, today = null, lagDays = 0, dayCheck = null, role = null, licence, onChanged }: Props) {
+export function StayActions({ stay, reservation, businessDate, today = null, lagDays = 0, dayCheck = null, role = null, licence, lock = null, onChanged }: Props) {
+  const canCheckInNow = licence === 'full' && lock === null;
   const [busy, setBusy] = useState(false);
   // The night(s) lost to an unclosed day were read and understood (asked again for every preview).
   const [understood, setUnderstood] = useState(false);
@@ -144,27 +148,28 @@ export function StayActions({ stay, reservation, businessDate, today = null, lag
       {waitsForClose && businessDate !== null && (
         <p className="warn">
           {`Poslovni dan ${formatDay(businessDate)} nije zatvoren. `}
-          {licence === 'full' && (
+          {canCheckInNow && (
             <>
               <a href="/poslovni-dan">Zatvorite dan</a>
               {' da biste prijavili gosta.'}
             </>
           )}
-          {licence === 'safe' && (
+          {!canCheckInNow && `${licenceBlockedBy(licence, lock)}, pa prijava gosta nije moguća.`}
+          {/* Only a real expiry keeps the day screen readable; under a lock it may not open (licence-texts.ts SUSPENDED_TEXT). */}
+          {licence === 'safe' && lock === null && (
             <>
-              {'Licenca je istekla, pa prijava gosta nije moguća. Dan možete zatvoriti na ekranu '}
+              {' Dan možete zatvoriti na ekranu '}
               <a href="/poslovni-dan">Poslovni dan</a>
               {'.'}
             </>
           )}
-          {licence === 'none' && 'Licenca nije ispravna, pa prijava gosta nije moguća.'}
         </p>
       )}
       {needsConfirmation && <p className="muted">Rezervacija nije potvrđena, pa se gost ne može prijaviti.</p>}
       {!preview && (canCheckIn || arrivesLater || inHouse) && (
         <div className="stay-actions">
           {canCheckIn && (
-            <button type="button" disabled={busy || licence !== 'full'} onClick={() => void checkIn()}>
+            <button type="button" disabled={busy || !canCheckInNow} onClick={() => void checkIn()}>
               Prijavi gosta
             </button>
           )}
