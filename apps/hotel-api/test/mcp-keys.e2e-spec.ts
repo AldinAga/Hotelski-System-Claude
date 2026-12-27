@@ -1156,13 +1156,19 @@ describe('automation keys (MCP) (e2e)', () => {
     // The race behind the rule above: the key's cancel checks for payments under the reservation FOR UPDATE, so a cash
     // payment must take the reservation lock too, or it lands between the check and the commit and both succeed. The
     // cancel is held after its check (the type's inventory scope lock is taken by a side connection, and the cancel waits
-    // for it when it gives the nights back); the payment starts meanwhile. Either the payment waits for the cancel and is
-    // refused (409 reservation_cancelled), or, without the lock, it commits at once; never both.
-    // Mutation: take the reservation FOR SHARE in FolioService.pay only for company_account again (the payment answers 201
-    // while the cancel waits, then the cancel answers 200 too), or drop the cancelled check in pay (the payment is 201 after the cancel).
-    it('cancel by a key and a cash payment at once: never both succeed', async () => {
+    // for it when it gives the nights back); the payment starts meanwhile. The folio exists beforehand (a charge made it),
+    // so the only lock the payment can wait on is the reservation's. Deterministic claim, checked while the cancel is
+    // still held: the payment has NOT finished and waits on a lock (two waiters: the cancel and the payment). So the
+    // payment can only commit after the cancel committed: the key's 200 was decided with no payment on the reservation.
+    // A payment on a cancelled reservation is allowed (folio.e2e-spec.ts), so afterwards both answer 2xx, in that order.
+    // Mutation: take the reservation FOR SHARE in FolioService.pay only for company_account again (the payment finishes
+    // while the cancel is held: payDone is true and there is one waiter, so the expect inside the try fails).
+    it('cancel by a key and a cash payment at once: the payment waits for the cancel, never lands between its check and its commit', async () => {
       const { typeId, planId } = await fd.pricedType('DBL', 2);
       const res = await fd.bookStay({ typeId, planId }, '2026-11-10', '2026-11-12');
+      const charged = await fd.post(`/stays/${res.stayId}/folio/charges`, { kind: 'service', description: 'Mini bar', amountMinor: 5_000, key: 'chg-race-cancel-0001' });
+      expect(charged.status).toBe(201);
+      expect(await fd.sql(`SELECT 1 FROM folio WHERE stay_id = $1`, [res.stayId])).toHaveLength(1);
       const paymentsBefore = (await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n;
       const gate = await fd.ta.testDb.pool.connect();
       const settle = (p: PromiseLike<request.Response>) =>
@@ -1189,13 +1195,17 @@ describe('automation keys (MCP) (e2e)', () => {
         void pay.then(() => (payDone = true));
         // With the lock the payment queues behind the cancel (two waiters); without it the payment finishes on its own.
         for (let i = 0; i < 250 && !payDone && (await waiting()) < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
+        // The claim, while the cancel is still held: the payment has not finished, nothing was paid, and it waits.
+        expect([payDone, await waiting()]).toEqual([false, 2]);
+        expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n).toBe(paymentsBefore);
       } finally {
         await gate.query('COMMIT');
         gate.release();
       }
       const [cancelled, paid] = await Promise.all([cancel!, pay!]);
-      expect([cancelled, paid]).toEqual([{ status: 200, code: undefined }, { status: 409, code: 'reservation_cancelled' }]);
-      expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n).toBe(paymentsBefore);
+      // The cancel committed first with no payment on the reservation; the payment then went through (allowed).
+      expect([cancelled, paid]).toEqual([{ status: 200, code: undefined }, { status: 201, code: undefined }]);
+      expect((await fd.sql<{ n: number }>(`SELECT count(*)::int AS n FROM payment`))[0].n).toBe(paymentsBefore + 1);
       expect(await fd.sql(`SELECT status FROM reservation WHERE id = $1`, [res.reservationId])).toEqual([{ status: 'cancelled' }]);
     });
 
