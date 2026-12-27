@@ -144,7 +144,8 @@ proverava bez ograničenja), a `hotel.eturista` je dodatak koji taj plan nosi. D
 
 ## Go-live lista
 
-Svaka stavka je obavezna pre prvog produkcionog starta. Bez prve dve produkcioni start oba servisa se odbija
+Svaka stavka je obavezna pre prvog produkcionog starta (za prvi hotel bez huba samo delovi za hotel-api, vidi
+gore). Bez prve dve produkcioni start oba servisa se odbija
 (namerno); bez treće oba servisa rade kao staging i ne proveravaju ništa, što je opasnije.
 
 1. **Pinovani koren u jednoj listi za oba servisa.** Javni ključevi produkcionog korena (izlaz

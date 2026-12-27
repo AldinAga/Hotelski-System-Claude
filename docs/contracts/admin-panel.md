@@ -263,7 +263,8 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
 - 2xx objavljeno; `409 manifest_version_exists` znači da je ta verzija već objavljena (nije greška za
   skriptu); ostala odbijanja nose listu problema, skripta ih ispisuje i izlazi sa 1.
 - Svaka izmena manifesta traži veću `version`.
-- Manifest u repou ostaje `0.1.0` (`metric_types: []`), isti kao objavljeni. Sedam tipiziranih `metric_types`
+- Manifest u repou ostaje `0.1.0` (`metric_types: []`). Isti je kao objavljeni osim `hotel.eturista`, koji je od
+  27.12.2026 dodatak (vidi „Odluke vlasnika od 27.12.2026“). Sedam tipiziranih `metric_types`
   (ključevi iz tabele metrika gore; svaki sa `type` i `unit`, `warnAbove` samo na brojevima) ulaze u manifest
   `0.2.0` zasebnim zadatkom, uz odobrenje vlasnika, i **objavljuju se tek kad centar na koji idu radi fazu 3**:
   stariji centar prihvata tip metrike samo kao `{ key, name, unit }` i odbija svako drugo polje, a verzija
@@ -367,10 +368,11 @@ paketa; to odlučuje vlasnik.
 ograničen samo brojem soba:
 
 - limit `rooms` sa brojem soba hotela;
-- `users`, `gallery_storage_gb` i `website_languages` moraju biti u planu kao **bez ograničenja** (`null`), jer
-  hotel ključ koji licenca ne nosi tumači kao zabranu (`assertLimit`): bez `users` je `POST /users` 403
-  `limit_exceeded`, bez `gallery_storage_gb` svaki upload. Ugovor i dalje podržava brojčani limit `users` za
-  kasnije planove. `devices`, `lock_encoders`, `owners` i `installations` hotel danas ne proverava.
+- `users` i `gallery_storage_gb` moraju biti u planu kao **bez ograničenja** (`null`), jer hotel ključ koji
+  licenca ne nosi tumači kao zabranu (`assertLimit`): bez `users` je `POST /users` 403 `limit_exceeded`, bez
+  `gallery_storage_gb` svaki upload. `website_languages` treba isto (`null`): bez ključa sajt ima samo srpski.
+  Ugovor i dalje podržava brojčani limit `users` za kasnije planove. `devices`, `lock_encoders`, `owners` i
+  `installations` hotel danas ne proverava.
 - Otvoreno (zahtev za Admin Panel, ne implementira se ovde): da li UI Admin Panela može da zada limit bez
   ograničenja (`null`). Ako ne može, upisuje se dovoljno velik broj, a to treba potvrditi na stagingu
   (`GET /licence/details`, `limit: null`).
