@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { BackToTop } from './back-to-top';
 import { LicenceBanner } from './licence-banner';
-import { BusinessMenu, CompaniesMenu, HousekeepingMenu, IcalMenu, MaintenanceMenu, OnlineMenu, PosMenu, ReportsMenu, ReservationsMenu, UsersMenu } from './nav-links';
+import { BusinessMenu, CompaniesMenu, EturistaMenu, HousekeepingMenu, IcalMenu, MaintenanceMenu, OnlineMenu, PosMenu, ReportsMenu, ReservationsMenu, UsersMenu } from './nav-links';
 import { NewReservationLink } from './new-reservation-link';
 import { SignOutButton } from './sign-out-button';
 import { SkipLink } from './skip-link';
@@ -14,6 +14,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav className="topnav" aria-label="Glavni meni">
         <a href="/kalendar">Kalendar</a>
         <ReservationsMenu />
+        <EturistaMenu />
         <NewReservationLink />
         <a href="/podesavanja/jedinice">Jedinice</a>
         <a href="/podesavanja/cene">Cene</a>

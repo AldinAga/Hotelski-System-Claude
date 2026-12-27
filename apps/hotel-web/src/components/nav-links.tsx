@@ -1,5 +1,6 @@
 'use client';
 
+import { ETURISTA_MODULE, ETURISTA_ROLES } from '@/lib/eturista-types';
 import { ICAL_MODULE, ICAL_ROLES } from '@/lib/ical-types';
 import { reportsVisible } from '@/lib/reports';
 import { useModules } from '@/lib/use-modules';
@@ -63,6 +64,13 @@ export function IcalMenu() {
   const modules = useModules();
   const role = useRole();
   return modules.has(ICAL_MODULE) && role !== null && ICAL_ROLES.has(role) ? <a href="/podesavanja/ical">iCal kalendari</a> : null;
+}
+
+/** "e-Turista" needs hotel.eturista and a known owner, manager or receptionist (housekeeping sees no guests). */
+export function EturistaMenu() {
+  const modules = useModules();
+  const role = useRole();
+  return modules.has(ETURISTA_MODULE) && role !== null && ETURISTA_ROLES.has(role) ? <a href="/eturista">e-Turista</a> : null;
 }
 
 /**

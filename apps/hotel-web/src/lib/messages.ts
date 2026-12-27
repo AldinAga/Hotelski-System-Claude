@@ -307,6 +307,13 @@ export const FIELD_LABELS: Record<string, string> = {
   expiresInDays: 'Rok važenja',
   // users ("active" has no label: the screen sends it from its buttons, always a boolean, never typed)
   role: 'Uloga',
+  // e-Turista: the guest's identity fields (PATCH /guests/:id), also the names of missingFields on the list.
+  // No "status": the list's buttons send it, never typed.
+  sex: 'Pol',
+  birthDate: 'Datum rođenja',
+  citizenship: 'Državljanstvo',
+  documentType: 'Vrsta dokumenta',
+  documentNumber: 'Broj dokumenta',
 };
 
 /** "stays[0].adults" → "adults": the forms show one stay at a time. */

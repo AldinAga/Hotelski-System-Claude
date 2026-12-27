@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
@@ -47,7 +47,7 @@ describe('StayGuests', () => {
     expect(within(bojan).queryByText('Nosilac')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Gosti (2 od 3)' })).toBeInTheDocument();
     // The primary guest can be neither removed nor "made primary" again.
-    expect(within(ana).queryByRole('button')).toBeNull();
+    expect(within(ana).queryByRole('button', { name: /Ukloni|Postavi kao nosioca/ })).toBeNull();
     expect(within(bojan).getByRole('button', { name: 'Ukloni gosta Bojan Bošković' })).toBeEnabled();
   });
 
@@ -73,7 +73,9 @@ describe('StayGuests', () => {
   it('a stay that is over cannot be changed: the list stays, the controls go', () => {
     render(<StayGuests stay={stayWith({ status: 'checked_out' })} readOnly={false} />);
     expect(screen.getByRole('listitem', { name: 'Bojan Bošković' })).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Ukloni|Postavi kao nosioca|Dodaj/ })).toBeNull();
+    // The e-Turista fields stay editable: the check-out report still needs them.
+    expect(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' })).toBeEnabled();
   });
 
   it('finds a guest already on file and adds that one, leaving out guests already on the stay', async () => {
@@ -216,6 +218,70 @@ it('two clicks on Ukloni in the same tick (before the button is disabled) still 
     release();
     await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Bojan Bošković' })).toBeNull());
     expect(calls).toHaveLength(1);
+  });
+
+  describe('e-Turista fields (PATCH /guests/:id)', () => {
+    // A made-up number: after saving only its last four characters may be on screen.
+    const NUMBER = 'TEST-55501234';
+
+    // Mutation: send every field (not only the changed ones), or send documentNumber always -> the body differs.
+    it('sends only the changed fields and the document number only when typed, then shows ••••1234 and never the number', async () => {
+      const bojan = { ...BOJAN, citizenship: 'RS', address: 'Primer 1, Grad' };
+      const saved = { ...bojan, isPrimary: undefined, sex: 'M', citizenship: 'RS', address: null, documentType: 'passport', documentNumberSet: true, documentNumberLast4: '1234' };
+      const calls = mockFetch({ 'PATCH /api/guests/g2': { body: saved } });
+      const user = userEvent.setup();
+      render(<StayGuests stay={stayWith({ guests: [ANA, bojan] })} readOnly={false} />);
+      await user.click(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' }));
+      const dialog = screen.getByRole('dialog', { name: 'Podaci za e-Turistu: Bojan Bošković' });
+      await user.selectOptions(within(dialog).getByLabelText('Pol'), 'M');
+      await user.selectOptions(within(dialog).getByLabelText('Vrsta dokumenta'), 'passport');
+      await user.clear(within(dialog).getByLabelText('Adresa'));
+      await user.type(within(dialog).getByLabelText('Broj dokumenta'), NUMBER);
+      await user.click(within(dialog).getByRole('button', { name: 'Sačuvaj' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // citizenship was not touched: not sent; the emptied address goes as null, which clears it.
+      expect(calls).toEqual([
+        { method: 'PATCH', url: '/api/guests/g2', body: { sex: 'M', documentType: 'passport', address: null, documentNumber: NUMBER } },
+      ]);
+      const item = screen.getByRole('listitem', { name: 'Bojan Bošković' });
+      expect(within(item).getByText('Dokument: Pasoš ••••1234')).toBeInTheDocument();
+      expect(screen.queryByText(new RegExp(NUMBER))).toBeNull();
+      // The holder mark is the list's own, not the guest record's.
+      expect(within(screen.getByRole('listitem', { name: 'Ana Anić' })).getByText('Nosilac')).toBeInTheDocument();
+    });
+
+    // Mutation: prefill the number input or drop the "only when typed" check -> documentNumber appears in the body.
+    it('keeps a stored number: the field starts empty, says what is stored, and saving other fields leaves it out', async () => {
+      const bojan = { ...BOJAN, documentType: 'id_card' as const, documentNumberSet: true, documentNumberLast4: '9876' };
+      const calls = mockFetch({ 'PATCH /api/guests/g2': { body: { ...bojan, birthDate: '1990-04-01' } } });
+      const user = userEvent.setup();
+      render(<StayGuests stay={stayWith({ guests: [ANA, bojan] })} readOnly={false} />);
+      expect(within(screen.getByRole('listitem', { name: 'Bojan Bošković' })).getByText('Dokument: Lična karta ••••9876')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByLabelText('Broj dokumenta')).toHaveValue('');
+      expect(within(dialog).getByText('Upisan broj ••••9876. Prazno polje zadržava upisan broj.')).toBeInTheDocument();
+      fireEvent.change(within(dialog).getByLabelText('Datum rođenja'), { target: { value: '1990-04-01' } });
+      await user.click(within(dialog).getByRole('button', { name: 'Sačuvaj' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(calls).toEqual([{ method: 'PATCH', url: '/api/guests/g2', body: { birthDate: '1990-04-01' } }]);
+    });
+
+    it('shows a refusal inside the dialog by its field name', async () => {
+      mockFetch({ 'PATCH /api/guests/g2': apiError(422, 'validation_failed', 'x', { field: 'citizenship' }) });
+      const user = userEvent.setup();
+      render(<StayGuests stay={STAY} readOnly={false} />);
+      await user.click(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' }));
+      const dialog = screen.getByRole('dialog');
+      await user.type(within(dialog).getByLabelText('Državljanstvo'), 'rs');
+      await user.click(within(dialog).getByRole('button', { name: 'Sačuvaj' }));
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('Proverite polje „Državljanstvo“.');
+    });
+
+    it('is disabled in safe mode (guest.manage is blocked there)', () => {
+      render(<StayGuests stay={STAY} readOnly />);
+      expect(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' })).toBeDisabled();
+    });
   });
 
   it('takes the guests of a re-read reservation over its own list', () => {

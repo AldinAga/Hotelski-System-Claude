@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import type { Guest, ReservationStay, StayGuest } from '@/lib/types';
+import { GuestIdentityDialog, documentText } from './guest-identity-dialog';
 
 /** Guests can be changed while the stay is waiting or in the house (the API refuses the rest). */
 const EDITABLE = new Set(['expected', 'in_house']);
@@ -19,6 +20,7 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Guest[] | null>(null);
   const [fresh, setFresh] = useState({ firstName: '', lastName: '', email: '', phone: '' });
+  const [editing, setEditing] = useState<StayGuest | null>(null);
   const inFlight = useRef(false);
   const addRef = useRef<HTMLButtonElement>(null);
 
@@ -100,6 +102,11 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
     });
   }
 
+  function identitySaved(saved: Guest) {
+    setGuests((list) => list.map((g) => (g.id === saved.id ? { ...g, ...saved, isPrimary: g.isPrimary } : g)));
+    setEditing(null);
+  }
+
   const alreadyOn = new Set(guests.map((g) => g.id));
   const matches = found?.filter((g) => !alreadyOn.has(g.id)) ?? null;
   const off = busy || readOnly;
@@ -147,6 +154,19 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
                 )}
               </div>
               {(g.email || g.phone) && <div className="muted">{[g.email, g.phone].filter(Boolean).join(' · ')}</div>}
+              {g.documentNumberSet && <div className="muted">{`Dokument: ${documentText(g)}`}</div>}
+              <div className="stay-actions">
+                {/* Not tied to the stay's status: a guest who already left may still need the fields for e-Turista. */}
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={off}
+                  aria-label={`Podaci za e-Turistu: ${fullName(g)}`}
+                  onClick={() => setEditing(g)}
+                >
+                  Podaci za e-Turistu
+                </button>
+              </div>
             </li>
           ))}
         </ul>
@@ -260,6 +280,8 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
           </form>
         </section>
       )}
+
+      {editing && <GuestIdentityDialog guest={editing} onSaved={identitySaved} onClose={() => setEditing(null)} />}
     </div>
   );
 }
