@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
@@ -248,6 +248,31 @@ describe('ReservationDetail', () => {
         expect(calls.filter((c) => c.url === `/api/reservations/${RES}`)).toHaveLength(2);
       });
 
+      it('a dirty target unit is allowed, and the notice says it is dirty (a clean one says nothing of the kind)', async () => {
+        const answer = (targetCleanliness: string) => ({
+          body: { stayId: 's1', fromUnitId: U101.id, toUnitId: U102.id, effectiveDay: '2026-10-28', version: 3, targetCleanliness },
+        });
+        const user = userEvent.setup();
+        mockFetch(moveRoutes(inHouse, { 'POST /api/stays/s1/move-unit': answer('dirty') }));
+        const dirty = render(<ReservationDetail id={RES} />);
+        let item = await stayItem();
+        await user.selectOptions(within(item).getByRole('combobox', { name: 'Jedinica' }), U102.id);
+        await user.click(within(item).getByRole('button', { name: 'Premesti' }));
+        expect(await screen.findByRole('status')).toHaveTextContent(
+          'Boravak je premešten na jedinicu Soba 102. Jedinica je prljava, još nije očišćena.',
+        );
+        dirty.unmount();
+
+        mockFetch(moveRoutes(inHouse, { 'POST /api/stays/s1/move-unit': answer('clean') }));
+        render(<ReservationDetail id={RES} />);
+        item = await stayItem();
+        await user.selectOptions(within(item).getByRole('combobox', { name: 'Jedinica' }), U102.id);
+        await user.click(within(item).getByRole('button', { name: 'Premesti' }));
+        const notice = await screen.findByRole('status');
+        expect(notice).toHaveTextContent('Boravak je premešten na jedinicu Soba 102.');
+        expect(notice).not.toHaveTextContent('prljava');
+      });
+
       it('shows a 409 business error in the alert, in Serbian', async () => {
         mockFetch(moveRoutes(inHouse, { 'POST /api/stays/s1/move-unit': apiError(409, 'unit_taken') }));
         const user = userEvent.setup();
@@ -295,6 +320,52 @@ describe('ReservationDetail', () => {
       expect(
         within(screen.getByRole('listitem', { name: 'Boravak 12.11.2026 – 13.11.2026' })).queryByRole('combobox'),
       ).toBeNull();
+    });
+
+    it('a confirmed live stay offers Promeni datume, a cancelled reservation does not', async () => {
+      mockFetch(moveRoutes(assigned));
+      const view = render(<ReservationDetail id={RES} />);
+      expect(within(await stayItem()).getByRole('button', { name: 'Promeni datume' })).toBeEnabled();
+      view.unmount();
+
+      mockFetch(moveRoutes({ ...assigned, status: 'cancelled' }));
+      render(<ReservationDetail id={RES} />);
+      expect(within(await stayItem()).queryByRole('button', { name: 'Promeni datume' })).toBeNull();
+    });
+
+    it('confirming new dates sends the version the page read and reads the page again', async () => {
+      const calls = mockFetch(
+        moveRoutes(assigned, {
+          'GET /api/stays/s1/change-dates-preview': {
+            body: {
+              businessDate: '2026-10-28',
+              current: { arrival: '2026-10-28', departure: '2026-11-03' },
+              proposed: { arrival: '2026-10-28', departure: '2026-11-04' },
+              nightsToAdd: [{ night: '2026-11-03', priceMinor: 1_000_000 }],
+              nightsToRemove: [],
+              postedNights: [],
+              deltaMinor: 1_000_000,
+            },
+          },
+          'POST /api/stays/s1/change-dates': { body: { stayId: 's1', arrival: '2026-10-28', departure: '2026-11-04', version: 3, deltaMinor: 1_000_000 } },
+        }),
+      );
+      const user = userEvent.setup();
+      render(<ReservationDetail id={RES} />);
+      const item = await stayItem();
+      await user.click(within(item).getByRole('button', { name: 'Promeni datume' }));
+      fireEvent.change(within(item).getByLabelText('Odlazak'), { target: { value: '2026-11-04' } });
+      await user.click(within(item).getByRole('button', { name: 'Pregled' }));
+      await user.click(await within(item).findByRole('button', { name: 'Potvrdi' }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Datumi boravka su promenjeni.');
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([
+        {
+          method: 'POST',
+          url: '/api/stays/s1/change-dates',
+          body: { arrival: '2026-10-28', departure: '2026-11-04', version: 2 },
+        },
+      ]);
+      expect(calls.filter((c) => c.url === `/api/reservations/${RES}`)).toHaveLength(2);
     });
 
     it('a cancelled reservation offers no move', async () => {

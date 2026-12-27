@@ -120,6 +120,11 @@ export const MESSAGES: Record<string, string> = {
   reservation_not_cancellable: 'Rezervacija se ne može otkazati u ovom stanju.',
   stay_not_found: 'Boravak ne postoji. Osvežite stranicu.',
   stay_not_assignable: 'Boravku se ne može dodeliti jedinica u ovom stanju.',
+  // changing the dates of a stay (details.nights: the nights already on the folio)
+  nights_already_posted: 'Smeštaj za noći {nights} je već knjižen na folio, pa se one ne mogu ukloniti.',
+  arrival_change_in_house: 'Dolazak prijavljenog gosta se ne menja.',
+  departure_before_business_date: 'Odlazak ne može biti pre otvorenog poslovnog dana ({businessDate}).',
+  dates_unchanged: 'Datumi su isti kao pre.',
   version_conflict: 'Rezervaciju je u međuvremenu neko izmenio. Osvežite prikaz i pokušajte ponovo.',
 
   // business day and night audit
@@ -312,6 +317,7 @@ function fill(template: string, details: Record<string, unknown> | null): string
       return '';
     }
     if (key === 'field') return fieldLabel(String(v));
+    if (key === 'nights' && Array.isArray(v)) return v.map((n) => formatDate(String(n))).join(', ');
     const isDayKey = key === 'day' || key === 'arrival' || key === 'businessDate' || key === 'today' || key === 'open';
     if (isDayKey && typeof v === 'string') return formatDate(v);
     if ((key === 'balanceMinor' || key === 'creditMinor') && typeof v === 'number') return formatRsd(v);
