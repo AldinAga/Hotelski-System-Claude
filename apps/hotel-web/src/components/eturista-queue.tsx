@@ -134,9 +134,9 @@ export function EturistaQueue() {
     });
   }
 
-  // Check-in marks need a full licence; check-out marks work in safe mode. Under a suspension or revocation the guard
-  // refuses the whole list today (eturista.* is not in SUSPENDED_STILL_ALLOWED), so its refusal is what shows there;
-  // check-out is left to the API so the screen follows if that list changes.
+  // Check-in marks need a full licence. Check-out marks work in safe mode and under a suspension or revocation too
+  // (eturista.check_out is in SUSPENDED_STILL_ALLOWED, owner decision Q3); the list itself is refused there
+  // (eturista.view is not), and its refusal is what shows. hard_lock refuses check-out as well: the API decides that.
   const blocked = mode === 'none' || (kind === 'check_in' && (mode === 'safe' || lock !== null));
   const off = busy || blocked;
   const groups = rows ? groupByObject(rows) : [];

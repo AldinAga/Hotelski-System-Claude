@@ -217,15 +217,24 @@ describe('EturistaQueue', () => {
     expect(screen.getByRole('button', { name: 'Označi kao uneto: Ana Anić' })).toBeDisabled();
   });
 
-  // Mutation: drop "lock !== null" from the check-in block -> the check-in mark stays enabled under a suspension.
-  it('a suspended subscription disables the check-in marks with its own reason', async () => {
-    mockFetch({
+  // eturista.check_out is in SUSPENDED_STILL_ALLOWED (owner decision Q3), eturista.check_in is not.
+  // Mutation: drop "lock !== null" from the check-in block -> the check-in mark stays enabled; block check-out under a
+  // lock too -> the check-out mark is disabled and the second half fails.
+  it('a suspended subscription disables the check-in marks with its own reason and keeps the check-out marks active', async () => {
+    const out = row({ kind: 'check_out' });
+    const calls = mockFetch({
       'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.eturista'], limits: {}, state: 'EXPIRED', subscriptionStatus: 'suspended' } },
-      'GET /api/eturista/queue': { body: [ANA] },
+      'GET /api/eturista/queue': (call) => ({ body: call.url.includes('kind=check_out') ? [out] : [ANA] }),
     });
+    const user = userEvent.setup();
     render(<EturistaQueue />);
     expect(await screen.findByText('Pretplata je suspendovana: prijava gosta se ne može označiti.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Označi kao uneto: Ana Anić' })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText('Vrsta'), 'check_out');
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/eturista/queue?kind=check_out')).toBe(true));
+    const mark = await screen.findByRole('button', { name: 'Označi kao uneto: Ana Anić' });
+    await waitFor(() => expect(mark).toBeEnabled());
+    expect(screen.queryByText(/gosta se ne može označiti/)).toBeNull();
   });
 
   // The guard refuses eturista.view under a suspension today (not in SUSPENDED_STILL_ALLOWED).

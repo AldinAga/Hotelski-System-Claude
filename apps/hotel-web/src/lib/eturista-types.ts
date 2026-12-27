@@ -1,3 +1,4 @@
+import type { EturistaStatus } from './types';
 import type { UserRole } from './use-role';
 
 /** e-Turista list and export (hotel-api eturista-provider.ts, docs/contracts/eturista.md). */
@@ -7,7 +8,7 @@ export const ETURISTA_MODULE = 'hotel.eturista';
 export const ETURISTA_ROLES: ReadonlySet<UserRole> = new Set<UserRole>(['owner', 'manager', 'receptionist']);
 
 export type EturistaKind = 'check_in' | 'check_out';
-export type EturistaStatus = 'pending' | 'sent' | 'failed' | 'not_required';
+export type { EturistaStatus };
 export type ReportField = 'sex' | 'birthDate' | 'citizenship' | 'documentType' | 'documentNumber' | 'address';
 
 export interface EturistaRow {

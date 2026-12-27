@@ -309,7 +309,7 @@ a test drži tačno taj spisak. Nijedna ruta sa `@RejectApiKey` nije otvorena i 
 Popusti i promocije nemaju svoje rute: popust za 7 i 30 noći su polja cenovnika (`PATCH /rate-plans/:id`). Sezone su
 cene po danima (`PUT /rate-plans/:id/days`).
 
-**Polja zatvorena ključu.** Na tri otvorene rute ključ ne sme da pošalje određena polja. Dovoljno je da polje
+**Polja zatvorena ključu.** Na otvorenim rutama iz tabele ispod ključ ne sme da pošalje određena polja. Dovoljno je da polje
 postoji u telu, i sa vrednošću `null`: 403 `api_key_field_closed` (`details.field`), pre bilo kakve izmene. Isti
 zahtev sesijom radi kao pre. Provera je zajednički helper `refuseKeyFields` (`auth/api-key-fields.ts`), koji
 kontroler zove pre usluge.
@@ -318,6 +318,7 @@ kontroler zove pre usluge.
 |---|---|---|
 | `POST /reservations` | `companyId`, `guarantee` | vode ka naplati: plaćanje na račun firme, faktura, garancija i link za plaćanje |
 | `PATCH /rate-plans/:id` | `board` | POS veza čita pansion uživo za već prijavljene goste, pa izmena menja šta kasa naplaćuje |
+| `POST /units`, `PATCH /units/:id` | `registrationParty` | obveznik e-Turista prijave: `owner` izuzima goste jedinice iz prijave hotela (`docs/contracts/eturista.md`) |
 | `PATCH /guests/:id` | `email` | na tu adresu idu potvrde, linkovi za plaćanje i pozivnice za portal |
 | `PATCH /guests/:id` | `sex`, `birthDate`, `citizenship`, `documentType`, `documentNumber`, `address` | lični podaci za e-Turistu (`docs/contracts/eturista.md`) |
 | `POST /booking-requests/:id/confirm` | `guarantee` osim vrednosti `pay_at_hotel` (talas 2) | `card_link` i `bank_transfer` vode ka plaćanju |

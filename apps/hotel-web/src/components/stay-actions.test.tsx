@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import type { CheckOutPreview, Reservation, ReservationStay } from '@/lib/types';
-import type { LicenceMode } from '@/lib/use-read-only';
+import type { LicenceLock, LicenceMode } from '@/lib/use-read-only';
 import type { UserRole } from '@/lib/use-role';
 import { StayActions } from './stay-actions';
 
@@ -40,6 +40,7 @@ function setup(
     stay?: Partial<ReservationStay>;
     businessDate?: string | null;
     licence?: LicenceMode;
+    lock?: LicenceLock;
     reservation?: Partial<Reservation>;
     /** The calendar date and how far the business day lags behind it (GET /business-day). */
     today?: string | null;
@@ -57,6 +58,7 @@ function setup(
       lagDays={over.lagDays ?? 0}
       role={over.role ?? null}
       licence={licence}
+      lock={over.lock ?? null}
       onChanged={onChanged}
     />
   );
@@ -397,6 +399,26 @@ describe('StayActions: a business day that was not closed (W2)', () => {
       'Poslovni dan 12.11.2026 nije zatvoren. Licenca je istekla, pa prijava gosta nije moguća. Dan možete zatvoriti na ekranu Poslovni dan.',
     );
     expect(screen.getByRole('link', { name: 'Poslovni dan' })).toHaveAttribute('href', '/poslovni-dan');
+  });
+
+  // Under a lock the page cannot read GET /business-day, so in practice the late-day reason is reached through the props
+  // only; the text still has to name the lock. A suspension is mode safe, a revocation can be mode full (VALID).
+  // Mutation: the safe branch as the fixed "Licenca je istekla" (the suspended row fails), or the check-in gate on the
+  // mode alone (the revoked row shows "Zatvorite dan" and the link assert fails).
+  it.each([
+    ['safe', 'suspended', 'Poslovni dan 12.11.2026 nije zatvoren. Pretplata je suspendovana, pa prijava gosta nije moguća.'],
+    ['full', 'revoked', 'Poslovni dan 12.11.2026 nije zatvoren. Instalacija je opozvana, pa prijava gosta nije moguća.'],
+  ] as const)('%s with lock %s: the reason names the lock and offers no link', (licence, lock, reason) => {
+    const { container } = setup({ ...LATE, ...ARRIVES_TODAY, licence, lock });
+    expect(container).toHaveTextContent(reason);
+    expect(container).not.toHaveTextContent('istekla');
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('revoked but still VALID: the check-in button is disabled on the arrival day', () => {
+    // Mutation: the check-in button gated on licence !== 'full' alone: it is enabled.
+    setup({ businessDate: DAY, today: DAY, lagDays: 0, licence: 'full', lock: 'revoked' });
+    expect(screen.getByRole('button', { name: 'Prijavi gosta' })).toBeDisabled();
   });
 
   it('without a usable licence the reason has no link, because the day cannot be closed either', () => {

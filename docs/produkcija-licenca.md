@@ -76,8 +76,8 @@ Sa `HOTEL_ENV=production` API odbija start kad:
 3. `HOTEL_ROOT_KEYSET` nedostaje, nije ispravan, ili sadrži ijedan ključ čiji `public_key` nije na
    listi `PRODUCTION_ROOT_PUBLIC_KEYS` (`packages/hub-protocol/src/production-root.ts`, jedna lista za
    hotel-api i hub). Unosi se porede bez razmaka oko vrednosti, a prazni unosi se ne broje. Staging i test
-   koreni imaju druge ključeve, pa ne prolaze. Lista je u repou prazna, pa produkcija ne startuje dok se
-   produkcioni koren ne upiše.
+   koreni imaju druge ključeve, pa ne prolaze. Od 2026-12-26 lista nosi jedini produkcioni koren; prazna lista
+   zaustavlja produkcioni start (`scripts/check-licensing-prep.mjs` to proverava lokalno).
 4. `HOTEL_SECRET_KEY` nedostaje.
 
 Provera radi pre podizanja Nest-a. Greška ide kroz `bootOrDegrade` (`boot.ts`): kontejner ostaje

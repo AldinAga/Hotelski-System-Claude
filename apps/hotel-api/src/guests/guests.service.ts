@@ -65,7 +65,13 @@ export type GuestView = {
   note: string | null;
 } & Partial<GuestIdentityView>;
 
-export type StayGuestView = GuestView & { isPrimary: boolean };
+type EturistaStatusValue = 'pending' | 'sent' | 'failed' | 'not_required';
+
+/**
+ * A guest of a stay. The two e-Turista report statuses only when the licence carries hotel.eturista (absent otherwise);
+ * never the references, the note or an identity value.
+ */
+export type StayGuestView = GuestView & { isPrimary: boolean; eturistaStatus?: EturistaStatusValue; eturistaOutStatus?: EturistaStatusValue };
 
 export const GUEST_NOTE_MAX = 2000;
 export const ADDRESS_MAX = 300;
@@ -232,19 +238,23 @@ function viewOf(r: GuestRow): GuestView {
 
 /**
  * The guests of the stays of one reservation, or of one stay: primary first,
- * then in the order they were added. Keyed by stay id.
+ * then in the order they were added. Keyed by stay id. `eturista`: add the two
+ * report statuses (the caller checks the licence for hotel.eturista).
  */
 export async function stayGuestsOf(
   tx: Tx,
   propertyId: string,
   by: { reservationId: string } | { stayId: string },
+  opts: { eturista: boolean },
 ): Promise<Map<string, StayGuestView[]>> {
   const where =
     'reservationId' in by
       ? sql`s.reservation_id = ${by.reservationId}`
       : sql`s.id = ${by.stayId}`;
-  const { rows } = await tx.execute<GuestRow & { stay_id: string; is_primary: boolean }>(sql`
-    SELECT sg.stay_id, sg.is_primary, ${GUEST_COLUMNS}
+  const { rows } = await tx.execute<
+    GuestRow & { stay_id: string; is_primary: boolean; eturista_status: EturistaStatusValue; eturista_out_status: EturistaStatusValue }
+  >(sql`
+    SELECT sg.stay_id, sg.is_primary, sg.eturista_status, sg.eturista_out_status, ${GUEST_COLUMNS}
       FROM stay_guest sg
       JOIN stay s ON s.id = sg.stay_id AND s.property_id = sg.property_id
       JOIN guest g ON g.id = sg.guest_id AND g.property_id = sg.property_id
@@ -253,7 +263,8 @@ export async function stayGuestsOf(
   const out = new Map<string, StayGuestView[]>();
   for (const r of rows) {
     const list = out.get(r.stay_id) ?? [];
-    list.push({ ...viewOf(r), isPrimary: r.is_primary });
+    const status = opts.eturista ? { eturistaStatus: r.eturista_status, eturistaOutStatus: r.eturista_out_status } : {};
+    list.push({ ...viewOf(r), isPrimary: r.is_primary, ...status });
     out.set(r.stay_id, list);
   }
   return out;
@@ -457,6 +468,10 @@ export class GuestsService {
       if (row.is_primary) {
         throw new DomainError('primary_guest_required', 'Nosilac boravka se ne može ukloniti; prvo odredite drugog nosioca.', 409);
       }
+      // A guest reported to e-Turista stays on the stay: deleting the row would lose the report (owner decision Q4).
+      if (row.eturista_status === 'sent') {
+        throw new DomainError('guest_reported_eturista', 'Gost je već prijavljen na e-Turistu i ne može se ukloniti sa boravka.', 409);
+      }
       await tx.execute(
         sql`DELETE FROM stay_guest WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND guest_id = ${guestId}`,
       );
@@ -557,9 +572,9 @@ export class GuestsService {
     return stay;
   }
 
-  private async stayGuest(tx: Tx, propertyId: string, stayId: string, guestId: string): Promise<{ is_primary: boolean }> {
-    const { rows } = await tx.execute<{ is_primary: boolean }>(sql`
-      SELECT is_primary FROM stay_guest
+  private async stayGuest(tx: Tx, propertyId: string, stayId: string, guestId: string): Promise<{ is_primary: boolean; eturista_status: string }> {
+    const { rows } = await tx.execute<{ is_primary: boolean; eturista_status: string }>(sql`
+      SELECT is_primary, eturista_status FROM stay_guest
        WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND guest_id = ${guestId}
          FOR UPDATE`);
     if (!rows[0]) throw guestNotOnStay();
@@ -567,6 +582,6 @@ export class GuestsService {
   }
 
   private async guestsOfStay(tx: Tx, propertyId: string, stayId: string): Promise<StayGuestView[]> {
-    return (await stayGuestsOf(tx, propertyId, { stayId })).get(stayId) ?? [];
+    return (await stayGuestsOf(tx, propertyId, { stayId }, { eturista: this.eturista.showsStatus() })).get(stayId) ?? [];
   }
 }

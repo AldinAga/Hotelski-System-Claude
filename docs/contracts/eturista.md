@@ -63,11 +63,33 @@ ili gost tuđeg objekta, je 404 `stay_guest_not_found`.
 ### Hook pri prijavi i odjavi
 
 - Prijava boravka (`POST /stays/:id/check-in`) i gost dodat na boravak u kući (`POST /stays/:id/guests`): sa modulom
-  `hotel.eturista` (`isModuleEnabled`) red koji je `not_required` bez napomene (zapisan pre `0039` ili dok modula nije
-  bilo) postaje `pending`; red koji je recepcija već odredila ostaje. Bez modula `pending` postaje `not_required`, pa se
-  lista i brojač ne pune gostima koje hotel kroz sistem ne prijavljuje. Kod dodatog gosta menja se samo njegov red.
+  `hotel.eturista` (`isModuleEnabled`) neodređen red (`pending`, ili `not_required` bez napomene, zapisan pre `0039` ili
+  dok modula nije bilo) postaje `pending`, a kad jedinicu boravka prijavljuje vlasnik (`unit.registration_party =
+  'owner'`) postaje `not_required` sa razlogom „Prijavu radi vlasnik". Red koji je recepcija već odredila (`sent`,
+  `failed`, `not_required` sa napomenom) ostaje. Bez modula `pending` postaje `not_required`, pa se lista i brojač ne
+  pune gostima koje hotel kroz sistem ne prijavljuje. Kod dodatog gosta menja se samo njegov red.
 - Odjava (`POST /stays/:id/check-out`): gost čija je prijava `sent` dobija odjavu `pending`, ostali zadržavaju
-  `not_required`. Koristi `licenceIncludes` (VALID, GRACE, EXPIRED), pa radi i u sigurnom režimu.
+  `not_required`. Koristi `licenceIncludes` (VALID, GRACE, EXPIRED), pa radi i u sigurnom režimu. Hook prvo zaključa
+  redove gostiju boravka (`FOR UPDATE`), a označavanje čita boravak tek posle zaključavanja svog reda: prijava označena
+  `sent` u istom trenutku kad se gost odjavljuje uvek otvara odjavu (ili je hook vidi kao `sent`, ili označavanje čeka
+  kraj odjave i vidi boravak kao odjavljen).
+- Gost čija je prijava `sent` ne može se ukloniti sa boravka (`DELETE /stays/:id/guests/:guestId`): 409
+  `guest_reported_eturista`, jer bi brisanje reda izgubilo prijavu (odluka vlasnika Q4).
+
+### Status na gostima boravka
+
+Gosti boravka u odgovorima (`GET /reservations/:id` → `stays[].guests[]` i odgovori `POST /stays/:id/guests`,
+`DELETE /stays/:id/guests/:guestId`, `POST /stays/:id/guests/:guestId/primary`) nose `eturistaStatus` i
+`eturistaOutStatus` (`pending`, `sent`, `failed`, `not_required`) samo kad licenca nosi `hotel.eturista`
+(`licenceIncludes`, pa i u sigurnom režimu); bez modula polja izostaju. Nikad referencu, napomenu ni vrednost polja gosta.
+
+### Obveznik prijave po jedinici (migracija `0041`)
+
+`unit.registration_party`: `operator` (podrazumevano, i sve postojeće jedinice; hotel prijavljuje kroz sistem) ili
+`owner` (vlasnik jedinice prijavljuje sam). Polje `registrationParty` na `GET /units`, `POST /units` i `PATCH /units/:id`
+(owner, manager); druga vrednost, i `null`, je 422 `validation_failed` (`details.field = registrationParty`). Ključ za
+automatizaciju ga ne sme poslati (403 `api_key_field_closed`). Promena važi za sledeće prijave; već postavljeni statusi
+gostiju se ne menjaju. Ekran je Task 10.
 - Svaki hook je jedan `UPDATE` u transakciji prijave ili odjave, bez dešifrovanja i provere podataka gosta; prijava i
   odjava zbog njega nikad ne padaju.
 
@@ -80,7 +102,11 @@ ili gost tuđeg objekta, je 404 `stay_guest_not_found`.
 | `POST /eturista/check-in/:stayGuestId` | `eturista.check_in` | 403 `safe_mode_blocked` |
 | `POST /eturista/check-out/:stayGuestId` | `eturista.check_out` | radi |
 
-Uloge owner, manager i receptionist; housekeeping 403 `forbidden_role`. Bez modula u licenci 403
+Pod suspendovanom ili otkazanom pretplatom i opozvanom instalacijom radi samo `eturista.check_out`
+(`SUSPENDED_STILL_ALLOWED`, odluka vlasnika Q3 od 28.12.2026; u `hard_lock` je i ona zatvorena, kao odjava gosta);
+lista, izvoz i prijava su 403 `licence_suspended` (`licence_revoked`).
+
+Uloge owner, manager i receptionist (i za izvoz, odluka Q5); housekeeping 403 `forbidden_role`. Bez modula u licenci 403
 `module_not_licensed` (`details.module = hotel.eturista`). Ključ za automatizaciju (MCP) je odbijen na sve četiri
 (`@RejectApiKey`, 403 `api_key_rejected`), jer izvoz nosi podatke gosta i broj dokumenta.
 
@@ -122,6 +148,7 @@ prijavljene (odnosno odjavljene) do tog dana, prijava i odjava se broje posebno.
 | Kod | Status | Poruka u recepciji |
 |---|---|---|
 | `stay_guest_not_found` | 404 | Gost nije na tom boravku. Osvežite listu. |
+| `guest_reported_eturista` | 409 | Gost je već prijavljen na e-Turistu, pa se ne može ukloniti sa boravka. |
 | `eturista_status_final` | 409 | Ova prijava je već uneta na e-Turistu i više se ne menja. |
 | `eturista_not_reported` | 409 | Odjava se beleži tek kad je prijava gosta uneta na e-Turistu (ili nije obavezna). |
 | `validation_failed` | 422 | postojeća poruka sa imenom polja (`day`, `kind`, `status`, `reference`, `note`) |
@@ -145,8 +172,5 @@ prijavljene (odnosno odjavljene) do tog dana, prijava i odjava se broje posebno.
    samo lista za ručni unos (odluka E1).
 2. Potvrda konačnog spiska obaveznih polja i dozvoljenih vrednosti (pol, vrste dokumenta, državljanstvo) po toj
    dokumentaciji, posebno za domaće i strane goste. Do tada `missingFields` broji svih šest polja za svakog gosta i
-   ništa ne blokira (E2). Dopuna je nova migracija.
-3. Obveznik prijave po jedinici (odluka E3: `owner` ili `operator`, podrazumevano `operator`): kolona
-   `unit.registration_party` još ne postoji, jer je Task 9 plana ne traži. Do nje se gost jedinice čiji je obveznik
-   vlasnik stavlja na `not_required` ručno, uz razlog.
-4. Rok čuvanja broja dokumenta (§9: „rok čuvanja podesiv“). Brisanje po roku nije urađeno.
+   ništa ne blokira (E2, potvrđeno Q2). Dopuna je nova migracija.
+3. Rok čuvanja broja dokumenta (§9: „rok čuvanja podesiv“). Brisanje po roku nije urađeno.

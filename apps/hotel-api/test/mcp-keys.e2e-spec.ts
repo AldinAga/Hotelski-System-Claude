@@ -1419,6 +1419,24 @@ describe('automation keys (MCP) (e2e)', () => {
       expect((await guest()).email).toBe('drugi@example.com');
     });
 
+    // Who reports a unit's guests to e-Turista (migration 0041): 'owner' takes them out of the hotel's reporting, so a key
+    // may not send it, null included. Mutation: drop refuseKeyFields (or 'registrationParty') from UnitsController and this fails.
+    it('unit registrationParty: a key sending it (even null) gets 403 api_key_field_closed on PATCH and POST; a session sets it', async () => {
+      const { unitIds } = await fd.pricedType('DBL', 1);
+      const party = async () => (await fd.sql<{ p: string }>(`SELECT registration_party AS p FROM unit WHERE id = $1`, [unitIds[0]]))[0].p;
+      for (const extra of [{ registrationParty: 'owner' }, { registrationParty: null }, { registrationParty: 'owner', name: 'Iz ključa' }]) {
+        const res = await send('PATCH', `/units/${unitIds[0]}`, w.key, extra);
+        expect([JSON.stringify(extra), res.status, res.body.code, res.body.details?.field]).toEqual([JSON.stringify(extra), 403, 'api_key_field_closed', 'registrationParty']);
+      }
+      const made = await send('POST', '/units', w.key, { name: 'Ključ-1', registrationParty: 'owner' });
+      expect([made.status, made.body.details?.field]).toEqual([403, 'registrationParty']);
+      expect(await party()).toBe('operator');
+
+      const bySession = await fd.patch(`/units/${unitIds[0]}`, { registrationParty: 'owner' }, fd.owner);
+      expect([bySession.status, bySession.body.registrationParty]).toEqual([200, 'owner']);
+      expect(await party()).toBe('owner');
+    });
+
     // The e-Turista identity fields are personal data (docs/contracts/eturista.md): a key may not send any of them, null
     // included. One field per request with a valid value, so the refusal is the key rule and not validation.
     // Mutation: drop IDENTITY_FIELDS (or one of its names) from refuseKeyFields in GuestsController.update and this fails.

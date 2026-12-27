@@ -16,7 +16,7 @@ import {
 } from '@/lib/types';
 import { ETURISTA_MODULE } from '@/lib/eturista-types';
 import { useModules } from '@/lib/use-modules';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { CardLinkButton } from './card-link-button';
 import { IpsQr } from './ips-qr';
@@ -39,7 +39,7 @@ const MOVABLE_RESERVATION = new Set(['requested', 'confirmed']);
 
 /** One reservation with the real stay dates (the calendar shows them clipped to its range). */
 export function ReservationDetail({ id }: { id: string }) {
-  const licence = useLicenceMode();
+  const { mode: licence, lock } = useLicenceAccess();
   const role = useRole();
   // The guests' e-Turista fields only with the module, like the menu entry (owner decision W1).
   const modules = useModules();
@@ -241,6 +241,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     lagDays={lateness.lagDays}
                     role={role}
                     licence={licence}
+                    lock={lock}
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />

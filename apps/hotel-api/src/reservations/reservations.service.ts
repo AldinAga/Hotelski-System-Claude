@@ -18,6 +18,7 @@ import { DB, type Db, type Tx } from '../db/tokens';
 import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { HubOutbox } from '../hub-link/hub-outbox.service';
 import { voidPendingCardLinks } from '../online-payments/void-card-links';
+import { ETURISTA_MODULE } from '../eturista/eturista.service';
 import { parseGuestInput, stayGuestsOf, type StayGuestView } from '../guests/guests.service';
 import { B2B_MODULE, lockAssignableCompany } from '../companies/companies.service';
 import { InventoryService, scopeFor, scopeOrder, type Scope } from '../inventory/inventory.service';
@@ -950,7 +951,8 @@ export class ReservationsService {
           FROM stay_night n JOIN stay s ON s.id = n.stay_id AND s.property_id = n.property_id
          WHERE n.property_id = ${propertyId} AND s.reservation_id = ${id}
          ORDER BY n.day`);
-      const guests = await stayGuestsOf(tx, propertyId, { reservationId: id });
+      // e-Turista statuses with the module (licenceIncludes: this read works in safe mode too).
+      const guests = await stayGuestsOf(tx, propertyId, { reservationId: id }, { eturista: this.licence.licenceIncludes(ETURISTA_MODULE) });
       const stays: StayView[] = stayRows.map((s) => {
         const nights = nightRows
           .filter((n) => n.stay_id === s.id)

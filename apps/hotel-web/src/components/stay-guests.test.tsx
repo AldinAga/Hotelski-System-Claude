@@ -296,6 +296,24 @@ it('two clicks on Ukloni in the same tick (before the button is disabled) still 
       expect(screen.queryByText(/Dokument:/)).toBeNull();
     });
 
+    // Mutation: drop the eturista check on the badges, or show the check-out badge for not_required -> one assertion fails.
+    it('shows the e-Turista status badges only with the module, the check-out one once a report is owed', () => {
+      const ana = { ...ANA, eturistaStatus: 'sent' as const, eturistaOutStatus: 'pending' as const };
+      const bojan = { ...BOJAN, eturistaStatus: 'failed' as const, eturistaOutStatus: 'not_required' as const };
+      const { unmount } = render(<StayGuests stay={stayWith({ guests: [ana, bojan] })} readOnly={false} eturista />);
+      const anaItem = screen.getByRole('listitem', { name: 'Ana Anić' });
+      expect(within(anaItem).getByText('e-Turista prijava: uneto')).toHaveClass('badge', 'et-sent');
+      expect(within(anaItem).getByText('e-Turista odjava: čeka')).toHaveClass('badge', 'et-pending');
+      const bojanItem = screen.getByRole('listitem', { name: 'Bojan Bošković' });
+      expect(within(bojanItem).getByText('e-Turista prijava: neuspelo')).toBeInTheDocument();
+      expect(within(bojanItem).queryByText(/e-Turista odjava/)).toBeNull();
+      unmount();
+
+      render(<StayGuests stay={stayWith({ guests: [ana, bojan] })} readOnly={false} />);
+      expect(screen.getByRole('listitem', { name: 'Ana Anić' })).toBeInTheDocument();
+      expect(screen.queryByText(/e-Turista prijava|e-Turista odjava/)).toBeNull();
+    });
+
     // Mutation: send the removal without the confirmation step, or send '' instead of null -> the calls differ.
     it('Ukloni broj dokumenta asks first, then sends documentNumber null alone and the list drops ••••1234', async () => {
       const bojan = { ...BOJAN, documentType: 'passport' as const, documentNumberSet: true, documentNumberLast4: '1234' };

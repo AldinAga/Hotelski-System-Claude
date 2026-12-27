@@ -8,9 +8,10 @@ import { TouristTaxReport } from '@/components/tourist-tax-report';
 import { api } from '@/lib/api';
 import type { BusinessDayView } from '@/lib/business';
 import { addDays, today } from '@/lib/format';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { reportsVisible, type ReportQuery } from '@/lib/reports';
 import { useModules } from '@/lib/use-modules';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 
 /** The current month up to the open business day (the day itself is shown, marked as not closed). */
@@ -26,7 +27,7 @@ function defaultRange(openDay: string): ReportRange {
 export default function ReportsPage() {
   const role = useRole();
   const modules = useModules();
-  const licence = useLicenceMode();
+  const { mode, lock } = useLicenceAccess();
   const [range, setRange] = useState<ReportRange | null>(null);
   const [query, setQuery] = useState<ReportQuery | null>(null);
   const visible = reportsVisible(role, modules);
@@ -54,10 +55,15 @@ export default function ReportsPage() {
   return (
     <main className="reports">
       <h1 tabIndex={-1}>Izveštaji</h1>
-      {licence === 'safe' && (
-        <p role="status" className="warn">
-          Licenca je istekla: izveštaji su samo za pregled.
-        </p>
+      {/* A suspension or a revocation locks reading too (licence.guard.ts), so only a real expiry is "samo za pregled". */}
+      {lock !== null ? (
+        <p role="status" className="warn">{`${licenceBlockedBy(mode, lock)}: izveštaji nisu dostupni.`}</p>
+      ) : (
+        mode === 'safe' && (
+          <p role="status" className="warn">
+            Licenca je istekla: izveštaji su samo za pregled.
+          </p>
+        )
       )}
       {!known && (
         <p role="status" className="muted">

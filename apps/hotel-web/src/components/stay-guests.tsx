@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import type { Guest, ReservationStay, StayGuest } from '@/lib/types';
+import { STATUS_LABEL } from '@/lib/eturista-types';
 import { GuestIdentityDialog, documentText } from './guest-identity-dialog';
 
 /** Guests can be changed while the stay is waiting or in the house (the API refuses the rest). */
@@ -132,6 +133,13 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
                 <span>
                   <strong>{fullName(g)}</strong>
                   {g.isPrimary && <span className="badge">Nosilac</span>}
+                  {/* Status only, never the reference or a field value. A check-out report shows once one is owed. */}
+                  {eturista && g.eturistaStatus && (
+                    <span className={`badge et-${g.eturistaStatus}`}>{`e-Turista prijava: ${STATUS_LABEL[g.eturistaStatus]}`}</span>
+                  )}
+                  {eturista && g.eturistaOutStatus && g.eturistaOutStatus !== 'not_required' && (
+                    <span className={`badge et-${g.eturistaOutStatus}`}>{`e-Turista odjava: ${STATUS_LABEL[g.eturistaOutStatus]}`}</span>
+                  )}
                 </span>
                 {editable && !g.isPrimary && (
                   <span className="stay-actions">

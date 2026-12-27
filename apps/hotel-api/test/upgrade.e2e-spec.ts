@@ -334,6 +334,15 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
       client.release();
     }
   });
+
+  // Mutation: default the column to 'owner' (or drop the CHECK) and this fails.
+  it('0041: 1a units report through the operator; registration_party takes only owner or operator', async () => {
+    const { rows } = await pool.query(`SELECT DISTINCT registration_party FROM unit`);
+    expect(rows).toEqual([{ registration_party: 'operator' }]);
+    await expect(pool.query(`UPDATE unit SET registration_party = 'agency' WHERE id = $1`, [seed.unitIds[0]])).rejects.toMatchObject({
+      constraint: 'unit_registration_party_check',
+    });
+  });
 });
 
 // Wave 1 opens writes to automation keys, so 0038 revokes the write keys made before it. A database at 0037 with keys

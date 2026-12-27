@@ -32,6 +32,16 @@ describe('AppShell', () => {
     expect(screen.getByRole('link', { name: 'Kalendar' })).toHaveAttribute('href', '/kalendar');
   });
 
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to every booking.
+  // Mutation: NewReservationLink gated on the mode alone (mode !== 'full'): the link is rendered and the null assert fails.
+  it('revoked but still VALID: "Nova rezervacija" is not a link and says the installation is revoked', async () => {
+    mockFetch({ 'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } } });
+    render(<AppShell>sadržaj</AppShell>);
+    await waitFor(() => expect(screen.getByText('Nova rezervacija')).toHaveAttribute('aria-disabled', 'true'));
+    expect(screen.queryByRole('link', { name: 'Nova rezervacija' })).toBeNull();
+    expect(screen.getByText('Nova rezervacija')).toHaveAttribute('title', 'Instalacija je opozvana: nova rezervacija nije moguća.');
+  });
+
   it('with a valid licence it is a link to the new reservation form', async () => {
     const calls = mockFetch(licence('VALID'));
     render(<AppShell>sadržaj</AppShell>);
