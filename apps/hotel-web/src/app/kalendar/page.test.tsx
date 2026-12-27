@@ -93,6 +93,18 @@ describe('/kalendar', () => {
     expect(screen.getByRole('button', { name: 'Soba 102, 4.11.2026' })).toBeDisabled();
   });
 
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked. The calendar would then be
+  // 403 too; it answers here so the page's own gate is what is tested.
+  // Mutation: readOnly from the mode alone (mode !== 'full'): the button and the cell stay enabled.
+  it('revoked but still VALID: Nova rezervacija and the cells are disabled, and the button says why', async () => {
+    mockFetch(routes('VALID', { 'GET /api/licence': { body: { ...LICENCE, state: 'VALID', subscriptionStatus: 'revoked' } } }));
+    render(<CalendarPage />);
+    await screen.findByRole('link', { name: /R-2026-000001/ });
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Nova rezervacija' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Nova rezervacija' })).toHaveAttribute('title', 'Instalacija je opozvana: nova rezervacija nije moguća.');
+    expect(screen.getByRole('button', { name: 'Soba 102, 4.11.2026' })).toBeDisabled();
+  });
+
   it('with a valid licence the button opens a new reservation; a cell opens it on that unit and day', async () => {
     mockFetch(routes('VALID'));
     const user = userEvent.setup();
