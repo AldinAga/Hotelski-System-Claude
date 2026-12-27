@@ -113,9 +113,11 @@ class ProbeController {
 }
 
 describe('product manifest', () => {
-  it('the spec oracle itself was read: 3 core modules, 15 add-ons, 8 limits', () => {
-    expect(CORE_ROWS.map((r) => r.key)).toEqual(['hotel.core', 'hotel.folio', 'hotel.eturista']);
-    expect(ADDON_ROWS).toHaveLength(15);
+  it('the spec oracle itself was read: 2 core modules, 16 add-ons, 8 limits', () => {
+    // Mutation: leave the hotel.eturista row in spec 4.1 -> CORE_ROWS has 3 keys and ADDON_ROWS 15, both fail.
+    expect(CORE_ROWS.map((r) => r.key)).toEqual(['hotel.core', 'hotel.folio']);
+    expect(ADDON_ROWS).toHaveLength(16);
+    expect(ADDON_ROWS.find((r) => r.key === 'hotel.eturista')?.deps).toEqual([]);
     expect(ADDON_ROWS.find((r) => r.key === 'hotel.owners')?.deps).toEqual(['hotel.folio', 'hotel.rentals']);
     expect(SPEC_LIMITS).toEqual([
       'rooms',
@@ -129,10 +131,11 @@ describe('product manifest', () => {
     ]);
   });
 
-  it('has the Admin Panel shape: known fields, x.y.z version 0.1.0, safe_mode expiry, no metrics', () => {
+  it('has the Admin Panel shape: known fields, x.y.z version 0.1.1, safe_mode expiry, no metrics', () => {
     expect(Object.keys(manifest).sort()).toEqual([...TOP_FIELDS].sort());
     expect(manifest.version).toMatch(SEMVER);
-    expect(manifest.version).toBe('0.1.0');
+    // Mutation: leave product/manifest.json at 0.1.0 (the version staging already holds, with hotel.eturista as core) -> this fails.
+    expect(manifest.version).toBe('0.1.1');
     expect(manifest.expiry_modes).toEqual(['safe_mode']);
     expect(manifest.metric_types).toEqual([]);
     for (const m of manifest.modules) {
@@ -174,10 +177,9 @@ describe('product manifest', () => {
     ).toEqual([['a.x', 'a.y', 'a.x']]);
   });
 
-  it('core is exactly core, folio and eturista; a core module rests only on core modules', () => {
-    expect(manifest.modules.filter((m) => m.core).map((m) => m.key).sort()).toEqual(
-      ['hotel.core', 'hotel.eturista', 'hotel.folio'].sort(),
-    );
+  it('core is exactly core and folio (hotel.eturista is an add-on); a core module rests only on core modules', () => {
+    // Mutation: hotel.eturista back to core: true in the manifest -> the core list has 3 keys and this fails.
+    expect(manifest.modules.filter((m) => m.core).map((m) => m.key).sort()).toEqual(['hotel.core', 'hotel.folio'].sort());
     const core = new Set(manifest.modules.filter((m) => m.core).map((m) => m.key));
     for (const m of manifest.modules.filter((x) => x.core)) {
       expect([m.key, m.depends_on.filter((d) => !core.has(d))]).toEqual([m.key, []]);

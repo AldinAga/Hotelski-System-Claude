@@ -44,6 +44,7 @@ function board(over: Record<string, unknown> = {}) {
       stay('203', R5, 'R-2026-000007', 'Nikola Nikolić', { status: 'in_house', departure: '2026-11-10' }),
     ],
     truncated: false,
+    arrivalsHidden: null,
     ...over,
   };
 }
@@ -132,6 +133,19 @@ describe('/rezervacije: dolasci, odlasci i goste u kući', () => {
     expect(within(noUnit).getByText('Jedinica nije dodeljena')).toBeInTheDocument();
     expect(within(withUnit).getByText('Očekuje se')).toBeInTheDocument();
     expect(within(listOf('U kući (3)').getByRole('link', { name: /R-2026-000005/ }).closest('li') as HTMLElement).getByText('U objektu')).toBeInTheDocument();
+  });
+
+  // Each list is a region named by its heading, so a screen reader can jump between Dolasci, Odlasci and U kući.
+  // Mutation (written, not run): drop aria-labelledby from StayList in front-desk-board.tsx; a <section> without a
+  // name has no region role, so getByRole('region', { name: 'Dolasci (2)' }) throws.
+  it('names each list region by its heading', async () => {
+    mockFetch({ ...LICENCE(), ...ROLE('receptionist'), 'GET /api/front-desk/board': { body: board() } });
+    render(<ReservationsPage />);
+    await screen.findByRole('heading', { name: 'Dolasci (2)' });
+    for (const name of ['Kasni dolasci (1)', 'Dolasci (2)', 'Odlasci (1)', 'U kući (3)']) {
+      expect(screen.getByRole('region', { name })).toBe(screen.getByRole('heading', { name }).closest('section'));
+    }
+    expect(within(screen.getByRole('region', { name: 'Odlasci (1)' })).getByText(/Jovana Jović/)).toBeInTheDocument();
   });
 
   it('says when a list was cut', async () => {

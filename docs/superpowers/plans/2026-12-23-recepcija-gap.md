@@ -37,7 +37,7 @@ Plan pokriva samo redove „delimično" i „ne". Sve ostalo je gotovo i ne plan
 - Na računaru nema Docker-a ni `pnpm install`. Testovi i `typecheck` idu kroz GitHub Actions na `phase-**` (hosted runner, `postgres:16`). Zadatak je gotov kad je CI zelen za tačan SHA. Testovi u ovom planu su napisani na papiru; nijedan nije pokrenut ni mutaciono proveren.
 - `pnpm-lock.yaml` se ne menja. Plan ne dodaje zavisnost.
 - Migracije: `master` ima `0001`–`0033`. Brojevi su simbolični: `<H1>` je prvi slobodan broj pri grananju (očekivano `0034`, Task 2), `<H2>` sledeći (Task 8). Ako se druga faza spoji pre ove, brojevi se pomeraju pre prvog commita u `master`; posle toga se fajl ne menja (`content_hash`).
-- Ne dirati: POS repo, Admin Panel repo, Platform Kit, `product/manifest.json` (`hotel.eturista` postoji, `core: true`; manifest ostaje `0.1.0`), `pnpm-lock.yaml`.
+- Ne dirati: POS repo, Admin Panel repo, Platform Kit, `product/manifest.json` (`hotel.eturista` postoji; od 27.12.2026 je dodatak, `core: false`; manifest ostaje `0.1.0`), `pnpm-lock.yaml`.
 - Deploy i `deploy.sh` samo uz korisnika. Zatvaranje poslovnog dana na stagingu radi samo korisnik.
 
 ## Globalna ograničenja

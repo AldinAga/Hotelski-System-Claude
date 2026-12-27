@@ -159,4 +159,22 @@ describe('/rezervacije/nova', () => {
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Potvrdi rezervaciju' })).toBeDisabled());
     expect(screen.getByText(hint)).toBeInTheDocument();
   });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked. The unit lists would then
+  // be 403 too; they answer here so the form renders and the page's own gate is what is tested.
+  // Mutation: readOnly from the mode alone (licence.mode !== 'full'): Confirm is enabled and the hint is missing.
+  it('revoked but still VALID: the price can be checked but not confirmed, and the hint says the installation is revoked', async () => {
+    mockFetch(
+      routes({
+        'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<NewReservationPage />);
+    const form = await fillForm(user);
+    await user.click(within(form).getByRole('button', { name: 'Izračunaj cenu' }));
+    await screen.findByText('Ukupno: 20.000,00 RSD');
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Potvrdi rezervaciju' })).toBeDisabled());
+    expect(screen.getByText('Instalacija je opozvana: rezervacija se ne može potvrditi.')).toBeInTheDocument();
+  });
 });

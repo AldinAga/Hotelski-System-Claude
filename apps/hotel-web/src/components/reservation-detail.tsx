@@ -14,7 +14,7 @@ import {
   type Unit,
   type UnitType,
 } from '@/lib/types';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { CardLinkButton } from './card-link-button';
 import { IpsQr } from './ips-qr';
@@ -37,7 +37,7 @@ const MOVABLE_RESERVATION = new Set(['requested', 'confirmed']);
 
 /** One reservation with the real stay dates (the calendar shows them clipped to its range). */
 export function ReservationDetail({ id }: { id: string }) {
-  const licence = useLicenceMode();
+  const { mode: licence, lock } = useLicenceAccess();
   const role = useRole();
   const headingRef = useRef<HTMLHeadingElement>(null);
   // Counts the page reads that follow a check-in or check-out: after each, focus is put back if it was lost.
@@ -237,6 +237,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     lagDays={lateness.lagDays}
                     role={role}
                     licence={licence}
+                    lock={lock}
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />
