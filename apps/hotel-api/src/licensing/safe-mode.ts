@@ -65,6 +65,10 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   // a real expiry; making a key (mcp_key.manage) stays blocked.
   'mcp_key.view',
   'mcp_key.revoke',
+  // e-Turista (spec 9): the list and the export stay readable, and a guest who leaves is still reported out;
+  // eturista.check_in stays blocked (nobody new moves in).
+  'eturista.view',
+  'eturista.check_out',
 ]);
 
 // A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"

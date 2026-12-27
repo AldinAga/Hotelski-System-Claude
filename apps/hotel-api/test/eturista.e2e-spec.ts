@@ -1,0 +1,375 @@
+import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
+
+// e-Turista (recepcija plan Task 9, docs/contracts/eturista.md): the per-guest report status, the hooks at check-in
+// and check-out, the list, the export, marking by hand and the count on the business day.
+// Written without being run (no Docker on the machine that wrote it): CI is the first run.
+
+jest.setTimeout(120_000);
+
+const WITH_MODULE = { modules: ['hotel.core', 'hotel.folio', 'hotel.eturista'] };
+const WITHOUT_MODULE = { modules: ['hotel.core', 'hotel.folio'] };
+
+/** Made-up identity data; every value is obviously fake. */
+const IDENTITY = {
+  sex: 'F',
+  birthDate: '1979-04-23',
+  citizenship: 'ZZ',
+  documentType: 'passport',
+  documentNumber: 'TESTPASS-000987',
+  address: 'Izmišljena ulica 12, Primerograd',
+};
+const ALL_FIELDS = ['sex', 'birthDate', 'citizenship', 'documentType', 'documentNumber', 'address'];
+
+describe('e-Turista (e2e)', () => {
+  let fd: FrontDesk;
+  let typeId: string;
+  let planId: string;
+  let unitIds: string[];
+  let payments = 0;
+
+  beforeAll(async () => {
+    fd = await startFrontDesk();
+  });
+  afterAll(async () => {
+    await fd.close();
+  });
+
+  async function setUp(licence: object): Promise<void> {
+    await fd.reset(licence);
+    ({ typeId, planId, unitIds } = await fd.pricedType('DBL', 3));
+  }
+
+  const target = (unit: number) => ({ typeId, planId, unitId: unitIds[unit] });
+  const sg = (stayId: string, guestId: string) => `${stayId}.${guestId}`;
+
+  async function holderOf(reservationId: string): Promise<string> {
+    return (await fd.sql<{ id: string }>(`SELECT holder_guest_id AS id FROM reservation WHERE id = $1`, [reservationId]))[0].id;
+  }
+
+  async function addGuest(stayId: string, firstName: string): Promise<string> {
+    const res = await fd.post(`/stays/${stayId}/guests`, { guest: { firstName, lastName: 'Gostić' } });
+    expect(res.status).toBe(201);
+    const [{ id }] = await fd.sql<{ id: string }>(
+      `SELECT g.id FROM guest g JOIN stay_guest x ON x.guest_id = g.id WHERE x.stay_id = $1 AND g.first_name = $2`,
+      [stayId, firstName],
+    );
+    return id;
+  }
+
+  async function rowsOf(stayId: string) {
+    return fd.sql<{ guest_id: string; eturista_status: string; eturista_out_status: string }>(
+      `SELECT guest_id, eturista_status, eturista_out_status FROM stay_guest WHERE stay_id = $1 ORDER BY is_primary DESC, added_at, guest_id`,
+      [stayId],
+    );
+  }
+
+  /** Pays the one night and checks the stay out (arrival 2026-11-02, departure 2026-11-03). */
+  async function checkOut(s: { stayId: string; version: number }) {
+    payments += 1;
+    const paid = await fd.post(`/stays/${s.stayId}/folio/payments`, { method: 'cash', amountMinor: 1_000_000, key: `et-pay-${payments}` });
+    expect(paid.status).toBe(201);
+    const res = await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version });
+    expect(res.status).toBe(200);
+  }
+
+  async function audit(action: string) {
+    return fd.sql<{ entity: string; entity_id: string; before: unknown; after: unknown; text: string }>(
+      `SELECT entity, entity_id, before, after, row_to_json(a)::text AS text FROM audit_log a WHERE action = $1 ORDER BY id`,
+      [action],
+    );
+  }
+
+  describe('hooks', () => {
+    // Mutation: drop the module branch of EturistaService.initialStatus (or its call in checkIn) and the holder stays
+    // not_required; drop the note condition and the decided guest turns pending.
+    it('check-in with the module: an undecided not_required row turns pending, a row decided with a note keeps its status', async () => {
+      await setUp(WITH_MODULE);
+      const b = await fd.bookStay(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(b.reservationId);
+      const other = await addGuest(b.stayId, 'Ana');
+      // As written before migration 0039 (or while the module was off), and one the front desk already decided.
+      await fd.sql(`UPDATE stay_guest SET eturista_status = 'not_required' WHERE stay_id = $1`, [b.stayId]);
+      await fd.sql(`UPDATE stay_guest SET eturista_note = 'Ne podleže prijavi' WHERE stay_id = $1 AND guest_id = $2`, [b.stayId, other]);
+      const res = await fd.post(`/stays/${b.stayId}/check-in`, { version: b.version });
+      expect(res.status).toBe(200);
+      expect(await rowsOf(b.stayId)).toEqual([
+        { guest_id: holder, eturista_status: 'pending', eturista_out_status: 'not_required' },
+        { guest_id: other, eturista_status: 'not_required', eturista_out_status: 'not_required' },
+      ]);
+    });
+
+    // Mutation: drop the branch without the module and the holder keeps the column default pending; drop the onGuestAdded
+    // call in addToStay and the guest added later stays pending; drop its guest filter and the holder's row is changed too.
+    it('check-in without the module: the check-in passes and the guests are not_required; a guest added in house later too', async () => {
+      await setUp(WITHOUT_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      expect(await rowsOf(s.stayId)).toEqual([{ guest_id: holder, eturista_status: 'not_required', eturista_out_status: 'not_required' }]);
+      // A report reopened while the module was still licensed: adding another guest must not touch it.
+      await fd.sql(`UPDATE stay_guest SET eturista_status = 'pending' WHERE stay_id = $1`, [s.stayId]);
+      const later = await addGuest(s.stayId, 'Mila');
+      expect(await rowsOf(s.stayId)).toEqual([
+        { guest_id: holder, eturista_status: 'pending', eturista_out_status: 'not_required' },
+        { guest_id: later, eturista_status: 'not_required', eturista_out_status: 'not_required' },
+      ]);
+    });
+
+    // Mutation: drop the onCheckOut call (or its sent condition) and the first or second row fails.
+    it('check-out: a guest whose check-in was sent owes a check-out report; a guest still pending does not', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      const other = await addGuest(s.stayId, 'Ana');
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-1' }).expect(200);
+      await checkOut(s);
+      expect(await rowsOf(s.stayId)).toEqual([
+        { guest_id: holder, eturista_status: 'sent', eturista_out_status: 'pending' },
+        { guest_id: other, eturista_status: 'pending', eturista_out_status: 'not_required' },
+      ]);
+    });
+
+    // Mutation (plan a): use isModuleEnabled instead of licenceIncludes in onCheckOut and the out status stays not_required.
+    it('safe mode (EXPIRED): check-out still opens the check-out report; check_in is blocked, view and check_out work', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      const other = await addGuest(s.stayId, 'Ana');
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
+      fd.shiftLicence(400 * DAY_MS);
+      expect((await fd.get('/licence')).body.state).toBe('EXPIRED');
+
+      await checkOut(s);
+      expect((await rowsOf(s.stayId))[0]).toEqual({ guest_id: holder, eturista_status: 'sent', eturista_out_status: 'pending' });
+
+      const blocked = await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'sent' });
+      expect([blocked.status, blocked.body.code]).toEqual([403, 'safe_mode_blocked']);
+      expect((await fd.get('/eturista/queue?kind=check_out')).status).toBe(200);
+      expect((await fd.get('/eturista/export?kind=check_out')).status).toBe(200);
+      const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-2' });
+      expect([out.status, out.body.status, out.body.reference]).toEqual([200, 'sent', 'et-ref-2']);
+    });
+  });
+
+  describe('list and export', () => {
+    // Mutation: compute missingFields from the wrong column (or drop one field) and the first guest's list fails; drop the
+    // "older and still open" part of the day filter and the earlier pending guest disappears; drop its status condition
+    // and the earlier sent guest appears.
+    it('queue: the day\'s rows with missingFields by name, older ones only while pending or failed; no identity value', async () => {
+      await setUp(WITH_MODULE);
+      const today = await fd.inHouse(target(0), '2026-11-02', '2026-11-04');
+      const holder = await holderOf(today.reservationId);
+      const complete = await addGuest(today.stayId, 'Ana');
+      expect((await fd.patch(`/guests/${complete}`, IDENTITY)).status).toBe(200);
+
+      // Two stays checked in on an earlier business day: one guest still pending, one sent.
+      const older = await fd.inHouse(target(1), '2026-11-02', '2026-11-04');
+      const sent = await fd.inHouse(target(2), '2026-11-02', '2026-11-04');
+      await fd.post(`/eturista/check-in/${sg(sent.stayId, await holderOf(sent.reservationId))}`, { status: 'sent' }).expect(200);
+      await fd.sql(`UPDATE stay SET checked_in_business_date = '2026-11-01' WHERE id = ANY($1)`, [[older.stayId, sent.stayId]]);
+
+      const res = await fd.get('/eturista/queue');
+      expect(res.status).toBe(200);
+      const rows = res.body as Array<Record<string, unknown>>;
+      expect(rows.map((r) => [r.stayId, r.kind, r.status]).sort()).toEqual(
+        [
+          [today.stayId, 'check_in', 'pending'],
+          [today.stayId, 'check_in', 'pending'],
+          [older.stayId, 'check_in', 'pending'],
+        ].sort(),
+      );
+      expect(rows.find((r) => r.stayGuestId === sg(today.stayId, holder))).toMatchObject({
+        guestName: 'Petar Petrović',
+        unitName: 'DBL-1',
+        arrival: '2026-11-02',
+        departure: '2026-11-04',
+        missingFields: ALL_FIELDS,
+        reference: null,
+        note: null,
+      });
+      expect(rows.find((r) => r.stayGuestId === sg(today.stayId, complete))?.missingFields).toEqual([]);
+      for (const value of [IDENTITY.documentNumber, IDENTITY.address, IDENTITY.birthDate]) expect(res.text).not.toContain(value);
+
+      // An explicit day shows that day's rows whatever their status.
+      const earlier = await fd.get('/eturista/queue?day=2026-11-01&kind=check_in');
+      expect((earlier.body as Array<{ stayId: string }>).map((r) => r.stayId).sort()).toEqual([older.stayId, sent.stayId].sort());
+      const bad = await fd.get('/eturista/queue?kind=arrival');
+      expect([bad.status, bad.body.details]).toEqual([422, { field: 'kind' }]);
+    });
+
+    // Mutation (plan c): put the bundle, a row or a field value into the audit's after and the audit check fails; group by
+    // something else (or drop the null group) and the object list fails; leave the number sealed and fields fails.
+    it('export: full data grouped by eturistaObjectId with the number opened; units without one in the group null; audited without guest data', async () => {
+      await setUp(WITH_MODULE);
+      expect((await fd.patch(`/units/${unitIds[0]}`, { eturistaObjectId: 'OBJ-1' })).status).toBe(200);
+      const a = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const b = await fd.inHouse(target(1), '2026-11-02', '2026-11-03');
+      const guestA = await holderOf(a.reservationId);
+      // Each booking made its own holder (same name, two guest rows).
+      expect((await fd.patch(`/guests/${guestA}`, IDENTITY)).status).toBe(200);
+
+      const res = await fd.get('/eturista/export?day=2026-11-02&kind=check_in');
+      expect(res.status).toBe(200);
+      expect(res.body.day).toBe('2026-11-02');
+      expect(res.body.kind).toBe('check_in');
+      expect(res.body.objects.map((o: { eturistaObjectId: string | null; rows: Array<{ stayId: string }> }) => [o.eturistaObjectId, o.rows.map((r) => r.stayId)])).toEqual([
+        ['OBJ-1', [a.stayId]],
+        [null, [b.stayId]],
+      ]);
+      expect(res.body.objects[0].rows[0]).toMatchObject({ stayGuestId: sg(a.stayId, guestA), missingFields: [], fields: IDENTITY });
+      expect(res.body.objects[1].rows[0].fields).toEqual({
+        sex: null,
+        birthDate: null,
+        citizenship: null,
+        documentType: null,
+        documentNumber: null,
+        address: null,
+      });
+
+      const rows = await audit('eturista.export');
+      expect(rows.map((r) => r.after)).toEqual([{ day: '2026-11-02', kind: 'check_in', rows: 2 }]);
+      for (const value of [IDENTITY.documentNumber, IDENTITY.address, 'Petrović', 'OBJ-1']) expect(rows[0].text).not.toContain(value);
+      // The queue (a GET that only reads) is not audited.
+      await fd.get('/eturista/queue').expect(200);
+      expect(await audit('eturista.export')).toHaveLength(1);
+    });
+  });
+
+  describe('marking', () => {
+    // Mutation: drop the sent check, the check-out precondition or the note rule in mark, and the matching line fails.
+    it('pending -> sent with a reference; sent is final; check-out before the check-in report; not_required needs a note; failed can be retried', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      const other = await addGuest(s.stayId, 'Ana');
+
+      const early = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent' });
+      expect([early.status, early.body.code]).toEqual([409, 'eturista_not_reported']);
+
+      const sent = await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-9' });
+      expect(sent.status).toBe(200);
+      expect(sent.body).toMatchObject({ stayGuestId: sg(s.stayId, holder), kind: 'check_in', status: 'sent', reference: 'et-ref-9' });
+      for (const status of ['pending', 'failed', 'not_required', 'sent']) {
+        const again = await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status, note: 'x' });
+        expect([status, again.status, again.body.code]).toEqual([status, 409, 'eturista_status_final']);
+      }
+
+      const noNote = await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'not_required' });
+      expect([noNote.status, noNote.body.code, noNote.body.details]).toEqual([422, 'validation_failed', { field: 'note' }]);
+      const badStatus = await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'done' });
+      expect([badStatus.status, badStatus.body.details]).toEqual([422, { field: 'status' }]);
+
+      // E6: a failed report is marked again.
+      expect((await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'failed', note: 'Portal nije radio' })).body.status).toBe('failed');
+      const retried = await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'sent' });
+      expect([retried.status, retried.body.status, retried.body.note]).toEqual([200, 'sent', 'Portal nije radio']);
+
+      // Who, which guest, which report, from and to; never the reference or the note.
+      const marks = await audit('eturista.mark');
+      expect(marks[0]).toMatchObject({
+        entity: 'stay',
+        entity_id: s.stayId,
+        before: { guestId: holder, kind: 'check_in', status: 'pending' },
+        after: { guestId: holder, kind: 'check_in', status: 'sent' },
+      });
+      for (const m of marks) for (const value of ['et-ref-9', 'Portal nije radio']) expect(m.text).not.toContain(value);
+
+      const missing = await fd.post(`/eturista/check-in/${sg(s.stayId, '00000000-0000-4000-8000-000000000000')}`, { status: 'sent' });
+      expect([missing.status, missing.body.code]).toEqual([404, 'stay_guest_not_found']);
+      const garbled = await fd.post(`/eturista/check-in/not-an-id`, { status: 'sent' });
+      expect([garbled.status, garbled.body.code]).toEqual([404, 'stay_guest_not_found']);
+    });
+
+    // Mutation: drop the checked_out branch of mark and the holder's check-out report stays not_required.
+    it('a check-in reported as sent after the guest left opens the check-out report', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      await checkOut(s);
+      expect((await rowsOf(s.stayId))[0].eturista_out_status).toBe('not_required');
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
+      expect((await rowsOf(s.stayId))[0]).toEqual({ guest_id: holder, eturista_status: 'sent', eturista_out_status: 'pending' });
+    });
+  });
+
+  describe('licence, roles and isolation', () => {
+    const routes = (id: string) => [
+      ['GET', '/eturista/queue'],
+      ['GET', '/eturista/export'],
+      ['POST', `/eturista/check-in/${id}`],
+      ['POST', `/eturista/check-out/${id}`],
+    ];
+    const send = (method: string, path: string, cookie: string) =>
+      method === 'GET' ? fd.get(path, cookie) : fd.post(path, { status: 'sent' }, cookie);
+
+    // Mutation: put the controller on hotel.core (or drop @LicensedAction) and the module refusal fails.
+    it('without hotel.eturista: all four routes 403 module_not_licensed naming the module', async () => {
+      await setUp(WITHOUT_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      for (const [method, path] of routes(sg(s.stayId, await holderOf(s.reservationId)))) {
+        const res = await send(method, path, fd.receptionist);
+        expect([path, res.status, res.body.code, res.body.details?.module]).toEqual([path, 403, 'module_not_licensed', 'hotel.eturista']);
+      }
+    });
+
+    // Mutation: drop @Roles from EturistaController and housekeeping gets through.
+    it('housekeeping: 403 forbidden_role on all four routes', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      for (const [method, path] of routes(sg(s.stayId, await holderOf(s.reservationId)))) {
+        const res = await send(method, path, fd.housekeeping);
+        expect([path, res.status, res.body.code]).toEqual([path, 403, 'forbidden_role']);
+      }
+    });
+
+    // Mutation (plan b): drop sg.property_id from EturistaService.select and the foreign row appears in the queue and
+    // the export; drop it from the FOR UPDATE in mark and the foreign row is changed (or the answer is not 404).
+    it("another property's guest: mark is 404 stay_guest_not_found and changes nothing; queue and export leave it out", async () => {
+      await setUp(WITH_MODULE);
+      const mine = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      await fd.withForeignProperty(async (foreign) => {
+        const [{ id: foreignGuest }] = await fd.sql<{ id: string }>(`SELECT id FROM guest WHERE property_id = $1`, [foreign.propertyId]);
+        // Matches every filter of the list but the property: checked in today, pending.
+        await fd.sql(`UPDATE stay SET checked_in_business_date = '2026-11-02' WHERE id = $1`, [foreign.stayId]);
+        await fd.sql(
+          `INSERT INTO stay_guest (property_id, stay_id, guest_id, is_primary, eturista_status) VALUES ($1, $2, $3, true, 'pending')`,
+          [foreign.propertyId, foreign.stayId, foreignGuest],
+        );
+        const rowOf = async () =>
+          (await fd.sql<{ row: string }>(`SELECT row_to_json(x)::text AS row FROM stay_guest x WHERE stay_id = $1`, [foreign.stayId]))[0].row;
+        const before = await rowOf();
+
+        const res = await fd.post(`/eturista/check-in/${sg(foreign.stayId, foreignGuest)}`, { status: 'sent' });
+        expect([res.status, res.body.code]).toEqual([404, 'stay_guest_not_found']);
+        expect(await rowOf()).toBe(before);
+
+        const queue = await fd.get('/eturista/queue?day=2026-11-02');
+        expect((queue.body as Array<{ stayId: string }>).map((r) => r.stayId)).toEqual([mine.stayId]);
+        const exported = await fd.get('/eturista/export?day=2026-11-02');
+        expect(exported.text).not.toContain(foreign.stayId);
+        expect(exported.text).toContain(mine.stayId);
+      });
+    });
+  });
+
+  describe('business day', () => {
+    // Mutation: drop the module check in unsentCount and the key appears without the module; count only one kind (or
+    // drop failed) and the numbers fail; refuse the close on it and the close fails.
+    it('pending.eturistaUnsent counts open reports with the module, is absent without it, and never refuses the close', async () => {
+      await setUp(WITHOUT_MODULE);
+      await fd.inHouse(target(0), '2026-11-02', '2026-11-04');
+      expect((await fd.get('/business-day')).body.pending).not.toHaveProperty('eturistaUnsent');
+
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-04');
+      const holder = await holderOf(s.reservationId);
+      const other = await addGuest(s.stayId, 'Ana');
+      expect((await fd.get('/business-day')).body.pending.eturistaUnsent).toBe(2);
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
+      await fd.post(`/eturista/check-in/${sg(s.stayId, other)}`, { status: 'failed', note: 'Portal nije radio' }).expect(200);
+      expect((await fd.get('/business-day')).body.pending.eturistaUnsent).toBe(1);
+
+      const close = await fd.post('/business-day/close', { day: '2026-11-02' }, fd.manager);
+      expect(close.status).toBe(200);
+    });
+  });
+});

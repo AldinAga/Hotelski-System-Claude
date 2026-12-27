@@ -1,8 +1,8 @@
 # e-Turista: podaci gosta i status prijave po gostu
 
 Ugovor važi za `apps/hotel-api`. Spec: `docs/specs/2026-10-10-hotel-system-design.md` §5.4, §7, §9, §13.1. Plan:
-`docs/superpowers/plans/2026-12-23-recepcija-gap.md`, Task 8 (ovaj dokument), Task 9 (lista za ručni unos, izvoz i
-hook pri prijavi i odjavi) i Task 10 (ekrani). Task 9 i 10 još nisu urađeni.
+`docs/superpowers/plans/2026-12-23-recepcija-gap.md`, Task 8 (polja i statusi), Task 9 (lista za ručni unos, izvoz,
+označavanje i hook pri prijavi i odjavi, odeljak „Lista, izvoz i označavanje") i Task 10 (ekrani, još nije urađen).
 
 ## Polja gosta (migracija `0039_eturista_guest_fields.sql`)
 
@@ -47,11 +47,84 @@ e-Turistu (Task 9) je jedino mesto gde će izaći.
 | `eturista_note` | razlog (obavezan za `not_required` kad ga recepcija postavi, Task 9) | prazno |
 
 Postojeći redovi iz vremena pre `0039` dobijaju `not_required` za oba statusa: ti boravci nikad nisu prijavljivani
-kroz sistem. Svaki red napravljen posle migracije počinje kao `pending`, dok ga recepcija ne označi (Task 9). Dva
-statusa umesto jednog iz spec-a §5.4 su odluka R8 plana.
+kroz sistem. Svaki red napravljen posle migracije počinje kao `pending` (podrazumevana vrednost kolone). Šta ga dalje
+pomera opisuje odeljak ispod. Dva statusa umesto jednog iz spec-a §5.4 su odluka R8 plana.
 
-Task 8 ne menja status nijednom rutom: nema novih ruta. Označavanje, lista, izvoz i hook pri prijavi i odjavi su
-Task 9.
+## Lista, izvoz i označavanje (Task 9)
+
+Odluke vlasnika od 27.12.2026: E1, samo izvoz liste za ručni unos (`ExportProvider`); nema `WebServiceProvider`-a ni
+slanja ka portalu. E2, polja gosta su opciona: lista ih prijavljuje kao `missingFields`, ali ne blokiraju prijavu ni
+odjavu. E6, neuspela prijava se ponavlja ručno (`failed`, pa ponovno označavanje), izvoz je rezerva; hook nikad ne
+blokira prijavu ni odjavu (R7).
+
+`stayGuestId` je `<stayId>.<guestId>`: `stay_guest` nema svoj id (primarni ključ `stay_id, guest_id`). Bilo šta drugo,
+ili gost tuđeg objekta, je 404 `stay_guest_not_found`.
+
+### Hook pri prijavi i odjavi
+
+- Prijava boravka (`POST /stays/:id/check-in`) i gost dodat na boravak u kući (`POST /stays/:id/guests`): sa modulom
+  `hotel.eturista` (`isModuleEnabled`) red koji je `not_required` bez napomene (zapisan pre `0039` ili dok modula nije
+  bilo) postaje `pending`; red koji je recepcija već odredila ostaje. Bez modula `pending` postaje `not_required`, pa se
+  lista i brojač ne pune gostima koje hotel kroz sistem ne prijavljuje. Kod dodatog gosta menja se samo njegov red.
+- Odjava (`POST /stays/:id/check-out`): gost čija je prijava `sent` dobija odjavu `pending`, ostali zadržavaju
+  `not_required`. Koristi `licenceIncludes` (VALID, GRACE, EXPIRED), pa radi i u sigurnom režimu.
+- Svaki hook je jedan `UPDATE` u transakciji prijave ili odjave, bez dešifrovanja i provere podataka gosta; prijava i
+  odjava zbog njega nikad ne padaju.
+
+### Rute
+
+| Ruta | Akcija (`hotel.eturista`) | Sigurni režim |
+|---|---|---|
+| `GET /eturista/queue?day&kind` | `eturista.view` | radi |
+| `GET /eturista/export?day&kind` | `eturista.view` | radi |
+| `POST /eturista/check-in/:stayGuestId` | `eturista.check_in` | 403 `safe_mode_blocked` |
+| `POST /eturista/check-out/:stayGuestId` | `eturista.check_out` | radi |
+
+Uloge owner, manager i receptionist; housekeeping 403 `forbidden_role`. Bez modula u licenci 403
+`module_not_licensed` (`details.module = hotel.eturista`). Ključ za automatizaciju (MCP) je odbijen na sve četiri
+(`@RejectApiKey`, 403 `api_key_rejected`), jer izvoz nosi podatke gosta i broj dokumenta.
+
+`day` je `YYYY-MM-DD` (podrazumevano otvoren poslovni dan, inače današnji datum objekta), `kind` je `check_in`
+(podrazumevano) ili `check_out`; loša vrednost je 422 `validation_failed`. Lista vraća redove čiji je događaj (poslovni
+dan prijave ili odjave boravka) baš taj dan, u bilo kom statusu, i starije redove koji su još `pending` ili `failed`.
+Svaki red: `stayGuestId`, `stayId`, `reservationNumber`, `guestName`, `unitName`, `eturistaObjectId`, `kind`, `status`,
+`arrival`, `departure`, `missingFields` (imena praznih polja: `sex`, `birthDate`, `citizenship`, `documentType`,
+`documentNumber`, `address`), `reference`, `note`. Lista nikad ne nosi vrednost polja gosta.
+
+Izvoz vraća iste redove sa `fields` (vrednosti polja, broj dokumenta otvoren ključem servera), grupisane po
+`unit.eturista_object_id` (`objects: [{ eturistaObjectId, rows }]`, jedinice bez šifre u grupi `null`, na kraju).
+Server bez `HOTEL_SECRET_KEY` odgovara 503 `licensing_not_configured` kad treba otvoriti broj. Izvoz se audituje kao
+`eturista.export` sa danom, vrstom i brojem redova, bez ijednog podatka gosta. Lista se ne audituje.
+
+### Označavanje
+
+Telo: `{ status: 'pending' | 'sent' | 'failed' | 'not_required', reference?, note? }` (`reference` do 100, `note` do 500
+znakova; `null` briše, izostavljeno ostaje). Referenca ide u `eturista_checkin_ref` ili `eturista_checkout_ref`, napomena
+u zajedničku `eturista_note`.
+
+- `sent` je konačan: svaki dalji upis te vrste je 409 `eturista_status_final`.
+- Odjava se označava tek kad je prijava `sent` ili `not_required`, inače 409 `eturista_not_reported`.
+- `not_required` traži napomenu (poslatu ili već upisanu), inače 422 `validation_failed` (`details.field = note`).
+- `failed` se može označiti ponovo bilo kojim statusom (ponavljanje, E6).
+- Prijava označena `sent` posle odjave gosta otvara i odjavu (`pending`), kao što bi to uradio hook odjave.
+- Zaključava se samo red `stay_guest` (`FOR UPDATE`), ne rezervacija; `reservation.version` se ne menja. Audit
+  `eturista.mark` (entitet `stay`) nosi gosta, vrstu i status pre i posle, bez reference i napomene.
+
+### Poslovni dan
+
+`GET /business-day` → `pending.eturistaUnsent`: broj prijava i odjava u statusu `pending` ili `failed` za boravke
+prijavljene (odnosno odjavljene) do tog dana, prijava i odjava se broje posebno. Polje postoji samo kad licenca nosi
+`hotel.eturista` (`licenceIncludes`, vidi se i u sigurnom režimu). Zatvaranje dana se zbog njega ne odbija.
+
+### Kodovi grešaka
+
+| Kod | Status | Poruka u recepciji |
+|---|---|---|
+| `stay_guest_not_found` | 404 | Gost nije na tom boravku. Osvežite listu. |
+| `eturista_status_final` | 409 | Ova prijava je već uneta na e-Turistu i više se ne menja. |
+| `eturista_not_reported` | 409 | Odjava se beleži tek kad je prijava gosta uneta na e-Turistu (ili nije obavezna). |
+| `validation_failed` | 422 | postojeća poruka sa imenom polja (`day`, `kind`, `status`, `reference`, `note`) |
+| `licensing_not_configured` | 503 | postojeća poruka (izvoz bez ključa servera) |
 
 ## Privatnost
 
@@ -65,13 +138,14 @@ Task 9.
   sigurnom režimu. Housekeeping ne vidi goste.
 - Izolacija: gost se traži i menja samo sa `property_id` iz `PropertyContext`; tuđ gost je 404 `guest_not_found`.
 
-## Pitanja za vlasnika (ne blokiraju Task 8)
+## Pitanja za vlasnika
 
 1. Dokumentacija web servisa e-Turiste i test nalog od ministarstva: bez njih nema `WebServiceProvider` (§13.1), već
-   samo lista za ručni unos (Task 9).
+   samo lista za ručni unos (odluka E1).
 2. Potvrda konačnog spiska obaveznih polja i dozvoljenih vrednosti (pol, vrste dokumenta, državljanstvo) po toj
-   dokumentaciji. Dopuna je nova migracija.
-3. Koji gosti ne podležu prijavi (npr. domaći gost u domaćoj radinosti) i ko je obveznik po jedinici (vlasnik ili
-   operater, §5.2)? Kolona obveznika na `unit` ne postoji. Do odgovora svaki novi gost na boravku je `pending`, a
-   recepcija ga stavlja na `not_required` uz razlog.
+   dokumentaciji, posebno za domaće i strane goste. Do tada `missingFields` broji svih šest polja za svakog gosta i
+   ništa ne blokira (E2). Dopuna je nova migracija.
+3. Obveznik prijave po jedinici (odluka E3: `owner` ili `operator`, podrazumevano `operator`): kolona
+   `unit.registration_party` još ne postoji, jer je Task 9 plana ne traži. Do nje se gost jedinice čiji je obveznik
+   vlasnik stavlja na `not_required` ručno, uz razlog.
 4. Rok čuvanja broja dokumenta (§9: „rok čuvanja podesiv“). Brisanje po roku nije urađeno.

@@ -30,8 +30,12 @@ const ALL_MODULES = [
   'hotel.website',
   'hotel.guest_portal',
   'hotel.card_payments',
+  'hotel.eturista',
 ];
 const SITE_SEEDING_READS = ['GET /site', 'GET /site/preview-package'];
+// The e-Turista export is a read that is audited by design (who took the guests' data out, docs/contracts/eturista.md):
+// it writes one audit_log row and nothing else, pinned by its own test below.
+const AUDITED_READS = ['GET /eturista/export'];
 const ZERO_UUID = '00000000-0000-4000-8000-000000000000';
 const URL_FEED = 'https://cal.example.test/ical/readonly-spec-token.ics';
 const LICENCE_CODES = new Set(['not_activated', 'invalid_license', 'module_not_licensed', 'safe_mode_blocked', 'expired_hard_lock', 'licence_suspended', 'licence_revoked', 'route_not_classified']);
@@ -162,7 +166,7 @@ describe('an expired licence: reads write nothing (e2e)', () => {
     // Every GET the app serves, with zero ids: the licence refuses what it must and nothing writes.
     // Without the two site reads that seed the default site on first use: they are the finding of the next test, which
     // pins what they do; leaving them here would make this one red for a reason it is not about.
-    const gets = served.filter((r) => r.method === 'GET' && !SITE_SEEDING_READS.includes(r.key));
+    const gets = served.filter((r) => r.method === 'GET' && !SITE_SEEDING_READS.includes(r.key) && !AUDITED_READS.includes(r.key));
     // 50 GET routes are served once the two seeding reads are left out; a floor, so a sweep that silently shrinks fails.
     expect(gets.length).toBeGreaterThanOrEqual(50);
     const sweep: string[] = [];
@@ -208,6 +212,18 @@ describe('an expired licence: reads write nothing (e2e)', () => {
     const changed = changedTables(before, await fingerprint(fd));
     expect(changed).toContain('payment');
     expect(changed).not.toContain('guest');
+  });
+
+  // Mutation: write anything else in EturistaService.export (or drop its audit) and the list of changed tables fails.
+  it('safe_mode: the e-Turista export answers and writes exactly one audit_log row', async () => {
+    await house('safe_mode');
+    await expire();
+    const before = await fingerprint(fd);
+    const res = await get('/eturista/export?day=2026-11-02');
+    expect(res.status).toBe(200);
+    await fd.app.get(LicenceService).idle();
+    expect(changedTables(before, await fingerprint(fd))).toEqual(['audit_log']);
+    expect(await fd.sql(`SELECT action FROM audit_log WHERE action = 'eturista.export'`)).toEqual([{ action: 'eturista.export' }]);
   });
 
   // Mutations: the guard letting a licensed GET through in hard_lock (a report or the quote answers 200); a read that

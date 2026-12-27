@@ -7,6 +7,7 @@ import { asBody, EMAIL_MAX, isUuid, optionalText, requireDate, requireText, vali
 import { PropertyContext } from '../common/property-context';
 import { requestContext } from '../common/request-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { EturistaService } from '../eturista/eturista.service';
 import { LICENSING_CONFIG, type LicensingConfig } from '../licensing/licensing.config';
 import type { Actor } from '../reservations/reservations.service';
 
@@ -268,6 +269,7 @@ export class GuestsService {
     private readonly property: PropertyContext,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(LICENSING_CONFIG) private readonly config: LicensingConfig,
+    private readonly eturista: EturistaService,
   ) {}
 
   /** First name, last name (either order), e-mail or phone containing `q`; % and _ match literally. At most 50. */
@@ -420,6 +422,8 @@ export class GuestsService {
       await tx.execute(sql`
         INSERT INTO stay_guest (property_id, stay_id, guest_id, is_primary)
         VALUES (${propertyId}, ${stayId}, ${id}, false)`);
+      // A guest added after check-in starts the check-in report as the others did at check-in (e-Turista).
+      if (stay.status === 'in_house') await this.eturista.onGuestAdded(tx, propertyId, stayId, id);
       if (created) {
         await this.audit.record(tx, {
           propertyId,

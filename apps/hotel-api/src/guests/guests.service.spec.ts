@@ -19,6 +19,7 @@ describe('GuestsService.update without a SecretBox', () => {
       property as unknown as PropertyContext,
       () => new Date('2026-11-02T08:00:00Z'),
       config,
+      {} as never, // EturistaService: not reached by update
     );
     return { service, db, audit };
   }

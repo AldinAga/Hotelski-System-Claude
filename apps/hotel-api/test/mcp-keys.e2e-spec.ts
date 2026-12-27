@@ -110,6 +110,10 @@ R GET /business-days
 R GET /business-days/:day
 R GET /calendar
 R GET /front-desk/board
+X GET /eturista/queue
+X GET /eturista/export
+X POST /eturista/check-in/:stayGuestId
+X POST /eturista/check-out/:stayGuestId
 R GET /companies
 R GET /companies/:id
 A POST /companies
@@ -466,6 +470,11 @@ describe('automation keys (MCP) (e2e)', () => {
         'POST /ical/feeds/:id/rotate',
         'POST /settings/online/rotate-key',
         'POST /hub/pair',
+        // e-Turista: the export carries identity data and the document number (docs/contracts/eturista.md).
+        'GET /eturista/queue',
+        'GET /eturista/export',
+        'POST /eturista/check-in/:stayGuestId',
+        'POST /eturista/check-out/:stayGuestId',
       ]) {
         expect([key, rejected.has(key)]).toEqual([key, true]);
       }

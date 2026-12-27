@@ -342,6 +342,19 @@ describe('product manifest', () => {
       expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('ical.')).sort()).toEqual(['ical.view']);
     });
 
+    // Phase 1c (e-Turista, recepcija plan Task 9): prefix eturista. sits on hotel.eturista only, a core module, so no
+    // licence has to be reissued; in safe mode the list, the export and the check-out report work, the check-in does not.
+    // Mutation: put one route on hotel.core, rename an action, or add eturista.check_in to SAFE_MODE_ALLOWED and this fails.
+    const PHASE_1C_ACTIONS = ['eturista.check_in', 'eturista.check_out', 'eturista.view'];
+
+    it('phase 1c: the eturista. actions are exactly the plan list, only on hotel.eturista; safe mode has view and check_out', () => {
+      const mine = licensedActions(ta.app).filter((a) => a.action.startsWith('eturista.'));
+      expect([...new Set(mine.map((a) => a.action))].sort()).toEqual(PHASE_1C_ACTIONS);
+      expect([...new Set(mine.map((a) => a.module))]).toEqual(['hotel.eturista']);
+      expect(manifest.modules.find((m) => m.key === 'hotel.eturista')?.core).toBe(true);
+      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('eturista.')).sort()).toEqual(['eturista.check_out', 'eturista.view']);
+    });
+
     // Phase 3 adds five read actions to safe mode (plan, Global Constraints), and three more list reads (hub status,
     // online settings, card links) after the owner decision of 22.12.2026; every *.manage and card_link.create stay out.
     it('phase 3 puts exactly its eight view actions in safe mode, none of its other actions', () => {

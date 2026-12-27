@@ -247,6 +247,14 @@ describe('messageFor', () => {
     expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
   });
 
+  // Mutation: delete one of the e-Turista entries from MESSAGES -> the filter names it.
+  it('covers every code of the e-Turista list, read from the service (eturista/eturista.service.ts)', () => {
+    const codes = [...new Set(codesIn(resolve(__dirname, '../../../hotel-api/src/eturista/eturista.service.ts')))];
+    // The scan must find the list's own codes, or an empty scan would pass.
+    expect(codes).toEqual(expect.arrayContaining(['stay_guest_not_found', 'eturista_status_final', 'eturista_not_reported']));
+    expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
+  });
+
   // Mutation: delete one of the users entries from MESSAGES -> the filter names it.
   it('covers every code of the users screen, read from the service and the password check', () => {
     const auth = resolve(__dirname, '../../../hotel-api/src/auth');
