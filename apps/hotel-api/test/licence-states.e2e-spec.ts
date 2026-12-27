@@ -46,6 +46,8 @@ B POST /settings/online/rotate-key
 S GET /business-day
 S GET /settings/business
 B PUT /settings/business
+S GET /settings/training-mode
+B PUT /settings/training-mode
 S POST /business-day/close
 S GET /business-days
 S GET /business-days/:day

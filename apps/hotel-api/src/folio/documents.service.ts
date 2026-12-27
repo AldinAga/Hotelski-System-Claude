@@ -20,6 +20,7 @@ import {
   nightDescription,
   type Written,
 } from './folio.service';
+import { TrainingModeService } from './training-mode.service';
 
 // Non-fiscal receipts and pro-forma invoices of a folio (Task 8). A document
 // is a snapshot: its content is computed once, when it is issued, stored as
@@ -41,6 +42,10 @@ export type DocumentKind = 'receipt' | 'proforma' | 'company_invoice';
 const KINDS = ['receipt', 'proforma'] as const;
 const PREFIX: Record<DocumentKind, string> = { receipt: 'N', proforma: 'P', company_invoice: 'F' };
 export const NOT_FISCAL = 'Ovo nije fiskalni račun.' as const;
+/** The title of a pro forma (fiscal contract, chat 5): an open folio's charges, never a receipt. */
+export const PROFORMA_TITLE = 'NIJE FISKALNI RAČUN' as const;
+/** No document of a folio is a fiscal receipt: a pro forma is 'proforma', the rest 'non_fiscal'. */
+export type DocumentReceiptKind = 'proforma' | 'non_fiscal';
 const CURRENCY = 'RSD';
 
 export interface DocumentLine {
@@ -72,6 +77,12 @@ export interface DocumentContent {
   issuedAt: string;
   businessDate: string;
   notice: typeof NOT_FISCAL;
+  /** Since 0043; absent on documents issued before. */
+  receiptKind?: DocumentReceiptKind;
+  /** Only on a pro forma, since 0043. */
+  title?: typeof PROFORMA_TITLE;
+  /** Whether the property was in training mode when the document was issued; since 0043. */
+  trainingMode?: boolean;
   seller: {
     legalName: string | null;
     taxId: string | null;
@@ -148,6 +159,7 @@ export class DocumentsService {
     private readonly settings: SettingsService,
     private readonly folio: FolioService,
     private readonly legal: LegalProfileService,
+    private readonly training: TrainingModeService,
   ) {}
 
   /** Issues a receipt or a pro forma for a stay's folio (created when missing). */
@@ -206,8 +218,14 @@ export class DocumentsService {
           UPDATE document_counter SET last = ${next}
            WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year}`);
         const number = `${PREFIX[kind]}-${year}-${String(next).padStart(6, '0')}`;
+        // Training mode only marks the snapshot; numbering and every rule above stay the same.
+        const { trainingMode } = await this.training.statusIn(tx, propertyId);
         const content: DocumentContent = {
-          kind, number, issuedAt, businessDate, notice: NOT_FISCAL, ...body, ...(company ? { company } : {}),
+          kind, number, issuedAt, businessDate, notice: NOT_FISCAL,
+          receiptKind: kind === 'proforma' ? 'proforma' : 'non_fiscal',
+          ...(kind === 'proforma' ? { title: PROFORMA_TITLE } : {}),
+          trainingMode,
+          ...body, ...(company ? { company } : {}),
         };
 
         const { rows } = await tx.execute<{ id: string }>(sql`

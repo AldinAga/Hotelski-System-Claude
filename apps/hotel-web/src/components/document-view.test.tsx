@@ -386,3 +386,17 @@ describe('print stylesheet', () => {
     expect(printBlock).toMatch(/\.doc\s*\{[^}]*border:\s*0/);
   });
 });
+
+describe('training mode and the pro forma title (0043)', () => {
+  it('a document issued in training mode carries the training mark; one issued outside it does not', async () => {
+    // Mutation: drop the trainingMode line in DocumentView -> the mark is missing and this fails.
+    show(docOf({ trainingMode: true }));
+    expect(await screen.findByText('TEST REŽIM - OBUKA, NE VAŽI')).toBeInTheDocument();
+  });
+
+  it('a pro forma shows its title NIJE FISKALNI RAČUN', async () => {
+    // Mutation: drop the title line in DocumentView -> this fails.
+    show(docOf({ title: 'NIJE FISKALNI RAČUN', receiptKind: 'proforma' }, 'proforma'));
+    expect(await screen.findByText('NIJE FISKALNI RAČUN')).toBeInTheDocument();
+  });
+});

@@ -142,6 +142,9 @@ export const MESSAGES: Record<string, string> = {
   line_not_found: 'Stavka folija ne postoji. Osvežite stranicu.',
   payment_not_found: 'Plaćanje ne postoji. Osvežite stranicu.',
   folio_closed: 'Folio je zatvoren i ne prima nove stavke ni plaćanja.',
+  // training mode (proforma-and-test-mode.md)
+  training_closed: 'Objekat je već izdao pravi fiskalni račun, pa se test režim više ne može uključiti.',
+  non_fiscal_not_allowed: 'Nefiskalni račun pri naplati je dozvoljen samo u test režimu i samo za objekat kome je fiskalni račun po izboru. Izaberite probni fiskalni račun.',
   idempotency_key_reused:
     'Ovaj zahtev je već zabeležen, ali sa drugačijim podacima. Zatvorite prozor i proverite folio pre nego što pokušate ponovo.',
   stay_not_chargeable: 'Na boravak u ovom stanju ne mogu se dodavati zaduženja.',

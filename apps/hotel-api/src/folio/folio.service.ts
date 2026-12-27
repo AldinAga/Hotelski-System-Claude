@@ -13,6 +13,7 @@ import { B2B_MODULE } from '../companies/companies.service';
 import { LegalProfileService } from '../legal/legal-profile.service';
 import { LicenceService } from '../licensing/licence.service';
 import type { Actor } from '../reservations/reservations.service';
+import { nonFiscalAllowed, PAYMENT_RECEIPT_KINDS, TrainingModeService, type PaymentReceiptKind } from './training-mode.service';
 
 // The folio of a stay (spec 5.5): its lines (charges, nights, corrections)
 // and its payments (payments, refunds, voids). Append-only: rows are never
@@ -62,6 +63,8 @@ export interface PaymentView {
   voidedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** What the front desk chose at the payment (0043); null when nothing was chosen (refunds, voids, older payments). */
+  receiptKind: PaymentReceiptKind | null;
 }
 
 export interface FolioView {
@@ -212,6 +215,7 @@ type PaymentRow = {
   voided_by: string | null;
   reason: string | null;
   created_at: string | Date;
+  receipt_kind: PaymentReceiptKind | null;
 };
 
 function lineView(r: LineRow): LineView {
@@ -242,6 +246,7 @@ function paymentView(r: PaymentRow): PaymentView {
     voidedBy: r.voided_by,
     reason: r.reason,
     createdAt: new Date(r.created_at).toISOString(),
+    receiptKind: r.receipt_kind,
   };
 }
 
@@ -258,6 +263,7 @@ export class FolioService {
     private readonly settings: SettingsService,
     private readonly legal: LegalProfileService,
     private readonly licence: LicenceService,
+    private readonly training: TrainingModeService,
   ) {}
 
   // ---- building blocks for check-in/out and the night audit (Tasks 5-6) ----
@@ -488,6 +494,8 @@ export class FolioService {
     const method = requireOneOf(b, 'method', PAYMENT_METHODS);
     const amountMinor = amountOf(b);
     const reference = optionalText(b, 'reference', 100) ?? null;
+    // Optional (proforma-and-test-mode.md): absent keeps the payment as before, with no choice recorded.
+    const asked = b.receiptKind === undefined ? null : requireOneOf(b, 'receiptKind', PAYMENT_RECEIPT_KINDS);
     const key = parseKey(b);
     if (!isUuid(stayId)) throw stayNotFound();
     // folio.pay is in SAFE_MODE_ALLOWED: after expiry the guests in the house still settle, on the company's account too.
@@ -495,7 +503,8 @@ export class FolioService {
       throw new DomainError('module_not_licensed', 'Ovaj modul nije uključen u licencu.', 403);
     }
     const propertyId = await this.property.id();
-    const hash = requestHash('folio.pay', stayId, { method, amountMinor, reference });
+    // The choice joins the hash only when sent, so the keys of payments made without it hash as before.
+    const hash = requestHash('folio.pay', stayId, { method, amountMinor, reference, ...(asked ? { receiptKind: asked } : {}) });
 
     return this.write(async (tx) => {
       const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
@@ -514,6 +523,19 @@ export class FolioService {
       if (method === 'company_account' && companyId === null) {
         throw new DomainError('no_company', 'Rezervacija nema firmu; plaćanje na račun firme nije moguće.', 422);
       }
+      let receiptKind: PaymentReceiptKind | null = null;
+      if (asked) {
+        const mode = await this.training.statusIn(tx, propertyId);
+        if (asked === 'non_fiscal' && !nonFiscalAllowed(mode.trainingMode, mode.complianceMode)) {
+          throw new DomainError(
+            'non_fiscal_not_allowed',
+            'Nefiskalni račun pri naplati je dozvoljen samo u test režimu i samo za objekat kome je fiskalni račun po izboru.',
+            409,
+          );
+        }
+        // A fiscal receipt asked for in training mode is a training receipt; no fiscal provider is called either way.
+        receiptKind = asked === 'fiscal' && mode.trainingMode ? 'training' : asked;
+      }
       const id = await this.insertPayment(tx, {
         propertyId,
         folioId: folio.id,
@@ -526,6 +548,7 @@ export class FolioService {
         key,
         hash,
         actor,
+        receiptKind,
       });
       await this.audit.record(tx, {
         propertyId,
@@ -533,7 +556,7 @@ export class FolioService {
         action: 'folio.pay',
         entity: 'payment',
         entityId: id,
-        after: { folioId: folio.id, stayId, method, amountMinor, reference, businessDate },
+        after: { folioId: folio.id, stayId, method, amountMinor, reference, businessDate, ...(receiptKind ? { receiptKind } : {}) },
       });
       return { created: true, view: await this.payment(tx, propertyId, id) };
     });
@@ -854,13 +877,14 @@ export class FolioService {
       key: string;
       hash: string;
       actor: Actor;
+      receiptKind?: PaymentReceiptKind | null;
     },
   ): Promise<string> {
     const { rows } = await tx.execute<{ id: string }>(sql`
       INSERT INTO payment (property_id, folio_id, method, amount_minor, business_date, reference, reverses_payment_id,
-                           reason, idempotency_key, request_hash, created_by)
+                           reason, idempotency_key, request_hash, created_by, receipt_kind)
       VALUES (${p.propertyId}, ${p.folioId}, ${p.method}, ${p.amountMinor}, ${p.businessDate}::date, ${p.reference},
-              ${p.reversesPaymentId}::uuid, ${p.reason}, ${p.key}, ${p.hash}, ${p.actor.id})
+              ${p.reversesPaymentId}::uuid, ${p.reason}, ${p.key}, ${p.hash}, ${p.actor.id}, ${p.receiptKind ?? null})
       RETURNING id`);
     return rows[0].id;
   }
@@ -895,7 +919,7 @@ export class FolioService {
   private async payments(tx: Tx, propertyId: string, where: SQL): Promise<PaymentView[]> {
     const { rows } = await tx.execute<PaymentRow>(sql`
       SELECT p.id, p.method, p.amount_minor::text AS amount_minor, p.business_date::text AS business_date, p.reference,
-             p.reverses_payment_id, v.id AS voided_by, p.reason, p.created_at
+             p.reverses_payment_id, v.id AS voided_by, p.reason, p.created_at, p.receipt_kind
         FROM payment p
         LEFT JOIN payment v ON v.reverses_payment_id = p.id AND v.property_id = p.property_id
        WHERE p.property_id = ${propertyId} AND ${where}

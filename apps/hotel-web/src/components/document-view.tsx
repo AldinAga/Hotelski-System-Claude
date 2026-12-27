@@ -5,7 +5,7 @@ import { ApiError, api, navigation, send } from '@/lib/api';
 import { formatDateTime, formatDay, formatRsd, formatVatRate } from '@/lib/format';
 import { newKey } from '@/lib/idempotency';
 import { messageFor } from '@/lib/messages';
-import { DOCUMENT_KIND_LABELS, paymentMethodLabel, type FolioDocument, type SefSubmission } from '@/lib/types';
+import { DOCUMENT_KIND_LABELS, paymentMethodLabel, TRAINING_MARK, type FolioDocument, type SefSubmission } from '@/lib/types';
 import { useRole } from '@/lib/use-role';
 
 /** The words every non-fiscal document carries (Ruling 4); shown whatever the stored snapshot says. */
@@ -109,6 +109,8 @@ export function DocumentView({ id }: { id: string }) {
               <h1 id="doc-title" tabIndex={-1}>
                 {`${DOCUMENT_KIND_LABELS[doc.kind] ?? doc.kind} ${doc.number}`}
               </h1>
+              {c.trainingMode && <p className="doc-notice doc-training">{TRAINING_MARK}</p>}
+              {c.title && <p className="doc-notice">{c.title}</p>}
               <p className="doc-notice">{NOT_FISCAL}</p>
               <p className="doc-dates">
                 {`Izdato ${formatDateTime(doc.issuedAt)} · poslovni datum ${formatDay(c.businessDate)}`}
