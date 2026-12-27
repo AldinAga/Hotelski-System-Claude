@@ -90,7 +90,11 @@ export function FrontDeskBoardView() {
             type="date"
             value={picked ?? board?.day ?? ''}
             onChange={(e) => {
-              if (isDay(e.target.value)) setPicked(e.target.value);
+              if (!isDay(e.target.value)) return;
+              // The old day's guests must not stay on screen if the new day fails to load.
+              setBoard(null);
+              setError(null);
+              setPicked(e.target.value);
             }}
           />
         </label>

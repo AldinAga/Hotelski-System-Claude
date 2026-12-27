@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mockFetch, type Call } from '@/test/fetch-mock';
+import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
 import { FrontDeskBoardView } from './front-desk-board';
 
 const empty = (day: string, guest?: string) => ({
@@ -55,6 +55,19 @@ describe('FrontDeskBoardView', () => {
     await new Promise<void>((r) => setTimeout(r, 20));
     await waitFor(() => expect(screen.queryByText(/Stari Dan/)).toBeNull());
     expect(screen.getByLabelText('Dan')).toHaveValue('2026-11-05');
+  });
+
+  it('a day that fails to load does not leave the guests of the previous day on screen', async () => {
+    mockFetch({
+      'GET /api/front-desk/board': (c: Call) =>
+        c.url.includes('day=2026-11-05') ? apiError(500, 'internal_error') : { body: empty('2026-11-03', 'Stari Dan') },
+    });
+    render(<FrontDeskBoardView />);
+    expect(await screen.findByText(/Stari Dan/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Dan'), { target: { value: '2026-11-05' } });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText(/Stari Dan/)).toBeNull();
+    expect(screen.queryByRole('heading', { name: /Dolasci/ })).toBeNull();
   });
 
   it('says so in each empty list', async () => {
