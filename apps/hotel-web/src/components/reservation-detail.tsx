@@ -14,6 +14,8 @@ import {
   type Unit,
   type UnitType,
 } from '@/lib/types';
+import { ETURISTA_MODULE } from '@/lib/eturista-types';
+import { useModules } from '@/lib/use-modules';
 import { useLicenceMode } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { CardLinkButton } from './card-link-button';
@@ -39,6 +41,8 @@ const MOVABLE_RESERVATION = new Set(['requested', 'confirmed']);
 export function ReservationDetail({ id }: { id: string }) {
   const licence = useLicenceMode();
   const role = useRole();
+  // The guests' e-Turista fields only with the module, like the menu entry (owner decision W1).
+  const modules = useModules();
   const headingRef = useRef<HTMLHeadingElement>(null);
   // Counts the page reads that follow a check-in or check-out: after each, focus is put back if it was lost.
   const [refocus, setRefocus] = useState(0);
@@ -240,7 +244,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />
-                  <StayGuests stay={s} readOnly={readOnly} />
+                  <StayGuests stay={s} readOnly={readOnly} eturista={modules.has(ETURISTA_MODULE)} />
                 </li>
               );
             })}

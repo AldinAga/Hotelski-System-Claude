@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
@@ -107,6 +107,35 @@ describe('ReservationDetail', () => {
     expect(alert).toHaveTextContent('Pretplata je suspendovana ili otkazana. Obratite se podršci.');
     expect(alert).not.toHaveTextContent(/licence_suspended|403/);
     expect(screen.queryByText('Učitavanje…')).toBeNull();
+  });
+
+  describe("the guests' e-Turista fields follow hotel.eturista (owner decision W1)", () => {
+    const GUEST = { id: 'g7', firstName: 'Ana', lastName: 'Anić', email: null, phone: null, language: 'sr', note: null, isPrimary: true };
+    const withGuest = { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], guests: [GUEST] }] };
+    const withModules = (modules: string[]) =>
+      mockFetch(
+        routes('VALID', {
+          'GET /api/licence': { body: { activated: true, modules, limits: {}, state: 'VALID' } },
+          [`GET /api/reservations/${RES}`]: { body: withGuest },
+        }),
+      );
+
+    it('with the module each guest has "Podaci za e-Turistu"', async () => {
+      withModules(['hotel.core', 'hotel.eturista']);
+      render(<ReservationDetail id={RES} />);
+      expect(await screen.findByRole('button', { name: 'Podaci za e-Turistu: Ana Anić' })).toBeInTheDocument();
+    });
+
+    // Mutation: pass eturista={true} (or drop the eturista check in StayGuests) -> the button shows without the module.
+    it('without the module the button is not there', async () => {
+      const calls = withModules(['hotel.core']);
+      render(<ReservationDetail id={RES} />);
+      await screen.findByRole('listitem', { name: 'Ana Anić' });
+      // Both licence reads (mode and modules) have answered before the absence is checked.
+      await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/licence').length).toBeGreaterThanOrEqual(2));
+      await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+      expect(screen.queryByRole('button', { name: /Podaci za e-Turistu/ })).toBeNull();
+    });
   });
 
   it('a one-night stay reads "1 noć", a longer one "6 noći"', async () => {

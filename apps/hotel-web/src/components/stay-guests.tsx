@@ -11,8 +11,11 @@ const EDITABLE = new Set(['expected', 'in_house']);
 
 const fullName = (g: Pick<Guest, 'firstName' | 'lastName'>) => `${g.firstName} ${g.lastName}`;
 
-/** The guests of one stay: who they are, who holds the stay, add, remove, change the holder. */
-export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly: boolean }) {
+/**
+ * The guests of one stay: who they are, who holds the stay, add, remove, change the holder. `eturista` (hotel.eturista
+ * in the licence, read by the page) adds the guests' e-Turista fields; without it they are not shown at all.
+ */
+export function StayGuests({ stay, readOnly, eturista = false }: { stay: ReservationStay; readOnly: boolean; eturista?: boolean }) {
   const [guests, setGuests] = useState<StayGuest[]>(stay.guests);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -154,7 +157,8 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
                 )}
               </div>
               {(g.email || g.phone) && <div className="muted">{[g.email, g.phone].filter(Boolean).join(' · ')}</div>}
-              {g.documentNumberSet && <div className="muted">{`Dokument: ${documentText(g)}`}</div>}
+              {eturista && g.documentNumberSet && <div className="muted">{`Dokument: ${documentText(g)}`}</div>}
+              {eturista && (
               <div className="stay-actions">
                 {/* Not tied to the stay's status: a guest who already left may still need the fields for e-Turista. */}
                 <button
@@ -167,6 +171,7 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
                   Podaci za e-Turistu
                 </button>
               </div>
+              )}
             </li>
           ))}
         </ul>
@@ -281,7 +286,7 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
         </section>
       )}
 
-      {editing && <GuestIdentityDialog guest={editing} onSaved={identitySaved} onClose={() => setEditing(null)} />}
+      {eturista && editing && <GuestIdentityDialog guest={editing} onSaved={identitySaved} onClose={() => setEditing(null)} />}
     </div>
   );
 }

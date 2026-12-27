@@ -33,6 +33,7 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
   const [documentNumber, setDocumentNumber] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const inFlight = useRef(false);
   const name = `${guest.firstName} ${guest.lastName}`;
 
@@ -50,6 +51,11 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
       onClose();
       return;
     }
+    await patch(changes);
+  }
+
+  async function patch(changes: Record<string, string | null>) {
+    if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -127,6 +133,27 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
             ? `${guest.documentNumberLast4 ? `Upisan broj ••••${guest.documentNumberLast4}.` : 'Broj je upisan.'} Prazno polje zadržava upisan broj.`
             : 'Broj nije upisan.'}
         </p>
+        {/* Owner decision W2: a stored number can be removed (PATCH documentNumber null), alone and after a confirmation. */}
+        {guest.documentNumberSet &&
+          (confirmRemove ? (
+            <div className="stack" role="group" aria-label="Potvrda uklanjanja broja dokumenta">
+              <p>Upisan broj dokumenta biće obrisan. Ovo se ne može vratiti.</p>
+              <div className="row">
+                <button type="button" className="danger" disabled={busy} onClick={() => void patch({ documentNumber: null })}>
+                  Da, ukloni broj
+                </button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmRemove(false)}>
+                  Ne
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="row">
+              <button type="button" className="danger" disabled={busy} onClick={() => setConfirmRemove(true)}>
+                Ukloni broj dokumenta
+              </button>
+            </div>
+          ))}
         <label>
           Adresa
           <input value={form.address} maxLength={300} autoComplete="off" onChange={set('address')} />
