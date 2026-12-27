@@ -15,7 +15,7 @@ describe('/rezervacije layout', () => {
       'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'VALID' } },
       'GET /api/auth/me': { body: { role: 'receptionist' } },
       'GET /api/front-desk/board': {
-        body: { day: '2026-11-03', arrivals: [], overdueArrivals: [], departures: [], inHouse: [], truncated: false },
+        body: { day: '2026-11-03', arrivals: [], overdueArrivals: [], departures: [], inHouse: [], truncated: false, arrivalsHidden: null },
       },
     });
     const { container } = render(
