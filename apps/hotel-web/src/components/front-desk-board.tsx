@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { formatDay, isDay } from '@/lib/format';
 import { messageFor } from '@/lib/messages';
@@ -35,9 +35,11 @@ function StayRow({ stay }: { stay: BoardStay }) {
 }
 
 function StayList({ title, stays, empty, help }: { title: string; stays: BoardStay[]; empty: string; help?: string }) {
+  // Named by its heading, so a screen reader lists each board section as a region (like the search below).
+  const headingId = useId();
   return (
-    <section className="card stack">
-      <h2>
+    <section className="card stack" aria-labelledby={headingId}>
+      <h2 id={headingId}>
         {title} ({stays.length})
       </h2>
       {help && <p className="help">{help}</p>}
