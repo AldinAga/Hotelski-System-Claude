@@ -415,7 +415,7 @@ naplate traži. Otvoreno je tačno pet čitanja, označenih `@InHouseRead` (akci
 | Ruta | Šta vraća pod zaključavanjem |
 |---|---|
 | `GET /front-desk/board` | samo gosti u kući (odlasci i u kući); dolasci i zakasneli dolasci su prazni |
-| `GET /reservations/:id` | rezervacija koja ima boravak u kući (sa svim boravcima, kao i inače); daje `version` za odjavu |
+| `GET /reservations/:id` | rezervacija koja ima boravak u kući, samo sa boravcima u kući (njihovi gosti i datumi; `totalMinor` samo njihov); daje `version` za odjavu |
 | `GET /stays/:id/folio` | folio boravka u kući |
 | `GET /stays/:id/folio/documents` | dokumenti boravka u kući |
 | `GET /folio-documents/:id` | dokument čiji je boravak u kući (prikaz izdate potvrde) |

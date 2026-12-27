@@ -29,7 +29,7 @@ export class InHouseGate {
       SELECT 1 FROM stay s WHERE s.property_id = ${p} AND s.id = ${stayId} AND s.status = 'in_house'`);
   }
 
-  /** GET /reservations/:id: the reservation has a stay in the house (its other stays come with it, as the route returns them). */
+  /** GET /reservations/:id: the reservation has a stay in the house (the controller then leaves out its other stays). */
   reservation(req: LicenceRequest, reservationId: string): Promise<void> {
     return this.require(req, reservationId, (p) => sql`
       SELECT 1 FROM stay s WHERE s.property_id = ${p} AND s.reservation_id = ${reservationId} AND s.status = 'in_house'`);

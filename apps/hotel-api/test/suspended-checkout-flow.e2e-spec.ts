@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { LicenceService } from '../src/licensing/licence.service';
-import { startFrontDesk, type FrontDesk } from './front-desk';
+import { DEFAULT_HOLDER, startFrontDesk, type FrontDesk } from './front-desk';
 
 // A suspended subscription (safe_mode) and one front desk. Owner decisions: 2026-12-23, check-out, payment, documents
 // and the day close of the guests in the house keep working (SUSPENDED_STILL_ALLOWED); 2026-12-27, "Recepcija sme da
@@ -170,6 +170,38 @@ describe('a suspended subscription: the front desk finds the guest in the house,
     const row = [...board.body.departures, ...board.body.inHouse].find((s: { stayId: string }) => s.stayId === guest.stayId);
     expect(row).toMatchObject({ reservationId: guest.reservationId, version: guest.version });
     expect((await fd.get(`/reservations/${guest.reservationId}`)).body.version).toBe(guest.version);
+  });
+
+  // "Gosti u kući": a reservation with one stay in the house and one still to arrive shows only the stay in the house
+  // (with its guests and dates) and only its amount; with an active licence both. Mutation: return the service's view
+  // unfiltered in ReservationsController.get under licenceInHouseOnly (two stays and the full total come back).
+  it('a reservation with a stay in the house and an arrival: under a suspension only the stay in the house is returned', async () => {
+    await fd.reset({ expiry_mode: 'safe_mode' });
+    const { planId, unitIds } = await fd.pricedType('DBL', 2);
+    const booked = await fd.post('/reservations', {
+      source: 'front_desk',
+      holder: DEFAULT_HOLDER,
+      stays: [
+        { unitId: unitIds[0], arrival: '2026-11-02', departure: '2026-11-03', adults: 2, children: 0, ratePlanId: planId },
+        { unitId: unitIds[1], arrival: '2026-11-05', departure: '2026-11-07', adults: 1, children: 0, ratePlanId: planId },
+      ],
+    });
+    expect(booked.status).toBe(201);
+    const id = booked.body.reservationId as string;
+    const read = async () => (await fd.get(`/reservations/${id}`)).body as { version: number; totalMinor: number; stays: Array<{ id: string; status: string; arrival: string; totalMinor: number }> };
+    const first = (await read()).stays.find((s) => s.arrival === '2026-11-02')!;
+    expect((await fd.post(`/stays/${first.id}/check-in`, { version: (await read()).version })).status).toBe(200);
+    const open = await read();
+    expect(open.stays.map((s) => s.status).sort()).toEqual(['expected', 'in_house']);
+    expect(open.totalMinor).toBeGreaterThan(first.totalMinor);
+
+    await suspend();
+    const locked = await fd.get(`/reservations/${id}`);
+    expect(locked.status).toBe(200);
+    expect(locked.body.stays.map((s: { id: string; status: string }) => [s.id, s.status])).toEqual([[first.id, 'in_house']]);
+    expect(locked.body.totalMinor).toBe(first.totalMinor);
+    expect(JSON.stringify(locked.body)).not.toContain('2026-11-05');
+    expect(locked.body.version).toBe(open.version);
   });
 
   // Who else asks. The role guard runs before the licence guard, so housekeeping never reaches the in-house reads

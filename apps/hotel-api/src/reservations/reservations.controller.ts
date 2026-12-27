@@ -3,7 +3,7 @@ import { refuseKeyFields } from '../auth/api-key-fields';
 import { AllowApiKey, CurrentUser, Roles, type AuthRequest } from '../auth/auth.guard';
 import type { AuthUser } from '../auth/sessions.service';
 import { asBody } from '../common/input';
-import { InHouseGate } from '../licensing/in-house-gate';
+import { InHouseGate, inHouseOnly } from '../licensing/in-house-gate';
 import type { LicenceRequest } from '../licensing/licence.guard';
 import { InHouseRead, LicensedAction } from '../licensing/licensed-action';
 import {
@@ -66,7 +66,11 @@ export class ReservationsController {
   @LicensedAction('hotel.core', 'reservation.view')
   async get(@Param('id') id: string, @Req() req: LicenceRequest): Promise<ReservationView> {
     await this.inHouse.reservation(req, id);
-    return this.reservations.get(id);
+    const view = await this.reservations.get(id);
+    if (!inHouseOnly(req)) return view;
+    // "Gosti u kući": the other stays (arrivals, departed, cancelled), their guests and dates stay out, and so does their amount.
+    const stays = view.stays.filter((s) => s.status === 'in_house');
+    return { ...view, stays, totalMinor: stays.reduce((sum, s) => sum + s.totalMinor, 0) };
   }
 
   @Post(':id/company')
