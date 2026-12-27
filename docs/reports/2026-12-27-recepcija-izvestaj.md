@@ -54,3 +54,11 @@ Za e-Turistu (`docs/plans/eturista-uvodjenje.md`), blokiraju Task 9 i 10:
 5. Koja polja su obavezna za domaće, a koja za strane goste i koje vrednosti portal prihvata.
 6. Koji gosti ne podležu prijavi i ko je obveznik po jedinici.
 7. Koje uloge smeju da pozovu izvoz sa punim brojem dokumenta i da ga štampaju.
+
+## Predlog pasusa za CLAUDE.md (menja samo vlasnik)
+
+Predlog odeljka „Recepcija“ za projektni CLAUDE.md, ako ga vlasnik želi:
+
+- Gde se vidi: `/rezervacije` (dolasci, odlasci, kasni dolasci, gosti u kući, pretraga; API `GET /front-desk/board`). Promena datuma i premeštanje su na stranici rezervacije; u kalendaru se dodeljen boravak prevlači na jedinicu istog tipa.
+- Migracije: `0035` (`stay_unit_move`), `0036` (kartični link `link_voided`), `0037`–`0038` (MCP ključevi), `0039` (polja gosta za e-Turistu).
+- Nema još: e-Turista rute i ekrani (`/eturista/*`); čekaju odgovore vlasnika (`docs/plans/eturista-uvodjenje.md`). Ugovor: `docs/contracts/reception.md`.
