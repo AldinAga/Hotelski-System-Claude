@@ -425,6 +425,9 @@ Za sve drugo isti je odgovor kao pre: 403 `licence_suspended` (opoziv: `licence_
 dolasci (`expected`), gosti koji nisu u kući i oni koji su odjavljeni (posle odjave njihov folio i potvrda više se ne
 čitaju), pretraga i lista rezervacija (`GET /reservations`, i sa `q`), cena (`POST /reservations/quote`), nove
 rezervacije, kalendar, lista gostiju, jedinice i tipovi, poslovni dan (`GET /business-day`), izveštaji i sve ostalo.
+Pod suspenzijom gost u kući dakle može da se vidi, naplati i odjavi; dolasci, nove rezervacije, izmene i prijava
+(check-in) ostaju zaključani. Odluka vlasnika (2026-12-27) važi i za automatizaciju: „MCP ne sme da dira novac", pa
+nijedna novčana ruta (naplata, povraćaj, dokumenti, zatvaranje dana) nema `@AllowApiKey`.
 Čitanja prolaze samo za prijavljenu osobu: ključ za automatizaciju (MCP) ne dobija ništa novo, a domaćinstvo do njih
 ne stiže zbog uloge (`forbidden_role`, kao i pre). Čitanja idu i kroz resolver, pa `hard_lock` (suspendovana licenca
 sa `hard_lock`, opozvana i istekla sa `hard_lock`) i dalje daje `expired_hard_lock`.
