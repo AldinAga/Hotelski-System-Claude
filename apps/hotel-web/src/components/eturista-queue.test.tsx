@@ -135,6 +135,7 @@ describe('EturistaQueue', () => {
     expect(posts(calls)).toEqual([{ method: 'POST', url: `/api/eturista/check-out/${ANA_ID}`, body: { status: 'sent' } }]);
   });
 
+  // Mutation: leave day out of the query -> the read for 1.11.2026 is never made.
   it('a chosen day is sent with the read', async () => {
     const calls = setup();
     render(<EturistaQueue />);
@@ -161,6 +162,7 @@ describe('EturistaQueue', () => {
     ]);
   });
 
+  // Mutation: send the reason as reference (or not at all) for failed -> the body differs.
   it('Neuspelo asks for the reason too and sends failed with the note', async () => {
     const calls = setup({ extra: { [`POST /api/eturista/check-in/${ANA_ID}`]: { body: { ...ANA, status: 'failed' } } } });
     const user = userEvent.setup();
@@ -211,8 +213,32 @@ describe('EturistaQueue', () => {
     await screen.findByText('Licenca nije ispravna: prijava gosta se ne može označiti.');
     await user.selectOptions(screen.getByLabelText('Vrsta'), 'check_out');
     await waitFor(() => expect(calls.some((c) => c.url === '/api/eturista/queue?kind=check_out')).toBe(true));
-    expect(await screen.findByText('Licenca nije ispravna: prijava gosta se ne može označiti.')).toBeInTheDocument();
+    expect(await screen.findByText('Licenca nije ispravna: odjava gosta se ne može označiti.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Označi kao uneto: Ana Anić' })).toBeDisabled();
+  });
+
+  // Mutation: drop "lock !== null" from the check-in block -> the check-in mark stays enabled under a suspension.
+  it('a suspended subscription disables the check-in marks with its own reason', async () => {
+    mockFetch({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.eturista'], limits: {}, state: 'EXPIRED', subscriptionStatus: 'suspended' } },
+      'GET /api/eturista/queue': { body: [ANA] },
+    });
+    render(<EturistaQueue />);
+    expect(await screen.findByText('Pretplata je suspendovana: prijava gosta se ne može označiti.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Označi kao uneto: Ana Anić' })).toBeDisabled();
+  });
+
+  // The guard refuses eturista.view under a suspension today (not in SUSPENDED_STILL_ALLOWED).
+  // Mutation: show err.message on a failed read -> the server text appears instead of the dictionary.
+  it('a refused read under a suspension shows the dictionary text, not the raw error', async () => {
+    mockFetch({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.eturista'], limits: {}, state: 'EXPIRED', subscriptionStatus: 'suspended' } },
+      'GET /api/eturista/queue': apiError(403, 'licence_suspended', 'server text'),
+    });
+    render(<EturistaQueue />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pretplata je suspendovana ili otkazana. Obratite se podršci.');
+    expect(screen.queryByText('server text')).toBeNull();
+    expect(screen.queryByText('Učitavanje…')).toBeNull();
   });
 
   // Mutation: render the printout from the queue rows (no export call) -> the document number never appears.
@@ -233,6 +259,7 @@ describe('EturistaQueue', () => {
     expect(screen.queryByText(DOC)).toBeNull();
   });
 
+  // Mutation: call window.print before the export answered (or swallow the error) -> print is called or no message shows.
   it('a server without its key answers the export with 503: the message, no printout', async () => {
     setup({ extra: { 'GET /api/eturista/export': apiError(503, 'licensing_not_configured') } });
     const user = userEvent.setup();
@@ -243,6 +270,7 @@ describe('EturistaQueue', () => {
     expect(window.print).not.toHaveBeenCalled();
   });
 
+  // Mutation: drop the empty-list text or the rows.length check on Štampaj listu -> one of the two assertions fails.
   it('an empty list says so and offers no printout', async () => {
     setup({ inRows: [] });
     render(<EturistaQueue />);

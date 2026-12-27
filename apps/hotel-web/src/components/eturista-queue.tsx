@@ -134,7 +134,9 @@ export function EturistaQueue() {
     });
   }
 
-  // Check-in marks need a full licence; check-out marks work in safe mode (the API still refuses what it must).
+  // Check-in marks need a full licence; check-out marks work in safe mode. Under a suspension or revocation the guard
+  // refuses the whole list today (eturista.* is not in SUSPENDED_STILL_ALLOWED), so its refusal is what shows there;
+  // check-out is left to the API so the screen follows if that list changes.
   const blocked = mode === 'none' || (kind === 'check_in' && (mode === 'safe' || lock !== null));
   const off = busy || blocked;
   const groups = rows ? groupByObject(rows) : [];
@@ -162,7 +164,7 @@ export function EturistaQueue() {
           Prazno polje za dan prikazuje otvoreni poslovni dan. Lista ima i starije prijave koje još čekaju ili nisu uspele.
         </p>
         {blocked && rows && rows.length > 0 && (
-          <p role="status" className="warn">{`${licenceBlockedBy(mode, lock)}: prijava gosta se ne može označiti.`}</p>
+          <p role="status" className="warn">{`${licenceBlockedBy(mode, lock)}: ${kind === 'check_in' ? 'prijava' : 'odjava'} gosta se ne može označiti.`}</p>
         )}
         {error && (
           <p role="alert" className="error">

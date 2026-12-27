@@ -113,6 +113,7 @@ describe('EturistaMenu: the e-Turista link', () => {
       'GET /api/auth/me': { body: { role } },
     });
 
+  // Mutation: return null from EturistaMenu (or narrow ETURISTA_ROLES to SETTINGS_ROLES) -> no link, or none for the receptionist.
   it.each(['owner', 'manager', 'receptionist'])('%s with hotel.eturista sees it', async (role) => {
     setup(['hotel.core', 'hotel.eturista'], role);
     render(<EturistaMenu />);

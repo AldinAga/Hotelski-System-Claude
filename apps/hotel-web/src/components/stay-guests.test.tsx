@@ -267,6 +267,7 @@ it('two clicks on Ukloni in the same tick (before the button is disabled) still 
       expect(calls).toEqual([{ method: 'PATCH', url: '/api/guests/g2', body: { birthDate: '1990-04-01' } }]);
     });
 
+    // Mutation: drop the error paragraph from the dialog (or the citizenship label from FIELD_LABELS) -> no alert, or "citizenship".
     it('shows a refusal inside the dialog by its field name', async () => {
       mockFetch({ 'PATCH /api/guests/g2': apiError(422, 'validation_failed', 'x', { field: 'citizenship' }) });
       const user = userEvent.setup();
@@ -278,6 +279,7 @@ it('two clicks on Ukloni in the same tick (before the button is disabled) still 
       expect(await within(dialog).findByRole('alert')).toHaveTextContent('Proverite polje „Državljanstvo“.');
     });
 
+    // Mutation: disable it with busy only -> the button stays enabled in safe mode.
     it('is disabled in safe mode (guest.manage is blocked there)', () => {
       render(<StayGuests stay={STAY} readOnly />);
       expect(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' })).toBeDisabled();
