@@ -61,8 +61,9 @@ function view(over: Partial<CalendarView> = {}): CalendarView {
 function setup(over: Partial<CalendarView> = {}, readOnly = false) {
   const onPickCell = vi.fn();
   const onAssign = vi.fn();
-  render(<CalendarGrid view={view(over)} readOnly={readOnly} onPickCell={onPickCell} onAssign={onAssign} />);
-  return { onPickCell, onAssign };
+  const onMove = vi.fn();
+  render(<CalendarGrid view={view(over)} readOnly={readOnly} onPickCell={onPickCell} onAssign={onAssign} onMove={onMove} />);
+  return { onPickCell, onAssign, onMove };
 }
 
 describe('CalendarGrid', () => {
@@ -316,9 +317,90 @@ describe('CalendarGrid', () => {
     });
 
     it('a bar of a room the guest has left is not draggable', () => {
-      // Mutation: drop the movedOut check from draggable (only meaningful once Task 7 passes a drag payload for assigned bars).
+      // Mutation: drop the !movedOut check from draggable in stayBar -> the bar gets draggable="true" and this fails.
       setup(rows([stay({ segment: { from: '2026-11-03', to: '2026-11-06' }, movedOut: true })], []));
       expect(screen.getByRole('link', { name: /R-2026-000007/ })).not.toHaveAttribute('draggable', 'true');
+    });
+
+    it('a dragged movedOut bar is not moved even if the drag starts anyway', () => {
+      // Mutation: build the payload without the movedOut guard in dragstart -> onMove is called.
+      const { onMove } = setup(rows([stay({ segment: { from: '2026-11-03', to: '2026-11-06' }, movedOut: true })], []));
+      fireEvent.dragStart(screen.getByRole('link', { name: /R-2026-000007/ }));
+      fireEvent.drop(screen.getByRole('row', { name: 'Soba 102' }));
+      expect(onMove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('dragging assigned stays', () => {
+    const stay = (over: Partial<Extract<CalendarBar, { kind: 'stay' }>> = {}): CalendarBar => ({
+      kind: 'stay',
+      stayId: 's7',
+      reservationId: 'r7',
+      number: 'R-2026-000007',
+      guest: 'Jovan Jović',
+      arrival: '2026-11-03',
+      departure: '2026-11-06',
+      status: 'in_house',
+      unitTypeId: DBL,
+      version: 2,
+      ...over,
+    });
+    const UNTYPED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const withBar = (bar: CalendarBar): Partial<CalendarView> => ({
+      units: [
+        { id: U101, name: 'Soba 101', unitTypeId: DBL, cleanliness: 'clean', bars: [bar] },
+        { id: U102, name: 'Soba 102', unitTypeId: DBL, cleanliness: 'clean', bars: [] },
+        { id: U201, name: 'Soba 201', unitTypeId: SGL, cleanliness: 'clean', bars: [] },
+        { id: UNTYPED, name: 'Soba 301', unitTypeId: null, cleanliness: 'clean', bars: [] },
+      ],
+      unassigned: [],
+    });
+    const drag = (to: string) => {
+      fireEvent.dragStart(screen.getByRole('link', { name: /R-2026-000007/ }));
+      fireEvent.dragOver(screen.getByRole('row', { name: to }));
+      fireEvent.drop(screen.getByRole('row', { name: to }));
+    };
+
+    it('an in-house bar dropped on a unit of the same type calls onMove with the bar version', () => {
+      const { onMove, onAssign } = setup(withBar(stay()));
+      expect(screen.getByRole('link', { name: /R-2026-000007/ })).toHaveAttribute('draggable', 'true');
+      drag('Soba 102');
+      expect(onMove).toHaveBeenCalledTimes(1);
+      expect(onMove).toHaveBeenCalledWith({ stayId: 's7', status: 'in_house', version: 2, fromUnitId: U101 }, U102);
+      expect(onAssign).not.toHaveBeenCalled();
+    });
+
+    it('an expected bar is reported with its status (the page then assigns)', () => {
+      const { onMove } = setup(withBar(stay({ status: 'expected', version: 5 })));
+      drag('Soba 102');
+      expect(onMove).toHaveBeenCalledWith({ stayId: 's7', status: 'expected', version: 5, fromUnitId: U101 }, U102);
+    });
+
+    it('does not accept a unit of another type, a unit without a type, or the unit it is on', () => {
+      const { onMove } = setup(withBar(stay()));
+      drag('Soba 201');
+      drag('Soba 301');
+      drag('Soba 101');
+      expect(onMove).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['checked_out', { status: 'checked_out' }],
+      ['no version (housekeeping)', { version: null }],
+      ['no unit type', { unitTypeId: null }],
+    ])('not draggable and no drop: %s', (_name, over) => {
+      const { onMove } = setup(withBar(stay(over as Partial<Extract<CalendarBar, { kind: 'stay' }>>)));
+      const bar = screen.getByRole('link', { name: /R-2026-000007/ });
+      expect(bar).not.toHaveAttribute('draggable', 'true');
+      drag('Soba 102');
+      expect(onMove).not.toHaveBeenCalled();
+    });
+
+    it('readOnly: not draggable and no drop', () => {
+      const { onMove } = setup(withBar(stay()), true);
+      expect(screen.getByRole('link', { name: /R-2026-000007/ })).not.toHaveAttribute('draggable', 'true');
+      drag('Soba 102');
+      expect(onMove).not.toHaveBeenCalled();
     });
   });
 
@@ -346,6 +428,7 @@ describe('CalendarGrid', () => {
           readOnly={opts.readOnly ?? false}
           onPickCell={vi.fn()}
           onAssign={vi.fn()}
+          onMove={vi.fn()}
           canConvert={opts.canConvert}
           onConverted={onConverted}
         />,

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarGrid } from '@/components/calendar-grid';
+import { CalendarGrid, type MovedStay } from '@/components/calendar-grid';
 import { IcalConflictsBanner } from '@/components/ical-conflicts-banner';
 import { api, ApiError, navigation, send } from '@/lib/api';
 import { addDays, isDay, today } from '@/lib/format';
@@ -33,6 +33,7 @@ export default function CalendarPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const loadSeq = useRef(0);
+  const inFlight = useRef(false);
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -59,14 +60,18 @@ export default function CalendarPage() {
    * version_conflict instead of silently moving the stay, and the calendar is
    * read again.
    */
-  async function assign(stay: UnassignedStay, unitId: string) {
+  async function change(stayId: string, path: 'assign-unit' | 'move-unit', unitId: string, version: number | null, done: string) {
+    // A second drop in the same tick would still see busy=false from the render before.
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await api(`/stays/${stay.stayId}/assign-unit`, send('POST', { unitId, version: stay.version }));
+      const result = await api<{ targetCleanliness?: string } | null>(`/stays/${stayId}/${path}`, send('POST', { unitId, version }));
       const name = view?.units.find((u) => u.id === unitId)?.name ?? '';
-      setNotice(`Boravak je dodeljen jedinici ${name}.`);
+      const dirty = path === 'move-unit' && result?.targetCleanliness === 'dirty' ? ' Jedinica je prljava, još nije očišćena.' : '';
+      setNotice(`${done} ${name}.${dirty}`);
     } catch (err) {
       setError(
         err instanceof ApiError && err.code === 'version_conflict'
@@ -76,8 +81,24 @@ export default function CalendarPage() {
     } finally {
       await load();
       setBusy(false);
+      inFlight.current = false;
     }
   }
+
+  const assign = (stay: UnassignedStay, unitId: string) =>
+    change(stay.stayId, 'assign-unit', unitId, stay.version, 'Boravak je dodeljen jedinici');
+
+  /** An in-house guest moves (move-unit, from today on); an expected stay is assigned again. Dates never change. */
+  const move = (stay: MovedStay, unitId: string) => {
+    if (stay.status === 'in_house') {
+      const nameOf = (id: string) => view?.units.find((u) => u.id === id)?.name ?? '';
+      // A guest in the house is moved for real (housekeeping, folio): ask first. Cancelling sends nothing.
+      if (!window.confirm(`Premestiti gosta iz sobe ${nameOf(stay.fromUnitId)} u sobu ${nameOf(unitId)}?`)) return;
+    }
+    return stay.status === 'in_house'
+      ? change(stay.stayId, 'move-unit', unitId, stay.version, 'Gost je premešten u jedinicu')
+      : change(stay.stayId, 'assign-unit', unitId, stay.version, 'Boravak je dodeljen jedinici');
+  };
 
   return (
     // data-ical: whether the iCal parts are on, once the role and the licence answers are in (also what tests wait for).
@@ -127,13 +148,16 @@ export default function CalendarPage() {
         <>
           <p className="help">
             Klik na slobodan dan jedinice otvara novu rezervaciju. Nedodeljen boravak prevucite na jedinicu njegovog
-            tipa ili izaberite jedinicu ispod kalendara. Traka sa isprekidanom ivicom traje i van prikazanih dana.
+            tipa ili izaberite jedinicu ispod kalendara. Traku dodeljenog boravka (očekivan ili u kući) možete prevući na
+            drugu jedinicu istog tipa; datumi se ne menjaju. Tastaturom i dodirom boravak se premešta dugmetom „Premesti“
+            na stranici rezervacije. Traka sa isprekidanom ivicom traje i van prikazanih dana.
           </p>
           <CalendarGrid
             view={view}
             readOnly={readOnly || busy}
             onPickCell={(unitId, day) => navigation.go(`/rezervacije/nova?unitId=${unitId}&arrival=${day}`)}
             onAssign={(stay, unitId) => void assign(stay, unitId)}
+            onMove={(stay, unitId) => void move(stay, unitId)}
             canConvert={ical}
             onConverted={(result) => {
               setError(null);

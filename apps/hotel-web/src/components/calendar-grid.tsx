@@ -17,12 +17,36 @@ export interface CalendarGridProps {
   /** An unassigned stay put on a unit of its type (by drag or by the select). */
   onAssign: (stay: UnassignedStay, unitId: string) => void;
   /**
+   * An assigned stay dragged onto another unit of its type: in_house goes to move-unit, expected to assign-unit.
+   * The version is the one the calendar showed.
+   */
+  onMove: (stay: MovedStay, unitId: string) => void;
+  /**
    * iCal (phase 4i): the role and the licence allow "Pretvori u rezervaciju" (ical.convert, module
    * hotel.channels). Without it a channel block is only shown.
    */
   canConvert?: boolean;
   /** A channel block became our reservation. */
   onConverted?: (result: ConvertResult) => void;
+}
+
+/** An assigned stay bar that was dragged. */
+export interface MovedStay {
+  stayId: string;
+  status: 'expected' | 'in_house';
+  version: number;
+  /** The unit the dragged bar stands on. */
+  fromUnitId: string;
+}
+
+/** What a drag carries: an unassigned stay, or an assigned one with the unit it is on. */
+interface DragPayload {
+  stayId: string;
+  unitTypeId: string;
+  /** The unit the bar is on; null for an unassigned stay. */
+  fromUnitId: string | null;
+  unassigned: UnassignedStay | null;
+  moved: MovedStay | null;
 }
 
 /** Answer of POST /ical/events/:feedId/:key/convert. */
@@ -75,22 +99,26 @@ function dayHeader(day: string): string {
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}.${d.getUTCMonth() + 1}.`;
 }
 
-export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert = false, onConverted }: CalendarGridProps) {
+export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, canConvert = false, onConverted }: CalendarGridProps) {
   const { days } = view;
-  const dragging = useRef<UnassignedStay | null>(null);
+  const dragging = useRef<DragPayload | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [converting, setConverting] = useState<{ unitName: string; events: IcalBlockEvent[] } | null>(null);
   const columns: CSSProperties = { gridTemplateColumns: `${LABEL_COLUMN} repeat(${days.length}, minmax(36px, 1fr))` };
 
-  const accepts = (unitTypeId: string | null) =>
-    !readOnly && dragging.current !== null && unitTypeId !== null && dragging.current.unitTypeId === unitTypeId;
+  const accepts = (unitTypeId: string | null, unitId: string) =>
+    !readOnly &&
+    dragging.current !== null &&
+    unitTypeId !== null &&
+    dragging.current.unitTypeId === unitTypeId &&
+    dragging.current.fromUnitId !== unitId;
 
   function stayBar(
     key: string,
     bar: { reservationId: string | null; number: string | null; guest: string | null; arrival: string; departure: string },
     span: Span,
     row: number,
-    extra: { status?: string; drag?: UnassignedStay; conflict?: boolean; movedOut?: boolean },
+    extra: { status?: string; drag?: DragPayload; conflict?: boolean; movedOut?: boolean },
   ) {
     const className = `bar stay${extra.status ? ` status-${extra.status}` : ' unassigned'}${extra.conflict ? ' ical-conflict' : ''}${extra.movedOut ? ' moved-out' : ''}${edges(span)}`;
     // Not by colour alone: a visible mark, and the words in the name.
@@ -127,7 +155,7 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert 
         title={extra.conflict ? [CONFLICT_MARK, continues].filter(Boolean).join(' ') : continues}
         draggable={drag !== undefined && !readOnly && !extra.movedOut}
         onDragStart={(e: DragEvent) => {
-          if (!drag || readOnly) return;
+          if (!drag || readOnly || extra.movedOut) return;
           dragging.current = drag;
           // Firefox starts a drag only with data set.
           e.dataTransfer?.setData('text/plain', drag.stayId);
@@ -204,7 +232,22 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert 
             if (b.kind === 'stay') {
               // One key per segment: A -> B -> A puts the same stay on the same unit twice.
               const key = b.segment ? `${b.stayId}:${b.segment.from}` : b.stayId;
-              return [stayBar(key, b, span, 1, { status: b.status, conflict: b.icalConflict === true, movedOut: b.movedOut === true })];
+              // Draggable only with a version (not housekeeping), a type, and a status the API can move; movedOut is
+              // refused in stayBar, so a unit the guest has left never starts a drag.
+              const movable =
+                typeof b.version === 'number' &&
+                typeof b.unitTypeId === 'string' &&
+                (b.status === 'expected' || b.status === 'in_house');
+              const drag: DragPayload | undefined = movable
+                ? {
+                    stayId: b.stayId,
+                    unitTypeId: b.unitTypeId as string,
+                    fromUnitId: u.id,
+                    unassigned: null,
+                    moved: { stayId: b.stayId, status: b.status as 'expected' | 'in_house', version: b.version as number, fromUnitId: u.id },
+                  }
+                : undefined;
+              return [stayBar(key, b, span, 1, { status: b.status, drag, conflict: b.icalConflict === true, movedOut: b.movedOut === true })];
             }
             if (b.reason === 'channel') return [channelBar(b, span, u.name)];
             return [
@@ -226,19 +269,20 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert 
               aria-label={u.name}
               style={columns}
               onDragOver={(e) => {
-                if (!accepts(u.unitTypeId)) return;
+                if (!accepts(u.unitTypeId, u.id)) return;
                 e.preventDefault();
                 setDropOn(u.id);
               }}
               onDragLeave={() => setDropOn((cur) => (cur === u.id ? null : cur))}
               onDrop={(e) => {
-                const stay = dragging.current;
-                const ok = accepts(u.unitTypeId);
+                const payload = dragging.current;
+                const ok = accepts(u.unitTypeId, u.id);
                 dragging.current = null;
                 setDropOn(null);
-                if (!ok || !stay) return;
+                if (!ok || !payload) return;
                 e.preventDefault();
-                onAssign(stay, u.id);
+                if (payload.unassigned) onAssign(payload.unassigned, u.id);
+                else if (payload.moved) onMove(payload.moved, u.id);
               }}
             >
               <div className="cal-label" role="rowheader" style={{ gridRow: 1, gridColumn: 1 }}>
@@ -274,7 +318,10 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, canConvert 
             </div>
             {view.unassigned.map((s, i) => {
               const span = spanOf(days, s.arrival, s.departure);
-              return span ? stayBar(s.stayId, s, span, i + 1, { drag: s }) : null;
+              return span ? stayBar(s.stayId, s, span, i + 1, {
+                    // reservationId null (housekeeping) never reaches the draggable branch of stayBar.
+                    drag: { stayId: s.stayId, unitTypeId: s.unitTypeId, fromUnitId: null, unassigned: s, moved: null },
+                  }) : null;
             })}
           </div>
         )}
