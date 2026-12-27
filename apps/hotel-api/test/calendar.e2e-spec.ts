@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { ActivationService } from '../src/licensing/activation.service';
@@ -276,6 +276,204 @@ describe('front-desk calendar (e2e)', () => {
     expect(await count('audit_log')).toBe(audit);
   });
 
+  describe('moved stays (stay_unit_move)', () => {
+    // The fixtures write stay.unit_id and stay_unit_move directly: the calendar only reads them, and the
+    // command that writes them (POST /stays/:id/move-unit) has its own spec. effective_day is the business day
+    // the guest first slept in the new unit, so the old unit holds [arrival, effective_day).
+    const query = async <T>(text: string, params: unknown[] = []): Promise<T[]> =>
+      (await ta.testDb.pool.query(text, params)).rows as T[];
+
+    /** One stay on unit 0 of a DBL type (3 units), booked 2026-11-10..16, then moved along `steps` (unit index, effective day). */
+    async function movedStay(steps: Array<{ to: number; day: string }>) {
+      const plan = await createPlan();
+      const dbl = await pricedType('DBL', 3, plan);
+      const r = await book(plan, { unitId: dbl.unitIds[0] }, '2026-11-10', '2026-11-16');
+      const [{ id: stayId }] = await query<{ id: string }>(`SELECT id FROM stay WHERE reservation_id = $1`, [r.reservationId]);
+      const [{ id: propertyId }] = await query<{ id: string }>(`SELECT id FROM property`);
+      let from = dbl.unitIds[0];
+      for (const [i, step] of steps.entries()) {
+        const to = dbl.unitIds[step.to];
+        await query(
+          `INSERT INTO stay_unit_move (property_id, stay_id, from_unit_id, to_unit_id, effective_day, moved_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [propertyId, stayId, from, to, step.day, new Date(NOW.getTime() + i * 1000).toISOString()],
+        );
+        from = to;
+      }
+      await query(`UPDATE stay SET unit_id = $1 WHERE id = $2`, [from, stayId]);
+      return { plan, dbl, r, stayId, propertyId };
+    }
+    const barsOn = (body: { units: Array<{ id: string; bars: unknown[] }> }, unitId: string) =>
+      body.units.find((u) => u.id === unitId)?.bars as Array<Record<string, unknown>>;
+
+    it('a moved stay is a bar per unit: [arrival, move day) movedOut on the old one, [move day, departure) on the new one', async () => {
+      // Mutation: build no segments (push the plain bar on stay.unit_id only) -> the old unit has no bar and the first expectation fails.
+      const { dbl, r, stayId } = await movedStay([{ to: 1, day: '2026-11-13' }]);
+      const res = await calendar('2026-11-08', '2026-11-20');
+      const common = {
+        kind: 'stay',
+        stayId,
+        reservationId: r.reservationId,
+        number: r.number,
+        guest: 'Petar Petrović',
+        arrival: '2026-11-10',
+        departure: '2026-11-16',
+        status: 'expected',
+        unitTypeId: dbl.typeId,
+        version: 1,
+      };
+      expect(barsOn(res.body, dbl.unitIds[0])).toEqual([
+        { ...common, segment: { from: '2026-11-10', to: '2026-11-13' }, movedOut: true },
+      ]);
+      const current = barsOn(res.body, dbl.unitIds[1]);
+      expect(current).toEqual([{ ...common, segment: { from: '2026-11-13', to: '2026-11-16' } }]);
+      expect(current[0]).not.toHaveProperty('movedOut');
+      expect(barsOn(res.body, dbl.unitIds[2])).toEqual([]);
+    });
+
+    it('a move on the arrival day leaves the old unit without a bar (segment of no length)', async () => {
+      // Mutation: keep zero-length segments (drop the "start < end" test) -> the old unit gets a bar [10, 10) and this fails.
+      const { dbl, stayId } = await movedStay([{ to: 1, day: '2026-11-10' }]);
+      const res = await calendar('2026-11-08', '2026-11-20');
+      expect(barsOn(res.body, dbl.unitIds[0])).toEqual([]);
+      expect(barsOn(res.body, dbl.unitIds[1])).toEqual([
+        expect.objectContaining({ stayId, arrival: '2026-11-10', departure: '2026-11-16', segment: { from: '2026-11-10', to: '2026-11-16' } }),
+      ]);
+    });
+
+    it('a move on the departure day leaves the new unit without a bar and the old one with the whole stay, movedOut', async () => {
+      // Mutation: keep the zero-length last segment (drop the "start < departure" test) -> the new unit gets a bar [16, 16) and this fails.
+      const { dbl, stayId } = await movedStay([{ to: 1, day: '2026-11-16' }]);
+      const res = await calendar('2026-11-08', '2026-11-20');
+      expect(barsOn(res.body, dbl.unitIds[0])).toEqual([
+        expect.objectContaining({ stayId, arrival: '2026-11-10', departure: '2026-11-16', segment: { from: '2026-11-10', to: '2026-11-16' }, movedOut: true }),
+      ]);
+      expect(barsOn(res.body, dbl.unitIds[1])).toEqual([]);
+    });
+
+    it('two moves make three segments and the middle unit holds only its own nights', async () => {
+      // Mutation: end every segment at the stay's departure (or start the next at arrival) -> the middle unit's nights are wrong and this fails.
+      const { dbl, stayId } = await movedStay([
+        { to: 1, day: '2026-11-12' },
+        { to: 2, day: '2026-11-14' },
+      ]);
+      const res = await calendar('2026-11-08', '2026-11-20');
+      const segmentOf = (unit: number) => barsOn(res.body, dbl.unitIds[unit]).map((b) => [b.stayId, b.segment, b.movedOut]);
+      expect(segmentOf(0)).toEqual([[stayId, { from: '2026-11-10', to: '2026-11-12' }, true]]);
+      expect(segmentOf(1)).toEqual([[stayId, { from: '2026-11-12', to: '2026-11-14' }, true]]);
+      expect(segmentOf(2)).toEqual([[stayId, { from: '2026-11-14', to: '2026-11-16' }, undefined]]);
+    });
+
+    it('a stay that was never moved keeps the old shape: no segment and no movedOut', async () => {
+      // Mutation: always add segment (even without a move) -> not.toHaveProperty('segment') fails.
+      const plan = await createPlan();
+      const dbl = await pricedType('DBL', 2, plan);
+      await book(plan, { unitId: dbl.unitIds[0] }, '2026-11-10', '2026-11-16');
+      const [bar] = barsOn((await calendar('2026-11-08', '2026-11-20')).body, dbl.unitIds[0]);
+      expect(bar).toMatchObject({ kind: 'stay', arrival: '2026-11-10', departure: '2026-11-16' });
+      expect(bar).not.toHaveProperty('segment');
+      expect(bar).not.toHaveProperty('movedOut');
+    });
+
+    it('an assigned bar carries the unit type and the reservation version; housekeeping gets version null and no reservation id', async () => {
+      // Mutation: send version without the guestDetails check (or drop unit_type_id from the bar) -> the housekeeping or the type expectation fails.
+      const plan = await createPlan();
+      const dbl = await pricedType('DBL', 2, plan);
+      const r = await book(plan, { unitId: dbl.unitIds[0] }, '2026-11-10', '2026-11-12');
+      await query(`UPDATE reservation SET version = 7 WHERE id = $1`, [r.reservationId]);
+      const hk = await sessionCookieFor(app, (await seedUser(ta.testDb, 'housekeeping')).id);
+
+      const [desk] = barsOn((await calendar('2026-11-08', '2026-11-20')).body, dbl.unitIds[0]);
+      expect(desk).toMatchObject({ unitTypeId: dbl.typeId, version: 7, reservationId: r.reservationId });
+      const [seen] = barsOn((await calendar('2026-11-08', '2026-11-20', hk)).body, dbl.unitIds[0]);
+      expect(seen).toMatchObject({ unitTypeId: dbl.typeId, version: null, reservationId: null });
+    });
+
+    it('housekeeping sees every segment as occupied, with no name, number, reservation or version', async () => {
+      // Mutation: copy guest/number/version into the segments without the guestDetails check -> the null expectations and the JSON scan fail.
+      const { dbl, stayId } = await movedStay([{ to: 1, day: '2026-11-13' }]);
+      const hk = await sessionCookieFor(app, (await seedUser(ta.testDb, 'housekeeping')).id);
+      const res = await calendar('2026-11-08', '2026-11-20', hk);
+      expect(res.status).toBe(200);
+      const hidden = { stayId, reservationId: null, number: null, guest: null, version: null };
+      expect(barsOn(res.body, dbl.unitIds[0])).toEqual([
+        expect.objectContaining({ ...hidden, segment: { from: '2026-11-10', to: '2026-11-13' }, movedOut: true }),
+      ]);
+      expect(barsOn(res.body, dbl.unitIds[1])).toEqual([
+        expect.objectContaining({ ...hidden, segment: { from: '2026-11-13', to: '2026-11-16' } }),
+      ]);
+      expect(JSON.stringify(res.body)).not.toMatch(/Petrovi|R-\d{4}/);
+    });
+
+    it('GET writes nothing for a moved stay: no inventory_day, audit or stay_unit_move changes and the stay is unchanged', async () => {
+      // Mutation: make the read write something (e.g. UPDATE stay.unit_id from the last move) -> a count or the stay row differs (a write in the read-only transaction throws, also failing).
+      const { stayId } = await movedStay([{ to: 1, day: '2026-11-13' }]);
+      const before = {
+        days: await count('inventory_day'),
+        audit: await count('audit_log'),
+        moves: await query(`SELECT * FROM stay_unit_move ORDER BY id`),
+        stay: await query(`SELECT * FROM stay WHERE id = $1`, [stayId]),
+      };
+      expect(before.moves).toHaveLength(1);
+      expect((await calendar('2026-11-08', '2026-11-20')).status).toBe(200);
+      expect(await count('inventory_day')).toBe(before.days);
+      expect(await count('audit_log')).toBe(before.audit);
+      expect(await query(`SELECT * FROM stay_unit_move ORDER BY id`)).toEqual(before.moves);
+      expect(await query(`SELECT * FROM stay WHERE id = $1`, [stayId])).toEqual(before.stay);
+    });
+
+    it('without hotel.channels a channel block next to a moved stay has no events and gets no segment', async () => {
+      // Mutation: give channel blocks the segment fields or the moved stay's data -> the block toEqual fails.
+      await ta.reset();
+      await activate({ modules: ['hotel.core', 'hotel.folio'] });
+      manager = await sessionCookieFor(app, (await seedUser(ta.testDb, 'manager')).id);
+      receptionist = await sessionCookieFor(app, (await seedUser(ta.testDb, 'receptionist')).id);
+      const { dbl, propertyId } = await movedStay([{ to: 1, day: '2026-11-13' }]);
+      const [{ id: blockId }] = await query<{ id: string }>(
+        `INSERT INTO unit_block (property_id, unit_id, period, reason, created_by)
+         VALUES ($1, $2, daterange('2026-11-16', '2026-11-20'), 'channel', NULL) RETURNING id`,
+        [propertyId, dbl.unitIds[1]],
+      );
+      const res = await calendar('2026-11-08', '2026-11-22');
+      const bars = barsOn(res.body, dbl.unitIds[1]);
+      expect(bars.map((b) => b.kind)).toEqual(['stay', 'block']);
+      expect(bars[1]).toEqual({ kind: 'block', blockId, from: '2026-11-16', to: '2026-11-20', reason: 'channel', channels: [], events: [] });
+    });
+
+    it('isolation: a stay_unit_move row of another property that names this stay does not split it', async () => {
+      // Mutation: remove m.property_id from the move query in CalendarService -> the poisoned row is read and the stay is drawn as two segments.
+      // The composite foreign keys make such a row impossible in normal use, so the test switches them off for its own connection
+      // (session_replication_role = replica, needs the test database user to be a superuser) and removes the row afterwards.
+      const plan = await createPlan();
+      const dbl = await pricedType('DBL', 2, plan);
+      const r = await book(plan, { unitId: dbl.unitIds[1] }, '2026-11-10', '2026-11-16');
+      const [{ id: stayId }] = await query<{ id: string }>(`SELECT id FROM stay WHERE reservation_id = $1`, [r.reservationId]);
+      const client = await ta.testDb.pool.connect();
+      const otherProperty = randomUUID();
+      try {
+        await client.query(`SET session_replication_role = replica`);
+        await client.query(
+          `INSERT INTO stay_unit_move (property_id, stay_id, from_unit_id, to_unit_id, effective_day, moved_at)
+           VALUES ($1, $2, $3, $4, '2026-11-13', $5)`,
+          [otherProperty, stayId, dbl.unitIds[0], dbl.unitIds[1], NOW.toISOString()],
+        );
+        const res = await calendar('2026-11-08', '2026-11-20');
+        expect(barsOn(res.body, dbl.unitIds[0])).toEqual([]);
+        const bars = barsOn(res.body, dbl.unitIds[1]);
+        expect(bars).toHaveLength(1);
+        expect(bars[0]).not.toHaveProperty('segment');
+        expect(bars[0]).not.toHaveProperty('movedOut');
+      } finally {
+        try {
+          await client.query(`DELETE FROM stay_unit_move WHERE property_id = $1`, [otherProperty]);
+        } finally {
+          await client.query(`SET session_replication_role = DEFAULT`);
+          client.release();
+        }
+      }
+    });
+  });
+
   describe('access', () => {
     it('every signed-in role reads it; anonymous is 401', async () => {
       const hk = await sessionCookieFor(app, (await seedUser(ta.testDb, 'housekeeping')).id);
@@ -310,6 +508,8 @@ describe('front-desk calendar (e2e)', () => {
         arrival: '2026-11-03',
         departure: '2026-11-05',
         status: 'expected',
+        unitTypeId: dbl.typeId,
+        version: null,
       });
       expect(res.body.unassigned).toEqual([
         {

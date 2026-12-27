@@ -28,6 +28,14 @@ export type CalendarBar =
       status: string;
       /** Present (true) only when an open iCal conflict names this stay or its reservation (phase 4i). */
       icalConflict?: true;
+      /** The booked unit type (null for a stay without one); lets the screen drag the bar to a unit of the same type. */
+      unitTypeId: string | null;
+      /** The reservation's version, for POST /stays/:id/move-unit; null without guest details (that role cannot move). */
+      version: number | null;
+      /** Only on a moved stay: the nights on this bar's unit, [from, to). arrival and departure stay the stay's own. */
+      segment?: { from: string; to: string };
+      /** Only on a moved stay: this segment is a unit the guest has left (past nights). */
+      movedOut?: true;
     }
   | {
       kind: 'block';
@@ -115,6 +123,14 @@ interface BarRow {
   [column: string]: unknown;
 }
 
+interface MoveRow {
+  stay_id: string;
+  from_unit_id: string;
+  to_unit_id: string;
+  effective_day: string;
+  [column: string]: unknown;
+}
+
 interface ChannelEventRow extends CalendarChannelEvent {
   unit_id: string;
   [column: string]: unknown;
@@ -131,11 +147,13 @@ function daysOf(from: string, to: string): string[] {
 }
 
 /**
- * The front-desk calendar (read only). Four queries inside one read-only
+ * The front-desk calendar (read only). Five queries inside one read-only
  * snapshot, whatever the number of units: the active units, the stored
  * inventory_day rows of the range, the stays and blocks overlapping it (with
- * the iCal conflict mark and the channels of a channel block), and the
- * unconverted iCal events of the range (phase 4i).
+ * the iCal conflict mark and the channels of a channel block), the
+ * unconverted iCal events of the range (phase 4i), and the unit moves of the
+ * stays overlapping it (stay_unit_move; effective_day is the business day the
+ * guest slept first in the new unit, so the old unit holds [arrival, effective_day)).
  * Nothing is written: a day without an inventory_day row counts the active
  * units now, which is exactly the total InventoryService.lockDays would
  * insert for it (no row also means nothing sold or blocked on that day).
@@ -154,7 +172,7 @@ export class CalendarService {
     const propertyId = await this.property.id();
     const days = daysOf(from, to);
 
-    const [unitRows, ledgerRows, barRows, eventRows] = await this.db.transaction(
+    const [unitRows, ledgerRows, barRows, eventRows, moveRows] = await this.db.transaction(
       async (tx) => {
         const units = await tx.execute<UnitRow>(sql`
           SELECT u.id, u.name, u.unit_type_id, u.cleanliness, ut.name->>'sr' AS type_label
@@ -206,7 +224,15 @@ export class CalendarService {
                    AND e.night_from < ${to}::date AND e.night_to > ${from}::date
                  ORDER BY e.night_from, f.channel, e.key`)
             : { rows: [] as ChannelEventRow[] };
-        return [units.rows, ledger.rows, bars.rows, events.rows] as const;
+        // Both property_id filters stay: the key of stay is id alone, so the join itself does not scope the move rows.
+        const moves = await tx.execute<MoveRow>(sql`
+          SELECT m.stay_id, m.from_unit_id, m.to_unit_id, m.effective_day::text AS effective_day
+            FROM stay_unit_move m
+            JOIN stay s ON s.id = m.stay_id
+           WHERE m.property_id = ${propertyId} AND s.property_id = ${propertyId}
+             AND s.arrival < ${to}::date AND s.departure > ${from}::date
+           ORDER BY m.stay_id, m.effective_day, m.moved_at`);
+        return [units.rows, ledger.rows, bars.rows, events.rows, moves.rows] as const;
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -236,6 +262,8 @@ export class CalendarService {
     // Bars keep their real dates (not clipped to [from, to)): a bar may start
     // before the first day or end after the last, and the client clips it for
     // drawing. That is how the screen knows a stay goes on beyond the range.
+    const movesByStay = new Map<string, MoveRow[]>();
+    for (const m of moveRows) push(movesByStay, m.stay_id, m);
     const barsByUnit = new Map<string, CalendarBar[]>();
     const unassigned: CalendarView['unassigned'] = [];
     for (const r of barRows) {
@@ -261,9 +289,31 @@ export class CalendarService {
         arrival: span.from,
         departure: span.to,
       };
-      if (r.unit_id)
-        push(barsByUnit, r.unit_id, { kind: 'stay', ...common, status: r.status as string, ...(r.ical_conflict ? { icalConflict: true as const } : {}) });
-      else
+      if (r.unit_id) {
+        const bar = {
+          kind: 'stay' as const,
+          ...common,
+          status: r.status as string,
+          unitTypeId: r.unit_type_id,
+          version: details ? (r.version as number) : null,
+          ...(r.ical_conflict ? { icalConflict: true as const } : {}),
+        };
+        const moved = movesByStay.get(r.id);
+        if (!moved) {
+          push(barsByUnit, r.unit_id, bar);
+          continue;
+        }
+        // One segment per unit the stay slept in: [arrival, e1) on the first, [e_i, e_i+1) on the next, [e_n, departure) on the last.
+        // A segment of no length (moved on the arrival day, or on the departure day) is left out.
+        let unitId = moved[0].from_unit_id;
+        let start = span.from;
+        for (const m of moved) {
+          if (start < m.effective_day) push(barsByUnit, unitId, { ...bar, segment: { from: start, to: m.effective_day }, movedOut: true as const });
+          unitId = m.to_unit_id;
+          start = m.effective_day;
+        }
+        if (start < span.to) push(barsByUnit, unitId, { ...bar, segment: { from: start, to: span.to } });
+      } else
         unassigned.push({
           ...common,
           unitTypeId: r.unit_type_id as string,
