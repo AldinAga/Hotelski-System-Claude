@@ -35,6 +35,8 @@ export interface MovedStay {
   stayId: string;
   status: 'expected' | 'in_house';
   version: number;
+  /** The unit the dragged bar stands on. */
+  fromUnitId: string;
 }
 
 /** What a drag carries: an unassigned stay, or an assigned one with the unit it is on. */
@@ -242,7 +244,7 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, can
                     unitTypeId: b.unitTypeId as string,
                     fromUnitId: u.id,
                     unassigned: null,
-                    moved: { stayId: b.stayId, status: b.status as 'expected' | 'in_house', version: b.version as number },
+                    moved: { stayId: b.stayId, status: b.status as 'expected' | 'in_house', version: b.version as number, fromUnitId: u.id },
                   }
                 : undefined;
               return [stayBar(key, b, span, 1, { status: b.status, drag, conflict: b.icalConflict === true, movedOut: b.movedOut === true })];

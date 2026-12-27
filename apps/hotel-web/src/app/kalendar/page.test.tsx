@@ -182,6 +182,10 @@ describe('/kalendar', () => {
   });
 
   describe('dragging an assigned stay', () => {
+    let confirm: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    });
     function withStay(status: string) {
       return {
         'GET /api/calendar': (c: Call) => {
@@ -231,6 +235,34 @@ describe('/kalendar', () => {
       expect((await screen.findByRole('status')).textContent).toBe(text);
     });
 
+    it('an in-house move asks first, naming both rooms, and posts once on yes', async () => {
+      // Mutation: drop the window.confirm call -> no question and the text assertion fails.
+      const calls = mockFetch(
+        routes('VALID', { ...withStay('in_house'), 'POST /api/stays/s1/move-unit': { body: { stayId: 's1', version: 8 } } }),
+      );
+      render(<CalendarPage />);
+      await dragToU102();
+      await screen.findByRole('status');
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(confirm).toHaveBeenCalledWith('Premestiti gosta iz sobe Soba 101 u sobu Soba 102?');
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    });
+
+    it('cancelling the question sends nothing and changes nothing', async () => {
+      // Mutation: ignore the answer of confirm -> a POST goes out.
+      confirm.mockReturnValue(false);
+      const calls = mockFetch(
+        routes('VALID', { ...withStay('in_house'), 'POST /api/stays/s1/move-unit': { body: { stayId: 's1', version: 8 } } }),
+      );
+      render(<CalendarPage />);
+      await dragToU102();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+      expect(calls.filter((c) => c.url.startsWith('/api/calendar'))).toHaveLength(1);
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('an expected stay posts assign-unit with the bar version', async () => {
       const calls = mockFetch(
         routes('VALID', { ...withStay('expected'), 'POST /api/stays/s1/assign-unit': { body: { stayId: 's1', version: 8 } } }),
@@ -238,6 +270,7 @@ describe('/kalendar', () => {
       render(<CalendarPage />);
       await dragToU102();
       expect(await screen.findByRole('status')).toHaveTextContent('Boravak je dodeljen jedinici Soba 102.');
+      expect(confirm).not.toHaveBeenCalled();
       expect(calls.filter((c) => c.method === 'POST')).toEqual([
         { method: 'POST', url: '/api/stays/s1/assign-unit', body: { unitId: U102, version: 7 } },
       ]);

@@ -89,10 +89,16 @@ export default function CalendarPage() {
     change(stay.stayId, 'assign-unit', unitId, stay.version, 'Boravak je dodeljen jedinici');
 
   /** An in-house guest moves (move-unit, from today on); an expected stay is assigned again. Dates never change. */
-  const move = (stay: MovedStay, unitId: string) =>
-    stay.status === 'in_house'
+  const move = (stay: MovedStay, unitId: string) => {
+    if (stay.status === 'in_house') {
+      const nameOf = (id: string) => view?.units.find((u) => u.id === id)?.name ?? '';
+      // A guest in the house is moved for real (housekeeping, folio): ask first. Cancelling sends nothing.
+      if (!window.confirm(`Premestiti gosta iz sobe ${nameOf(stay.fromUnitId)} u sobu ${nameOf(unitId)}?`)) return;
+    }
+    return stay.status === 'in_house'
       ? change(stay.stayId, 'move-unit', unitId, stay.version, 'Gost je premešten u jedinicu')
       : change(stay.stayId, 'assign-unit', unitId, stay.version, 'Boravak je dodeljen jedinici');
+  };
 
   return (
     // data-ical: whether the iCal parts are on, once the role and the licence answers are in (also what tests wait for).

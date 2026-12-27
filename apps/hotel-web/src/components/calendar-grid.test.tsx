@@ -366,14 +366,14 @@ describe('CalendarGrid', () => {
       expect(screen.getByRole('link', { name: /R-2026-000007/ })).toHaveAttribute('draggable', 'true');
       drag('Soba 102');
       expect(onMove).toHaveBeenCalledTimes(1);
-      expect(onMove).toHaveBeenCalledWith({ stayId: 's7', status: 'in_house', version: 2 }, U102);
+      expect(onMove).toHaveBeenCalledWith({ stayId: 's7', status: 'in_house', version: 2, fromUnitId: U101 }, U102);
       expect(onAssign).not.toHaveBeenCalled();
     });
 
     it('an expected bar is reported with its status (the page then assigns)', () => {
       const { onMove } = setup(withBar(stay({ status: 'expected', version: 5 })));
       drag('Soba 102');
-      expect(onMove).toHaveBeenCalledWith({ stayId: 's7', status: 'expected', version: 5 }, U102);
+      expect(onMove).toHaveBeenCalledWith({ stayId: 's7', status: 'expected', version: 5, fromUnitId: U101 }, U102);
     });
 
     it('does not accept a unit of another type, a unit without a type, or the unit it is on', () => {
