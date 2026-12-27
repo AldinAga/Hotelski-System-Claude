@@ -8,7 +8,7 @@ import { Controller, Get, Logger, Post, Req } from '@nestjs/common';
 import request from 'supertest';
 import { AllowApiKey, API_KEY_READ_METHODS, type AuthRequest } from '../src/auth/auth.guard';
 import { McpKeysService } from '../src/auth/mcp-keys.service';
-import { DB } from '../src/db/tokens';
+import { DB, type Db } from '../src/db/tokens';
 import { HubInboundRegistry } from '../src/hub-link/hub-inbound.registry';
 import { IcalFetcher, IcalSyncScheduler } from '../src/ical/ical-sync.scheduler';
 import { SessionsService } from '../src/auth/sessions.service';
@@ -1571,7 +1571,7 @@ describe('automation keys (MCP) (e2e)', () => {
         };
         const handler = fd.app.get(HubInboundRegistry).get('request.new');
         if (!handler) throw new Error('no request.new handler is registered');
-        await fd.app.get(DB).transaction((tx) => handler(tx, propertyId, msg));
+        await fd.app.get<Db>(DB).transaction((tx) => handler(tx, propertyId, msg));
         return (await fd.sql<{ id: string }>(`SELECT id FROM booking_request WHERE hub_request_id = $1`, [requestId]))[0].id;
       }
       const requestRow = async (id: string) =>
