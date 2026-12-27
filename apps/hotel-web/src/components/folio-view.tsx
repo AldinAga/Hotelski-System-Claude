@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { ApiError, api, navigation, send } from '@/lib/api';
 import { formatAmountInput, formatDateTime, formatDay, formatRsd, formatVatRate, parseRsd } from '@/lib/format';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import {
   COMPANY_ACCOUNT,
@@ -22,7 +23,6 @@ import {
   type Unit,
 } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
-import { licenceBlockedBy } from '@/lib/licence-texts';
 import { useLicenceAccess, type LicenceLock } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { CompanyInvoiceButton } from './company-invoice-button';
