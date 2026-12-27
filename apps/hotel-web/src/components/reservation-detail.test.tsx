@@ -591,6 +591,42 @@ describe('ReservationDetail: licence modes on the stay actions', () => {
     expect(stay).not.toHaveTextContent('Jedinica nije dodeljena');
   });
 
+  const locked = (state: string, subscriptionStatus: string) => ({
+    'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state, subscriptionStatus } },
+  });
+
+  // A revoked installation is still VALID (mode full). The guard then refuses every change (licence_revoked) but lets
+  // check-out, payment and documents through (SUSPENDED_STILL_ALLOWED in hotel-api safe-mode.ts).
+  // Mutation: readOnly from the mode alone (licence !== 'full'): Dodaj gosta stays enabled and the hint is missing.
+  // Mutation: StayDatesPanel usable from the mode alone (or lock not passed to it): Promeni datume stays enabled.
+  // Mutation: fold the lock into what StayActions gets (or into its check-out): Odjavi gosta is disabled.
+  it('revoked but still VALID, guest in the house: changes are off and say why, Odjavi gosta stays on', async () => {
+    mockFetch(routes('VALID', { ...live('in_house'), ...locked('VALID', 'revoked') }));
+    render(<ReservationDetail id={RES} />);
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Dodaj gosta' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Promeni datume' })).toBeDisabled();
+    expect(screen.getByText('Instalacija je opozvana: izmene rezervacije nisu moguće.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Odjavi gosta' })).toBeEnabled();
+  });
+
+  // Mutation: readOnly from the mode alone: Otkaži rezervaciju (shown only before any check-in) stays enabled.
+  it('revoked but still VALID, guest not yet arrived: Otkaži rezervaciju is disabled', async () => {
+    mockFetch(routes('VALID', locked('VALID', 'revoked')));
+    render(<ReservationDetail id={RES} />);
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Otkaži rezervaciju' })).toBeDisabled());
+  });
+
+  // A suspension evaluates as EXPIRED (safe mode), so the mode alone already turns the changes off; the check-out must stay.
+  // Mutation: make StayActions disable check-out for any lock: Odjavi gosta is disabled.
+  it('suspended, guest in the house: changes are off and say why, Odjavi gosta stays on', async () => {
+    mockFetch(routes('EXPIRED', { ...live('in_house'), ...locked('EXPIRED', 'suspended') }));
+    render(<ReservationDetail id={RES} />);
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Dodaj gosta' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Promeni datume' })).toBeDisabled();
+    expect(screen.getByText('Pretplata je suspendovana: izmene rezervacije nisu moguće.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Odjavi gosta' })).toBeEnabled();
+  });
+
   it('EXPIRED (safe mode): Prijavi gosta is disabled', async () => {
     mockFetch(routes('EXPIRED'));
     render(<ReservationDetail id={RES} />);
