@@ -59,6 +59,14 @@ export type CalendarBar =
       status: string;
       /** True only when an open iCal conflict names this stay or its reservation (phase 4i). */
       icalConflict?: boolean;
+      /** The booked unit type (null for a stay without one). */
+      unitTypeId?: string | null;
+      /** The reservation's version for move-unit; null for housekeeping. Optional so older fixtures still type-check; the API always sends both. */
+      version?: number | null;
+      /** Only on a moved stay: the nights on this bar's unit, [from, to). arrival and departure stay the stay's own. */
+      segment?: { from: string; to: string };
+      /** Only on a moved stay: a unit the guest has left (past nights). */
+      movedOut?: true;
     }
   | {
       kind: 'block';
