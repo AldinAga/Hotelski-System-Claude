@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { navigation } from '@/lib/api';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
 import CalendarPage from './page';
@@ -182,7 +182,7 @@ describe('/kalendar', () => {
   });
 
   describe('dragging an assigned stay', () => {
-    let confirm: ReturnType<typeof vi.spyOn>;
+    let confirm: MockInstance<[message?: string | undefined], boolean>;
     beforeEach(() => {
       confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     });

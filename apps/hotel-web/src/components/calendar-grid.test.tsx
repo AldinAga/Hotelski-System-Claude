@@ -428,6 +428,7 @@ describe('CalendarGrid', () => {
           readOnly={opts.readOnly ?? false}
           onPickCell={vi.fn()}
           onAssign={vi.fn()}
+          onMove={vi.fn()}
           canConvert={opts.canConvert}
           onConverted={onConverted}
         />,
