@@ -91,7 +91,9 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
   `nonFiscalAllowed = trainingMode && complianceMode === 'optional'`. Ovo je strože pravilo koje je chat 5
   potvrdio. Na `master` grani `optional` još ne postoji (dolazi sa `docs/contracts/tax-fiscal-settings.md`), pa je
   `non_fiscal` do tada uvek 409.
-- Polje se pamti u `payment.receipt_kind` i vraća u `PaymentView.receiptKind`.
+- Polje se pamti u `payment.receipt_kind` i vraća u `PaymentView.receiptKind`. Odgovor plaćanja nema posebno polje
+  `trainingMode`: test režim se vidi iz `receiptKind: "training"`. Plaćanje u test režimu bez polja (automatizacija,
+  link za karticu, POS) nema nikakvu oznaku.
 - Ekran: u test režimu prozor „Naplata" ima polje „Vrsta računa (test režim)". „Nefiskalni račun" je ponuđen samo
   kad je `canChooseNonFiscal`.
 

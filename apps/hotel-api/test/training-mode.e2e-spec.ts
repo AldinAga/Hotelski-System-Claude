@@ -74,9 +74,9 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     // Mutation: drop the training_closed check in update() -> the owner switches it on again with 200 and this fails.
     const again = await setMode(true, fd.owner);
     expect([again.status, again.body.code]).toEqual([409, 'training_closed']);
-    expect((await setMode(false, fd.owner)).status).toBe(200);
-    // The stored flag was still on before the last PUT, yet the document of the closed property is not marked.
+    // The stored flag is still on, yet the document of the closed property is not marked.
     expect((await issue(s.stayId, 'receipt', 'doc-closed-001')).body.content.trainingMode).toBe(false);
+    expect((await setMode(false, fd.owner)).status).toBe(200);
   });
 
   it('every document carries its receipt kind and the training mark it was issued with; a pro forma changes nothing', async () => {
@@ -125,7 +125,7 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     expect([nonFiscal.status, nonFiscal.body.code]).toEqual([409, 'non_fiscal_not_allowed']);
     expect(await fd.sql('SELECT 1 FROM payment')).toHaveLength(before.length);
 
-    // Mutation: accept any string (drop requireOneOf) -> the CHECK on payment.receipt_kind answers 500 and this fails.
+    // Mutation: accept any string (drop requireOneOf) -> 'training' passes the CHECK, the payment is 201 and this fails.
     const bad = await pay(s.stayId, 'pay-kind-00005', { receiptKind: 'training' });
     expect([bad.status, bad.body.details]).toEqual([422, { field: 'receiptKind' }]);
 

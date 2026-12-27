@@ -388,7 +388,7 @@ describe('print stylesheet', () => {
 });
 
 describe('training mode and the pro forma title (0043)', () => {
-  it('a document issued in training mode carries the training mark; one issued outside it does not', async () => {
+  it('a document issued in training mode carries the training mark', async () => {
     // Mutation: drop the trainingMode line in DocumentView -> the mark is missing and this fails.
     show(docOf({ trainingMode: true }));
     expect(await screen.findByText('TEST REŽIM - OBUKA, NE VAŽI')).toBeInTheDocument();
