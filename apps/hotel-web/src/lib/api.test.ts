@@ -152,6 +152,14 @@ describe('messageFor', () => {
     );
   });
 
+  // "MCP ne sme da dira novac": a key's cancel of a reservation with a payment is 409 api_key_reservation_has_payment.
+  // Mutation: drop api_key_reservation_has_payment from MESSAGES (messageFor falls back to the server text).
+  it('a key refused to cancel a paid reservation gets its own sentence', () => {
+    expect(messageFor(new ApiError(409, 'api_key_reservation_has_payment', 'server text', null))).toBe(
+      'Rezervaciju sa uplatom ne može da otkaže MCP ključ. Otkažite je u recepciji.',
+    );
+  });
+
   it('covers every refusal of a unit change', () => {
     for (const code of ['unit_has_blocks', 'unit_has_stays', 'inventory_conflict', 'scope_not_priced', 'setup_token_invalid']) {
       expect(MESSAGES[code], code).toBeTruthy();
