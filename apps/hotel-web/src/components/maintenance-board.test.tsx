@@ -240,6 +240,22 @@ describe('MaintenanceBoard', () => {
     expect(writes(calls)).toEqual([]);
   });
 
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to maint.manage. The reason
+  // is the licence banner of the app shell (REVOKED_TEXT); the board has no hint of its own, as in safe mode.
+  // Mutation: useReadOnly from the mode alone (mode !== 'full'): Reši and Prijavi kvar stay enabled.
+  it('revoked but still VALID: every control is off', async () => {
+    const calls = setup('manager', [[OPEN]], 'VALID', {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.maintenance'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    render(<MaintenanceBoard />);
+    await screen.findByRole('region', { name: 'Otvoreni' });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Reši: Curi slavina' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Prijavi kvar' })).toBeDisabled();
+    });
+    expect(writes(calls)).toEqual([]);
+  });
+
   it('says why the list could not be read', async () => {
     mockFetch({
       'GET /api/licence': { body: { activated: true, modules: [], limits: {}, state: 'VALID' } },

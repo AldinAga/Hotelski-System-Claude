@@ -47,6 +47,19 @@ describe('PosDevices', () => {
     expect(screen.queryByRole('button', { name: 'Opozovi: Stara kasa' })).toBeNull();
   });
 
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to POS device changes. The
+  // reason is the licence banner of the app shell (REVOKED_TEXT); the panel has no hint of its own, as in safe mode.
+  // Mutation: useReadOnly from the mode alone (mode !== 'full'): the buttons stay enabled.
+  it('revoked installation (still VALID): Novi POS uređaj and Opozovi are disabled', async () => {
+    setup('manager', {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.pos_link'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    render(<PosDevices />);
+    await screen.findByText('Restoran kasa 1');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Novi POS uređaj' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Opozovi: Restoran kasa 1' })).toBeDisabled();
+  });
+
   it('does not ask for the list without the module or for a receptionist', async () => {
     for (const [role, modules] of [['manager', ['hotel.core']], ['receptionist', ['hotel.pos_link']]] as const) {
       const calls = setup(role, {}, [...modules]);

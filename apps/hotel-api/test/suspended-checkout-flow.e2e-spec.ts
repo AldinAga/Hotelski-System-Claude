@@ -67,7 +67,10 @@ describe('a suspended subscription: the front desk finds the guest in the house,
     for (const path of [`/reservations/${arriving.reservationId}`, `/stays/${arriving.stayId}/folio`, '/business-day', '/reservations']) {
       expect([path, (await fd.get(path)).status]).toEqual([path, 200]);
     }
-    expect((await fd.get('/front-desk/board')).body.arrivals.map((s: { stayId: string }) => s.stayId)).toEqual([arriving.stayId]);
+    const open = (await fd.get('/front-desk/board')).body;
+    expect(open.arrivals.map((s: { stayId: string }) => s.stayId)).toEqual([arriving.stayId]);
+    // Mutation: FrontDeskBoard without arrivalsHidden, or the controller always passing a code (undefined or a code here).
+    expect(open.arrivalsHidden).toBeNull();
     await suspend();
     const before = await counts();
 
@@ -80,6 +83,8 @@ describe('a suspended subscription: the front desk finds the guest in the house,
     expect(board.status).toBe(200);
     expect(board.body.arrivals).toEqual([]);
     expect(board.body.overdueArrivals).toEqual([]);
+    // Mutation: the board not returning arrivalsHidden, or the controller passing null (undefined or null here).
+    expect(board.body.arrivalsHidden).toBe('licence_suspended');
     const listed = [...board.body.departures, ...board.body.inHouse] as Array<{ stayId: string; reservationId: string; version: number }>;
     expect(listed.map((s) => s.stayId).sort()).toEqual([leaving.stayId, staying.stayId].sort());
     const reservation = await fd.get(`/reservations/${leaving.reservationId}`);

@@ -5,7 +5,7 @@ import { ApiError, api, send } from '@/lib/api';
 import { addDays, formatDay, formatRsd } from '@/lib/format';
 import { messageFor } from '@/lib/messages';
 import type { ChangeDatesPreview, Reservation, ReservationStay } from '@/lib/types';
-import type { LicenceMode } from '@/lib/use-read-only';
+import type { LicenceLock, LicenceMode } from '@/lib/use-read-only';
 
 interface Props {
   stay: ReservationStay;
@@ -14,6 +14,8 @@ interface Props {
   businessDate: string | null;
   /** Changing dates is a reservation.update: only a full licence may do it (safe mode and no licence are read only). */
   licence: LicenceMode;
+  /** A suspension or a revocation refuses reservation.update too, even while a revoked licence is still VALID (mode full). */
+  lock?: LicenceLock;
   /** Called after the change (with the text to show) or after a refusal that means the page is out of date. */
   onChanged: (notice?: string) => void | Promise<void>;
 }
@@ -23,7 +25,7 @@ interface Props {
  * The preview says which nights come and go and what that does to the price; Potvrdi sends exactly the dates
  * the preview was made for, with the version of the reservation this screen read.
  */
-export function StayDatesPanel({ stay, reservation, businessDate, licence, onChanged }: Props) {
+export function StayDatesPanel({ stay, reservation, businessDate, licence, lock = null, onChanged }: Props) {
   const inHouse = stay.status === 'in_house';
   const [open, setOpen] = useState(false);
   const [arrival, setArrival] = useState(stay.arrival);
@@ -57,7 +59,7 @@ export function StayDatesPanel({ stay, reservation, businessDate, licence, onCha
   const editable = (stay.status === 'expected' || stay.status === 'in_house') && reservation.status === 'confirmed';
   if (!editable && !error) return null;
 
-  const usable = licence === 'full';
+  const usable = licence === 'full' && lock === null;
   const valid = arrival !== '' && departure !== '' && departure > arrival;
   const unchanged = arrival === stay.arrival && departure === stay.departure;
   // The API refuses a departure of a guest in the house before the open business day (422 departure_before_business_date).

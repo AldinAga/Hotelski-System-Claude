@@ -72,7 +72,7 @@ Pun oblik tela (`HeartbeatBody` u `licensing/heartbeat-payload.ts`):
 
 | Polje | Šta je i ko ga piše |
 |---|---|
-| `version` | Verzija iz `apps/hotel-api/package.json` (sada `0.1.0`, ista kao manifest, jer `publish-release.mjs` traži da se poklapaju; `hotel-web` ima istu, `version.spec.ts` pada kad se razlikuju). |
+| `version` | Verzija iz `apps/hotel-api/package.json` (sada `0.1.1`, ista kao manifest, jer `publish-release.mjs` traži da se poklapaju; `hotel-web` ima istu, `version.spec.ts` pada kad se razlikuju). |
 | `protocolVersion` | `HOTEL_PROTOCOL_VERSION` iz `licensing/protocol.ts`, sada `1`. Podiže se kad izdanje ne može da radi na podacima ili ugovoru prethodnog; Admin Panel zadržava cilj čiji opseg ne obuhvata instalaciju (nije proverano). |
 | `seq` | Rastući broj, vidi dole. |
 | `uptimeSec` | `process.uptime()`, ceo broj (`TelemetryContributor`). |
@@ -121,7 +121,7 @@ koja ne uspe se izostavlja, ostale idu):
 | `outbox_failed` | neuspele poruke u izlaznom sandučetu |
 | `licence_state` | `VALID`, `GRACE`, `EXPIRED`, `INVALID` ili `NOT_ACTIVATED` |
 
-Isti ključevi idu u `metric_types` budućeg manifesta `0.2.0` (vidi objavu manifesta ispod); manifest u repou je i dalje `0.1.0`.
+Isti ključevi idu u `metric_types` budućeg manifesta `0.2.0` (vidi objavu manifesta ispod); manifest u repou je `0.1.1`, i dalje bez `metric_types`.
 
 **`seq`.** Pravilo Admin Panela (provereno u kodu, `apps/admin-api/src/installation-api/installation-api.service.ts`
 na `origin/master` `f8239fd`, red 19 `MAX_SEQ_JUMP = 1_000_000`, redovi 138–158, odbijanje na redu 157): beat se broji samo kad je `seq` veći od sačuvanog i najviše
@@ -263,7 +263,9 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
 - 2xx objavljeno; `409 manifest_version_exists` znači da je ta verzija već objavljena (nije greška za
   skriptu); ostala odbijanja nose listu problema, skripta ih ispisuje i izlazi sa 1.
 - Svaka izmena manifesta traži veću `version`.
-- Manifest u repou ostaje `0.1.0` (`metric_types: []`), isti kao objavljeni. Sedam tipiziranih `metric_types`
+- Manifest u repou je `0.1.1` (`metric_types: []`). Od `0.1.0` se razlikuje samo po `hotel.eturista`, koji je od
+  27.12.2026 dodatak (vidi „Odluke vlasnika od 27.12.2026“); `0.1.1` ide na staging, u produkciju tek uz posebno
+  odobrenje vlasnika. Sedam tipiziranih `metric_types`
   (ključevi iz tabele metrika gore; svaki sa `type` i `unit`, `warnAbove` samo na brojevima) ulaze u manifest
   `0.2.0` zasebnim zadatkom, uz odobrenje vlasnika, i **objavljuju se tek kad centar na koji idu radi fazu 3**:
   stariji centar prihvata tip metrike samo kao `{ key, name, unit }` i odbija svako drugo polje, a verzija
@@ -281,7 +283,7 @@ o korisnicima nisu u telu; `test/heartbeat-privacy.e2e-spec.ts` to proverava na 
   odbijanja), inače `null`; ekran ga prikazuje srpskim tekstom (`TELEMETRY_REFUSALS`), nepoznat kod kao
   „nepoznat razlog". Svi rečnici ekrana (moduli, limiti, razlozi) čitaju samo sopstvene ključeve
   (`Object.hasOwn`), pa ključ sa servera kao `constructor` ili `__proto__` ostaje kakav jeste.
-- Manifest ostaje `0.1.0` sa praznim `metric_types`, pa centar do objave `0.2.0` odbacuje sve metrike iz
+- Manifest (`0.1.1`) ima prazan `metric_types`, pa centar do objave `0.2.0` odbacuje sve metrike iz
   heartbeata (broji ih u `metricsDropped`); licenca, `services`, `errorCount` i `updateResult` stižu normalno. `expiryMode` (`safe_mode` ili `hard_lock`, `null` pre aktivacije) služi da
   rečenica o stanju na ekranu bude ista kao u traci na vrhu. `used` je popunjeno samo za `rooms` (aktivne jedinice) i `users` (aktivni korisnici),
   za ostale limite je `null`; `limit: null` znači bez ograničenja. `update` je `{ version, channel, notes }` iz
@@ -327,7 +329,8 @@ Hotel ne postavlja cene; planove pravi vlasnik u UI-ju. Pravila koja važe uvek:
 1. Svaki plan nosi limite `rooms` **i** `users`. Ključ koji licenca ne nosi je zabrana (`assertLimit`).
 2. Plan sadrži samo module koji imaju kod: jezgro (`hotel.core`, `hotel.folio`, `core: true`, pa ih nosi svaka
    licenca) i dodatke iz odeljaka faza 2, 3 i 4i ispod. Manifest navodi svih 18 ključeva i ključevi se ne menjaju
-   (ugovor su), ali Admin Panel nema oznaku „još nije dostupno“: modul bez koda u planu prodaje ništa.
+   (ugovor su), ali Admin Panel nema oznaku „još nije dostupno“: modul bez koda u planu prodaje ništa. Izuzetak je
+   plan „Sve uključeno“ (ispod), koji po odluci vlasnika nosi svih 18.
 3. Hotel sam sprovodi `required_by_profile` (npr. `hotel.fiscal_rs` za pravno lice i preduzetnika). Upozorenje
    u Admin Panelu kad pretplata nema takav modul još ne postoji; to je otvoren zahtev ispod.
 
@@ -343,6 +346,45 @@ smisla uključivati dok ne dobiju kod):
 | Hotel | do 100 soba | Mali + rates_advanced + maintenance + b2b + pos_link + guest_portal + messaging |
 | Pro | bez ograničenja | Hotel + door_locks + kasniji moduli |
 | Custom | po dogovoru | proizvoljno |
+
+`hotel.eturista` je dodatak (vidi ispod), pa ga nijedan paket iz tabele ne nosi sam; dodaje se paketu kad ga hotel
+plati.
+
+### Odluke vlasnika od 27.12.2026: e-Turista, prvi plan, prvi hotel
+
+**e-Turista je dodatak.** `hotel.eturista` je u manifestu `core: false`, `remote_toggle: true`, bez zavisnosti.
+Jezgro su samo `hotel.core` i `hotel.folio`. Hotel plaća e-Turistu samo ako mu treba.
+
+| Modul | Akcije | Šta bez njega |
+|---|---|---|
+| `hotel.eturista` | `eturista.*` (kad modul dobije kod, plan `docs/superpowers/plans/2026-12-23-recepcija-gap.md`, Task 9) | rute `/eturista/*` 403 `module_not_licensed`; prijava gostiju ostaje `not_required`. Danas modul nema rutu, pa njegovo odsustvo ništa ne zatvara |
+
+Manifest je zato podignut na `0.1.1` (28.12.2026), a sa njim i verzija `apps/hotel-api` i `apps/hotel-web`
+(`publish-release.mjs` traži da manifest i `apps/hotel-api/package.json` imaju istu verziju, a `version.spec.ts`
+da `hotel-web` ima istu kao `hotel-api`). Razlog: staging centar ima objavljen `0.1.0` sa `hotel.eturista` kao
+`core: true`; ponovna objava istog broja bi vratila `409 manifest_version_exists` (skripta izlazi sa 0), a centar
+bi i dalje sam dodavao e-Turistu svakoj licenci. `0.1.1` se objavljuje na staging (vlasnik, `publish-manifest.mjs`);
+u produkciju ide tek uz posebno odobrenje vlasnika. Posle objave na stagingu, licenca bez `hotel.eturista` u planu
+ga više ne nosi (provera `GET /licence`).
+
+**Prvi plan: „Sve uključeno“.** Jedan plan sa svih 18 modula iz manifesta (jezgro i svi dodaci, i oni bez koda),
+ograničen samo brojem soba:
+
+- limit `rooms` sa brojem soba hotela;
+- `users` i `gallery_storage_gb` moraju biti u planu kao **bez ograničenja** (`null`), jer hotel ključ koji
+  licenca ne nosi tumači kao zabranu (`assertLimit`): bez `users` je `POST /users` 403 `limit_exceeded`, bez
+  `gallery_storage_gb` svaki upload. `website_languages` treba isto (`null`): bez ključa sajt ima samo srpski.
+  Ugovor i dalje podržava brojčani limit `users` za kasnije planove. `devices`, `lock_encoders`, `owners` i
+  `installations` hotel danas ne proverava.
+- Otvoreno (zahtev za Admin Panel, ne implementira se ovde): da li UI Admin Panela može da zada limit bez
+  ograničenja (`null`). Ako ne može, upisuje se dovoljno velik broj, a to treba potvrditi na stagingu
+  (`GET /licence/details`, `limit: null`).
+
+**Prvi hotel radi na NAS-u, bez huba.** Hotel-api, recepcija, baza i Redis rade iz compose-a instalacije na NAS-u
+hotela; hub (javni sajt, online rezervacije, portal za goste, link za karticu) se ne podiže. Dodaci huba
+(`hotel.booking_engine`, `hotel.website`, `hotel.guest_portal`, `hotel.card_payments`) su u planu „Sve uključeno“,
+ali bez huba ne služe ništa javno; podešavanja u recepciji rade. Zato za prvi hotel ne trebaju `hosted_service`
+token, `HUB_*` promenljive ni kopija baze huba (vidi `docs/produkcija-licenca.md`).
 
 ## Šta mora da radi na Admin Panelu (faza 3)
 
@@ -468,7 +510,7 @@ prolazi nijednu licenciranu rutu (isti `LicenceGuard`). Admin Panelu ne treba ni
 
 Faza 1b nije tražila ništa od Admin Panela. Nove akcije (gosti, prijava i odjava, folio, poslovni dan, pravni
 profil, poruke) stoje na modulima `hotel.core` i `hotel.folio`, koji su oba već u manifestu kao core moduli
-(`product/manifest.json` ostaje `0.1.0`, nova verzija se ne objavljuje). Spec 4.1 vodi `hotel.folio` kao jezgro,
+(`product/manifest.json` tada nije menjan, ostao je `0.1.0`). Spec 4.1 vodi `hotel.folio` kao jezgro,
 pa plan iz koraka 4 ostaje kakav jeste. Da licenca staging instalacije zaista nosi `hotel.folio` vidi se na
 `GET /licence` (to proverava korak 3 skripte `smoke-1b` iz Taska 14); ako ga ne nosi, to je zahtev za Admin Panel i upisuje
 se ovde. Test `manifest.spec.ts` drži da akcije faze 1b (`ACTIONS_1B`) ne mogu da završe na modulu van `hotel.core` i
@@ -482,7 +524,7 @@ samo uz odobrenje korisnika). Ugovor: `docs/contracts/pos-link.md`.
 ### Faza 2: moduli u planu staging instalacije
 
 Faza 2 dodaje rute na četiri dodatna modula. Svi su već u `product/manifest.json` kao dodaci (`core: false`), pa
-**manifest ostaje `0.1.0` i ne objavljuje se ponovo** (`manifest.spec.ts` drži verziju `0.1.0` i da su modul
+**faza 2 nije menjala manifest** (tada `0.1.0`, od 28.12.2026 `0.1.1`; `manifest.spec.ts` drži verziju i da su modul
 `hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b` i `hotel.pos_link` dodaci):
 
 | Modul | Akcije | Šta bez njega |
@@ -495,9 +537,10 @@ Faza 2 dodaje rute na četiri dodatna modula. Svi su već u `product/manifest.js
 Test `manifest.spec.ts` drži da akcije sa tim prefiksima (`hk.`/`cleaner.`, `maint.`, `company.`/`invoice.`/`sef.`,
 `pos.`) stoje samo na svom modulu.
 
-Core module (`hotel.core`, `hotel.folio`, `hotel.eturista`, `core: true` u manifestu) centar sam dodaje u svaku
+Core module (`hotel.core`, `hotel.folio`, `core: true` u manifestu) centar sam dodaje u svaku
 licencu: efektivni moduli su (plan ∪ dodatni ∪ core) minus uklonjeni, a uklanjanje core modula je greška
-`core_module_removed`. Plan zato ne mora da ih navodi.
+`core_module_removed`. Plan zato ne mora da ih navodi. `hotel.eturista` je od 27.12.2026 dodatak i plan ga mora
+navesti.
 
 Plan staging instalacije iz koraka 4 mora da nosi sva četiri modula (core moduli se dodaju sami), inače se faza 2
 na stagingu ne vidi. Provera: `GET /licence` mora da navede `hotel.housekeeping`, `hotel.maintenance`, `hotel.b2b` i
@@ -749,7 +792,7 @@ svaki tenant drži samo poslednje provereno stanje (do `grace_until`), a `/healt
 
 ### Faza 3: moduli i limiti u planu staging instalacije
 
-Sve je već u `product/manifest.json` (dodaci, `core: false`), pa **manifest ostaje `0.1.0`** i ne objavljuje se ponovo
+Sve je već u `product/manifest.json` (dodaci, `core: false`), pa **faza 3 nije menjala manifest** (tada `0.1.0`)
 (`manifest.spec.ts` drži verziju i tačan spisak 13 akcija faze 3). Plan staging instalacije mora da nosi:
 
 | Modul ili limit | Akcije | Šta bez njega |
@@ -768,7 +811,7 @@ klijenta preko `licenses/check`, pa ista izmena plana važi i za hub (keš do 5 
 ### Faza 4i: modul `hotel.channels` (iCal)
 
 Modul `hotel.channels` već postoji u `product/manifest.json` kao dodatak (`core: false`, zavisi od `hotel.core`), pa
-**manifest ostaje `0.1.0`** i ne objavljuje se ponovo. Akcije `ical.view`, `ical.manage`, `ical.refresh` (i `ical.convert`
+**faza 4i nije menjala manifest** (tada `0.1.0`). Akcije `ical.view`, `ical.manage`, `ical.refresh` (i `ical.convert`
 sa Taskom 6) stoje samo na tom modulu; `manifest.spec.ts` to drži. Plan staging instalacije mora da nosi `hotel.channels`,
 inače su rute `/ical/*` 403 `module_not_licensed`, a posao povlačenja ne radi. Provera: `GET /licence` mora da navede
 `hotel.channels`; ako fali, vlasnik ga dodaje planu u Admin Panel UI (bez izmene koda), pa licenca stiže sledećim
@@ -779,7 +822,7 @@ za Admin Panel. Detalji: `docs/contracts/ical.md`.
 
 ### Izveštaji
 
-Izveštaji (`/reports/*`) koriste samo `hotel.core` (popunjenost) i `hotel.folio` (prihod, noćenja i taksa, dnevni izveštaj) i nemaju novi modul ni novi zahtev prema Admin Panelu; manifest ostaje `0.1.0`. Akcije `report.occupancy`, `report.revenue` i `report.tax` su samo za čitanje i rade u sigurnom režimu. Pitanje posebnog modula `hotel.reports` ostaje otvoreno do go-live (odluka vlasnika); dodavanje bi bio zaseban zadatak u Admin Panel repou.
+Izveštaji (`/reports/*`) koriste samo `hotel.core` (popunjenost) i `hotel.folio` (prihod, noćenja i taksa, dnevni izveštaj) i nemaju novi modul ni novi zahtev prema Admin Panelu; manifest zbog njih nije menjan. Akcije `report.occupancy`, `report.revenue` i `report.tax` su samo za čitanje i rade u sigurnom režimu. Pitanje posebnog modula `hotel.reports` ostaje otvoreno do go-live (odluka vlasnika); dodavanje bi bio zaseban zadatak u Admin Panel repou.
 
 ### Recepcija
 

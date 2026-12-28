@@ -44,6 +44,7 @@ function board(over: Record<string, unknown> = {}) {
       stay('203', R5, 'R-2026-000007', 'Nikola Nikolić', { status: 'in_house', departure: '2026-11-10' }),
     ],
     truncated: false,
+    arrivalsHidden: null,
     ...over,
   };
 }

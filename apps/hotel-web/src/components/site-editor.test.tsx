@@ -161,4 +161,18 @@ describe('SiteEditor', () => {
     expect(screen.getByRole('radio', { name: /Atelier/ })).toBeDisabled();
     expect(writes(calls)).toEqual([]);
   });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to site.edit. The reason is
+  // the licence banner of the app shell (REVOKED_TEXT); the editor has no hint of its own, as in safe mode.
+  // Mutation: useReadOnly from the mode alone (mode !== 'full'): the block and theme controls stay enabled.
+  it('revoked but still VALID: a manager gets the controls disabled', async () => {
+    const calls = setup({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.website'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    render(<SiteEditor />);
+    await screen.findByTitle('Pregled sajta');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sakrij: Naslovni deo: Dobro došli' })).toBeDisabled());
+    expect(screen.getByRole('radio', { name: /Atelier/ })).toBeDisabled();
+    expect(writes(calls)).toEqual([]);
+  });
 });
