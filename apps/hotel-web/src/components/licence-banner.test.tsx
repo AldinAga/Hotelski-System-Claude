@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
 import { dayInZone } from '@/lib/format';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
-import { DISMISS_KEY, HARD_LOCK_TEXT, LicenceBanner, REFRESH_MS, RENEW, REVOKED_HARD_LOCK_TEXT, REVOKED_TEXT, SAFE_MODE_TEXT, SUSPENDED_HARD_LOCK_TEXT, SUSPENDED_TEXT, TELL } from './licence-banner';
+import { DISMISS_KEY, HARD_LOCK_TEXT, LicenceBanner, type LicenceSnapshot, trialText, REFRESH_MS, RENEW, REVOKED_HARD_LOCK_TEXT, REVOKED_TEXT, SAFE_MODE_TEXT, SUSPENDED_HARD_LOCK_TEXT, SUSPENDED_TEXT, TELL } from './licence-banner';
 
 const BASE = { activated: true, modules: ['hotel.core'], limits: {} };
 // 10:00 UTC is 11:00 in the property's zone (Europe/Belgrade, winter).
@@ -470,5 +470,65 @@ describe('LicenceBanner', () => {
       await act(() => new Promise<void>((r) => setTimeout(r, 20)));
       expect(licenceCalls(calls)).toBe(1);
     });
+  });
+});
+
+describe('trial mark', () => {
+  const NOW = new Date('2026-12-28T10:00:00Z');
+  const trial = (extra: object): LicenceSnapshot => ({ ...BASE, state: 'VALID', subscriptionStatus: 'trial', ...extra }) as LicenceSnapshot;
+
+  // Mutation: use the generic "za N dana" for every N (drop the 'dan' singular rule) -> "21 dana" and this fails.
+  it.each([
+    [30, 'Probna verzija, ističe za 30 dana.'],
+    [21, 'Probna verzija, ističe za 21 dan.'],
+    [11, 'Probna verzija, ističe za 11 dana.'],
+    [3, 'Probna verzija, ističe za 3 dana.'],
+  ])('VALID with %i days left', (daysLeft, text) => {
+    expect(trialText(trial({ daysLeft, validUntil: '2027-01-30T10:00:00Z' }), NOW)).toBe(text);
+  });
+
+  // Mutation: drop the same-day check in whenText -> the last hours read "sutra" and this fails.
+  it('VALID one day left says tomorrow, the same property day says today', () => {
+    expect(trialText(trial({ daysLeft: 1, validUntil: '2026-12-29T09:00:00Z' }), NOW)).toBe('Probna verzija, ističe sutra.');
+    expect(trialText(trial({ daysLeft: 1, validUntil: '2026-12-28T20:00:00Z' }), NOW)).toBe('Probna verzija, ističe danas.');
+  });
+
+  // Mutation: return null for GRACE -> the owner sees nothing after the trial ran out and this fails.
+  it('GRACE counts the days to graceUntil', () => {
+    expect(trialText(trial({ state: 'GRACE', graceUntil: '2027-01-02T10:00:00Z' }), NOW)).toBe(
+      'Probna verzija je istekla, odlaganje ističe za 5 dana.',
+    );
+  });
+
+  // Mutation: let EXPIRED fall into default -> no mark and this fails.
+  it('EXPIRED says the trial is over', () => {
+    expect(trialText(trial({ state: 'EXPIRED' }), NOW)).toBe('Probna verzija je istekla.');
+  });
+
+  // Mutation: drop the subscriptionStatus === 'trial' check -> every paid licence gets a trial mark and this fails.
+  it.each(['active', 'suspended', 'cancelled', 'revoked', null])('no mark for subscriptionStatus %s', (subscriptionStatus) => {
+    expect(trialText(trial({ subscriptionStatus, daysLeft: 30, validUntil: '2027-01-30T10:00:00Z' }), NOW)).toBeNull();
+  });
+
+  // Mutation: render the mark only on the licence screen / not in LicenceBanner -> this fails; a second GET /licence fails the count.
+  it('the shell banner shows the mark as a polite status from the one GET /licence', async () => {
+    const calls = mockFetch({
+      'GET /api/licence': { body: trial({ daysLeft: 30, validUntil: '2027-01-30T10:00:00Z', expiryWarning: null }) },
+      'GET /api/auth/me': { body: { role: 'owner' } },
+    });
+    render(<LicenceBanner />);
+    const mark = await screen.findByRole('status');
+    expect(mark).toHaveTextContent('Probna verzija, ističe za 30 dana.');
+    expect(licenceCalls(calls)).toBe(1);
+  });
+
+  it('an active licence with the same data shows no banner at all', async () => {
+    mockFetch({
+      'GET /api/licence': { body: trial({ subscriptionStatus: 'active', daysLeft: 30, validUntil: '2027-01-30T10:00:00Z', expiryWarning: null }) },
+      'GET /api/auth/me': { body: { role: 'owner' } },
+    });
+    const { container } = render(<LicenceBanner />);
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(container).toBeEmptyDOMElement();
   });
 });
