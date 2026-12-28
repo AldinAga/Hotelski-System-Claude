@@ -157,6 +157,8 @@ export const MESSAGES: Record<string, string> = {
   cannot_reverse_correction: 'Storno stavka se ne može stornirati.',
   line_already_reversed: 'Stavka je već stornirana.',
   refund_exceeds_credit: 'Povraćaj ne može biti veći od preplate na foliju ({creditMinor}).',
+  refund_exceeds_real_credit:
+    'Prava preplata je manja ({creditMinor}). Vratite najviše toliko: probni deo preplate (obuka) se ne isplaćuje kao pravi novac.',
   cannot_void_reversal: 'Storno plaćanja se ne može stornirati.',
   payment_already_voided: 'Plaćanje je već stornirano.',
 

@@ -88,7 +88,7 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     expect((await pay(s.stayId, 'pay-refund-001', { amountMinor: 3_000_000 })).body.receiptKind).toBe('training');
     const refund = (key: string, amountMinor: number) =>
       fd.post(`/stays/${s.stayId}/folio/refunds`, { method: 'cash', amountMinor, reason: 'preplata', key }, fd.manager);
-    // Mutation: insert the refund without refundKind (NULL) -> it is real, closes training mode and the checks below fail.
+    // Mutation: insert the refund with receiptKind NULL -> it is real, closes training mode and the checks below fail.
     const trainingRefund = await refund('ref-train-001', 500_000);
     expect([trainingRefund.status, trainingRefund.body.receiptKind]).toEqual([201, 'training']);
     expect((await setMode(false, fd.owner)).status).toBe(200);
@@ -97,7 +97,7 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     // Training mode off, then real money: its refund is real.
     expect((await setMode(false, fd.owner)).status).toBe(200);
     expect((await pay(s.stayId, 'pay-refund-002', { amountMinor: 2_000_000 })).body.receiptKind).toBeNull();
-    // Mutation: make refundKind always 'training' -> this refund is training and this fails.
+    // Mutation: make the refund's receiptKind in FolioService.refund always 'training' -> this refund is training and this fails.
     const realRefund = await refund('ref-real-0001', 300_000);
     expect([realRefund.status, realRefund.body.receiptKind]).toEqual([201, null]);
 
@@ -105,6 +105,33 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     const close = await fd.post('/business-day/close', { day: '2026-11-02' }, fd.manager);
     expect(close.body.report.paymentsByMethodMinor).toEqual({ cash: 1_700_000 });
     expect(close.body.report.trainingPaymentsByMethod).toEqual({ cash: { count: 2, amountMinor: 2_500_000 } });
+  });
+
+  it('a real refund stops at the real credit: the training part of a credit is never paid out as real money', async () => {
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    const s = await inHouse();
+    expect((await pay(s.stayId, 'pay-rcap-0001', { amountMinor: 10_000 })).body.receiptKind).toBe('training');
+    expect((await setMode(false, fd.owner)).status).toBe(200);
+    expect((await pay(s.stayId, 'pay-rcap-0002', { amountMinor: 1 })).body.receiptKind).toBeNull();
+    const refund = (key: string, amountMinor: number) =>
+      fd.post(`/stays/${s.stayId}/folio/refunds`, { method: 'cash', amountMinor, reason: 'preplata', key }, fd.manager);
+    const payments = () => fd.sql<{ amount_minor: string; receipt_kind: string | null }>('SELECT amount_minor::text, receipt_kind FROM payment ORDER BY created_at, id');
+    const before = await payments();
+
+    // The total credit is 10_001, the real credit 1.
+    // Mutation: drop the realCreditMinor cap in FolioService.refund -> 201, a real refund of 10_001 and this fails.
+    const tooMuch = await refund('ref-rcap-0001', 10_001);
+    expect([tooMuch.status, tooMuch.body.code, tooMuch.body.details]).toEqual([422, 'refund_exceeds_real_credit', { creditMinor: 1 }]);
+    expect(await payments()).toEqual(before);
+    expect(await fd.sql(`SELECT 1 FROM audit_log WHERE action = 'folio.refund'`)).toEqual([]);
+
+    const real = await refund('ref-rcap-0002', 1);
+    expect([real.status, real.body.amountMinor, real.body.receiptKind]).toEqual([201, -1, null]);
+    // No real credit left: the rest is training money and goes back as a training refund, up to the credit.
+    // Mutation: refuse every refund once the folio has training money -> 422 and this fails.
+    const training = await refund('ref-rcap-0003', 10_000);
+    expect([training.status, training.body.amountMinor, training.body.receiptKind]).toEqual([201, -10_000, 'training']);
+    expect((await fd.get(`/stays/${s.stayId}/folio`)).body.balanceMinor).toBe(0);
   });
 
   it('the first real payment (one taken outside training mode) closes training mode for good', async () => {

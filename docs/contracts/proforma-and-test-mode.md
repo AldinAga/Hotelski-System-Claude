@@ -109,8 +109,11 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
 - Svako plaćanje na recepciji (`POST /stays/:id/folio/payments`) dok je test režim uključen je probno, i bez
   izabranog `receiptKind` (i kroz automatizacioni ključ).
 - Povraćaj (`POST /stays/:id/folio/refunds`) nosi vrstu novca koji vraća: probni je kad folio bez probnih uplata
-  (i njihovih storna i povraćaja) nema preplatu, inače je pravi. Povraćaj iz preplate koja meša pravi i probni
-  novac računa se kao pravi u celini (redak slučaj; tada ga podeliti na dva povraćaja). Probni povraćaj je u
+  (i njihovih storna i povraćaja) nema preplatu, inače je pravi. Pravi povraćaj je ograničen pravom preplatom
+  (prave uplate i njihovi povraćaji i storna minus prave stavke): veći je 422 `refund_exceeds_real_credit`,
+  `details.creditMinor` = prava preplata, i ništa se ne upisuje, jer bi se probni novac isplatio kao pravi (npr. probna
+  uplata 10000, test režim ugašen, prava uplata 1: povraćaj 10001 je 422, povraćaj 1 je pravi, posle njega povraćaj
+  10000 je probni). Probni povraćaj je ograničen ukupnom preplatom (`refund_exceeds_credit`, kao i do sada), je u
   odvojenom bloku, ne ulazi u zbir i ne gasi test režim.
 - Storno (`POST /payments/:id/void`) nasleđuje `receipt_kind` plaćanja koje poništava.
 - Link za plaćanje karticom je pravi novac i ne ide uz test režim: pravljenje linka dok je test režim uključen je
@@ -147,7 +150,7 @@ režim uključen je probna i nikad ne ulazi u pravi promet.
   - pravi deo je 0, probni nije: 409 `training_balance_open`, `details.trainingBalanceMinor` (probna uplata ostala kao
     kredit). Izlaz: storno probne uplate (vlasnik ili menadžer) ili storno probne stavke.
 
-  Povraćaj računa pravu preplatu kao prave uplate minus prave stavke.
+  Povraćaj računa pravu preplatu kao prave uplate minus prave stavke, i pravi povraćaj ne sme biti veći od nje (gore).
 - **Izveštaj zatvaranja dana**: `roomRevenueMinor` i `chargesByKindMinor` sadrže samo prave stavke. Probne stavke
   dana (sa svojim stornima) su u polju `trainingChargesByKind`, blok „Probna zaduženja (obuka, ne ulaze u zbir)":
   po vrsti broj redova i zbir, npr. `{ "accommodation": { "count": 1, "amountMinor": 1000000 } }`. Polje postoji samo
