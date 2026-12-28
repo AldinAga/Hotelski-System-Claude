@@ -106,6 +106,15 @@ export class ReservationsController {
     return this.reservations.setCompany(id, b.companyId, b.version, actor);
   }
 
+  // Closed to keys like the company: the note is free text the front desk writes.
+  @Post(':id/note')
+  @HttpCode(200)
+  @LicensedAction('hotel.core', 'reservation.update')
+  setNote(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<ReservationView> {
+    const b = asBody(body);
+    return this.reservations.setNote(id, b.note, b.version, actor);
+  }
+
   // A key may not cancel a reservation with money on it ("MCP ne sme da dira novac"): the service answers 409.
   @Post(':id/cancel')
   @AllowApiKey()

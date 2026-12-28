@@ -1614,6 +1614,12 @@ body.modal-open {
   font-weight: 700;
 }
 
+/* A free-text note keeps the line breaks it was typed with (reservation screen and its printed confirmation). */
+.pre-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .doc-label {
   display: inline-block;
   min-width: 6.5em;

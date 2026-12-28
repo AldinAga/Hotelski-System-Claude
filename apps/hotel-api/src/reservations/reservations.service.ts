@@ -836,6 +836,45 @@ export class ReservationsService {
     });
   }
 
+  // ---- note ----
+
+  /**
+   * Replaces (or clears, with null or blank) the note of a live reservation, the rules of the note at booking (2000
+   * characters, trimmed). The audit row keeps only the lengths: the note is free text and may name a guest.
+   */
+  async setNote(id: string, noteRaw: unknown, expectedVersion: unknown, actor: Actor): Promise<ReservationView> {
+    if (!isUuid(id)) throw reservationNotFound();
+    if (noteRaw === undefined) throw validationFailed('note');
+    const note = textOf({ note: noteRaw }, 'note', 'note', 2000) ?? null;
+    const version = versionOf(expectedVersion);
+    const propertyId = await this.property.id();
+
+    await this.db.transaction(async (tx) => {
+      const r = await this.lockReservation(tx, propertyId, id);
+      if (r.version !== version) throw versionConflict(r.version);
+      if (r.status !== 'requested' && r.status !== 'confirmed') {
+        throw new DomainError('reservation_not_editable', 'Rezervacija se ne može menjati u ovom stanju.', 409, { status: r.status });
+      }
+      const { rows: old } = await tx.execute<{ note: string | null }>(
+        sql`SELECT note FROM reservation WHERE id = ${id} AND property_id = ${propertyId}`,
+      );
+      const next = r.version + 1;
+      await tx.execute(sql`
+        UPDATE reservation SET note = ${note}, version = ${next}
+         WHERE id = ${id} AND property_id = ${propertyId}`);
+      await this.audit.record(tx, {
+        propertyId,
+        actorUserId: actor.id,
+        action: 'reservation.set_note',
+        entity: 'reservation',
+        entityId: id,
+        before: { noteLength: old[0].note?.length ?? 0, version: r.version },
+        after: { noteLength: note?.length ?? 0, version: next },
+      });
+    });
+    return this.get(id);
+  }
+
   // ---- reading ----
 
   async list(query: { from?: unknown; to?: unknown; status?: unknown; q?: unknown }): Promise<ReservationSummary[]> {

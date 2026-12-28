@@ -181,7 +181,7 @@ izdaju trajan pristup ni fiskalni dokument, pa je njihovo otvaranje odluka kasni
 | DELETE | `/units/:unitId/blocks/:blockId` (brisanje, čeka opseg `sensitive`) |
 | POST | `/messages/:id/resend` |
 | POST | `/pos/charges`, `/pos/charges/:key/void` (javne; ključ je ipak zatvara) |
-| POST | `/reservations/quote` (samo računa cenu, ali je POST), `/reservations/:id/company` |
+| POST | `/reservations/quote` (samo računa cenu, ali je POST), `/reservations/:id/company`, `/reservations/:id/note` |
 | POST | `/stays/:id/move-unit`, `/stays/:id/change-dates`, `/stays/:id/check-in`, `/stays/:id/check-out` |
 | PUT, POST, DELETE | `/site/settings` (PUT), `/site/pages/:id` (DELETE), `/site/publish`, `/site/rollback` |
 
@@ -337,6 +337,7 @@ Namerno zatvoreno u ovom talasu (u nedoumici zatvoreno):
 - `DELETE /site/pages/:id`, `POST /site/publish`, `POST /site/rollback`: brisanje i objava javnog sajta;
 - galerija (`/gallery/*`): sirovi upload slike i javni sadržaj;
 - `POST /reservations/:id/company`: firma na rezervaciji vezana je za plaćanje na račun firme i fakturu;
+- `POST /reservations/:id/note`: napomenu piše recepcija; slobodan tekst ključ ne menja;
 - `POST /stays/:id/change-dates`, `/move-unit`: promena datuma menja noći i njihove cene, a premeštanje radi nad
   gostom u kući (`/assign-unit` je otvoren kasnije, vidi „Dodela sobe“);
 - `POST /guests` i gosti na boravku (`/stays/:id/guests…`): zadatak traži samo izmenu postojećeg gosta;
