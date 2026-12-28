@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, send } from '@/lib/api';
 import { formatDate, formatDay, formatRsd, nightsBetween, nightsLabel } from '@/lib/format';
-import { LICENCE_REFUSALS } from '@/lib/licence-texts';
+import { LICENCE_REFUSALS, licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import {
   RESERVATION_STATUS_LABELS,
@@ -39,14 +39,16 @@ const MOVABLE_RESERVATION = new Set(['requested', 'confirmed']);
 
 /** One reservation with the real stay dates (the calendar shows them clipped to its range). */
 export function ReservationDetail({ id }: { id: string }) {
-  const { mode: licence, lock } = useLicenceAccess();
+  const { mode: licence, lock, hardLock } = useLicenceAccess();
   const role = useRole();
   // The guests' e-Turista fields only with the module, like the menu entry (owner decision W1).
   const modules = useModules();
   const headingRef = useRef<HTMLHeadingElement>(null);
   // Counts the page reads that follow a check-in or check-out: after each, focus is put back if it was lost.
   const [refocus, setRefocus] = useState(0);
-  const readOnly = licence !== 'full';
+  // A revoked installation can still be VALID (mode full); the guard refuses every change here all the same. StayActions
+  // gets the mode and the lock as they are: check-out stays allowed under a lock.
+  const readOnly = licence !== 'full' || lock !== null;
   const [r, setR] = useState<Reservation | null>(null);
   const [businessDate, setBusinessDate] = useState<string | null>(null);
   // The calendar date and the lag of the business day behind it: a late day holds back check-in and costs a night at check-out.
@@ -192,6 +194,7 @@ export function ReservationDetail({ id }: { id: string }) {
             {r.note && <div>{r.note}</div>}
             <div className="muted">{`Napravljena ${formatDate(r.createdAt)}`}</div>
           </div>
+          {readOnly && <p className="muted">{`${licenceBlockedBy(licence, lock, hardLock)}: izmene rezervacije nisu moguće.`}</p>}
 
           <ReservationCompany reservation={r} readOnly={readOnly} onChanged={changed} />
 
@@ -232,7 +235,7 @@ export function ReservationDetail({ id }: { id: string }) {
                       onMove={(unitId) => void moveStay(s.id, unitId, s.unitId !== null, s.status === 'in_house')}
                     />
                   )}
-                  <StayDatesPanel stay={s} reservation={r} businessDate={businessDate} licence={licence} onChanged={changed} />
+                  <StayDatesPanel stay={s} reservation={r} businessDate={businessDate} licence={licence} lock={lock} onChanged={changed} />
                   <StayActions
                     stay={s}
                     reservation={r}
@@ -242,6 +245,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     role={role}
                     licence={licence}
                     lock={lock}
+                    hardLock={hardLock}
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />

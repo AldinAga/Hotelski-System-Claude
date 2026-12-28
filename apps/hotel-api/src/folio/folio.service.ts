@@ -11,8 +11,10 @@ import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { B2B_MODULE } from '../companies/companies.service';
 import { LegalProfileService } from '../legal/legal-profile.service';
+import { refusalFor } from '../licensing/licence.guard';
 import { LicenceService } from '../licensing/licence.service';
 import type { Actor } from '../reservations/reservations.service';
+import { fiscalAllowed, nonFiscalAllowed, PAYMENT_RECEIPT_KINDS, TrainingModeService, type PaymentReceiptKind } from './training-mode.service';
 
 // The folio of a stay (spec 5.5): its lines (charges, nights, corrections)
 // and its payments (payments, refunds, voids). Append-only: rows are never
@@ -49,6 +51,8 @@ export interface LineView {
   reversedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** Made in training mode (0045), or the correction of such a line: shown as PROBNO, never in the real turnover. */
+  training: boolean;
 }
 
 export interface PaymentView {
@@ -62,6 +66,8 @@ export interface PaymentView {
   voidedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** What the front desk chose at the payment (0043); null when nothing was chosen (refunds, voids, older payments). */
+  receiptKind: PaymentReceiptKind | null;
 }
 
 export interface FolioView {
@@ -150,7 +156,8 @@ export class PosChargeNotFound extends Error {
 /** 100.000.000,00 RSD. */
 export const MAX_AMOUNT_MINOR = 10_000_000_000;
 const CURRENCY = 'RSD';
-const CHARGE_KINDS = ['service', 'fee'] as const;
+// tourist_tax (owner decision 2026-12-27): the reception writes the tax onto the guest's folio by hand; nothing posts it.
+const CHARGE_KINDS = ['service', 'fee', 'tourist_tax'] as const;
 const PAY_METHODS = ['cash', 'card', 'transfer'] as const;
 // company_account (hotel.b2b) settles the folio to the reservation's company; a payment only, never a refund.
 const PAYMENT_METHODS = [...PAY_METHODS, 'company_account'] as const;
@@ -160,6 +167,17 @@ const stayNotFound = () => new DomainError('stay_not_found', 'Boravak ne postoji
 const lineNotFound = () => new DomainError('line_not_found', 'Stavka folija ne postoji.', 404);
 const paymentNotFound = () => new DomainError('payment_not_found', 'Plaćanje ne postoji.', 404);
 const folioClosed = () => new DomainError('folio_closed', 'Folio je zatvoren i ne prima nove stavke ni plaćanja.', 409);
+/**
+ * Outside training mode, real money taken now (a payment at the desk), a check-out and a real document wait until the
+ * folio's training charges are reversed (proforma-and-test-mode.md, "Mešovit folio"): otherwise real cash would settle
+ * charges that are in no turnover and no VAT.
+ */
+export const trainingChargesOpen = () =>
+  new DomainError(
+    'training_charges_open',
+    'Folio ima probna zaduženja (obuka) koja nisu stornirana. Stornirajte ih i, ako treba, zadužite pravi iznos, pa pokušajte ponovo.',
+    409,
+  );
 export const keyReused = () =>
   new DomainError('idempotency_key_reused', 'Ključ zahteva je već upotrebljen za drugi zahtev.', 409);
 
@@ -200,6 +218,7 @@ type LineRow = {
   reversed_by: string | null;
   reason: string | null;
   created_at: string | Date;
+  training: boolean;
 };
 
 type PaymentRow = {
@@ -212,6 +231,7 @@ type PaymentRow = {
   voided_by: string | null;
   reason: string | null;
   created_at: string | Date;
+  receipt_kind: PaymentReceiptKind | null;
 };
 
 function lineView(r: LineRow): LineView {
@@ -228,6 +248,7 @@ function lineView(r: LineRow): LineView {
     reversedBy: r.reversed_by,
     reason: r.reason,
     createdAt: new Date(r.created_at).toISOString(),
+    training: r.training,
   };
 }
 
@@ -242,6 +263,7 @@ function paymentView(r: PaymentRow): PaymentView {
     voidedBy: r.voided_by,
     reason: r.reason,
     createdAt: new Date(r.created_at).toISOString(),
+    receiptKind: r.receipt_kind,
   };
 }
 
@@ -258,6 +280,7 @@ export class FolioService {
     private readonly settings: SettingsService,
     private readonly legal: LegalProfileService,
     private readonly licence: LicenceService,
+    private readonly training: TrainingModeService,
   ) {}
 
   // ---- building blocks for check-in/out and the night audit (Tasks 5-6) ----
@@ -282,20 +305,52 @@ export class FolioService {
    * row locked (or in a read-only transaction, for display).
    */
   async balanceOf(tx: Tx, folioId: string): Promise<{ chargesMinor: number; paymentsMinor: number; balanceMinor: number }> {
-    const { rows } = await tx.execute<{ charges: string; payments: string }>(sql`
+    const { chargesMinor, paymentsMinor, balanceMinor } = await this.balancesOf(tx, folioId);
+    return { chargesMinor, paymentsMinor, balanceMinor };
+  }
+
+  /**
+   * balanceOf, plus the training part of the balance: training lines (0045, with their corrections) minus training
+   * payments (receipt_kind 'training', with their voids and refunds; the same rule as realCredit). The real part is
+   * balanceMinor - trainingBalanceMinor. Check-out needs both at 0, so training money never settles a real line nor real
+   * money a training one (proforma-and-test-mode.md, "Saldo").
+   */
+  async balancesOf(
+    tx: Tx,
+    folioId: string,
+  ): Promise<{ chargesMinor: number; paymentsMinor: number; balanceMinor: number; trainingBalanceMinor: number }> {
+    const { rows } = await tx.execute<{ charges: string; payments: string; training_charges: string; training_payments: string }>(sql`
       SELECT (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
                WHERE l.folio_id = f.id AND l.property_id = f.property_id)::text AS charges,
              (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
-               WHERE p.folio_id = f.id AND p.property_id = f.property_id)::text AS payments
+               WHERE p.folio_id = f.id AND p.property_id = f.property_id)::text AS payments,
+             (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
+               WHERE l.folio_id = f.id AND l.property_id = f.property_id AND l.training)::text AS training_charges,
+             (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
+                LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
+               WHERE p.folio_id = f.id AND p.property_id = f.property_id
+                 AND coalesce(p.receipt_kind, o.receipt_kind, '') = 'training')::text AS training_payments
         FROM folio f WHERE f.id = ${folioId}`);
     if (!rows[0]) throw new Error(`folio: ${folioId} not found`);
     const charges = fromMinor(minorFrom(rows[0].charges), CURRENCY);
     const payments = fromMinor(minorFrom(rows[0].payments), CURRENCY);
+    const training = subtract(fromMinor(minorFrom(rows[0].training_charges), CURRENCY), fromMinor(minorFrom(rows[0].training_payments), CURRENCY));
     return {
       chargesMinor: charges.amount_minor,
       paymentsMinor: payments.amount_minor,
       balanceMinor: subtract(charges, payments).amount_minor,
+      trainingBalanceMinor: training.amount_minor,
     };
+  }
+
+  /** Whether the folio has a training charge (0045) that no correction reverses; read under the caller's folio lock. */
+  async hasOpenTrainingCharges(tx: Tx, propertyId: string, folioId: string): Promise<boolean> {
+    const { rows } = await tx.execute(sql`
+      SELECT 1 FROM folio_line l
+       WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId} AND l.training AND l.kind <> 'correction'
+         AND NOT EXISTS (SELECT 1 FROM folio_line r WHERE r.property_id = l.property_id AND r.reverses_line_id = l.id)
+       LIMIT 1`);
+    return rows.length > 0;
   }
 
   /**
@@ -305,7 +360,9 @@ export class FolioService {
    * is priced 0 (amount_minor <> 0). A night without a stay_night row throws
    * NightWithoutPrice; a folio that is not the stay's open folio throws
    * FolioNotOpen (Ruling 31). Call under the shared business-day lock with the
-   * folio locked; `businessDate` is what lockOpen returned.
+   * folio locked; `businessDate` is what lockOpen returned. `training`: the property's training mode at posting time
+   * (TrainingModeService.statusIn, read once by the caller for all its nights); the night audit passes the mode at
+   * the close, so a night closed in training mode is a training night even if the guest arrived before.
    */
   async postNight(
     tx: Tx,
@@ -315,6 +372,7 @@ export class FolioService {
     night: string,
     businessDate: string,
     source: NightSource,
+    training: boolean,
   ): Promise<boolean> {
     const { rows } = await tx.execute<{ price_minor: string }>(sql`
       SELECT price_minor::text AS price_minor FROM stay_night
@@ -329,9 +387,9 @@ export class FolioService {
     // stay or a closed one gets no row, and the check below refuses it.
     const { rows: inserted } = await tx.execute(sql`
       INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date, night,
-                              source_type, source_id)
+                              source_type, source_id, training)
       SELECT f.property_id, f.id, 'accommodation', ${nightDescription(night)}, ${price}, ${accommodationVatBp}::int,
-             ${businessDate}::date, ${night}::date, ${source}, ${sourceId}
+             ${businessDate}::date, ${night}::date, ${source}, ${sourceId}, ${training}
         FROM folio f
        WHERE f.id = ${folioId} AND f.property_id = ${propertyId} AND f.stay_id = ${stay.id} AND f.status = 'open'
       ON CONFLICT (folio_id, night) WHERE kind = 'accommodation' DO NOTHING
@@ -378,7 +436,7 @@ export class FolioService {
 
   // ---- writing ----
 
-  /** A manual charge (service or fee) on a stay that is expected or in house. */
+  /** A manual charge (service, fee or tourist tax) on a stay that is expected or in house. */
   async charge(stayId: string, raw: unknown, actor: Actor): Promise<Written<LineView>> {
     const b = asBody(raw);
     const kind = requireOneOf(b, 'kind', CHARGE_KINDS);
@@ -387,6 +445,9 @@ export class FolioService {
     // Absent and null are the same: no rate. A rate must also be one of the settings' rates (checked in the transaction).
     const rawVat = b.vatRateBp ?? null;
     if (rawVat !== null && (typeof rawVat !== 'number' || !Number.isInteger(rawVat))) throw validationFailed('vatRateBp');
+    if (kind === 'tourist_tax' && rawVat !== null) {
+      throw validationFailed('vatRateBp', 'Boravišna taksa nema PDV: zaduženje takse ide bez PDV stope.');
+    }
     const vatRateBp = rawVat as number | null;
     const key = parseKey(b);
     if (!isUuid(stayId)) throw stayNotFound();
@@ -411,11 +472,13 @@ export class FolioService {
       if (vatRateBp !== null && !(await this.settings.read(tx, propertyId)).vatRatesBp.includes(vatRateBp)) {
         throw validationFailed('vatRateBp', 'PDV stopa nije među stopama u podešavanjima objekta.');
       }
+      // Not part of the request hash: a retry after the mode changed still answers the first line.
+      const { trainingMode: training } = await this.training.statusIn(tx, propertyId);
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, idempotency_key, request_hash, created_by)
+                                source_type, idempotency_key, request_hash, created_by, training)
         VALUES (${propertyId}, ${folio.id}, ${kind}, ${description}, ${amountMinor}, ${vatRateBp}::int, ${businessDate}::date,
-                'manual', ${key}, ${hash}, ${actor.id})
+                'manual', ${key}, ${hash}, ${actor.id}, ${training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -424,7 +487,7 @@ export class FolioService {
         action: 'folio.charge',
         entity: 'folio_line',
         entityId: id,
-        after: { folioId: folio.id, stayId, kind, description, amountMinor, vatRateBp, businessDate },
+        after: { folioId: folio.id, stayId, kind, description, amountMinor, vatRateBp, businessDate, ...(training ? { training } : {}) },
       });
       return { created: true, view: await this.line(tx, propertyId, id) };
     });
@@ -438,6 +501,9 @@ export class FolioService {
     if (!isUuid(lineId)) throw lineNotFound();
     const propertyId = await this.property.id();
     const hash = requestHash('folio.reverse', lineId, { reason });
+    // The route's action (folio.line.reverse) is open after expiry and under a lock, for the storno of a training line;
+    // a real line is still held to folio.correct, with the refusal the guard gave it before.
+    const realRefused = refusalFor(this.licence, { module: 'hotel.folio', action: 'folio.correct' });
 
     return this.write(async (tx) => {
       const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
@@ -447,10 +513,13 @@ export class FolioService {
         description: string;
         amount_minor: string;
         vat_rate_bp: number | null;
+        training: boolean;
       }>(sql`
-        SELECT folio_id, kind, description, amount_minor::text AS amount_minor, vat_rate_bp
+        SELECT folio_id, kind, description, amount_minor::text AS amount_minor, vat_rate_bp, training
           FROM folio_line WHERE id = ${lineId} AND property_id = ${propertyId}`);
       const original = lines[0];
+      // Before the 404 and the replay: a refused desk learns nothing about ids and gets no earlier result back.
+      if (realRefused && !original?.training) throw realRefused;
       if (!original) throw lineNotFound();
       const folio = await this.lockFolio(tx, propertyId, original.folio_id);
       const replayed = await this.replay(tx, propertyId, key, 'folio_line', hash);
@@ -463,11 +532,14 @@ export class FolioService {
         SELECT 1 FROM folio_line WHERE property_id = ${propertyId} AND reverses_line_id = ${lineId}`);
       if (reversed[0]) throw new DomainError('line_already_reversed', 'Stavka je već stornirana.', 409);
       const amountMinor = negate(fromMinor(minorFrom(original.amount_minor), CURRENCY)).amount_minor;
+      // A correction takes the mark of the line it reverses, whatever the mode now (as a void keeps its payment's kind):
+      // the storno of a training line never lands in the real turnover, nor the storno of a real line outside it.
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, reverses_line_id, reason, idempotency_key, request_hash, created_by)
+                                source_type, reverses_line_id, reason, idempotency_key, request_hash, created_by, training)
         VALUES (${propertyId}, ${folio.id}, 'correction', ${`Storno: ${original.description}`}, ${amountMinor},
-                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${lineId}, ${reason}, ${key}, ${hash}, ${actor.id})
+                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${lineId}, ${reason}, ${key}, ${hash}, ${actor.id},
+                ${original.training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -476,7 +548,7 @@ export class FolioService {
         action: 'folio.reverse',
         entity: 'folio_line',
         entityId: id,
-        after: { folioId: folio.id, reversesLineId: lineId, amountMinor, businessDate, reason },
+        after: { folioId: folio.id, reversesLineId: lineId, amountMinor, businessDate, reason, ...(original.training ? { training: true } : {}) },
       });
       return { created: true, view: await this.line(tx, propertyId, id) };
     });
@@ -488,6 +560,8 @@ export class FolioService {
     const method = requireOneOf(b, 'method', PAYMENT_METHODS);
     const amountMinor = amountOf(b);
     const reference = optionalText(b, 'reference', 100) ?? null;
+    // Optional (proforma-and-test-mode.md): absent keeps the payment as before, with no choice recorded.
+    const asked = b.receiptKind === undefined ? null : requireOneOf(b, 'receiptKind', PAYMENT_RECEIPT_KINDS);
     const key = parseKey(b);
     if (!isUuid(stayId)) throw stayNotFound();
     // folio.pay is in SAFE_MODE_ALLOWED: after expiry the guests in the house still settle, on the company's account too.
@@ -495,7 +569,8 @@ export class FolioService {
       throw new DomainError('module_not_licensed', 'Ovaj modul nije uključen u licencu.', 403);
     }
     const propertyId = await this.property.id();
-    const hash = requestHash('folio.pay', stayId, { method, amountMinor, reference });
+    // The choice joins the hash only when sent, so the keys of payments made without it hash as before.
+    const hash = requestHash('folio.pay', stayId, { method, amountMinor, reference, ...(asked ? { receiptKind: asked } : {}) });
 
     return this.write(async (tx) => {
       const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
@@ -514,6 +589,28 @@ export class FolioService {
       if (method === 'company_account' && companyId === null) {
         throw new DomainError('no_company', 'Rezervacija nema firmu; plaćanje na račun firme nije moguće.', 422);
       }
+      // In training mode a payment taken at the desk is a training payment, also without a choice (a card link is
+      // refused in training mode and posts through payFromHub, never here, so it stays real).
+      const mode = await this.training.statusIn(tx, propertyId);
+      // Real money may not settle training charges (refused before any receipt rule). A card link paid through the hub
+      // (payFromHub) is money already taken and is never refused; a training payment in training mode passes.
+      if (!mode.trainingMode && (await this.hasOpenTrainingCharges(tx, propertyId, folio.id))) throw trainingChargesOpen();
+      let receiptKind: PaymentReceiptKind | null = mode.trainingMode ? 'training' : null;
+      if (asked) {
+        if (asked === 'non_fiscal' && !nonFiscalAllowed(mode.trainingMode, mode.complianceMode)) {
+          throw new DomainError(
+            'non_fiscal_not_allowed',
+            'Nefiskalni račun pri naplati je dozvoljen objektu kome je fiskalni račun po izboru, a ostalima samo u test režimu.',
+            409,
+          );
+        }
+        if (asked === 'fiscal' && !fiscalAllowed(mode.trainingMode)) {
+          throw new DomainError('fiscal_device_missing', 'Fiskalni uređaj nije povezan, pa fiskalni račun ne može da se izda.', 409);
+        }
+        // In training mode every chosen receipt is a training one, so the property's first real payment, not a training
+        // non-fiscal one, closes training mode (TrainingModeService.statusIn). No fiscal provider is called either way.
+        receiptKind = mode.trainingMode ? 'training' : asked;
+      }
       const id = await this.insertPayment(tx, {
         propertyId,
         folioId: folio.id,
@@ -526,6 +623,7 @@ export class FolioService {
         key,
         hash,
         actor,
+        receiptKind,
       });
       await this.audit.record(tx, {
         propertyId,
@@ -533,7 +631,7 @@ export class FolioService {
         action: 'folio.pay',
         entity: 'payment',
         entityId: id,
-        after: { folioId: folio.id, stayId, method, amountMinor, reference, businessDate },
+        after: { folioId: folio.id, stayId, method, amountMinor, reference, businessDate, ...(receiptKind ? { receiptKind } : {}) },
       });
       return { created: true, view: await this.payment(tx, propertyId, id) };
     });
@@ -561,6 +659,18 @@ export class FolioService {
       if (amountMinor > creditMinor) {
         throw new DomainError('refund_exceeds_credit', 'Povraćaj ne može biti veći od preplate na foliju.', 422, { creditMinor });
       }
+      const realCreditMinor = await this.realCredit(tx, propertyId, folio.id);
+      // Out of a real credit the refund is real money, so it may not reach into the training part of the credit (that
+      // would pay training cash out as real). With no real credit it is a training refund, capped by the credit above.
+      if (realCreditMinor > 0 && amountMinor > realCreditMinor) {
+        throw new DomainError(
+          'refund_exceeds_real_credit',
+          'Povraćaj je veći od prave preplate; probni deo (obuka) se ne isplaćuje kao pravi novac.',
+          422,
+          { creditMinor: realCreditMinor },
+        );
+      }
+      const receiptKind: PaymentReceiptKind | null = realCreditMinor > 0 ? null : 'training';
       const refunded = negate(fromMinor(amountMinor, CURRENCY)).amount_minor;
       const id = await this.insertPayment(tx, {
         propertyId,
@@ -574,6 +684,7 @@ export class FolioService {
         key,
         hash,
         actor,
+        receiptKind,
       });
       await this.audit.record(tx, {
         propertyId,
@@ -581,10 +692,26 @@ export class FolioService {
         action: 'folio.refund',
         entity: 'payment',
         entityId: id,
-        after: { folioId: folio.id, stayId, method, amountMinor: refunded, businessDate, reason },
+        after: { folioId: folio.id, stayId, method, amountMinor: refunded, businessDate, reason, ...(receiptKind ? { receiptKind } : {}) },
       });
       return { created: true, view: await this.payment(tx, propertyId, id) };
     });
+  }
+
+  /**
+   * The folio's real credit: its real payments (and real refunds and voids) minus its real lines; training payments and
+   * their voids and refunds, and training lines with their corrections (0045), are left out. A refund returns the money
+   * it comes out of: real (NULL) while this is above 0, and then at most this much; 'training' otherwise.
+   */
+  private async realCredit(tx: Tx, propertyId: string, folioId: string): Promise<number> {
+    const { rows } = await tx.execute<{ real_credit: string }>(sql`
+      SELECT ((SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
+                 LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
+                WHERE p.property_id = ${propertyId} AND p.folio_id = ${folioId}
+                  AND coalesce(p.receipt_kind, o.receipt_kind, '') <> 'training')
+            - (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
+                WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId} AND NOT l.training))::text AS real_credit`);
+    return minorFrom(rows[0].real_credit);
   }
 
   /** A void: a payment of −amount, same method, that reverses `paymentId`. */
@@ -603,8 +730,9 @@ export class FolioService {
         method: string;
         amount_minor: string;
         reverses_payment_id: string | null;
+        receipt_kind: PaymentReceiptKind | null;
       }>(sql`
-        SELECT folio_id, method, amount_minor::text AS amount_minor, reverses_payment_id
+        SELECT folio_id, method, amount_minor::text AS amount_minor, reverses_payment_id, receipt_kind
           FROM payment WHERE id = ${paymentId} AND property_id = ${propertyId}`);
       const original = found[0];
       if (!original) throw paymentNotFound();
@@ -631,6 +759,8 @@ export class FolioService {
         key,
         hash,
         actor,
+        // A void is the same money going back: it keeps the kind of what it voids (a training refund's void stays training).
+        receiptKind: original.receipt_kind,
       });
       await this.audit.record(tx, {
         propertyId,
@@ -673,11 +803,13 @@ export class FolioService {
       if (!(await this.settings.read(tx, propertyId)).vatRatesBp.includes(vatRateBp)) {
         throw validationFailed('vatRateBp', 'PDV stopa nije među stopama u podešavanjima objekta.');
       }
+      // A POS bill posted while the hotel is in training mode is a training charge too (not part of the hash).
+      const { trainingMode: training } = await this.training.statusIn(tx, propertyId);
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, source_id, idempotency_key, request_hash)
+                                source_type, source_id, idempotency_key, request_hash, training)
         VALUES (${propertyId}, ${folio.id}, 'pos', ${description}, ${amountMinor}, ${vatRateBp}::int, ${businessDate}::date,
-                'pos', ${key}, ${key}, ${hash})
+                'pos', ${key}, ${key}, ${hash}, ${training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -686,7 +818,7 @@ export class FolioService {
         action: 'pos.charge',
         entity: 'folio_line',
         entityId: id,
-        after: { deviceId, folioId: folio.id, stayId, key, description, amountMinor, vatRateBp, businessDate },
+        after: { deviceId, folioId: folio.id, stayId, key, description, amountMinor, vatRateBp, businessDate, ...(training ? { training } : {}) },
       });
       return { created: true, view: { lineId: id } };
     });
@@ -709,8 +841,9 @@ export class FolioService {
         description: string;
         amount_minor: string;
         vat_rate_bp: number | null;
+        training: boolean;
       }>(sql`
-        SELECT id, folio_id, description, amount_minor::text AS amount_minor, vat_rate_bp
+        SELECT id, folio_id, description, amount_minor::text AS amount_minor, vat_rate_bp, training
           FROM folio_line WHERE property_id = ${propertyId} AND source_type = 'pos' AND source_id = ${key}`);
       const original = lines[0];
       if (!original) throw new PosChargeNotFound(key);
@@ -723,9 +856,9 @@ export class FolioService {
       const reason = 'Storno računa sa POS-a';
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, reverses_line_id, reason)
+                                source_type, reverses_line_id, reason, training)
         VALUES (${propertyId}, ${folio.id}, 'correction', ${`Storno: ${original.description}`}, ${amountMinor},
-                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${original.id}, ${reason})
+                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${original.id}, ${reason}, ${original.training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -854,13 +987,14 @@ export class FolioService {
       key: string;
       hash: string;
       actor: Actor;
+      receiptKind?: PaymentReceiptKind | null;
     },
   ): Promise<string> {
     const { rows } = await tx.execute<{ id: string }>(sql`
       INSERT INTO payment (property_id, folio_id, method, amount_minor, business_date, reference, reverses_payment_id,
-                           reason, idempotency_key, request_hash, created_by)
+                           reason, idempotency_key, request_hash, created_by, receipt_kind)
       VALUES (${p.propertyId}, ${p.folioId}, ${p.method}, ${p.amountMinor}, ${p.businessDate}::date, ${p.reference},
-              ${p.reversesPaymentId}::uuid, ${p.reason}, ${p.key}, ${p.hash}, ${p.actor.id})
+              ${p.reversesPaymentId}::uuid, ${p.reason}, ${p.key}, ${p.hash}, ${p.actor.id}, ${p.receiptKind ?? null})
       RETURNING id`);
     return rows[0].id;
   }
@@ -879,7 +1013,7 @@ export class FolioService {
     const { rows } = await tx.execute<LineRow>(sql`
       SELECT l.id, l.kind, l.description, l.amount_minor::text AS amount_minor, l.vat_rate_bp,
              l.business_date::text AS business_date, l.night::text AS night, l.source_type, l.reverses_line_id,
-             r.id AS reversed_by, l.reason, l.created_at
+             r.id AS reversed_by, l.reason, l.created_at, l.training
         FROM folio_line l
         LEFT JOIN folio_line r ON r.reverses_line_id = l.id AND r.property_id = l.property_id
        WHERE l.property_id = ${propertyId} AND ${where}
@@ -895,7 +1029,7 @@ export class FolioService {
   private async payments(tx: Tx, propertyId: string, where: SQL): Promise<PaymentView[]> {
     const { rows } = await tx.execute<PaymentRow>(sql`
       SELECT p.id, p.method, p.amount_minor::text AS amount_minor, p.business_date::text AS business_date, p.reference,
-             p.reverses_payment_id, v.id AS voided_by, p.reason, p.created_at
+             p.reverses_payment_id, v.id AS voided_by, p.reason, p.created_at, p.receipt_kind
         FROM payment p
         LEFT JOIN payment v ON v.reverses_payment_id = p.id AND v.property_id = p.property_id
        WHERE p.property_id = ${propertyId} AND ${where}

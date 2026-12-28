@@ -151,7 +151,22 @@ describe('Pravni profil: showing the profile', () => {
     await open();
     await vi.waitFor(() => expect(save()).toBeDisabled());
     expect(field('PIB')).toBeDisabled();
-    expect(screen.getByText('Licenca ne dozvoljava izmene. Pravni profil je samo za pregled.')).toBeInTheDocument();
+    expect(screen.getByText('Licenca je istekla: pravni profil je samo za pregled.')).toBeInTheDocument();
+  });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to legal_profile.manage.
+  // Mutation: locked from the mode alone (licence.mode !== 'full'): Sačuvaj stays enabled and the submit sends a PUT.
+  it('revoked but still VALID: every control is off, the page says why and a submit sends nothing', async () => {
+    const calls = setup(COMPANY, {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    await open();
+    await vi.waitFor(() => expect(save()).toBeDisabled());
+    expect(field('PIB')).toBeDisabled();
+    expect(screen.getByText('Instalacija je opozvana: pravni profil je samo za pregled.')).toBeInTheDocument();
+    fireEvent.submit(screen.getByRole('form', { name: 'Pravni profil objekta' }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(puts(calls)).toHaveLength(0);
   });
 
   it('in safe mode a submit that gets past the disabled controls still sends nothing', async () => {
@@ -393,6 +408,34 @@ describe('Pravni profil: saving', () => {
     });
     // The notice follows the saved profile.
     expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('a company is not offered fiscal receipts "po izboru"; a household is', async () => {
+    // Mutation: drop the filter on FISCAL_COMPLIANCE_MODES in page.tsx and the company sees the option.
+    setup(COMPANY);
+    await open();
+    const values = (sel: HTMLElement) => Array.from((sel as HTMLSelectElement).options).map((o) => o.value);
+    expect(values(field('Način fiskalizacije'))).toEqual(['', 'required', 'invoice_only', 'disabled']);
+  });
+
+  it('a household is offered every mode, "po izboru" included', async () => {
+    // Mutation: filter 'optional' out for every kind, or drop it from FISCAL_COMPLIANCE_MODES, and the list lacks it.
+    setup(PERSON);
+    await open();
+    const options = Array.from((field('Način fiskalizacije') as HTMLSelectElement).options).map((o) => o.value);
+    expect(options).toEqual(['', 'required', 'optional', 'invoice_only', 'disabled']);
+  });
+
+  it('a household picks fiscal receipts "po izboru" (owner decision E5): sent as optional and shown as saved', async () => {
+    // Mutation: drop the optional entry from FISCAL_COMPLIANCE_MODES and selectOptions finds no such option.
+    const calls = setup(PERSON, { 'PUT /api/legal-profile': { body: { ...PERSON, fiscalComplianceMode: 'optional' } } });
+    const user = userEvent.setup();
+    await open();
+    await user.selectOptions(field('Način fiskalizacije'), 'Fiskalni račun po izboru (domaća radinost)');
+    await user.click(save());
+    await screen.findByText('Pravni profil je sačuvan.');
+    expect((puts(calls)[0].body as Record<string, unknown>).fiscalComplianceMode).toBe('optional');
+    expect(field('Način fiskalizacije')).toHaveValue('optional');
   });
 
   it('a cleared optional field is sent as null, the category too', async () => {

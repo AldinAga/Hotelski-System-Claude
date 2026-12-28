@@ -113,9 +113,11 @@ class ProbeController {
 }
 
 describe('product manifest', () => {
-  it('the spec oracle itself was read: 3 core modules, 15 add-ons, 8 limits', () => {
-    expect(CORE_ROWS.map((r) => r.key)).toEqual(['hotel.core', 'hotel.folio', 'hotel.eturista']);
-    expect(ADDON_ROWS).toHaveLength(15);
+  it('the spec oracle itself was read: 2 core modules, 16 add-ons, 8 limits', () => {
+    // Mutation: leave the hotel.eturista row in spec 4.1 -> CORE_ROWS has 3 keys and ADDON_ROWS 15, both fail.
+    expect(CORE_ROWS.map((r) => r.key)).toEqual(['hotel.core', 'hotel.folio']);
+    expect(ADDON_ROWS).toHaveLength(16);
+    expect(ADDON_ROWS.find((r) => r.key === 'hotel.eturista')?.deps).toEqual([]);
     expect(ADDON_ROWS.find((r) => r.key === 'hotel.owners')?.deps).toEqual(['hotel.folio', 'hotel.rentals']);
     expect(SPEC_LIMITS).toEqual([
       'rooms',
@@ -129,10 +131,11 @@ describe('product manifest', () => {
     ]);
   });
 
-  it('has the Admin Panel shape: known fields, x.y.z version 0.1.0, safe_mode expiry, no metrics', () => {
+  it('has the Admin Panel shape: known fields, x.y.z version 0.1.1, safe_mode expiry, no metrics', () => {
     expect(Object.keys(manifest).sort()).toEqual([...TOP_FIELDS].sort());
     expect(manifest.version).toMatch(SEMVER);
-    expect(manifest.version).toBe('0.1.0');
+    // Mutation: leave product/manifest.json at 0.1.0 (the version staging already holds, with hotel.eturista as core) -> this fails.
+    expect(manifest.version).toBe('0.1.1');
     expect(manifest.expiry_modes).toEqual(['safe_mode']);
     expect(manifest.metric_types).toEqual([]);
     for (const m of manifest.modules) {
@@ -174,10 +177,9 @@ describe('product manifest', () => {
     ).toEqual([['a.x', 'a.y', 'a.x']]);
   });
 
-  it('core is exactly core, folio and eturista; a core module rests only on core modules', () => {
-    expect(manifest.modules.filter((m) => m.core).map((m) => m.key).sort()).toEqual(
-      ['hotel.core', 'hotel.eturista', 'hotel.folio'].sort(),
-    );
+  it('core is exactly core and folio (hotel.eturista is an add-on); a core module rests only on core modules', () => {
+    // Mutation: hotel.eturista back to core: true in the manifest -> the core list has 3 keys and this fails.
+    expect(manifest.modules.filter((m) => m.core).map((m) => m.key).sort()).toEqual(['hotel.core', 'hotel.folio'].sort());
     const core = new Set(manifest.modules.filter((m) => m.core).map((m) => m.key));
     for (const m of manifest.modules.filter((x) => x.core)) {
       expect([m.key, m.depends_on.filter((d) => !core.has(d))]).toEqual([m.key, []]);
@@ -345,15 +347,16 @@ describe('product manifest', () => {
     // Phase 1c (e-Turista, recepcija plan Task 9): prefix eturista. sits on hotel.eturista only; in safe mode the list,
     // the export and the check-out report work, the check-in does not. Whether hotel.eturista is core or an add-on is
     // pinned by the core test above (PR #128 makes it an add-on, core false, remote_toggle true), not here.
+    // eturista.export is its own action (28.12.2026) so that a suspension can keep the list and lock the export.
     // Mutation: put one route on hotel.core, rename an action, or add eturista.check_in to SAFE_MODE_ALLOWED and this fails.
-    const PHASE_1C_ACTIONS = ['eturista.check_in', 'eturista.check_out', 'eturista.view'];
+    const PHASE_1C_ACTIONS = ['eturista.check_in', 'eturista.check_out', 'eturista.export', 'eturista.view'];
 
-    it('phase 1c: the eturista. actions are exactly the plan list, only on hotel.eturista; safe mode has view and check_out', () => {
+    it('phase 1c: the eturista. actions are exactly the plan list, only on hotel.eturista; safe mode has view, export and check_out', () => {
       const mine = licensedActions(ta.app).filter((a) => a.action.startsWith('eturista.'));
       expect([...new Set(mine.map((a) => a.action))].sort()).toEqual(PHASE_1C_ACTIONS);
       expect([...new Set(mine.map((a) => a.module))]).toEqual(['hotel.eturista']);
       expect(manifest.modules.some((m) => m.key === 'hotel.eturista')).toBe(true);
-      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('eturista.')).sort()).toEqual(['eturista.check_out', 'eturista.view']);
+      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('eturista.')).sort()).toEqual(['eturista.check_out', 'eturista.export', 'eturista.view']);
     });
 
     // Phase 3 adds five read actions to safe mode (plan, Global Constraints), and three more list reads (hub status,

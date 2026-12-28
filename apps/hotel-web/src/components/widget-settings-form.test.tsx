@@ -50,4 +50,27 @@ describe('WidgetSettingsForm', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Adrese moraju počinjati sa https://');
   });
+
+  // PUT /settings/online and POST /settings/online/rotate-key are class B: refused after expiry and under a suspension or
+  // a revocation, while GET /settings/online stays readable after expiry. Under a lock the API refuses the read too; it is
+  // answered here so the form's own gate is checked.
+  // Mutation: drop readOnly from the buttons and run() -> every case fails; readOnly from the mode alone -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla'],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+  ])('%s: the settings are shown, Sačuvaj and Napravi novi ključ are off with the reason', async (_name, state, subscriptionStatus, why) => {
+    const calls = mockFetch({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.booking_engine'], limits: {}, state, subscriptionStatus } },
+      'GET /api/auth/me': { body: { role: 'owner' } },
+      'GET /api/settings/online': { body: SETTINGS },
+    });
+    render(<WidgetSettingsForm />);
+    expect(await screen.findByDisplayValue(SETTINGS.publicKey)).toBeInTheDocument();
+    expect(await screen.findByText(`${why}: online rezervacije su samo za pregled.`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sačuvaj' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Napravi novi ključ' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Napravi novi ključ' }));
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
+  });
 });

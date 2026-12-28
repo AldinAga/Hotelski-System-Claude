@@ -18,7 +18,8 @@ import {
 } from '@/lib/business';
 import { addDays, formatDate, formatDay, formatRsd } from '@/lib/format';
 import { messageFor } from '@/lib/messages';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { licenceBlockedBy } from '@/lib/licence-texts';
+import { useLicenceAccess } from '@/lib/use-read-only';
 
 /** The message of the automatic close that failed, in the words of the same code on a manual close. */
 function autoErrorText(e: NonNullable<BusinessDayView['lastAutoError']>): string {
@@ -27,7 +28,8 @@ function autoErrorText(e: NonNullable<BusinessDayView['lastAutoError']>): string
 }
 
 export default function BusinessDayPage() {
-  const licence = useLicenceMode();
+  // A suspension or revocation still closes the day (SUSPENDED_STILL_ALLOWED); hard_lock (mode none) does not.
+  const { mode: licence, lock, hardLock } = useLicenceAccess();
   const [view, setView] = useState<BusinessDayView | null>(null);
   // The last read of the open day failed: what `view` holds is old and must not be shown as the current day.
   const [stale, setStale] = useState(false);
@@ -242,6 +244,7 @@ export default function BusinessDayPage() {
 
           <div className="bday-close">
             {ahead && <p className="muted">{`Dan ${formatDay(view.day)} još nije počeo, pa ne može da se zatvori.`}</p>}
+            {hardLock && <p className="muted">{`${licenceBlockedBy(licence, lock, true)}: dan ne može da se zatvori.`}</p>}
             <button
               type="button"
               disabled={!canClose || busy}

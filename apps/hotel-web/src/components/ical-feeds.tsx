@@ -18,7 +18,7 @@ import {
 import { ICAL_MODULE, ICAL_ROLES, showsStale, type IcalCreated, type IcalFeed } from '@/lib/ical-types';
 import type { Unit } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { useReadOnly } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { IcalChannelGuide } from './ical-channel-guide';
 import { IcalExportLink } from './ical-export-link';
@@ -119,7 +119,7 @@ function FeedStatus({ feed }: { feed: IcalFeed }) {
 export function IcalFeeds() {
   const role = useRole();
   const modules = useModules();
-  const mode = useLicenceMode();
+  const readOnly = useReadOnly();
   const [feeds, setFeeds] = useState<IcalFeed[] | null>(null);
   const [units, setUnits] = useState<Unit[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -183,7 +183,7 @@ export function IcalFeeds() {
       <div className="head-row">
         <h2 id="ical-title">iCal feed-ovi</h2>
         {manage && (
-          <button type="button" disabled={mode !== 'full'} onClick={() => setDialog({ kind: 'create' })}>
+          <button type="button" disabled={readOnly} onClick={() => setDialog({ kind: 'create' })}>
             Dodaj feed
           </button>
         )}
@@ -220,7 +220,7 @@ export function IcalFeeds() {
                     type="button"
                     className="secondary"
                     aria-label={`Osveži sada: ${label(f)}`}
-                    disabled={!f.enabled || working !== null || mode !== 'full'}
+                    disabled={!f.enabled || working !== null || readOnly}
                     onClick={() => void refresh(f)}
                   >
                     Osveži sada
@@ -232,7 +232,7 @@ export function IcalFeeds() {
                       type="button"
                       className="secondary"
                       aria-label={`${f.enabled ? 'Pauziraj' : 'Nastavi'}: ${label(f)}`}
-                      disabled={mode !== 'full' || working !== null}
+                      disabled={readOnly || working !== null}
                       onClick={() => void togglePause(f)}
                     >
                       {f.enabled ? 'Pauziraj' : 'Nastavi'}
@@ -241,7 +241,7 @@ export function IcalFeeds() {
                       type="button"
                       className="secondary"
                       aria-label={`Promeni adresu: ${label(f)}`}
-                      disabled={mode !== 'full'}
+                      disabled={readOnly}
                       onClick={() => setDialog({ kind: 'address', feed: f })}
                     >
                       Promeni adresu
@@ -253,7 +253,7 @@ export function IcalFeeds() {
                     type="button"
                     className="danger"
                     aria-label={`Obriši: ${label(f)}`}
-                    disabled={mode !== 'full'}
+                    disabled={readOnly}
                     onClick={() => setDialog({ kind: 'delete', feed: f })}
                   >
                     Obriši

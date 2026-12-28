@@ -237,6 +237,19 @@ describe('FolioView: what is shown', () => {
     expect(within(reversal).getByText('Razlog: Pogrešna noć')).toBeInTheDocument();
   });
 
+  it('marks a training charge PROBNO and leaves a real one unmarked (0045)', async () => {
+    await open({
+      folio: {
+        lines: [line({ id: 'line-t', training: true }), line({ id: 'line-r', description: 'Smeštaj 3.11.2026', training: false })],
+      },
+    });
+    // Mutation: drop the l.training tag in LinesTable -> the mark is missing and this fails.
+    const marked = document.getElementById('line-line-t') as HTMLElement;
+    expect(within(marked).getByText('PROBNO - obuka, ne ulazi u promet')).toBeInTheDocument();
+    // Mutation: show the tag on every line -> the real line has it and this fails.
+    expect(within(document.getElementById('line-line-r') as HTMLElement).queryByText(/PROBNO/)).toBeNull();
+  });
+
   it('shows payments by method, with refunds, voids and references named', async () => {
     await open({
       folio: {
@@ -290,6 +303,62 @@ describe('FolioView: what is shown', () => {
   it('the page heading can take focus (the back-to-top button moves it there)', async () => {
     await open();
     expect(screen.getByRole('heading', { level: 1, name: 'Folio' })).toHaveAttribute('tabindex', '-1');
+  });
+});
+
+describe('FolioView: training mode (0043)', () => {
+  const TRAINING = { trainingMode: true, trainingAvailable: true, complianceMode: 'disabled', canChooseNonFiscal: false };
+
+  it('shows the training banner and the training receipt of a payment', async () => {
+    // Mutation: drop the training banner block in FolioView -> the note is missing and this fails.
+    await open({
+      folio: { payments: [payment({ receiptKind: 'training' })] },
+      extra: { 'GET /api/settings/training-mode': { body: TRAINING } },
+    });
+    expect(screen.getByText('TEST REŽIM - OBUKA, NE VAŽI. Naplate i dokumenti se označavaju kao obuka.')).toBeInTheDocument();
+    // Mutation: drop the receiptKind === 'training' tag in PaymentsTable -> this fails.
+    expect(screen.getByText('PROBNI RAČUN - NIJE PRAVI FISKALNI')).toBeInTheDocument();
+  });
+
+  it('in training mode the payment sends the chosen receipt kind; non_fiscal is offered only when allowed', async () => {
+    const { calls, user } = await open({
+      extra: {
+        'GET /api/settings/training-mode': { body: TRAINING },
+        [`POST /api/stays/${STAY}/folio/payments`]: { status: 201, body: PAYMENT_VIEW },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Naplati' }));
+    const d = dialog('Naplata');
+    const kind = within(d).getByLabelText('Vrsta računa');
+    // Mutation: always offer non_fiscal (drop canChooseNonFiscal) -> two options and this fails.
+    expect(within(kind).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['fiscal']);
+    await user.click(within(d).getByRole('button', { name: 'Naplati' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // Mutation: leave receiptKind out of the body -> this fails.
+    expect(postsTo(calls, `/stays/${STAY}/folio/payments`)[0].body).toEqual({
+      method: 'cash',
+      amountMinor: 2_000_000,
+      key: expect.stringMatching(KEY),
+      receiptKind: 'fiscal',
+    });
+  });
+
+  it('outside training mode an optional property chooses only non_fiscal: no fiscal device, no fiscal receipt (P1, P8)', async () => {
+    const OPTIONAL = { trainingMode: false, trainingAvailable: true, complianceMode: 'optional', canChooseNonFiscal: true };
+    const { calls, user } = await open({
+      extra: {
+        'GET /api/settings/training-mode': { body: OPTIONAL },
+        [`POST /api/stays/${STAY}/folio/payments`]: { status: 201, body: PAYMENT_VIEW },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Naplati' }));
+    const d = dialog('Naplata');
+    // Mutation: offer the choice only in training mode -> there is no field and this fails.
+    const kind = within(d).getByLabelText('Vrsta računa');
+    expect(within(kind).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['non_fiscal']);
+    await user.click(within(d).getByRole('button', { name: 'Naplati' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect((postsTo(calls, `/stays/${STAY}/folio/payments`)[0].body as { receiptKind: string }).receiptKind).toBe('non_fiscal');
   });
 });
 
@@ -476,7 +545,7 @@ describe('FolioView: Dodaj zaduženje', () => {
     const d = dialog('Dodaj zaduženje');
     expect(within(d).getByLabelText('Vrsta')).toHaveValue('service');
     // The rates are the folio's own, formatted as percentages.
-    expect(within(d).getAllByRole('option').map((o) => o.textContent)).toEqual(['Usluga', 'Naknada', 'Izaberite stopu', '10 %', '20 %']);
+    expect(within(d).getAllByRole('option').map((o) => o.textContent)).toEqual(['Usluga', 'Naknada', 'Boravišna taksa', 'Izaberite stopu', '10 %', '20 %']);
     await user.selectOptions(within(d).getByLabelText('Vrsta'), 'fee');
     await fill(user, d, { description: '  Parking  ', amount: '1.500,50' });
     await user.selectOptions(within(d).getByLabelText('PDV stopa'), '2000');
@@ -490,6 +559,26 @@ describe('FolioView: Dodaj zaduženje', () => {
       key: expect.stringMatching(KEY),
     });
     expect(screen.getByRole('status')).toHaveTextContent('Zaduženje je dodato.');
+  });
+
+  // Owner decision (2026-12-27): the reception writes the tourist tax onto the guest's folio by hand.
+  it('the tourist tax is a manual charge without VAT, even when the folio has rates', async () => {
+    // Mutation: drop the tourist_tax option, or keep the VAT field for it (withVat), and this fails.
+    const { calls, user } = await open({ extra: { [`POST /api/stays/${STAY}/folio/charges`]: { status: 201, body: CHARGE_VIEW } } });
+    await user.click(screen.getByRole('button', { name: 'Dodaj zaduženje' }));
+    const d = dialog('Dodaj zaduženje');
+    await user.selectOptions(within(d).getByLabelText('Vrsta'), 'tourist_tax');
+    expect(within(d).queryByLabelText('PDV stopa')).toBeNull();
+    expect(within(d).getByLabelText('Opis')).toHaveValue('Boravišna taksa');
+    await user.type(within(d).getByLabelText('Iznos (RSD)'), '300');
+    await user.click(within(d).getByRole('button', { name: 'Dodaj' }));
+    await waitFor(() => expect(postsTo(calls, `/stays/${STAY}/folio/charges`)).toHaveLength(1));
+    expect(postsTo(calls, `/stays/${STAY}/folio/charges`)[0].body).toMatchObject({
+      kind: 'tourist_tax',
+      description: 'Boravišna taksa',
+      amountMinor: 30000,
+      vatRateBp: null,
+    });
   });
 
   it('does not send a charge without a VAT rate when the folio has rates (F38)', async () => {
@@ -716,8 +805,11 @@ describe('FolioView: closed folio', () => {
     }
     expect(screen.queryByRole('button', { name: /^Storniraj/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Nefiskalni račun' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Predračun' })).toBeEnabled();
-    expect(screen.getByText('Folio je zatvoren: možete ga pregledati i izdati dokumente.')).toBeInTheDocument();
+    // Mutation: render Predračun for a closed folio again -> the button is there and this fails (owner P6).
+    expect(screen.queryByRole('button', { name: 'Predračun' })).toBeNull();
+    expect(
+      screen.getByText('Folio je zatvoren: možete ga pregledati i izdati nefiskalni račun. Predračun se izdaje samo za otvoren folio.'),
+    ).toBeInTheDocument();
   });
 
   it('the same folio, open, would have those buttons (the test above is not just a missing role)', async () => {
@@ -758,6 +850,107 @@ describe('FolioView: licence', () => {
     }
     expect(screen.getByRole('button', { name: /^Storniraj:/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /^Storniraj plaćanje:/ })).toBeDisabled();
+  });
+
+  // A revoked installation can still be VALID (mode full); the guard answers licence_revoked to folio.charge,
+  // folio.correct and the company invoice, while folio.pay and folio.document stay allowed (SUSPENDED_STILL_ALLOWED).
+  // Mutation: gate Dodaj zaduženje, the storno buttons or Izdaj fakturu on the mode alone (licence !== 'full') -> the revoked case fails.
+  // Mutation: gate Naplati, Vrati novac or the documents on the lock as well -> both cases fail.
+  it.each([
+    ['suspended', 'EXPIRED', 'Pretplata je suspendovana'],
+    ['revoked', 'VALID', 'Instalacija je opozvana'],
+  ])('%s: Naplati, Vrati novac and the documents work; charges, stornos and the invoice do not, and the screen says why', async (status, state, why) => {
+    await open({
+      folio: BUSY,
+      extra: {
+        'GET /api/licence': { body: { activated: true, modules: ['hotel.folio', 'hotel.b2b'], limits: {}, state, subscriptionStatus: status } },
+        [`GET /api/reservations/${RES}`]: { body: { ...RESERVATION, companyId: 'company-1' } },
+      },
+    });
+    await screen.findByText(`${why}: naplata i dokumenti rade, zaduženja i storno ne.`);
+    for (const name of ['Naplati', 'Vrati novac', 'Nefiskalni račun', 'Predračun']) {
+      expect(screen.getByRole('button', { name }), name).toBeEnabled();
+    }
+    for (const name of ['Dodaj zaduženje', 'Izdaj fakturu']) {
+      expect(screen.getByRole('button', { name }), name).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: /^Storniraj:/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Storniraj plaćanje:/ })).toBeDisabled();
+  });
+
+  // Training lines (2026-12-28): payment and check-out wait for the storno of a training line, so the API opens it
+  // (folio.line.reverse) after expiry and under a lock; a real line stays held to folio.correct.
+  // Mutation: gate the training line on `disabled` like a real one -> its Storniraj is disabled and this fails.
+  // Mutation: gate every line on trainingDisabled -> the real line's Storniraj is enabled and this fails.
+  describe('the storno of a training line', () => {
+    const MIXED: Partial<Folio> = {
+      lines: [line({ id: 'line-t', description: 'Obuka', training: true }), line({ id: 'line-r', description: 'Mini bar', training: false })],
+      chargesMinor: 2_000_000,
+      paymentsMinor: 0,
+      balanceMinor: 2_000_000,
+    };
+    const licenceBody = (state: string, extra: object = {}) => ({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.folio'], limits: {}, state, ...extra } },
+    });
+
+    it.each([
+      ['EXPIRED safe_mode', licenceBody('EXPIRED', { expiryMode: 'safe_mode' })],
+      ['suspended', licenceBody('EXPIRED', { subscriptionStatus: 'suspended' })],
+      ['revoked', licenceBody('VALID', { subscriptionStatus: 'revoked' })],
+    ])('%s: stays enabled for a training line and disabled for a real one', async (_name, extra) => {
+      await open({ folio: MIXED, extra });
+      await screen.findByText(/naplata i dokumenti rade/);
+      expect(screen.getByRole('button', { name: 'Storniraj: Obuka' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Mini bar' })).toBeDisabled();
+    });
+
+    it('hard_lock: disabled for both, as Naplati is', async () => {
+      await open({ folio: MIXED, extra: licenceBody('EXPIRED', { expiryMode: 'hard_lock', subscriptionStatus: 'suspended' }) });
+      await screen.findByText(/sistem je zaključan/);
+      expect(screen.getByRole('button', { name: 'Naplati' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Obuka' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Mini bar' })).toBeDisabled();
+    });
+
+    it('with a valid licence both are enabled', async () => {
+      await open({ licence: 'VALID', folio: MIXED });
+      expect(await screen.findByRole('button', { name: 'Storniraj: Obuka' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Mini bar' })).toBeEnabled();
+    });
+  });
+
+  // Owner decision L2 (2026-12-28): under hard_lock the API refuses folio.pay and folio.document too (expired_hard_lock),
+  // also when the subscription is suspended or the installation revoked. Everything is off and the screen says so.
+  // Mutation: useLicenceAccess reading hard_lock as safe mode (the old modeOf) -> Naplati, Vrati novac and the
+  // documents are enabled and the hint is the safe-mode one; the hint without hardLock -> findByText fails.
+  it.each([
+    ['active', 'Licenca je istekla i sistem je zaključan'],
+    ['suspended', 'Pretplata je suspendovana i sistem je zaključan'],
+    ['revoked', 'Instalacija je opozvana i sistem je zaključan'],
+  ])('hard_lock (%s): payment, refund, documents, charges and stornos are all disabled with the reason', async (status, why) => {
+    await open({
+      folio: BUSY,
+      extra: {
+        'GET /api/licence': {
+          body: { activated: true, modules: ['hotel.folio'], limits: {}, state: 'EXPIRED', expiryMode: 'hard_lock', subscriptionStatus: status },
+        },
+      },
+    });
+    await screen.findByText(`${why}: naplata, dokumenti, zaduženja i storno nisu dostupni.`);
+    for (const name of ['Naplati', 'Vrati novac', 'Nefiskalni račun', 'Predračun', 'Dodaj zaduženje']) {
+      expect(screen.getByRole('button', { name }), name).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: /^Storniraj:/ })).toBeDisabled();
+  });
+
+  // Control: the same licence in safe_mode keeps payment and documents (no "zaključan" in the hint).
+  it('EXPIRED safe_mode: Naplati and the documents stay enabled', async () => {
+    await open({
+      folio: BUSY,
+      extra: { 'GET /api/licence': { body: { activated: true, modules: ['hotel.folio'], limits: {}, state: 'EXPIRED', expiryMode: 'safe_mode' } } },
+    });
+    await screen.findByText('Licenca je istekla: naplata i dokumenti rade, zaduženja i storno ne.');
+    for (const name of ['Naplati', 'Nefiskalni račun', 'Predračun']) expect(screen.getByRole('button', { name }), name).toBeEnabled();
   });
 
   it('with a valid licence everything is enabled and no licence hint is shown', async () => {

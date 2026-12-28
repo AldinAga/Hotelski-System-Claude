@@ -36,6 +36,7 @@ type RevenueSqlRow = {
 /**
  * The query of revenueRows, alone, so a test can EXPLAIN it. A correction line counts with the kind,
  * the rate and the source of the line it reverses (never as a kind of its own) and on its own business date.
+ * Training lines (0045) and their corrections, which carry the same mark, are never revenue.
  */
 export function revenueRowsSql(propertyId: string, from: string, to: string): SQL {
   return sql`
@@ -50,6 +51,7 @@ export function revenueRowsSql(propertyId: string, from: string, to: string): SQ
       JOIN stay s ON s.property_id = f.property_id AND s.id = f.stay_id
       LEFT JOIN unit u ON u.property_id = s.property_id AND u.id = s.unit_id
      WHERE l.property_id = ${propertyId} AND l.business_date >= ${from}::date AND l.business_date < ${to}::date
+       AND NOT l.training
        AND COALESCE(o.kind, l.kind) IN ('accommodation', 'service', 'fee', 'pos')
      GROUP BY 1, 2, 3, 4, 5, 6
      ORDER BY 1, 4, 5, 2, 3, 6`;
@@ -94,6 +96,7 @@ export async function otherChargesRows(
       FROM folio_line l
       LEFT JOIN folio_line o ON o.property_id = l.property_id AND o.id = l.reverses_line_id
      WHERE l.property_id = ${propertyId} AND l.business_date >= ${from}::date AND l.business_date < ${to}::date
+       AND NOT l.training
        AND COALESCE(o.kind, l.kind) IN ('tourist_tax', 'deposit')
      GROUP BY 1, 2
      ORDER BY 1, 2`);

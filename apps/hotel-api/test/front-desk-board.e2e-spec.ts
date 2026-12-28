@@ -27,6 +27,7 @@ interface Board {
   departures: Row[];
   inHouse: Row[];
   truncated: boolean;
+  arrivalsHidden: 'licence_suspended' | 'licence_revoked' | null;
 }
 
 describe('front desk board (e2e)', () => {

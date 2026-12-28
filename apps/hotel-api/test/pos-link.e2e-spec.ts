@@ -518,6 +518,30 @@ describe('POS link (e2e)', () => {
     });
   });
 
+  describe('training mode (0045)', () => {
+    it('a POS bill in training mode is a training charge, its void too, and neither is in the real turnover', async () => {
+      expect((await fd.put('/settings/training-mode', { enabled: true }, fd.owner)).status).toBe(200);
+      const s = await inHouse();
+      const kept = bill(s.stayId);
+      const voidedBill = bill(s.stayId);
+      expect((await pos('post', '/pos/charges', kept)).status).toBe(201);
+      expect((await pos('post', '/pos/charges', voidedBill)).status).toBe(201);
+      // Training mode off before the void: the void still takes the mark of the bill it reverses.
+      expect((await fd.put('/settings/training-mode', { enabled: false }, fd.owner)).status).toBe(200);
+      expect((await pos('post', `/pos/charges/${voidedBill.key}/void`)).status).toBe(201);
+
+      const lines = (await folio(s.stayId)).lines as Array<{ kind: string; training: boolean }>;
+      // Mutation: insert the POS line with false in FolioService.chargeFromPos -> the bills are real and this fails.
+      // Mutation: insert the POS void with false in FolioService.voidFromPos -> the correction is real and this fails.
+      expect(lines.map((l) => [l.kind, l.training])).toEqual([['pos', true], ['pos', true], ['correction', true]]);
+      const close = await fd.post('/business-day/close', { day: '2026-11-02' }, fd.manager);
+      expect(close.status).toBe(200);
+      // The night of 2026-11-02 is real (training mode was off at the close); the POS bills are only in the training block.
+      expect(close.body.report.chargesByKindMinor).toEqual({ accommodation: NIGHT });
+      expect(close.body.report.trainingChargesByKind).toEqual({ pos: { count: 3, amountMinor: AMOUNT } });
+    });
+  });
+
   describe('migration 0017', () => {
     it('the database itself refuses a second pos line for one bill id and an unknown source type', async () => {
       const s = await inHouse();

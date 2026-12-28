@@ -75,6 +75,12 @@ ili gost tuđeg objekta, je 404 `stay_guest_not_found`.
   kraj odjave i vidi boravak kao odjavljen).
 - Gost čija je prijava `sent` ne može se ukloniti sa boravka (`DELETE /stays/:id/guests/:guestId`): 409
   `guest_reported_eturista`, jer bi brisanje reda izgubilo prijavu (odluka vlasnika Q4).
+- Premeštanje gosta u kući (`POST /stays/:id/move-unit`) između jedinica različitih obveznika: prijave koje nisu `sent`
+  prate novu jedinicu. U vlasnikovu jedinicu postaju `not_required` sa razlogom „Prijavu radi vlasnik"; u hotelsku
+  jedinicu prijava koja je bila `not_required` samo zbog vlasnika postaje `pending` (bez napomene), a ona sa razlogom
+  recepcije ostaje. Premeštanje između jedinica istog obveznika ništa ne menja.
+- Svaki hook je jedan `UPDATE` u transakciji prijave, odjave ili premeštanja, bez dešifrovanja i provere podataka
+  gosta; te radnje zbog njega nikad ne padaju.
 
 ### Status na gostima boravka
 
@@ -89,22 +95,25 @@ Gosti boravka u odgovorima (`GET /reservations/:id` → `stays[].guests[]` i odg
 `owner` (vlasnik jedinice prijavljuje sam). Polje `registrationParty` na `GET /units`, `POST /units` i `PATCH /units/:id`
 (owner, manager); druga vrednost, i `null`, je 422 `validation_failed` (`details.field = registrationParty`). Ključ za
 automatizaciju ga ne sme poslati (403 `api_key_field_closed`). Promena važi za sledeće prijave; već postavljeni statusi
-gostiju se ne menjaju. Ekran je Task 10.
-- Svaki hook je jedan `UPDATE` u transakciji prijave ili odjave, bez dešifrovanja i provere podataka gosta; prijava i
-  odjava zbog njega nikad ne padaju.
+gostiju se ne menjaju (osim pri premeštanju, gore). Ekran je Task 10.
 
 ### Rute
 
 | Ruta | Akcija (`hotel.eturista`) | Sigurni režim |
 |---|---|---|
 | `GET /eturista/queue?day&kind` | `eturista.view` | radi |
-| `GET /eturista/export?day&kind` | `eturista.view` | radi |
+| `GET /eturista/export?day&kind` | `eturista.export` | radi |
 | `POST /eturista/check-in/:stayGuestId` | `eturista.check_in` | 403 `safe_mode_blocked` |
 | `POST /eturista/check-out/:stayGuestId` | `eturista.check_out` | radi |
 
-Pod suspendovanom ili otkazanom pretplatom i opozvanom instalacijom radi samo `eturista.check_out`
-(`SUSPENDED_STILL_ALLOWED`, odluka vlasnika Q3 od 28.12.2026; u `hard_lock` je i ona zatvorena, kao odjava gosta);
-lista, izvoz i prijava su 403 `licence_suspended` (`licence_revoked`).
+Pod suspendovanom ili otkazanom pretplatom i opozvanom instalacijom (`SUSPENDED_STILL_ALLOWED`, odluke vlasnika od
+28.12.2026; u `hard_lock` su i one zatvorene, kao odjava gosta):
+- `eturista.check_out` radi (Q3).
+- `eturista.view` (lista) radi samo za goste u kući, po principu `@InHouseRead`: kod `check_in` prijave boravaka koji su
+  sada u kući, kod `check_out` odjave boravaka odjavljenih na otvoren poslovni dan; `note` i `reference` su `null`.
+- Izvoz (`eturista.export`) i prijava (`eturista.check_in`) su 403 `licence_suspended` (`licence_revoked`).
+
+Izvoz odgovara sa `Cache-Control: no-store` i `Pragma: no-cache`.
 
 Uloge owner, manager i receptionist (i za izvoz, odluka Q5); housekeeping 403 `forbidden_role`. Bez modula u licenci 403
 `module_not_licensed` (`details.module = hotel.eturista`). Ključ za automatizaciju (MCP) je odbijen na sve četiri
@@ -130,6 +139,7 @@ u zajedničku `eturista_note`.
 
 - `sent` je konačan: svaki dalji upis te vrste je 409 `eturista_status_final`.
 - Odjava se označava tek kad je prijava `sent` ili `not_required`, inače 409 `eturista_not_reported`.
+- Odjava se ne označava `sent` dok je gost još u kući (boravak `in_house`): 409 `eturista_guest_in_house`.
 - `not_required` traži napomenu u istom zahtevu (stara napomena se ne računa), inače 422 `validation_failed`
   (`details.field = note`), pre bilo kakvog čitanja ili upisa.
 - `failed` se može označiti ponovo bilo kojim statusom (ponavljanje, E6).
@@ -148,6 +158,7 @@ prijavljene (odnosno odjavljene) do tog dana, prijava i odjava se broje posebno.
 | Kod | Status | Poruka u recepciji |
 |---|---|---|
 | `stay_guest_not_found` | 404 | Gost nije na tom boravku. Osvežite listu. |
+| `eturista_guest_in_house` | 409 | Gost je još u objektu. Odjavu na e-Turisti unesite posle odjave gosta. |
 | `guest_reported_eturista` | 409 | Gost je već prijavljen na e-Turistu, pa se ne može ukloniti sa boravka. |
 | `eturista_status_final` | 409 | Ova prijava je već uneta na e-Turistu i više se ne menja. |
 | `eturista_not_reported` | 409 | Odjava se beleži tek kad je prijava gosta uneta na e-Turistu (ili nije obavezna). |

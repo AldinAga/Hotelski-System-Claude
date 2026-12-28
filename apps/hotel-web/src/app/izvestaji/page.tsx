@@ -27,7 +27,7 @@ function defaultRange(openDay: string): ReportRange {
 export default function ReportsPage() {
   const role = useRole();
   const modules = useModules();
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   const [range, setRange] = useState<ReportRange | null>(null);
   const [query, setQuery] = useState<ReportQuery | null>(null);
   const visible = reportsVisible(role, modules);
@@ -55,9 +55,9 @@ export default function ReportsPage() {
   return (
     <main className="reports">
       <h1 tabIndex={-1}>Izveštaji</h1>
-      {/* A suspension or a revocation locks reading too (licence.guard.ts), so only a real expiry is "samo za pregled". */}
-      {lock !== null ? (
-        <p role="status" className="warn">{`${licenceBlockedBy(mode, lock)}: izveštaji nisu dostupni.`}</p>
+      {/* A suspension, a revocation or hard_lock locks reading too (licence.guard.ts), so only a safe-mode expiry is "samo za pregled". */}
+      {lock !== null || hardLock ? (
+        <p role="status" className="warn">{`${licenceBlockedBy(mode, lock, hardLock)}: izveštaji nisu dostupni.`}</p>
       ) : (
         mode === 'safe' && (
           <p role="status" className="warn">

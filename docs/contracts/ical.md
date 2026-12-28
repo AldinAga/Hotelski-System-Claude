@@ -74,7 +74,7 @@ Jedinica mora biti aktivna (`409 unit_inactive`); drugi feed istog kanala za ist
 | R3 | Pravilo oslobađanja, vidi niže. | radi |
 | R4 | Izvoz po paru (jedinica, kanal) bez eha: feed za kanal X ne sadrži blokade stigle sa X ni boravke rezervacija pretvorenih iz događaja X. | plan, nije izgrađeno |
 | R5 | Izmenjeno odlukom 5: feed po jedinici, bez zabrane za tip sa više jedinica. | radi |
-| R6 | Modul `hotel.channels`, prefiks `ical.`. Manifest ostaje `0.1.0`. | radi |
+| R6 | Modul `hotel.channels`, prefiks `ical.`. Manifest zbog iCal-a nije menjan (tada `0.1.0`). | radi |
 | R7 | Izmenjeno odlukom 3: posao staje van punog pristupa licenci, blokovi ostaju. Izvoz bi u sigurnom režimu slao ceo horizont kao zauzet, a hub sa isključenim modulom služio potpuno zatvoren kalendar, nikad prazan `200` ni `404` za postojeći token. | uvoz radi, izvoz plan |
 | R8 | Hotel bez veze sa hubom: hub služi poslednje stanje, bez automatskog zatvaranja. Za uvoz važi odluka 2 (upozorenje, bez zatvaranja). | uvoz radi, izvoz plan |
 | R9 | Parser je sopstven (`ical-parse.ts`). Razume `VEVENT`, `UID`, `RECURRENCE-ID`, `DTSTART`/`DTEND`/`DURATION`, `VALUE=DATE`, UTC (`Z`), `TZID` i plutajuće vreme, `STATUS`, `TRANSP`, `RRULE`. `RRULE` se ne razvija: blokira se prva pojava, feed dobija upozorenje `rrule_ignored`, a recepcija otvoren konflikt iste vrste za taj događaj (vidi `ical_conflict`). `TRANSP:TRANSPARENT` ipak blokira (`transparent_blocked`). Ostala upozorenja: `missing_uid`, `bad_event_skipped`, `utc_converted`. Kraj pre ili jednak početku, kao i događaj bez kraja, zauzima jednu noć. Ključ događaja je sha256 od `UID|RECURRENCE-ID`; bez UID-a sha256 od `nouid|od|do`. Greške tela: `not_icalendar`, `truncated` (nema `END:VCALENDAR`), `too_many_events`. | radi |

@@ -170,9 +170,9 @@ describe('Poslovni dan: the open day', () => {
     expect(screen.queryByRole('button', { name: /^Zatvori dan/ })).toBeNull();
   });
 
-  // Suspended subscription: the read of the open day is locked (business_day.view is not in SUSPENDED_STILL_ALLOWED),
-  // so the screen says why in words and offers no close it could not show; docs/contracts/admin-panel.md.
-  it('a suspended subscription locks the read: the message, no raw error, no close button', async () => {
+  // Since 2026-12-28 the API reads the open day under a suspension (business_day.status); this is the fallback for a
+  // read that is refused anyway (an older API): the screen says why in words and offers no close it could not show.
+  it('a refused read under a suspension: the message, no raw error, no close button', async () => {
     setup([VIEW], { 'GET /api/business-day': apiError(403, 'licence_suspended') }, 'EXPIRED');
     render(<BusinessDayPage />);
     const alert = await screen.findByRole('alert');
@@ -220,6 +220,48 @@ describe('Poslovni dan: blockers and when closing is possible', () => {
     render(<BusinessDayPage />);
     await screen.findByRole('button', { name: 'Zatvori dan 2.11.' });
     await vi.waitFor(() => expect(closeButton()).toBeDisabled());
+  });
+
+  const licenceBody = (state: string, subscriptionStatus: string, expiryMode = 'safe_mode') => ({
+    'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.folio'], limits: {}, state, subscriptionStatus, expiryMode } },
+  });
+
+  // Owner decision L1 (2026-12-28): under a suspension or revocation GET /business-day answers (business_day.status) and
+  // POST /business-day/close is allowed, while the closed days (GET /business-days) stay locked. The screen shows the
+  // day and an enabled close; the refused list does not take the day away. Mutation: canClose requiring a full licence
+  // without a lock (both rows disabled), or load() throwing when the closed-days read fails (no day, no button).
+  it.each([
+    ['suspended', 'EXPIRED', 'licence_suspended'],
+    ['revoked', 'VALID', 'licence_revoked'],
+  ] as const)('%s: the open day is shown and "Zatvori dan" closes it, though the closed days are locked', async (status, state, code) => {
+    const calls = setup([VIEW, view({ day: '2026-11-03', lagDays: 0 })], {
+      ...licenceBody(state, status),
+      'GET /api/business-days': apiError(403, code),
+      'POST /api/business-day/close': { body: { alreadyClosed: false, report: REPORT } },
+    });
+    const user = userEvent.setup();
+    render(<BusinessDayPage />);
+    expect(await screen.findByText('2.11.2026')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Zatvori dan 2.11.' });
+    await waitFor(() => expect(closeButton()).toBeEnabled());
+    await user.click(closeButton());
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Potvrdi zatvaranje' }));
+    expect(await screen.findByText('Dan 2.11.2026 je zatvoren.')).toBeInTheDocument();
+    expect(posts(calls)).toEqual([{ method: 'POST', url: '/api/business-day/close', body: { day: '2026-11-02' } }]);
+  });
+
+  // Owner decision L2 (2026-12-28): under hard_lock the API refuses the close (expired_hard_lock), also suspended or
+  // revoked. If the day is on screen, the button is off and says why. Mutation: hard_lock read as safe mode (the old
+  // modeOf: enabled), or the reason not shown.
+  it.each([
+    ['active', 'EXPIRED', 'Licenca je istekla i sistem je zaključan: dan ne može da se zatvori.'],
+    ['suspended', 'EXPIRED', 'Pretplata je suspendovana i sistem je zaključan: dan ne može da se zatvori.'],
+    ['revoked', 'EXPIRED', 'Instalacija je opozvana i sistem je zaključan: dan ne može da se zatvori.'],
+  ] as const)('hard_lock (%s): "Zatvori dan" is disabled with the reason', async (status, state, reason) => {
+    setup([VIEW], licenceBody(state, status, 'hard_lock'));
+    render(<BusinessDayPage />);
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(closeButton()).toBeDisabled();
   });
 });
 
@@ -624,6 +666,37 @@ describe('Poslovni dan: closed days', () => {
     render(<BusinessDayPage />);
     await user.click(await screen.findByRole('button', { name: 'Izveštaj za 30.10.2026' }));
     expect(await screen.findByText('Zatvoren automatski 30.10.2026 u 23:00')).toBeInTheDocument();
+  });
+
+  it('training turnover is its own block, apart from the payments by method (owner P3)', async () => {
+    const withTraining: AuditReport = { ...REPORT, day: '2026-10-30', trainingPaymentsByMethod: { cash: { count: 3, amountMinor: 10_000 } } };
+    setup([VIEW], {
+      'GET /api/business-days/2026-10-30': { body: { day: '2026-10-30', closedAt: REPORT.closedAt, closedBy: 'u1', mode: 'manual', report: withTraining } },
+    });
+    const user = userEvent.setup();
+    render(<BusinessDayPage />);
+    await user.click(await screen.findByRole('button', { name: 'Izveštaj za 30.10.2026' }));
+    const report = await screen.findByRole('region', { name: 'Izveštaj za dan 30.10.2026' });
+    // Mutation: drop the training block from AuditReport -> the region is missing and this fails.
+    const training = within(report).getByRole('region', { name: 'Probni promet (obuka, ne ulazi u zbir)' });
+    expect(within(training).getByText('Gotovina (3)').nextElementSibling).toHaveTextContent('100,00 RSD');
+    // The real payments are untouched by it.
+    const methods = within(report).getByRole('region', { name: 'Plaćanja po načinu' });
+    expect(within(methods).getByText('Gotovina').nextElementSibling).toHaveTextContent('10.000,00 RSD');
+  });
+
+  it('training charges are their own block, apart from the lines by kind (0045)', async () => {
+    const withTraining: AuditReport = { ...REPORT, day: '2026-10-30', trainingChargesByKind: { accommodation: { count: 2, amountMinor: 30_000 } } };
+    setup([VIEW], {
+      'GET /api/business-days/2026-10-30': { body: { day: '2026-10-30', closedAt: REPORT.closedAt, closedBy: 'u1', mode: 'manual', report: withTraining } },
+    });
+    const user = userEvent.setup();
+    render(<BusinessDayPage />);
+    await user.click(await screen.findByRole('button', { name: 'Izveštaj za 30.10.2026' }));
+    const report = await screen.findByRole('region', { name: 'Izveštaj za dan 30.10.2026' });
+    // Mutation: drop the training charges block from AuditReport -> the region is missing and this fails.
+    const training = within(report).getByRole('region', { name: 'Probna zaduženja (obuka, ne ulaze u zbir)' });
+    expect(within(training).getByText('Smeštaj (2)').nextElementSibling).toHaveTextContent('300,00 RSD');
   });
 
   it('an empty report says so, shows a zero charge as "Bez naplate" and an unknown kind as it came', async () => {

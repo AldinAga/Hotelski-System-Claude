@@ -32,11 +32,14 @@ export const REVOKED_HARD_LOCK_TEXT =
 
 /**
  * The start of a short hint on a disabled control ("<why>: nova rezervacija nije moguća."), from the licence mode and
- * lock of use-read-only.ts: a suspension or a revocation is not an expiry, and an invalid licence is neither.
+ * lock of use-read-only.ts: a suspension or a revocation is not an expiry, and an invalid licence is neither. Under
+ * hard_lock (useLicenceAccess().hardLock) nothing works, check-out and payment included, and the hint says so.
  */
-export function licenceBlockedBy(mode: 'full' | 'safe' | 'none', lock: 'suspended' | 'revoked' | null): string {
-  if (lock === 'suspended') return 'Pretplata je suspendovana';
-  if (lock === 'revoked') return 'Instalacija je opozvana';
+export function licenceBlockedBy(mode: 'full' | 'safe' | 'none', lock: 'suspended' | 'revoked' | null, hardLock = false): string {
+  const locked = hardLock ? ' i sistem je zaključan' : '';
+  if (lock === 'suspended') return `Pretplata je suspendovana${locked}`;
+  if (lock === 'revoked') return `Instalacija je opozvana${locked}`;
+  if (hardLock) return 'Licenca je istekla i sistem je zaključan';
   return mode === 'none' ? 'Licenca nije ispravna' : 'Licenca je istekla';
 }
 

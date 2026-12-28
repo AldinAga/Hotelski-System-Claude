@@ -6,7 +6,11 @@ import type { BusinessSettings } from '@/lib/business';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
 import BusinessSettingsPage from './page';
 
-const SETTINGS: BusinessSettings = { autoCloseTime: '03:00', noShowCharge: 'first_night', accommodationVatBp: 1000, vatRatesBp: [2000, 1000] };
+/** The tourist tax defaults of the API (0040). */
+const NO_TAX = { touristTaxMode: 'none', touristTaxAmountMinor: null, touristTaxOnReceipt: 'line' } as const;
+/** An invented amount, not any municipality's rate: 150,50 RSD. */
+const FAKE_TAX = 15_050;
+const SETTINGS: BusinessSettings = { autoCloseTime: '03:00', noShowCharge: 'first_night', accommodationVatBp: 1000, vatRatesBp: [2000, 1000], ...NO_TAX };
 
 type Route = Parameters<typeof mockFetch>[0][string];
 
@@ -49,7 +53,7 @@ describe('Poslovanje: showing the settings', () => {
   });
 
   it('empty settings: manual close, no charge, no rates', async () => {
-    setup({}, { settings: { autoCloseTime: null, noShowCharge: 'none', accommodationVatBp: null, vatRatesBp: [] } });
+    setup({}, { settings: { autoCloseTime: null, noShowCharge: 'none', accommodationVatBp: null, vatRatesBp: [], ...NO_TAX } });
     await open();
     expect(field('Vreme automatskog zatvaranja')).toHaveValue('');
     expect(field('Kad gost ne dođe')).toHaveValue('none');
@@ -71,7 +75,23 @@ describe('Poslovanje: showing the settings', () => {
     expect(field('Vreme automatskog zatvaranja')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Dodaj stopu' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Ukloni stopu 20 %' })).toBeDisabled();
-    expect(screen.getByText('Licenca ne dozvoljava izmene. Podešavanja su samo za pregled.')).toBeInTheDocument();
+    expect(screen.getByText('Licenca je istekla: podešavanja su samo za pregled.')).toBeInTheDocument();
+  });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to settings.manage.
+  // Mutation: locked from the mode alone (licence.mode !== 'full'): Sačuvaj stays enabled and the submit sends a PUT.
+  it('revoked but still VALID: every control is off, the page says why and a submit sends nothing', async () => {
+    const calls = setup({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.folio'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    await open();
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Sačuvaj' })).toBeDisabled());
+    expect(field('Vreme automatskog zatvaranja')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Dodaj stopu' })).toBeDisabled();
+    expect(screen.getByText('Instalacija je opozvana: podešavanja su samo za pregled.')).toBeInTheDocument();
+    fireEvent.submit(screen.getByRole('form', { name: 'Podešavanja poslovanja' }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(puts(calls)).toHaveLength(0);
   });
 
   it('in safe mode a submit that gets past the disabled controls still sends nothing', async () => {
@@ -92,7 +112,7 @@ describe('Poslovanje: showing the settings', () => {
 
 describe('Poslovanje: saving', () => {
   it('sends the percentages as basis points and everything else as chosen', async () => {
-    const calls = setup({ 'PUT /api/settings/business': { body: { autoCloseTime: '23:59', noShowCharge: 'none', accommodationVatBp: 1050, vatRatesBp: [2000, 1000, 2025] } } });
+    const calls = setup({ 'PUT /api/settings/business': { body: { autoCloseTime: '23:59', noShowCharge: 'none', accommodationVatBp: 1050, vatRatesBp: [2000, 1000, 2025], ...NO_TAX } } });
     const user = userEvent.setup();
     await open();
 
@@ -111,7 +131,7 @@ describe('Poslovanje: saving', () => {
       {
         method: 'PUT',
         url: '/api/settings/business',
-        body: { autoCloseTime: '23:59', noShowCharge: 'none', accommodationVatBp: 1050, vatRatesBp: [2000, 1000, 2025] },
+        body: { autoCloseTime: '23:59', noShowCharge: 'none', accommodationVatBp: 1050, vatRatesBp: [2000, 1000, 2025], ...NO_TAX },
       },
     ]);
     // The form shows what the server answered.
@@ -119,14 +139,14 @@ describe('Poslovanje: saving', () => {
   });
 
   it('an empty time is sent as null (manual close), an empty VAT as null', async () => {
-    const calls = setup({ 'PUT /api/settings/business': { body: { autoCloseTime: null, noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [2000, 1000] } } });
+    const calls = setup({ 'PUT /api/settings/business': { body: { autoCloseTime: null, noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [2000, 1000], ...NO_TAX } } });
     const user = userEvent.setup();
     await open();
     await user.clear(field('Vreme automatskog zatvaranja'));
     await user.clear(field('PDV stopa smeštaja (%)'));
     await user.click(screen.getByRole('button', { name: 'Sačuvaj' }));
     await screen.findByText('Podešavanja su sačuvana.');
-    expect(puts(calls)[0].body).toEqual({ autoCloseTime: null, noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [2000, 1000] });
+    expect(puts(calls)[0].body).toEqual({ autoCloseTime: null, noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [2000, 1000], ...NO_TAX });
   });
 
   it('vreme 24:00 se ne šalje', async () => {
@@ -335,5 +355,124 @@ describe('Poslovanje: the list of rates', () => {
     expect(field('Nova stopa (%)')).toHaveAttribute('aria-invalid', 'true');
     await user.type(field('Nova stopa (%)'), '1');
     await waitFor(() => expect(field('Nova stopa (%)')).not.toHaveAttribute('aria-invalid'));
+  });
+});
+
+describe('Poslovanje: training mode (owner only)', () => {
+  const OFF = { trainingMode: false, trainingAvailable: true, complianceMode: null, canChooseNonFiscal: false };
+
+  it('the owner switches it on with its own PUT, sending only enabled', async () => {
+    const calls = setup({
+      'GET /api/settings/training-mode': { body: OFF },
+      'PUT /api/settings/training-mode': { body: { ...OFF, trainingMode: true } },
+    });
+    const user = userEvent.setup();
+    await open();
+    // Mutation: drop the TrainingModeToggle line from the page -> the button never shows and this fails.
+    await user.click(await screen.findByRole('button', { name: 'Uključi test režim' }));
+    expect(await screen.findByRole('button', { name: 'Isključi test režim' })).toBeInTheDocument();
+    expect(puts(calls)).toEqual([{ method: 'PUT', url: '/api/settings/training-mode', body: { enabled: true } }]);
+  });
+
+  it('a manager gets a sentence instead of the switch, and the page never asks for it', async () => {
+    const calls = setup({ 'GET /api/settings/training-mode': { body: OFF } }, { role: 'manager' });
+    await open();
+    expect(await screen.findByText('Test režim (obuka) uključuje i isključuje samo vlasnik.')).toBeInTheDocument();
+    // Mutation: render the toggle for every role that can change settings -> the manager sees it and this fails.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByRole('button', { name: 'Uključi test režim' })).toBeNull();
+    expect(calls.filter((c) => c.url === '/api/settings/training-mode')).toEqual([]);
+  });
+
+  it('after a real fiscal document the switch cannot turn it on', async () => {
+    setup({ 'GET /api/settings/training-mode': { body: { ...OFF, trainingAvailable: false } } });
+    await open();
+    // Mutation: drop the trainingAvailable condition from disabled -> the button is enabled and this fails.
+    expect(await screen.findByRole('button', { name: 'Uključi test režim' })).toBeDisabled();
+  });
+});
+
+// Owner decision E4 (2026-12-27): mode, amount and how the receipt shows the tax, changeable at any time.
+describe('Poslovanje: tourist tax', () => {
+  const TAXED: BusinessSettings = { ...SETTINGS, touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'excluded' };
+
+  it('says plainly that adults pay the tax and the reception writes it by hand', async () => {
+    // Mutation: drop the paragraph under the "Boravišna taksa" legend.
+    setup();
+    await open();
+    expect(
+      screen.getByText('Taksu plaćaju odrasli gosti. Recepcija je ručno upisuje na račun gosta kao zaduženje „Boravišna taksa“; program je ne knjiži sam.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the stored tax settings, the amount in dinars', async () => {
+    // Mutation: drop the three setTax* calls in show() and the fields keep their empty defaults.
+    setup({}, { settings: TAXED });
+    await open();
+    expect(field('Način obračuna')).toHaveValue('per_guest_night');
+    expect(field('Iznos (RSD)')).toHaveValue('150,50');
+    expect(field('Prikaz na računu')).toHaveValue('excluded');
+  });
+
+  it('sends the chosen mode, the amount in minor units and the display', async () => {
+    // Mutation: leave any of the three keys out of the PUT body and toEqual fails.
+    const calls = setup({ 'PUT /api/settings/business': { body: TAXED } });
+    const user = userEvent.setup();
+    await open();
+    await user.selectOptions(field('Način obračuna'), 'flat_per_stay');
+    await user.type(field('Iznos (RSD)'), '1.200,5');
+    await user.selectOptions(field('Prikaz na računu'), 'excluded');
+    await user.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    await screen.findByText('Podešavanja su sačuvana.');
+    expect(puts(calls)[0].body).toEqual({
+      autoCloseTime: '03:00', noShowCharge: 'first_night', accommodationVatBp: 1000, vatRatesBp: [2000, 1000],
+      touristTaxMode: 'flat_per_stay', touristTaxAmountMinor: 120_050, touristTaxOnReceipt: 'excluded',
+    });
+  });
+
+  it('a mode without an amount is refused without sending', async () => {
+    // Mutation: drop the "mode needs an amount" branch in save() and the PUT goes out.
+    const calls = setup();
+    const user = userEvent.setup();
+    await open();
+    await user.selectOptions(field('Način obračuna'), 'per_guest_night');
+    await user.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    expect(field('Iznos (RSD)')).toHaveAttribute('aria-invalid', 'true');
+    expect(field('Iznos (RSD)')).toHaveFocus();
+    expect(screen.getByText('Upišite iznos boravišne takse ili izaberite „Bez takse“.')).toBeInTheDocument();
+    expect(puts(calls)).toHaveLength(0);
+  });
+
+  it.each(['abc', '0', '-5', '1.000.000,01'])('the amount %s is refused without sending', async (text) => {
+    // Mutation: drop the range or the parse check of the amount and the PUT goes out.
+    const calls = setup();
+    const user = userEvent.setup();
+    await open();
+    await user.type(field('Iznos (RSD)'), text);
+    await user.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    expect(screen.getByText('Upišite iznos u dinarima, na primer 150 ili 150,50.')).toBeInTheDocument();
+    expect(puts(calls)).toHaveLength(0);
+  });
+
+  it('switching the tax off with the amount cleared sends null', async () => {
+    // Mutation: send the typed text, or 0, instead of null for an empty amount in save() and toMatchObject fails.
+    const calls = setup({ 'PUT /api/settings/business': { body: SETTINGS } }, { settings: TAXED });
+    const user = userEvent.setup();
+    await open();
+    await user.selectOptions(field('Način obračuna'), 'none');
+    await user.clear(field('Iznos (RSD)'));
+    await user.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    await screen.findByText('Podešavanja su sačuvana.');
+    expect(puts(calls)[0].body).toMatchObject({ touristTaxMode: 'none', touristTaxAmountMinor: null });
+  });
+
+  it('marks the amount when the API refuses it', async () => {
+    // Mutation: drop touristTaxAmountMinor from the fields save() marks after a refusal.
+    setup({ 'PUT /api/settings/business': apiError(422, 'validation_failed', 'x', { field: 'touristTaxAmountMinor' }) });
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Proverite polje „Iznos“.');
+    expect(field('Iznos (RSD)')).toHaveAttribute('aria-invalid', 'true');
   });
 });

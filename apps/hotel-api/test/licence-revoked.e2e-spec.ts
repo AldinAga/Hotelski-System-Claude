@@ -121,7 +121,9 @@ describe('a revoked installation across the application (e2e)', () => {
       'GET /guests': '/guests',
       'GET /units': '/units',
       'GET /rate-plans': '/rate-plans',
-      'GET /business-day': '/business-day',
+      // The closed days (business_day.view); the open day the close needs (GET /business-day, business_day.status) stays
+      // readable under a revocation (owner decision 2026-12-28), see "the day closes" below.
+      'GET /business-days': '/business-days?from=2026-11-01&to=2026-11-04',
       'GET /reservations': '/reservations',
       // The arrival, not the guest in the house: those two stay readable under a revocation (owner decision 2026-12-27).
       'GET /reservations/:id': `/reservations/${incoming.reservationId}`,
@@ -131,7 +133,7 @@ describe('a revoked installation across the application (e2e)', () => {
       'GET /booking-requests': '/booking-requests',
     };
     // These are plain 200s on a licensed hotel; the others only must not be refused by the licence.
-    const reading200 = ['GET /guests', 'GET /units', 'GET /rate-plans', 'GET /business-day', 'GET /reservations/:id', 'GET /stays/:id/folio'];
+    const reading200 = ['GET /guests', 'GET /units', 'GET /rate-plans', 'GET /business-days', 'GET /reservations/:id', 'GET /stays/:id/folio'];
     const readAll = async (): Promise<Record<string, Answer>> => {
       const out: Record<string, Answer> = {};
       // The role guard runs before the licence guard: /cleaners and /hub/status are for owner and manager, so they are read as the manager.
@@ -262,7 +264,8 @@ describe('a revoked installation across the application (e2e)', () => {
           expect((await fd.get('/reservations')).body.code).toBe('licence_revoked');
           expect((await fd.get('/guests')).body.code).toBe('licence_revoked');
           const board = await fd.get('/front-desk/board');
-          expect([board.status, board.body.arrivals]).toEqual([200, []]);
+          // Mutation: arrivalsHidden missing, null, or a fixed 'licence_suspended' (the third value differs).
+          expect([board.status, board.body.arrivals, board.body.arrivalsHidden]).toEqual([200, [], 'licence_revoked']);
 
           const preview = await fd.get(`/stays/${s.guest.stayId}/check-out-preview`);
           expect(preview.status).toBe(200);
@@ -287,11 +290,13 @@ describe('a revoked installation across the application (e2e)', () => {
           expect(await stayStatus(s.incoming.stayId)).toBe('expected');
         });
 
-        it('the day closes and posts the night of the guest who stays', async () => {
+        // Mutation: business_day.status leaving SUSPENDED_STILL_ALLOWED (GET /business-day answers licence_revoked).
+        it('the open day is read and the day closes and posts the night of the guest who stays', async () => {
           const s = await arrange('2026-11-04', true);
           const before = await counts();
-          expect((await fd.get('/business-day')).body.code).toBe('licence_revoked');
-          const res = await fd.post('/business-day/close', { day: '2026-11-02' });
+          const view = await fd.get('/business-day');
+          expect([view.status, view.body.day]).toEqual([200, '2026-11-02']);
+          const res = await fd.post('/business-day/close', { day: view.body.day });
           expect(res.status).toBe(200);
           expect((await counts()).lines).toBeGreaterThan(before.lines);
           expect(await stayStatus(s.guest.stayId)).toBe('in_house');
@@ -324,7 +329,7 @@ describe('a revoked installation across the application (e2e)', () => {
         // Plain expiry in safe mode still reads (licence-expiry-flows); revoked + expired does not.
         it('safe mode reading does not survive the revocation', async () => {
           await arrange('2026-11-03', true);
-          for (const path of ['/guests', '/units', '/rate-plans', '/business-day']) {
+          for (const path of ['/guests', '/units', '/rate-plans', '/business-days?from=2026-11-01&to=2026-11-04']) {
             expect([path, answer(await fd.get(path))]).toEqual([path, [403, 'licence_revoked']]);
           }
         });

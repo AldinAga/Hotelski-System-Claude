@@ -31,10 +31,10 @@ const GALLERY: Gallery = {
   usedBytes: 3 * 1024 * 1024,
 };
 
-function setup(role: string, state = 'VALID', after: Gallery = GALLERY) {
+function setup(role: string, state = 'VALID', after: Gallery = GALLERY, subscriptionStatus?: string) {
   let n = 0;
   return mockFetch({
-    'GET /api/licence': { body: { activated: true, modules: ['hotel.website'], limits: {}, state } },
+    'GET /api/licence': { body: { activated: true, modules: ['hotel.website'], limits: {}, state, subscriptionStatus } },
     'GET /api/auth/me': { body: { role } },
     'GET /api/gallery': () => ({ body: n++ === 0 ? GALLERY : after }),
     'GET /api/unit-types': { body: [{ id: 't1', code: 'DBL', name: { sr: 'Dvokrevetna' }, capacity: 2, beds: null, description: null, active: true }] },
@@ -116,6 +116,17 @@ describe('GalleryManager', () => {
 
   it('in safe mode the controls are off', async () => {
     setup('owner', 'EXPIRED');
+    render(<GalleryManager />);
+    await screen.findByTestId('photo-p2');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dole: Fasada' })).toBeDisabled());
+    expect(screen.getByLabelText('Dodaj fotografije')).toBeDisabled();
+  });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to gallery changes. The
+  // reason is the licence banner of the app shell (REVOKED_TEXT); the gallery has no hint of its own, as in safe mode.
+  // Mutation: useReadOnly from the mode alone (mode !== 'full'): the controls stay enabled.
+  it('revoked but still VALID: the controls are off', async () => {
+    setup('owner', 'VALID', GALLERY, 'revoked');
     render(<GalleryManager />);
     await screen.findByTestId('photo-p2');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Dole: Fasada' })).toBeDisabled());

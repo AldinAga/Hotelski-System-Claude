@@ -8,7 +8,8 @@ import { isUuid } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { EturistaService } from '../eturista/eturista.service';
-import { FolioService } from '../folio/folio.service';
+import { FolioService, trainingChargesOpen } from '../folio/folio.service';
+import { TrainingModeService } from '../folio/training-mode.service';
 import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { GuestsService } from '../guests/guests.service';
 import { HousekeepingService } from '../housekeeping/housekeeping.service';
@@ -98,6 +99,7 @@ export class StayLifecycleService {
     private readonly housekeeping: HousekeepingService,
     private readonly portal: GuestPortalService,
     private readonly eturista: EturistaService,
+    private readonly training: TrainingModeService,
   ) {}
 
   // ---- check-in ----
@@ -232,15 +234,34 @@ export class StayLifecycleService {
       const folio = await this.folio.ensureFolio(tx, propertyId, stayId);
       if (folio.status !== 'open') throw new Error(`stays: in-house stay ${stayId} has a closed folio`);
       const postedNights: string[] = [];
+      // The nights check-out posts take the training mode at check-out, read once for all of them.
+      const { trainingMode } = await this.training.statusIn(tx, propertyId);
+      // Outside training mode a stay with unreversed training charges does not leave: real money would have settled
+      // charges that are in no turnover (proforma-and-test-mode.md, "Mešovit folio").
+      if (!trainingMode && (await this.folio.hasOpenTrainingCharges(tx, propertyId, folio.id))) throw trainingChargesOpen();
       for (const { night } of await this.folio.unpostedNights(tx, propertyId, stayId, keptUntil)) {
-        if (await this.folio.postNight(tx, propertyId, folio.id, { id: stayId }, night, businessDate, 'check_out')) {
+        if (await this.folio.postNight(tx, propertyId, folio.id, { id: stayId }, night, businessDate, 'check_out', trainingMode)) {
           postedNights.push(night);
         }
       }
-      const { balanceMinor } = await this.folio.balanceOf(tx, folio.id);
+      // Real and training money are settled apart: a training payment never covers a real line (nor the other way), so
+      // a folio whose total is 0 can still be refused. Thrown inside the transaction: the posted nights and the inventory
+      // roll back with it.
+      const { balanceMinor: totalMinor, trainingBalanceMinor } = await this.folio.balancesOf(tx, folio.id);
+      const balanceMinor = totalMinor - trainingBalanceMinor;
       if (balanceMinor !== 0) {
-        // Thrown inside the transaction: the posted nights and the inventory roll back with it.
-        throw new DomainError('folio_balance_open', 'Saldo folija mora biti nula pre odjave.', 409, { balanceMinor });
+        throw new DomainError('folio_balance_open', 'Saldo folija mora biti nula pre odjave.', 409, {
+          balanceMinor,
+          ...(trainingBalanceMinor !== 0 ? { trainingBalanceMinor } : {}),
+        });
+      }
+      if (trainingBalanceMinor !== 0) {
+        throw new DomainError(
+          'training_balance_open',
+          'Probne uplate (obuka) ne pokrivaju prava zaduženja, niti prave uplate probna. Probni saldo mora biti nula pre odjave: stornirajte probnu uplatu ili probnu stavku.',
+          409,
+          { trainingBalanceMinor },
+        );
       }
 
       const at = this.clock().toISOString();

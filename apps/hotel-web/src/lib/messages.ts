@@ -142,12 +142,23 @@ export const MESSAGES: Record<string, string> = {
   line_not_found: 'Stavka folija ne postoji. Osvežite stranicu.',
   payment_not_found: 'Plaćanje ne postoji. Osvežite stranicu.',
   folio_closed: 'Folio je zatvoren i ne prima nove stavke ni plaćanja.',
+  // training mode (proforma-and-test-mode.md)
+  training_closed: 'Objekat već ima pravu uplatu, pa se test režim više ne može uključiti.',
+  non_fiscal_not_allowed: 'Nefiskalni račun pri naplati je dozvoljen objektu kome je fiskalni račun po izboru, a ostalima samo u test režimu.',
+  card_link_in_training: 'Link za plaćanje karticom je pravi novac i ne ide uz test režim (obuka): dok je test režim uključen link se ne šalje, a dok postoji otvoren link test režim se ne uključuje.',
+  fiscal_device_missing: 'Fiskalni uređaj nije povezan, pa fiskalni račun ne može da se izda.',
+  sef_training_document: 'Faktura izdata u test režimu (obuka) se ne šalje na SEF.',
+  proforma_folio_closed: 'Folio je zatvoren: predračun se izdaje samo za otvoren folio.',
+  training_charges_open:
+    'Folio ima probna zaduženja (obuka) koja nisu stornirana, pa prava naplata, odjava i pravi dokument čekaju. Stornirajte ih i, ako treba, zadužite pravi iznos, pa pokušajte ponovo.',
   idempotency_key_reused:
     'Ovaj zahtev je već zabeležen, ali sa drugačijim podacima. Zatvorite prozor i proverite folio pre nego što pokušate ponovo.',
   stay_not_chargeable: 'Na boravak u ovom stanju ne mogu se dodavati zaduženja.',
   cannot_reverse_correction: 'Storno stavka se ne može stornirati.',
   line_already_reversed: 'Stavka je već stornirana.',
   refund_exceeds_credit: 'Povraćaj ne može biti veći od preplate na foliju ({creditMinor}).',
+  refund_exceeds_real_credit:
+    'Prava preplata je manja ({creditMinor}). Vratite najviše toliko: probni deo preplate (obuka) se ne isplaćuje kao pravi novac.',
   cannot_void_reversal: 'Storno plaćanja se ne može stornirati.',
   payment_already_voided: 'Plaćanje je već stornirano.',
 
@@ -160,6 +171,9 @@ export const MESSAGES: Record<string, string> = {
   stay_not_expected: 'Prijaviti se može samo gost čiji se dolazak očekuje. Osvežite prikaz.',
   stay_not_in_house: 'Odjaviti se može samo gost koji je prijavljen. Osvežite prikaz.',
   folio_balance_open: 'Saldo folija nije nula ({balanceMinor}). Naplatite ili vratite razliku pre odjave.',
+  // Real and training money are settled apart (proforma-and-test-mode.md, "Saldo"): the total may be 0 and still refused.
+  training_balance_open:
+    'Probne uplate (obuka) ne pokrivaju prava zaduženja, niti prave uplate probna. Probni deo folija mora biti izmiren pre odjave: stornirajte probnu uplatu ili probnu stavku.',
 
   // guests of a stay
   guest_not_found: 'Gost ne postoji. Osvežite stranicu.',
@@ -171,7 +185,8 @@ export const MESSAGES: Record<string, string> = {
 
   // e-Turista
   guest_reported_eturista: 'Gost je već prijavljen na e-Turistu, pa se ne može ukloniti sa boravka.',
-  stay_guest_not_found:'Gost nije na tom boravku. Osvežite listu.',
+  eturista_guest_in_house: 'Gost je još u objektu. Odjavu na e-Turisti unesite posle odjave gosta.',
+  stay_guest_not_found: 'Gost nije na tom boravku. Osvežite listu.',
   eturista_status_final: 'Ova prijava je već uneta na e-Turistu i više se ne menja.',
   eturista_not_reported: 'Odjava se beleži tek kad je prijava gosta uneta na e-Turistu (ili nije obavezna).',
 
@@ -299,6 +314,10 @@ export const FIELD_LABELS: Record<string, string> = {
   noShowCharge: 'Kad gost ne dođe',
   accommodationVatBp: 'PDV stopa smeštaja',
   vatRatesBp: 'Dozvoljene stope za zaduženja',
+  // The labels of the "Boravišna taksa" fieldset on Poslovanje, as the form shows them.
+  touristTaxMode: 'Način obračuna',
+  touristTaxAmountMinor: 'Iznos',
+  touristTaxOnReceipt: 'Prikaz na računu',
   day: 'Poslovni dan',
   // maintenance
   title: 'Naslov',

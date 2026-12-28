@@ -2,8 +2,10 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { portalMessage } from '@/lib/portal-messages';
 import type { GuideText, PortalSettings } from '@/lib/portal-types';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 
 const FIELDS = [
@@ -25,6 +27,9 @@ const idOf = (f: (typeof FIELDS)[number]) => `${f.key}-${f.lang}`;
 export default function GuideSettingsPage() {
   const role = useRole();
   const allowed = role !== null && SETTINGS_ROLES.has(role);
+  // PUT /settings/portal is class B; the texts stay readable after expiry (portal.view).
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
   const [texts, setTexts] = useState<Texts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,7 +48,7 @@ export default function GuideSettingsPage() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!texts || busy) return;
+    if (!texts || busy || readOnly) return;
     const pick = (key: 'guide' | 'houseRules'): GuideText =>
       Object.fromEntries(FIELDS.filter((f) => f.key === key).map((f) => [f.lang, texts[idOf(f)]]));
     setBusy(true);
@@ -86,8 +91,9 @@ export default function GuideSettingsPage() {
               />
             </label>
           ))}
+          {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: vodič i kućni red su samo za pregled.`}</p>}
           <div className="row">
-            <button type="submit" disabled={busy}>
+            <button type="submit" disabled={busy || readOnly}>
               Sačuvaj
             </button>
           </div>

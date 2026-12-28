@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, send } from '@/lib/api';
 import { formatDay, formatDateTime } from '@/lib/format';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { portalMessage } from '@/lib/portal-messages';
 import type { OnlineCheckinView, PortalLinkView } from '@/lib/portal-types';
 import type { Reservation } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 
 /**
@@ -21,6 +23,9 @@ export function OnlineCheckinPanel({ reservationId }: { reservationId: string; r
   // Housekeeping gets 403 on these routes; hidden once the role is known (as useCanChangeSettings).
   const role = useRole();
   const enabled = modules.has('hotel.guest_portal') && role !== 'housekeeping';
+  // Sending the link and "Označi kao preneto" are class B (refused after expiry and under a lock); the view stays readable after expiry.
+  const { mode, lock, hardLock } = useLicenceAccess();
+  const readOnly = mode !== 'full' || lock !== null;
   const [view, setView] = useState<OnlineCheckinView | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +107,7 @@ export function OnlineCheckinPanel({ reservationId }: { reservationId: string; r
             <p className="help">Preneto u goste {formatDateTime(checkin.appliedAt)}.</p>
           ) : (
             <div className="row">
-              <button type="button" disabled={busy} onClick={() => void apply()}>
+              <button type="button" disabled={busy || readOnly} onClick={() => void apply()}>
                 Označi kao preneto
               </button>
             </div>
@@ -110,10 +115,11 @@ export function OnlineCheckinPanel({ reservationId }: { reservationId: string; r
         </div>
       )}
       <div className="row">
-        <button type="button" disabled={busy} onClick={() => void sendLink()}>
+        <button type="button" disabled={busy || readOnly} onClick={() => void sendLink()}>
           {view?.link ? 'Pošalji novi link za online prijavu' : 'Pošalji link za online prijavu'}
         </button>
       </div>
+      {readOnly && <p className="help">{`${licenceBlockedBy(mode, lock, hardLock)}: link za online prijavu ne može da se pošalje ni prijava da se prenese.`}</p>}
       {notice && (
         <p role="status" className="help">
           {notice}

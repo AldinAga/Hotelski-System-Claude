@@ -97,7 +97,11 @@ export interface DailyRow {
   noShows: number;
   roomRevenueMinor?: number;
   chargesByKindMinor?: Record<string, number>;
+  /** Training charges by kind (0045), apart from the real totals; amounts only. */
+  trainingChargesByKind?: Record<string, { count: number; amountMinor: number }>;
   paymentsByMethodMinor?: Record<string, number>;
+  /** Training turnover apart from the real totals (owner P3); amounts only, like the fields above. */
+  trainingPaymentsByMethod?: Record<string, { count: number; amountMinor: number }>;
 }
 
 interface Snapshot {
@@ -275,7 +279,9 @@ export class ReportsService {
           ? {
               roomRevenueMinor: r.report.roomRevenueMinor,
               chargesByKindMinor: r.report.chargesByKindMinor,
+              ...(r.report.trainingChargesByKind ? { trainingChargesByKind: r.report.trainingChargesByKind } : {}),
               paymentsByMethodMinor: r.report.paymentsByMethodMinor,
+              ...(r.report.trainingPaymentsByMethod ? { trainingPaymentsByMethod: r.report.trainingPaymentsByMethod } : {}),
             }
           : {}),
       }));

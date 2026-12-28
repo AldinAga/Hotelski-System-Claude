@@ -13,7 +13,6 @@ import {
   type FrontDeskBoard,
   type ReservationSummary,
 } from '@/lib/types';
-import { useLicenceAccess } from '@/lib/use-read-only';
 import { TextField } from './form-fields';
 
 const TRUNCATED_BOARD = 'Neka lista je presečena na 500 redova; prikazan je samo njen prvi deo.';
@@ -61,10 +60,9 @@ function StayList({ title, stays, empty, help }: { title: string; stays: BoardSt
 /**
  * Arrivals, late arrivals, departures and guests in the house of one day (GET /front-desk/board). Read only:
  * there are no commands here, so safe mode changes nothing on this screen. A suspended or revoked licence leaves only the
- * guests in the house (FrontDeskService.board, inHouseOnly): the empty arrivals list then says why.
+ * guests in the house (FrontDeskService.board): the board's arrivalsHidden names the lock and the empty list says why.
  */
 export function FrontDeskBoardView() {
-  const licence = useLicenceAccess();
   const [picked, setPicked] = useState<string | null>(null);
   const [board, setBoard] = useState<FrontDeskBoard | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,8 +123,8 @@ export function FrontDeskBoardView() {
             title="Dolasci"
             stays={board.arrivals}
             empty={
-              licence.lock
-                ? `${licenceBlockedBy(licence.mode, licence.lock)}: dolasci se ne prikazuju, samo gosti u kući.`
+              board.arrivalsHidden
+                ? `${licenceBlockedBy('full', board.arrivalsHidden === 'licence_suspended' ? 'suspended' : 'revoked')}: dolasci se ne prikazuju, samo gosti u kući.`
                 : 'Nema dolazaka za ovaj dan.'
             }
           />

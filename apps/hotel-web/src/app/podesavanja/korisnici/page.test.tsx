@@ -67,6 +67,30 @@ describe('Korisnici: who sees the screen', () => {
   });
 });
 
+describe('Korisnici: licence', () => {
+  // POST /users, PATCH /users/:id and reset-totp are class B: refused after expiry and under a suspension or a revocation,
+  // while GET /users (user.view) stays readable after expiry. Under a lock the API refuses the list too; it is answered here
+  // so the screen's own gate is checked.
+  // Mutation: render CreateForm or the row buttons regardless of readOnly -> every case fails; readOnly from the mode alone
+  // -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla'],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+  ])('%s: the owner sees the list, no form and no row actions, and why', async (_name, state, subscriptionStatus, why) => {
+    const calls = setup(OWNER, {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state, subscriptionStatus } },
+    });
+    render(<UsersPage />);
+    expect(await screen.findByText(`${why}: korisnici su samo za pregled.`)).toBeInTheDocument();
+    const items = within(await screen.findByRole('list', { name: 'Korisnici' })).getAllByRole('listitem');
+    expect(items).toHaveLength(4);
+    expect(screen.queryByRole('form', { name: 'Novi korisnik' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Promeni ulogu|Deaktiviraj|Aktiviraj|Resetuj TOTP):/ })).toBeNull();
+    expect(writes(calls)).toEqual([]);
+  });
+});
+
 describe('Korisnici: the list', () => {
   it('shows e-mail, name, role, inactive and the TOTP state of every user', async () => {
     setup(OWNER);

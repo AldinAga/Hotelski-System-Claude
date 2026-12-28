@@ -9,6 +9,7 @@ import { DB, type Db, type Tx } from '../db/tokens';
 import { localDate } from '../inventory/inventory.service';
 import { LicenceService } from '../licensing/licence.service';
 import { LICENSING_CONFIG, type LicensingConfig } from '../licensing/licensing.config';
+import { LOCKING_SUBSCRIPTION_STATUSES } from '../licensing/safe-mode';
 import type { Actor } from '../reservations/reservations.service';
 import {
   ETURISTA_KINDS,
@@ -138,6 +139,32 @@ export class EturistaService {
   }
 
   /**
+   * An in-house guest moved to another unit (StayUnitMoveService, after stay.unit_id changed): when the two units have
+   * different reporters (unit.registration_party), the check-in reports that are not sent follow the new unit. Into an
+   * owner's unit: not_required with OWNER_REPORTS. Into the hotel's unit: a report that was not_required only because
+   * the owner reported (OWNER_REPORTS) becomes pending again; one the front desk decided with its own reason stays.
+   */
+  async onUnitMoved(tx: Tx, propertyId: string, stayId: string, fromUnitId: string, toUnitId: string): Promise<void> {
+    if (!this.licence.isModuleEnabled(ETURISTA_MODULE)) return;
+    const { rows } = await tx.execute<{ id: string; registration_party: string }>(
+      sql`SELECT id, registration_party FROM unit WHERE property_id = ${propertyId} AND id IN (${fromUnitId}, ${toUnitId})`,
+    );
+    const from = rows.find((u) => u.id === fromUnitId)?.registration_party;
+    const to = rows.find((u) => u.id === toUnitId)?.registration_party;
+    if (!from || !to || from === to) return;
+    if (to === 'owner') {
+      await tx.execute(sql`
+        UPDATE stay_guest SET eturista_status = 'not_required', eturista_note = ${OWNER_REPORTS}
+         WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND eturista_status <> 'sent'`);
+    } else {
+      await tx.execute(sql`
+        UPDATE stay_guest SET eturista_status = 'pending', eturista_note = NULL
+         WHERE property_id = ${propertyId} AND stay_id = ${stayId}
+           AND eturista_status = 'not_required' AND eturista_note = ${OWNER_REPORTS}`);
+    }
+  }
+
+  /**
    * Check-out: a guest whose check-in was reported (sent) now owes a check-out report (pending); the others keep
    * not_required. licenceIncludes, not isModuleEnabled: check-out works in safe mode, and so must this (spec 9).
    * A check-out report already decided (anything but the default not_required) is left alone.
@@ -189,10 +216,19 @@ export class EturistaService {
   async queue(query: unknown): Promise<EturistaRow[]> {
     const { day, kind } = this.parseQuery(query);
     const propertyId = await this.property.id();
+    // Under a suspended or cancelled subscription, or a revoked installation, the list stays readable (eturista.view in
+    // SUSPENDED_STILL_ALLOWED, owner decision 28.12.2026) for the guests in the house only, as @InHouseRead: check-in
+    // reports of stays in the house, check-out reports of stays that left on the open business day; no note, no reference.
+    const houseOnly = this.lockedLicence();
+    const house =
+      kind === 'check_in'
+        ? sql`AND s.status = 'in_house'`
+        : sql`AND s.checked_out_business_date = (SELECT day FROM business_day WHERE property_id = ${propertyId} AND status = 'open')`;
     return this.db.transaction(
       async (tx) => {
-        const rows = await this.select(tx, propertyId, kind, this.dayFilter(kind, day ?? (await this.defaultDay(tx, propertyId))));
-        return rows.map((r) => rowOf(r, kind));
+        const filter = this.dayFilter(kind, day ?? (await this.defaultDay(tx, propertyId)));
+        const rows = await this.select(tx, propertyId, kind, houseOnly ? sql`${filter} ${house}` : filter);
+        return rows.map((r) => (houseOnly ? { ...rowOf(r, kind), note: null, reference: null } : rowOf(r, kind)));
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -229,7 +265,8 @@ export class EturistaService {
   /**
    * Sets the status of one guest's report by hand. sent is final (409 eturista_status_final); a check-out report
    * needs the check-in report sent or not_required first (409 eturista_not_reported); not_required needs a note
-   * (422). failed can be marked again, that is how a report is retried (owner decision E6). Reporting a check-in as
+   * (422); a check-out is not marked sent while the guest is still in the house (409 eturista_guest_in_house).
+   * failed can be marked again, that is how a report is retried (owner decision E6). Reporting a check-in as
    * sent after the guest left opens the check-out report too (pending), as the check-out hook would have.
    */
   async mark(kind: EturistaKind, stayGuestId: string, body: unknown, actor: Actor): Promise<EturistaRow> {
@@ -258,19 +295,23 @@ export class EturistaService {
           checkInStatus: row.eturista_status,
         });
       }
+      // Read after the row lock: a check-out that locked the stay's guest rows first (onCheckOut) has committed by
+      // now, so its checked_out is seen here (and its hook saw this row before the change).
+      const { rows: stays } = await tx.execute<{ status: string }>(
+        sql`SELECT status FROM stay WHERE id = ${stayId} AND property_id = ${propertyId}`,
+      );
+      const stayStatus = stays[0]?.status;
+      if (kind === 'check_out' && status === 'sent' && stayStatus === 'in_house') {
+        throw new DomainError('eturista_guest_in_house', 'Gost je još u objektu; odjava na e-Turisti se unosi posle odjave gosta.', 409);
+      }
 
       const cols = kind === 'check_in' ? { status: 'eturista_status', ref: 'eturista_checkin_ref' } : { status: 'eturista_out_status', ref: 'eturista_checkout_ref' };
       const sets: SQL[] = [sql`${sql.identifier(cols.status)} = ${status}`];
       if (reference !== undefined) sets.push(sql`${sql.identifier(cols.ref)} = ${reference}`);
       if (note !== undefined) sets.push(sql`eturista_note = ${note}`);
-      // Read after the row lock: a check-out that locked the stay's guest rows first (onCheckOut) has committed by
-      // now, so its checked_out is seen here and its hook saw this row before the change; one way or the other the
-      // check-out report opens.
-      if (kind === 'check_in' && status === 'sent') {
-        const { rows: stay } = await tx.execute<{ status: string }>(
-          sql`SELECT status FROM stay WHERE id = ${stayId} AND property_id = ${propertyId}`,
-        );
-        if (stay[0]?.status === 'checked_out' && row.eturista_out_status === 'not_required') sets.push(sql`eturista_out_status = 'pending'`);
+      // One way or the other the check-out report opens: the hook saw sent, or this sees checked_out.
+      if (kind === 'check_in' && status === 'sent' && stayStatus === 'checked_out' && row.eturista_out_status === 'not_required') {
+        sets.push(sql`eturista_out_status = 'pending'`);
       }
       await tx.execute(sql`
         UPDATE stay_guest SET ${sql.join(sets, sql`, `)}
@@ -310,6 +351,13 @@ export class EturistaService {
   }
 
   // ---- helpers ----
+
+  /** The licence locks reading (revoked installation, or a suspended or cancelled subscription), as LicenceGuard sees it. */
+  private lockedLicence(): boolean {
+    if (this.licence.isRevoked()) return true;
+    const evaluation = this.licence.evaluation();
+    return evaluation?.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status);
+  }
 
   private parseQuery(query: unknown): { day: string | undefined; kind: EturistaKind } {
     const q = asBody(query);

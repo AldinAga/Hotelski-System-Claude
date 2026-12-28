@@ -3,25 +3,45 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { SelectField, TextField } from '@/components/form-fields';
 import { ApiError, api, send } from '@/lib/api';
-import { MAX_VAT_RATES, NO_SHOW_CHARGES, formatPercent, parsePercent, type BusinessSettings } from '@/lib/business';
+import {
+  MAX_VAT_RATES,
+  NO_SHOW_CHARGES,
+  TOURIST_TAX_MODES,
+  TOURIST_TAX_ON_RECEIPT,
+  formatPercent,
+  parsePercent,
+  type BusinessSettings,
+  type TouristTaxMode,
+} from '@/lib/business';
+import { formatAmountInput, parseRsd } from '@/lib/format';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
-import { useLicenceMode } from '@/lib/use-read-only';
-import { useCanChangeSettings } from '@/lib/use-role';
+import { useLicenceAccess } from '@/lib/use-read-only';
+import { useCanChangeSettings, useRole } from '@/lib/use-role';
+import { TrainingModeToggle } from '@/components/training-mode-toggle';
 
 /** The API's own rule for the automatic close time (hotel-api settings.service.ts); 24:00 does not exist. */
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** The API's upper bound for the tourist tax (hotel-api settings.service.ts, CHECK in 0040): 1.000.000,00 RSD. */
+const MAX_TOURIST_TAX_MINOR = 100_000_000;
 
-type Errors = Partial<Record<'autoCloseTime' | 'accommodationVatBp' | 'newRate', string>>;
+type Errors = Partial<Record<'autoCloseTime' | 'accommodationVatBp' | 'newRate' | 'touristTaxAmountMinor', string>>;
 
 export default function BusinessSettingsPage() {
   const canChange = useCanChangeSettings();
-  const licence = useLicenceMode();
+  const role = useRole();
+  const licence = useLicenceAccess();
+  // A revoked installation can still be VALID (mode full); the guard refuses settings.manage all the same.
+  const locked = licence.mode !== 'full' || licence.lock !== null;
   const [loaded, setLoaded] = useState(false);
   const [autoCloseTime, setAutoCloseTime] = useState('');
   const [noShowCharge, setNoShowCharge] = useState<BusinessSettings['noShowCharge']>('none');
   const [vat, setVat] = useState('');
   const [rates, setRates] = useState<number[]>([]);
   const [newRate, setNewRate] = useState('');
+  const [taxMode, setTaxMode] = useState<TouristTaxMode>('none');
+  const [taxAmount, setTaxAmount] = useState('');
+  const [taxOnReceipt, setTaxOnReceipt] = useState<BusinessSettings['touristTaxOnReceipt']>('line');
   const [errors, setErrors] = useState<Errors>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -34,6 +54,9 @@ export default function BusinessSettingsPage() {
     setVat(s.accommodationVatBp === null ? '' : formatPercent(s.accommodationVatBp));
     setRates(s.vatRatesBp);
     setNewRate('');
+    setTaxMode(s.touristTaxMode);
+    setTaxAmount(s.touristTaxAmountMinor === null ? '' : formatAmountInput(s.touristTaxAmountMinor));
+    setTaxOnReceipt(s.touristTaxOnReceipt);
     setErrors({});
     setLoaded(true);
   }
@@ -74,7 +97,7 @@ export default function BusinessSettingsPage() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (inFlight.current || licence !== 'full') return;
+    if (inFlight.current || locked) return;
 
     const next: Errors = {};
     if (autoCloseTime !== '' && !TIME.test(autoCloseTime)) {
@@ -83,8 +106,14 @@ export default function BusinessSettingsPage() {
     const vatBp = vat.trim() === '' ? null : parsePercent(vat);
     if (vat.trim() !== '' && vatBp === null) next.accommodationVatBp = 'Upišite stopu od 0 do 100 %, na primer 10 ili 10,5.';
     if (newRate.trim() !== '') next.newRate = 'Dodajte stopu dugmetom „Dodaj stopu“ ili obrišite polje.';
+    const taxMinor = taxAmount.trim() === '' ? null : parseRsd(taxAmount);
+    if (taxAmount.trim() !== '' && (taxMinor === null || taxMinor < 1 || taxMinor > MAX_TOURIST_TAX_MINOR)) {
+      next.touristTaxAmountMinor = 'Upišite iznos u dinarima, na primer 150 ili 150,50.';
+    } else if (taxMode !== 'none' && taxMinor === null) {
+      next.touristTaxAmountMinor = 'Upišite iznos boravišne takse ili izaberite „Bez takse“.';
+    }
     setErrors(next);
-    const first = (['autoCloseTime', 'accommodationVatBp', 'newRate'] as const).find((k) => next[k]);
+    const first = (['autoCloseTime', 'accommodationVatBp', 'newRate', 'touristTaxAmountMinor'] as const).find((k) => next[k]);
     if (first) {
       document.getElementById(first)?.focus();
       return;
@@ -102,6 +131,9 @@ export default function BusinessSettingsPage() {
           noShowCharge,
           accommodationVatBp: vatBp,
           vatRatesBp: rates,
+          touristTaxMode: taxMode,
+          touristTaxAmountMinor: taxMinor,
+          touristTaxOnReceipt: taxOnReceipt,
         }),
       );
       show(saved);
@@ -110,7 +142,7 @@ export default function BusinessSettingsPage() {
       setError(messageFor(err));
       // The API names the field it refused: mark that one as well.
       const field = err instanceof ApiError && err.code === 'validation_failed' ? err.details?.field : null;
-      if (field === 'autoCloseTime' || field === 'accommodationVatBp') {
+      if (field === 'autoCloseTime' || field === 'accommodationVatBp' || field === 'touristTaxAmountMinor') {
         const refused: Errors = {};
         refused[field] = messageFor(err);
         setErrors(refused);
@@ -120,8 +152,6 @@ export default function BusinessSettingsPage() {
       setBusy(false);
     }
   }
-
-  const locked = licence !== 'full';
 
   return (
     <main className="settings-page">
@@ -140,7 +170,7 @@ export default function BusinessSettingsPage() {
               {notice}
             </p>
           )}
-          {locked && <p className="muted">Licenca ne dozvoljava izmene. Podešavanja su samo za pregled.</p>}
+          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: podešavanja su samo za pregled.`}</p>}
 
           {loaded && (
             <form className="card stack" noValidate aria-label="Podešavanja poslovanja" onSubmit={(e) => void save(e)}>
@@ -225,10 +255,50 @@ export default function BusinessSettingsPage() {
                 </div>
               </fieldset>
 
+              <fieldset className="fieldset" disabled={locked || busy}>
+                <legend>Boravišna taksa</legend>
+                <p className="muted">
+                  Taksu plaćaju odrasli gosti. Recepcija je ručno upisuje na račun gosta kao zaduženje „Boravišna taksa“; program je ne knjiži sam.
+                </p>
+                <SelectField
+                  id="touristTaxMode"
+                  label="Način obračuna"
+                  value={taxMode}
+                  onChange={(v) => setTaxMode(v as TouristTaxMode)}
+                  options={TOURIST_TAX_MODES}
+                />
+                <TextField
+                  id="touristTaxAmountMinor"
+                  label="Iznos (RSD)"
+                  value={taxAmount}
+                  onChange={(v) => {
+                    setTaxAmount(v);
+                    setErrors((e) => ({ ...e, touristTaxAmountMinor: undefined }));
+                  }}
+                  inputMode="decimal"
+                  help="Iznos iz odluke vaše opštine: po gostu za svaku noć ili jednom za ceo boravak, prema načinu obračuna."
+                  error={errors.touristTaxAmountMinor}
+                />
+                <SelectField
+                  id="touristTaxOnReceipt"
+                  label="Prikaz na računu"
+                  value={taxOnReceipt}
+                  onChange={(v) => setTaxOnReceipt(v as BusinessSettings['touristTaxOnReceipt'])}
+                  options={TOURIST_TAX_ON_RECEIPT}
+                  help="„Van računa“: na računu gosta taksa stoji odvojeno, ispod ukupnog iznosa. Izmena važi za dokumente izdate posle čuvanja; već izdati računi ostaju kakvi su izdati."
+                />
+              </fieldset>
+
               <button type="submit" disabled={locked || busy}>
                 Sačuvaj
               </button>
             </form>
+          )}
+          {/* Training mode is the owner's alone (PUT /settings/training-mode); its own form, so a manager's save never touches it. */}
+          {role === 'owner' ? (
+            <TrainingModeToggle locked={locked} />
+          ) : (
+            <p className="muted">Test režim (obuka) uključuje i isključuje samo vlasnik.</p>
           )}
         </>
       )}
