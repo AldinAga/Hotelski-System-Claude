@@ -263,6 +263,27 @@ it('two clicks on Ukloni in the same tick (before the button is disabled) still 
     await waitFor(() => expect(screen.queryByText('+381 11 123')).toBeNull());
   });
 
+  // A colleague changed the e-mail while this form was open, and the page read the reservation again: the form keeps
+  // what it opened with, and saving a new phone must not send the old e-mail back over the new one.
+  // Mutation: diff against the current guest again (`was = contactOf(g)`): the form's old e-mail differs from the
+  // refreshed one, the body is { email: 'bojan@example.com', phone: … } and this test fails.
+  it('a list refreshed while the form is open: only the field typed here is sent', async () => {
+    const before = { ...BOJAN, email: 'bojan@example.com' };
+    const after = { ...BOJAN, email: 'bojan.novi@example.com' };
+    const calls = mockFetch({ 'PATCH /api/guests/g2': { body: { ...after, phone: '+381 11 555', isPrimary: undefined } } });
+    const user = userEvent.setup();
+    const { rerender } = render(<StayGuests stay={stayWith({ guests: [ANA, before] })} readOnly={false} />);
+    await user.click(screen.getByRole('button', { name: 'Izmeni podatke: Bojan Bošković' }));
+    rerender(<StayGuests stay={stayWith({ guests: [ANA, after] })} readOnly={false} />);
+    const form = screen.getByRole('form', { name: 'Izmena gosta Bojan Bošković' });
+    // What the person sees is not replaced by the refresh.
+    expect(within(form).getByLabelText('E-adresa')).toHaveValue('bojan@example.com');
+    await user.type(within(form).getByLabelText('Telefon'), '+381 11 555');
+    await user.click(within(form).getByRole('button', { name: 'Sačuvaj' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ method: 'PATCH', url: '/api/guests/g2', body: { phone: '+381 11 555' } });
+  });
+
   // Mutation: drop the "nothing changed" early return: a PATCH with an empty body goes out and calls is not empty.
   it('saving without a change sends nothing and closes the form', async () => {
     const calls = mockFetch({});

@@ -28,7 +28,8 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Guest[] | null>(null);
   const [fresh, setFresh] = useState({ firstName: '', lastName: '', email: '', phone: '' });
-  const [editing, setEditing] = useState<{ id: string; form: Contact } | null>(null);
+  /** The guest being corrected: `initial` is what the form opened with (the diff base), `form` what is typed. */
+  const [editing, setEditing] = useState<{ id: string; initial: Contact; form: Contact } | null>(null);
   const inFlight = useRef(false);
   const addRef = useRef<HTMLButtonElement>(null);
   const editRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -109,7 +110,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
   function startEdit(g: StayGuest) {
     if (adding) closeAdding();
     setNotice(null);
-    setEditing({ id: g.id, form: contactOf(g) });
+    setEditing({ id: g.id, initial: contactOf(g), form: contactOf(g) });
   }
 
   function closeEdit(guestId: string) {
@@ -117,7 +118,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
     requestAnimationFrame(() => editRefs.current[guestId]?.focus());
   }
 
-  function saveEdit(e: FormEvent, g: StayGuest, form: Contact) {
+  function saveEdit(e: FormEvent, g: StayGuest, form: Contact, initial: Contact) {
     e.preventDefault();
     const next = {
       firstName: form.firstName.trim(),
@@ -129,8 +130,9 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
       setError('Unesite ime i prezime gosta.');
       return;
     }
-    // Only what changed goes out; an emptied e-mail or phone is null, which clears it.
-    const was = contactOf(g);
+    // Only what the person changed goes out, measured from the form as it opened: a list refreshed meanwhile (a
+    // colleague's new e-mail) must not be overwritten by a field nobody touched here. An emptied field is null (clears).
+    const was = initial;
     const patch: Record<string, string | null> = {};
     for (const k of ['firstName', 'lastName', 'email', 'phone'] as const) {
       if (next[k] !== was[k]) patch[k] = next[k] === '' ? null : next[k];
@@ -232,7 +234,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                 <form
                   className="card stack"
                   aria-label={`Izmena gosta ${fullName(g)}`}
-                  onSubmit={(e) => void saveEdit(e, g, editing.form)}
+                  onSubmit={(e) => void saveEdit(e, g, editing.form, editing.initial)}
                 >
                   <div className="row">
                     <label>
@@ -242,7 +244,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                         autoComplete="off"
                         required
                         autoFocus
-                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, firstName: e.target.value } })}
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, firstName: e.target.value } })}
                       />
                     </label>
                     <label>
@@ -251,7 +253,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                         value={editing.form.lastName}
                         autoComplete="off"
                         required
-                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, lastName: e.target.value } })}
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, lastName: e.target.value } })}
                       />
                     </label>
                   </div>
@@ -262,7 +264,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                         type="email"
                         value={editing.form.email}
                         autoComplete="off"
-                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, email: e.target.value } })}
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, email: e.target.value } })}
                       />
                     </label>
                     <label>
@@ -271,7 +273,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                         type="tel"
                         value={editing.form.phone}
                         autoComplete="off"
-                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, phone: e.target.value } })}
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, phone: e.target.value } })}
                       />
                     </label>
                   </div>
