@@ -102,7 +102,13 @@ export interface BusinessSettings {
   noShowCharge: 'none' | 'first_night';
   accommodationVatBp: number | null;
   vatRatesBp: number[];
+  touristTaxMode: TouristTaxMode;
+  /** Minor units; null only while the mode is none. */
+  touristTaxAmountMinor: number | null;
+  touristTaxOnReceipt: 'line' | 'excluded';
 }
+
+export type TouristTaxMode = 'none' | 'per_guest_night' | 'flat_per_stay';
 
 export const MAX_VAT_RATES = 5;
 
@@ -111,8 +117,19 @@ export const NO_SHOW_CHARGES: Array<{ value: BusinessSettings['noShowCharge']; l
   { value: 'first_night', label: 'Prva noć' },
 ];
 
+export const TOURIST_TAX_MODES: Array<{ value: TouristTaxMode; label: string }> = [
+  { value: 'none', label: 'Bez takse' },
+  { value: 'per_guest_night', label: 'Po gostu i noći' },
+  { value: 'flat_per_stay', label: 'Paušalno po boravku' },
+];
+
+export const TOURIST_TAX_ON_RECEIPT: Array<{ value: BusinessSettings['touristTaxOnReceipt']; label: string }> = [
+  { value: 'line', label: 'Posebna stavka na računu' },
+  { value: 'excluded', label: 'Van računa' },
+];
+
 export type LegalKind = 'legal_entity' | 'entrepreneur' | 'natural_person';
-export type FiscalComplianceMode = 'required' | 'invoice_only' | 'disabled';
+export type FiscalComplianceMode = 'required' | 'optional' | 'invoice_only' | 'disabled';
 export type AccommodationCategory =
   | 'hotel'
   | 'motel'
@@ -167,6 +184,7 @@ export const ACCOMMODATION_CATEGORIES: Array<{ value: AccommodationCategory; lab
 
 export const FISCAL_COMPLIANCE_MODES: Array<{ value: FiscalComplianceMode; label: string }> = [
   { value: 'required', label: 'Fiskalni račun za svako plaćanje' },
+  { value: 'optional', label: 'Fiskalni račun po izboru (domaća radinost)' },
   { value: 'invoice_only', label: 'Samo fakture, bez fiskalnog računa' },
   { value: 'disabled', label: 'Nisam obveznik fiskalizacije' },
 ];

@@ -476,7 +476,7 @@ describe('FolioView: Dodaj zaduženje', () => {
     const d = dialog('Dodaj zaduženje');
     expect(within(d).getByLabelText('Vrsta')).toHaveValue('service');
     // The rates are the folio's own, formatted as percentages.
-    expect(within(d).getAllByRole('option').map((o) => o.textContent)).toEqual(['Usluga', 'Naknada', 'Izaberite stopu', '10 %', '20 %']);
+    expect(within(d).getAllByRole('option').map((o) => o.textContent)).toEqual(['Usluga', 'Naknada', 'Boravišna taksa', 'Izaberite stopu', '10 %', '20 %']);
     await user.selectOptions(within(d).getByLabelText('Vrsta'), 'fee');
     await fill(user, d, { description: '  Parking  ', amount: '1.500,50' });
     await user.selectOptions(within(d).getByLabelText('PDV stopa'), '2000');
@@ -490,6 +490,26 @@ describe('FolioView: Dodaj zaduženje', () => {
       key: expect.stringMatching(KEY),
     });
     expect(screen.getByRole('status')).toHaveTextContent('Zaduženje je dodato.');
+  });
+
+  // Owner decision (2026-12-27): the reception writes the tourist tax onto the guest's folio by hand.
+  it('the tourist tax is a manual charge without VAT, even when the folio has rates', async () => {
+    // Mutation: drop the tourist_tax option, or keep the VAT field for it (withVat), and this fails.
+    const { calls, user } = await open({ extra: { [`POST /api/stays/${STAY}/folio/charges`]: { status: 201, body: CHARGE_VIEW } } });
+    await user.click(screen.getByRole('button', { name: 'Dodaj zaduženje' }));
+    const d = dialog('Dodaj zaduženje');
+    await user.selectOptions(within(d).getByLabelText('Vrsta'), 'tourist_tax');
+    expect(within(d).queryByLabelText('PDV stopa')).toBeNull();
+    expect(within(d).getByLabelText('Opis')).toHaveValue('Boravišna taksa');
+    await user.type(within(d).getByLabelText('Iznos (RSD)'), '300');
+    await user.click(within(d).getByRole('button', { name: 'Dodaj' }));
+    await waitFor(() => expect(postsTo(calls, `/stays/${STAY}/folio/charges`)).toHaveLength(1));
+    expect(postsTo(calls, `/stays/${STAY}/folio/charges`)[0].body).toMatchObject({
+      kind: 'tourist_tax',
+      description: 'Boravišna taksa',
+      amountMinor: 30000,
+      vatRateBp: null,
+    });
   });
 
   it('does not send a charge without a VAT rate when the folio has rates (F38)', async () => {

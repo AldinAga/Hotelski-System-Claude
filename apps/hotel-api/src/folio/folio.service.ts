@@ -150,7 +150,8 @@ export class PosChargeNotFound extends Error {
 /** 100.000.000,00 RSD. */
 export const MAX_AMOUNT_MINOR = 10_000_000_000;
 const CURRENCY = 'RSD';
-const CHARGE_KINDS = ['service', 'fee'] as const;
+// tourist_tax (owner decision 2026-12-27): the reception writes the tax onto the guest's folio by hand; nothing posts it.
+const CHARGE_KINDS = ['service', 'fee', 'tourist_tax'] as const;
 const PAY_METHODS = ['cash', 'card', 'transfer'] as const;
 // company_account (hotel.b2b) settles the folio to the reservation's company; a payment only, never a refund.
 const PAYMENT_METHODS = [...PAY_METHODS, 'company_account'] as const;
@@ -378,7 +379,7 @@ export class FolioService {
 
   // ---- writing ----
 
-  /** A manual charge (service or fee) on a stay that is expected or in house. */
+  /** A manual charge (service, fee or tourist tax) on a stay that is expected or in house. */
   async charge(stayId: string, raw: unknown, actor: Actor): Promise<Written<LineView>> {
     const b = asBody(raw);
     const kind = requireOneOf(b, 'kind', CHARGE_KINDS);
@@ -387,6 +388,9 @@ export class FolioService {
     // Absent and null are the same: no rate. A rate must also be one of the settings' rates (checked in the transaction).
     const rawVat = b.vatRateBp ?? null;
     if (rawVat !== null && (typeof rawVat !== 'number' || !Number.isInteger(rawVat))) throw validationFailed('vatRateBp');
+    if (kind === 'tourist_tax' && rawVat !== null) {
+      throw validationFailed('vatRateBp', 'Boravišna taksa nema PDV: zaduženje takse ide bez PDV stope.');
+    }
     const vatRateBp = rawVat as number | null;
     const key = parseKey(b);
     if (!isUuid(stayId)) throw stayNotFound();

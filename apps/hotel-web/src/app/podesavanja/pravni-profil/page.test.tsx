@@ -410,6 +410,34 @@ describe('Pravni profil: saving', () => {
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 
+  it('a company is not offered fiscal receipts "po izboru"; a household is', async () => {
+    // Mutation: drop the filter on FISCAL_COMPLIANCE_MODES in page.tsx and the company sees the option.
+    setup(COMPANY);
+    await open();
+    const values = (sel: HTMLElement) => Array.from((sel as HTMLSelectElement).options).map((o) => o.value);
+    expect(values(field('Način fiskalizacije'))).toEqual(['', 'required', 'invoice_only', 'disabled']);
+  });
+
+  it('a household is offered every mode, "po izboru" included', async () => {
+    // Mutation: filter 'optional' out for every kind, or drop it from FISCAL_COMPLIANCE_MODES, and the list lacks it.
+    setup(PERSON);
+    await open();
+    const options = Array.from((field('Način fiskalizacije') as HTMLSelectElement).options).map((o) => o.value);
+    expect(options).toEqual(['', 'required', 'optional', 'invoice_only', 'disabled']);
+  });
+
+  it('a household picks fiscal receipts "po izboru" (owner decision E5): sent as optional and shown as saved', async () => {
+    // Mutation: drop the optional entry from FISCAL_COMPLIANCE_MODES and selectOptions finds no such option.
+    const calls = setup(PERSON, { 'PUT /api/legal-profile': { body: { ...PERSON, fiscalComplianceMode: 'optional' } } });
+    const user = userEvent.setup();
+    await open();
+    await user.selectOptions(field('Način fiskalizacije'), 'Fiskalni račun po izboru (domaća radinost)');
+    await user.click(save());
+    await screen.findByText('Pravni profil je sačuvan.');
+    expect((puts(calls)[0].body as Record<string, unknown>).fiscalComplianceMode).toBe('optional');
+    expect(field('Način fiskalizacije')).toHaveValue('optional');
+  });
+
   it('a cleared optional field is sent as null, the category too', async () => {
     const calls = setup(COMPANY, { 'PUT /api/legal-profile': { body: COMPANY } });
     const user = userEvent.setup();
