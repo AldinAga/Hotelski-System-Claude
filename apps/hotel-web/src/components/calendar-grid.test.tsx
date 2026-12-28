@@ -251,6 +251,56 @@ describe('CalendarGrid', () => {
     expect(screen.queryByRole('button', { name: 'Dodeli' })).toBeNull();
   });
 
+  it('expected and in-house bars differ by more than colour: a shape and the words, for the eye and a screen reader', () => {
+    // WCAG 1.4.1. Mutation: drop {mark} from the link in stayBar -> no .stay-mark; drop ${status} from its aria-label
+    // -> the names lose the status; give both statuses the same path in STATUS_MARKS -> the shapes are equal.
+    const bar = (stayId: string, number: string, status: string, reservationId: string | null = `r-${stayId}`): CalendarBar => ({
+      kind: 'stay',
+      stayId,
+      reservationId,
+      number: reservationId ? number : null,
+      guest: reservationId ? 'Petar Petrović' : null,
+      arrival: '2026-11-03',
+      departure: '2026-11-06',
+      status,
+    });
+    setup({
+      units: [
+        { id: U101, name: 'Soba 101', unitTypeId: DBL, cleanliness: 'clean', bars: [bar('s1', 'R-2026-000001', 'expected')] },
+        { id: U102, name: 'Soba 102', unitTypeId: DBL, cleanliness: 'clean', bars: [bar('s2', 'R-2026-000002', 'in_house')] },
+        { id: U201, name: 'Soba 201', unitTypeId: SGL, cleanliness: 'clean', bars: [bar('s3', '', 'in_house', null)] },
+      ],
+    });
+    const expected = screen.getByRole('link', { name: /R-2026-000001/ });
+    const inHouse = screen.getByRole('link', { name: /R-2026-000002/ });
+    expect(expected).toHaveAccessibleName('R-2026-000001 · Petar Petrović · Očekuje se');
+    expect(inHouse).toHaveAccessibleName('R-2026-000002 · Petar Petrović · U objektu');
+
+    const shape = (el: HTMLElement) => {
+      const marks = el.querySelectorAll('svg.stay-mark');
+      expect(marks).toHaveLength(1);
+      expect(marks[0]).toHaveAttribute('aria-hidden', 'true');
+      return { title: marks[0].querySelector('title')?.textContent, path: marks[0].querySelector('path')?.getAttribute('d') };
+    };
+    const a = shape(expected);
+    const b = shape(inHouse);
+    expect(a.title).toBe('Očekuje se');
+    expect(b.title).toBe('U objektu');
+    expect(a.path).toBeTruthy();
+    expect(a.path).not.toBe(b.path);
+    // The name still comes first in the visible text, so a narrow bar keeps it (the mark is a fixed 10 px).
+    expect(within(expected).getByText('Petar Petrović · R-2026-000001')).toHaveClass('bar-text');
+
+    // Housekeeping (no link): the same shape, and the status in the name and in the text.
+    const taken = within(screen.getByRole('row', { name: 'Soba 201' })).getByTitle('Zauzeto');
+    expect(taken).toHaveAttribute('aria-label', 'Zauzeto · U objektu');
+    expect(taken).toHaveTextContent('Zauzeto · U objektu');
+    expect(shape(taken)).toEqual(b);
+
+    // An unassigned stay has no status of its own and gets no mark (its row and border say "Nedodeljeno").
+    expect(screen.getByRole('link', { name: /R-2026-000009/ }).querySelector('.stay-mark')).toBeNull();
+  });
+
   describe('moved stay (segments)', () => {
     const stay = (over: Partial<Extract<CalendarBar, { kind: 'stay' }>>): CalendarBar => ({
       kind: 'stay',
@@ -544,11 +594,11 @@ describe('CalendarGrid', () => {
         ],
       });
       const marked = screen.getByRole('link', { name: /R-2026-000001/ });
-      expect(marked).toHaveAccessibleName('R-2026-000001 · Petar Petrović · Moguća dupla rezervacija (iCal)');
+      expect(marked).toHaveAccessibleName('R-2026-000001 · Petar Petrović · Očekuje se · Moguća dupla rezervacija (iCal)');
       expect(marked).toHaveClass('ical-conflict');
       expect(marked.querySelector('.ical-flag')).not.toBeNull();
       const plain = screen.getByRole('link', { name: /R-2026-000002/ });
-      expect(plain).toHaveAccessibleName('R-2026-000002 · Jovan Jović');
+      expect(plain).toHaveAccessibleName('R-2026-000002 · Jovan Jović · Očekuje se');
       expect(plain).not.toHaveClass('ical-conflict');
     });
   });

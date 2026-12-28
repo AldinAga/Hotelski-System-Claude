@@ -5,7 +5,7 @@ import { api, send } from '@/lib/api';
 import { addDays, formatDay, nightsBetween } from '@/lib/format';
 import { CHANNEL_BLOCK_LABEL, CONFLICT_MARK, CONVERT, CONVERT_HELP, channelNames, icalErrorMessage } from '@/lib/ical-messages';
 import type { IcalBlockEvent } from '@/lib/ical-types';
-import { BLOCK_REASONS, type CalendarBar, type CalendarView, type RatePlan, type UnassignedStay } from '@/lib/types';
+import { BLOCK_REASONS, STAY_STATUS_LABELS, type CalendarBar, type CalendarView, type RatePlan, type UnassignedStay } from '@/lib/types';
 import { Modal } from './modal';
 
 export interface CalendarGridProps {
@@ -96,6 +96,26 @@ function edges(span: Span): string {
 
 const reasonLabel = (r: string) => BLOCK_REASONS.find((x) => x.value === r)?.label ?? r;
 
+/**
+ * "Expected" and "in house" bars differ in colour, so each also gets a shape (an arrow in, a house) and its words:
+ * in the bar's name for a screen reader, in the shape's tooltip for the eye (WCAG 1.4.1).
+ */
+const STATUS_MARKS: Record<string, { label: string; path: string } | undefined> = {
+  expected: { label: STAY_STATUS_LABELS.expected, path: 'M0 4h5.5V1L10 5 5.5 9V6H0z' },
+  in_house: { label: STAY_STATUS_LABELS.in_house, path: 'M5 .5 0 5h1.5v4.5h7V5H10z' },
+};
+
+function StatusMark({ status }: { status: string | undefined }) {
+  const mark = status ? STATUS_MARKS[status] : undefined;
+  if (!mark) return null;
+  return (
+    <svg className="stay-mark" viewBox="0 0 10 10" aria-hidden="true" focusable="false">
+      <title>{mark.label}</title>
+      <path d={mark.path} fill="currentColor" />
+    </svg>
+  );
+}
+
 function dayHeader(day: string): string {
   const d = new Date(`${day}T00:00:00Z`);
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}.${d.getUTCMonth() + 1}.`;
@@ -129,6 +149,9 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, can
         !
       </span>
     ) : null;
+    const statusLabel = extra.status ? STATUS_MARKS[extra.status]?.label : undefined;
+    const status = statusLabel ? ` · ${statusLabel}` : '';
+    const mark = <StatusMark status={extra.status} />;
     // Housekeeping gets no guest data (reservationId null): the bar only shows
     // that the unit is taken, and is no link (the reservation would be a 403).
     if (bar.reservationId === null) {
@@ -138,10 +161,13 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, can
           className={className}
           style={place(span, row)}
           title="Zauzeto"
-          aria-label={extra.conflict ? `Zauzeto · ${CONFLICT_MARK}` : 'Zauzeto'}
+          aria-label={`Zauzeto${status}${extra.conflict ? ` · ${CONFLICT_MARK}` : ''}`}
         >
           {flag}
+          {mark}
           <span className="bar-text">Zauzeto</span>
+          {/* A div's aria-label is not read everywhere (no role), so the status is in its text too. */}
+          {status && <span className="sr-only">{status}</span>}
         </div>
       );
     }
@@ -153,7 +179,7 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, can
         href={`/rezervacije/${bar.reservationId}`}
         className={className}
         style={place(span, row)}
-        aria-label={`${bar.number} · ${bar.guest}${extra.conflict ? ` · ${CONFLICT_MARK}` : ''}`}
+        aria-label={`${bar.number} · ${bar.guest}${status}${extra.conflict ? ` · ${CONFLICT_MARK}` : ''}`}
         title={extra.conflict ? [CONFLICT_MARK, continues].filter(Boolean).join(' ') : continues}
         draggable={drag !== undefined && !readOnly && !extra.movedOut}
         onDragStart={(e: DragEvent) => {
@@ -168,6 +194,7 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, can
         }}
       >
         {flag}
+        {mark}
         <span className="bar-text">
           {bar.guest} · {bar.number}
         </span>
