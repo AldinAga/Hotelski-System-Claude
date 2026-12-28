@@ -234,15 +234,27 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     // Mutation: insert the manual charge without the training column (false) in FolioService.charge -> this fails.
     const trainingCharge = await charge('chg-train-0001', 'Parking (obuka)', 5_000);
     expect([trainingCharge.status, trainingCharge.body.training]).toEqual([201, true]);
+    const trainingTax = await fd.post(`/stays/${s.stayId}/folio/charges`, {
+      kind: 'tourist_tax',
+      description: 'Boravišna taksa (obuka)',
+      amountMinor: 2_000,
+      key: 'chg-train-0002',
+    });
+    expect([trainingTax.status, trainingTax.body.training]).toEqual([201, true]);
 
     // The night closed in training mode is a training night (decision: the mode at the close).
     const first = await fd.post('/business-day/close', { day: '2026-11-02' }, fd.manager);
     expect(first.status).toBe(200);
     // Mutation: drop "l.training" from the grouping in NightAuditService.money (all lines real) -> 1.000.000 and 5.000 land
     // in roomRevenueMinor and chargesByKindMinor and this fails.
-    expect(first.body.report).toMatchObject({ roomRevenueMinor: 0, chargesByKindMinor: {} });
+    expect(first.body.report.roomRevenueMinor).toBe(0);
+    expect(first.body.report.chargesByKindMinor).toEqual({});
     // Mutation: pass false instead of the mode to postNight in NightAuditService.close -> the night is real and this fails.
-    const trainingBlock = { accommodation: { count: 1, amountMinor: 1_000_000 }, service: { count: 1, amountMinor: 5_000 } };
+    const trainingBlock = {
+      accommodation: { count: 1, amountMinor: 1_000_000 },
+      service: { count: 1, amountMinor: 5_000 },
+      tourist_tax: { count: 1, amountMinor: 2_000 },
+    };
     expect(first.body.report.trainingChargesByKind).toEqual(trainingBlock);
 
     // Training mode off: a new charge is real, the old lines keep their mark.
@@ -251,8 +263,13 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     const realCharge = await charge('chg-real-00001', 'Parking', 7_000);
     expect([realCharge.status, realCharge.body.training]).toEqual([201, false]);
     const lines = (await fd.get(`/stays/${s.stayId}/folio`)).body.lines as Array<{ id: string; kind: string; training: boolean }>;
-    expect(lines.map((l) => [l.kind, l.training])).toEqual([['service', true], ['accommodation', true], ['service', false]]);
-    const trainingNight = lines[1].id;
+    expect(lines.map((l) => [l.kind, l.training])).toEqual([
+      ['service', true],
+      ['tourist_tax', true],
+      ['accommodation', true],
+      ['service', false],
+    ]);
+    const trainingNight = lines[2].id;
 
     // A storno after the switch-off keeps the mark of the line it reverses.
     // Mutation: insert the correction with false (or the current mode) in FolioService.reverseLine -> this fails, and the
@@ -266,6 +283,7 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     expect([refused.status, refused.body.code]).toEqual([409, 'training_charges_open']);
     expect(await fd.sql('SELECT 1 FROM folio_document')).toEqual([]);
     expect((await reverse(trainingNight, 'rev-train-0002')).body.training).toBe(true);
+    expect((await reverse(trainingTax.body.id, 'rev-train-0003')).body.training).toBe(true);
 
     const second = await fd.post('/business-day/close', { day: '2026-11-03' }, fd.manager);
     expect(second.status).toBe(200);
@@ -274,6 +292,7 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     expect(second.body.report.trainingChargesByKind).toEqual({
       accommodation: { count: 1, amountMinor: -1_000_000 },
       service: { count: 1, amountMinor: -5_000 },
+      tourist_tax: { count: 1, amountMinor: -2_000 },
     });
     expect((await fd.get('/business-days/2026-11-02', fd.manager)).body.report.trainingChargesByKind).toEqual(trainingBlock);
 
@@ -293,10 +312,16 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
       ['2026-11-03', 1_007_000],
     ]);
 
+    // The tourist tax charged per day: none on the training day.
+    // Mutation: drop "AND NOT l.training" from otherChargesRows -> 2.000 on 2026-11-02 and -2.000 on 2026-11-03, and this fails.
+    const tax = (await fd.get('/reports/tourist-tax?from=2026-11-02&to=2026-11-04', fd.manager)).body;
+    expect(tax.periods.map((p: { chargedMinor: number }) => p.chargedMinor)).toEqual([0, 0]);
+
     // The daily report and its CSV carry the training charges apart.
     // Mutation: leave trainingChargesByKind out of ReportsService.daily -> this fails.
     const daily = await fd.get('/reports/daily?from=2026-11-02&to=2026-11-04', fd.manager);
-    expect(daily.body[0]).toMatchObject({ chargesByKindMinor: {}, trainingChargesByKind: trainingBlock });
+    expect(daily.body[0].trainingChargesByKind).toEqual(trainingBlock);
+    expect(daily.body[0].chargesByKindMinor).toEqual({});
     // Mutation: drop the training charge columns in dailyCsv -> this fails.
     const csv = await fd.get('/reports/daily?from=2026-11-02&to=2026-11-04&format=csv', fd.manager);
     expect(csv.text).toContain('Probno zaduženje accommodation (obuka, ne ulazi u zbir)');
