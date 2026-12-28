@@ -422,7 +422,7 @@ describe('Poslovanje: tourist tax', () => {
     const user = userEvent.setup();
     await open();
     await user.click(screen.getByRole('button', { name: 'Sačuvaj' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Proverite polje „Iznos boravišne takse“.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Proverite polje „Iznos“.');
     expect(field('Iznos (RSD)')).toHaveAttribute('aria-invalid', 'true');
   });
 });
