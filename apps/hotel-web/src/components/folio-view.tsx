@@ -364,6 +364,7 @@ export function FolioView({ stayId }: { stayId: string }) {
               folio={folio}
               canReverse={canCorrect && folio.status === 'open'}
               disabled={changesOff || stale}
+              trainingDisabled={licence === 'none' || stale}
               onReverse={(line) => void openDialog({ type: 'reverse', line })}
             />
           </section>
@@ -509,11 +510,18 @@ function LinesTable({
   folio,
   canReverse,
   disabled,
+  trainingDisabled,
   onReverse,
 }: {
   folio: Folio;
   canReverse: boolean;
+  /** For a real line: off after expiry and under a lock (folio.correct). */
   disabled: boolean;
+  /**
+   * For a training line: off only where Naplati is (no usable licence, hard_lock) or on a stale read. The API opens its
+   * storno after expiry and under a lock (folio.line.reverse), because payment and check-out wait for it.
+   */
+  trainingDisabled: boolean;
   onReverse: (line: FolioLine) => void;
 }) {
   if (folio.lines.length === 0) return <p className="muted">Na foliju još nema stavki.</p>;
@@ -561,7 +569,7 @@ function LinesTable({
                 <button
                   type="button"
                   className="danger small"
-                  disabled={disabled}
+                  disabled={l.training ? trainingDisabled : disabled}
                   aria-label={`Storniraj: ${l.description}`}
                   onClick={() => onReverse(l)}
                 >

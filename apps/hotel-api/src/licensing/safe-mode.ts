@@ -18,6 +18,10 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'folio.view',
   'folio.pay',
   'folio.document',
+  // Training lines (0045): a training charge holds the payment and the check-out (409 training_charges_open) until it
+  // is reversed, so its storno must work wherever they do. The route lets a real line through only when folio.correct
+  // would pass (FolioService.reverseLine, refusalFor), so a real storno stays blocked as before.
+  'folio.line.reverse',
   // 1b: without a day close, nights of the guests in the house stop being
   // posted and a folio cannot be settled (plan, open question 1; Ruling 5).
   'business_day.view',
@@ -25,7 +29,8 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'business_day.status',
   'business_day.close',
   // 1b: reading only; settings.manage, legal_profile.manage, stay.check_in,
-  // guest.manage, folio.charge, folio.correct and message.resend stay out.
+  // guest.manage, folio.charge, folio.correct (payment voids, and the storno of a real line inside folio.line.reverse)
+  // and message.resend stay out.
   'settings.view',
   'legal_profile.view',
   'message.view',
@@ -76,10 +81,14 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
 // Owner decision of 2026-12-28: the open day the close sends (GET /business-day, business_day.status: the day, its
 // blockers by reservation number and unit, and counts; no guest data) is read with it. The closed days and their
 // reports (business_day.view) stay locked.
+// 2026-12-28 (training lines): folio.line.reverse, the storno of a training line, without which a folio with a training
+// charge can be neither paid nor checked out; a real line is still refused with licence_suspended / licence_revoked
+// (FolioService.reverseLine asks refusalFor about folio.correct).
 export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
   'stay.check_out',
   'folio.pay',
   'folio.document',
+  'folio.line.reverse',
   'business_day.status',
   'business_day.close',
 ]);

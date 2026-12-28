@@ -17,6 +17,9 @@ import { discoverRoutes, type RouteInfo } from './routes';
 // Under a suspension or a revocation the S routes whose action is in SUSPENDED_STILL_ALLOWED answer as H (wantFor):
 // check-out, payments and refunds, documents, the close, and since 2026-12-28 GET /business-day (business_day.status,
 // the open day the close sends). GET /business-days and /business-days/:day (business_day.view) stay locked.
+// POST /folio-lines/:id/reverse (folio.line.reverse) is S and H since 2026-12-28: the guard lets it through for the storno
+// of a training line; the service refuses a real line with the code of folio.correct (an empty body here is 422 before
+// that, so this table only shows the guard; training-mode.e2e-spec.ts has the real and the training line).
 type RouteClass = 'O' | 'S' | 'B';
 
 const TABLE_TEXT = `
@@ -64,7 +67,7 @@ B POST /companies/:id/deactivate
 B POST /stays/:id/folio/company-invoice
 S GET /stays/:id/folio
 B POST /stays/:id/folio/charges
-B POST /folio-lines/:id/reverse
+S POST /folio-lines/:id/reverse
 S POST /stays/:id/folio/payments
 S POST /stays/:id/folio/refunds
 B POST /payments/:id/void

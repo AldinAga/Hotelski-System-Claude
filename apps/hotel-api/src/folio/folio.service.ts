@@ -11,6 +11,7 @@ import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { B2B_MODULE } from '../companies/companies.service';
 import { LegalProfileService } from '../legal/legal-profile.service';
+import { refusalFor } from '../licensing/licence.guard';
 import { LicenceService } from '../licensing/licence.service';
 import type { Actor } from '../reservations/reservations.service';
 import { fiscalAllowed, nonFiscalAllowed, PAYMENT_RECEIPT_KINDS, TrainingModeService, type PaymentReceiptKind } from './training-mode.service';
@@ -304,19 +305,41 @@ export class FolioService {
    * row locked (or in a read-only transaction, for display).
    */
   async balanceOf(tx: Tx, folioId: string): Promise<{ chargesMinor: number; paymentsMinor: number; balanceMinor: number }> {
-    const { rows } = await tx.execute<{ charges: string; payments: string }>(sql`
+    const { chargesMinor, paymentsMinor, balanceMinor } = await this.balancesOf(tx, folioId);
+    return { chargesMinor, paymentsMinor, balanceMinor };
+  }
+
+  /**
+   * balanceOf, plus the training part of the balance: training lines (0045, with their corrections) minus training
+   * payments (receipt_kind 'training', with their voids and refunds; the same rule as realCredit). The real part is
+   * balanceMinor - trainingBalanceMinor. Check-out needs both at 0, so training money never settles a real line nor real
+   * money a training one (proforma-and-test-mode.md, "Saldo").
+   */
+  async balancesOf(
+    tx: Tx,
+    folioId: string,
+  ): Promise<{ chargesMinor: number; paymentsMinor: number; balanceMinor: number; trainingBalanceMinor: number }> {
+    const { rows } = await tx.execute<{ charges: string; payments: string; training_charges: string; training_payments: string }>(sql`
       SELECT (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
                WHERE l.folio_id = f.id AND l.property_id = f.property_id)::text AS charges,
              (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
-               WHERE p.folio_id = f.id AND p.property_id = f.property_id)::text AS payments
+               WHERE p.folio_id = f.id AND p.property_id = f.property_id)::text AS payments,
+             (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
+               WHERE l.folio_id = f.id AND l.property_id = f.property_id AND l.training)::text AS training_charges,
+             (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
+                LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
+               WHERE p.folio_id = f.id AND p.property_id = f.property_id
+                 AND coalesce(p.receipt_kind, o.receipt_kind, '') = 'training')::text AS training_payments
         FROM folio f WHERE f.id = ${folioId}`);
     if (!rows[0]) throw new Error(`folio: ${folioId} not found`);
     const charges = fromMinor(minorFrom(rows[0].charges), CURRENCY);
     const payments = fromMinor(minorFrom(rows[0].payments), CURRENCY);
+    const training = subtract(fromMinor(minorFrom(rows[0].training_charges), CURRENCY), fromMinor(minorFrom(rows[0].training_payments), CURRENCY));
     return {
       chargesMinor: charges.amount_minor,
       paymentsMinor: payments.amount_minor,
       balanceMinor: subtract(charges, payments).amount_minor,
+      trainingBalanceMinor: training.amount_minor,
     };
   }
 
@@ -478,6 +501,9 @@ export class FolioService {
     if (!isUuid(lineId)) throw lineNotFound();
     const propertyId = await this.property.id();
     const hash = requestHash('folio.reverse', lineId, { reason });
+    // The route's action (folio.line.reverse) is open after expiry and under a lock, for the storno of a training line;
+    // a real line is still held to folio.correct, with the refusal the guard gave it before.
+    const realRefused = refusalFor(this.licence, { module: 'hotel.folio', action: 'folio.correct' });
 
     return this.write(async (tx) => {
       const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
@@ -492,6 +518,8 @@ export class FolioService {
         SELECT folio_id, kind, description, amount_minor::text AS amount_minor, vat_rate_bp, training
           FROM folio_line WHERE id = ${lineId} AND property_id = ${propertyId}`);
       const original = lines[0];
+      // Before the 404 and the replay: a refused desk learns nothing about ids and gets no earlier result back.
+      if (realRefused && !original?.training) throw realRefused;
       if (!original) throw lineNotFound();
       const folio = await this.lockFolio(tx, propertyId, original.folio_id);
       const replayed = await this.replay(tx, propertyId, key, 'folio_line', hash);
@@ -631,8 +659,19 @@ export class FolioService {
       if (amountMinor > creditMinor) {
         throw new DomainError('refund_exceeds_credit', 'Povraćaj ne može biti veći od preplate na foliju.', 422, { creditMinor });
       }
+      const realCreditMinor = await this.realCredit(tx, propertyId, folio.id);
+      // Out of a real credit the refund is real money, so it may not reach into the training part of the credit (that
+      // would pay training cash out as real). With no real credit it is a training refund, capped by the credit above.
+      if (realCreditMinor > 0 && amountMinor > realCreditMinor) {
+        throw new DomainError(
+          'refund_exceeds_real_credit',
+          'Povraćaj je veći od prave preplate; probni deo (obuka) se ne isplaćuje kao pravi novac.',
+          422,
+          { creditMinor: realCreditMinor },
+        );
+      }
+      const receiptKind: PaymentReceiptKind | null = realCreditMinor > 0 ? null : 'training';
       const refunded = negate(fromMinor(amountMinor, CURRENCY)).amount_minor;
-      const receiptKind = await this.refundKind(tx, propertyId, folio.id);
       const id = await this.insertPayment(tx, {
         propertyId,
         folioId: folio.id,
@@ -660,13 +699,11 @@ export class FolioService {
   }
 
   /**
-   * A refund returns the money it comes out of, so it takes that money's kind: 'training' when the folio has no real
-   * credit (its real payments minus its real lines is 0 or less; training payments and their voids and refunds, and
-   * training lines with their corrections (0045), are left out), otherwise real (NULL).
-   * shortcut: a refund out of a credit that mixes real and training money is real as a whole; split it into two
-   * refunds when that case shows up.
+   * The folio's real credit: its real payments (and real refunds and voids) minus its real lines; training payments and
+   * their voids and refunds, and training lines with their corrections (0045), are left out. A refund returns the money
+   * it comes out of: real (NULL) while this is above 0, and then at most this much; 'training' otherwise.
    */
-  private async refundKind(tx: Tx, propertyId: string, folioId: string): Promise<PaymentReceiptKind | null> {
+  private async realCredit(tx: Tx, propertyId: string, folioId: string): Promise<number> {
     const { rows } = await tx.execute<{ real_credit: string }>(sql`
       SELECT ((SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
                  LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
@@ -674,7 +711,7 @@ export class FolioService {
                   AND coalesce(p.receipt_kind, o.receipt_kind, '') <> 'training')
             - (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
                 WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId} AND NOT l.training))::text AS real_credit`);
-    return minorFrom(rows[0].real_credit) > 0 ? null : 'training';
+    return minorFrom(rows[0].real_credit);
   }
 
   /** A void: a payment of −amount, same method, that reverses `paymentId`. */

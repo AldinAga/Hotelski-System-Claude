@@ -157,6 +157,8 @@ export const MESSAGES: Record<string, string> = {
   cannot_reverse_correction: 'Storno stavka se ne može stornirati.',
   line_already_reversed: 'Stavka je već stornirana.',
   refund_exceeds_credit: 'Povraćaj ne može biti veći od preplate na foliju ({creditMinor}).',
+  refund_exceeds_real_credit:
+    'Prava preplata je manja ({creditMinor}). Vratite najviše toliko: probni deo preplate (obuka) se ne isplaćuje kao pravi novac.',
   cannot_void_reversal: 'Storno plaćanja se ne može stornirati.',
   payment_already_voided: 'Plaćanje je već stornirano.',
 
@@ -169,6 +171,9 @@ export const MESSAGES: Record<string, string> = {
   stay_not_expected: 'Prijaviti se može samo gost čiji se dolazak očekuje. Osvežite prikaz.',
   stay_not_in_house: 'Odjaviti se može samo gost koji je prijavljen. Osvežite prikaz.',
   folio_balance_open: 'Saldo folija nije nula ({balanceMinor}). Naplatite ili vratite razliku pre odjave.',
+  // Real and training money are settled apart (proforma-and-test-mode.md, "Saldo"): the total may be 0 and still refused.
+  training_balance_open:
+    'Probne uplate (obuka) ne pokrivaju prava zaduženja, niti prave uplate probna. Probni deo folija mora biti izmiren pre odjave: stornirajte probnu uplatu ili probnu stavku.',
 
   // guests of a stay
   guest_not_found: 'Gost ne postoji. Osvežite stranicu.',

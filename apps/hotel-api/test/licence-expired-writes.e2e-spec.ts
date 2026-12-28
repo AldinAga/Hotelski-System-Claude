@@ -20,8 +20,8 @@ import { DAY_MS, DEFAULT_HOLDER, startFrontDesk, type FrontDesk } from './front-
 //
 // The same house and the same requests are also run against a SUSPENDED subscription and a REVOKED installation, in both
 // expiry modes (licence-states.e2e-spec.ts has those states with empty bodies and zero ids only; licence-revoked has five
-// requests and four row counts). Every row is a class B route, so the refusal is licence_suspended or licence_revoked in
-// either mode, and the way out is a signed active licence (suspended) or a signed 200 licence from the Admin Panel (revoked).
+// requests and four row counts). Every row but the line storno (see its row) is a class B route, so the refusal is
+// licence_suspended or licence_revoked in either mode, and the way out is a signed active licence (suspended) or a signed 200 licence from the Admin Panel (revoked).
 
 jest.setTimeout(300_000);
 
@@ -47,6 +47,8 @@ interface Row {
   send: () => PromiseLike<request.Response>;
   /** What the same request answers once the licence is renewed; null: not sent again (it would call out to the network). */
   renewed: number[] | null;
+  /** An action in SUSPENDED_STILL_ALLOWED: under a suspended hard_lock licence the resolver refuses it (expired_hard_lock). */
+  inHouse?: true;
 }
 
 describe.each([
@@ -111,7 +113,15 @@ describe.each([
         send: () => fd.post(`/stays/${inHouse.stayId}/folio/charges`, { kind: 'service', description: 'Minibar', amountMinor: 7_000, key: key('wr-chg') }),
         renewed: [201],
       },
-      { label: 'POST /folio-lines/:id/reverse', send: () => fd.post(`/folio-lines/${line.id}/reverse`, { reason: 'Pogrešan unos', key: key('wr-rev') }, fd.manager), renewed: [200, 201] },
+      // A real line. Its route (folio.line.reverse) is class S since 2026-12-28, for the storno of a training line, and the
+      // service refuses a real one with what the guard gives folio.correct; only a suspended hard_lock licence is refused
+      // by the guard itself, by the resolver as for the other in-house actions (expired_hard_lock).
+      {
+        label: 'POST /folio-lines/:id/reverse',
+        send: () => fd.post(`/folio-lines/${line.id}/reverse`, { reason: 'Pogrešan unos', key: key('wr-rev') }, fd.manager),
+        renewed: [200, 201],
+        inHouse: true,
+      },
       { label: 'PUT /settings/business', send: () => fd.put('/settings/business', { noShowCharge: 'first_night' }), renewed: [200] },
       {
         label: 'PUT /rate-plans/:id/days',
@@ -209,7 +219,8 @@ describe.each([
     let last = before;
     for (const row of rows) {
       const res = await row.send();
-      if (!(res.status === 403 && res.body?.code === refusal)) wrong.push(`${row.label}: ${res.status} ${res.body?.code ?? ''}`);
+      const want = row.inHouse && lock === 'suspended' && expiryMode === 'hard_lock' ? 'expired_hard_lock' : refusal;
+      if (!(res.status === 403 && res.body?.code === want)) wrong.push(`${row.label}: ${res.status} ${res.body?.code ?? ''}`);
       const now = await fingerprint(fd);
       const tables = changedTables(last, now);
       if (tables.length > 0) wrote.push(`${row.label}: ${tables.join(', ')}`);

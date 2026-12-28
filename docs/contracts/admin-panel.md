@@ -462,6 +462,16 @@ ostale rute. Prijavljena osoba je čita. Van zaključavanja ključ je čita kao 
 `safe-mode.ts` i provera `req.apiKey` u `licence.guard.ts`; testovi `mcp-keys.e2e-spec.ts` (ključ i vlasnik u svakom
 stanju) i `suspended-checkout-flow.e2e-spec.ts`.
 
+**Storno probne stavke (2026-12-28, test režim, `docs/contracts/proforma-and-test-mode.md`).** Neponištena probna
+stavka drži naplatu i odjavu (409 `training_charges_open`), pa bi ih bez storna pod istekom i zaključavanjem zaključala.
+`POST /folio-lines/:id/reverse` zato dobija sopstvenu akciju `folio.line.reverse` (ranije `folio.correct`, koju i dalje
+ima `POST /payments/:id/void`) i ona je u `SAFE_MODE_ALLOWED` i u `SUSPENDED_STILL_ALLOWED`. Guard propušta rutu, a
+servis (`FolioService.reverseLine`) za pravu stavku, i za nepoznat id, pita `refusalFor(licence, folio.correct)` u
+`licence.guard.ts` i vraća isti odgovor koji je guard davao do sada: `safe_mode_blocked` posle isteka, `licence_suspended`
+pod suspenzijom, `licence_revoked` pod opozivom (`details: { module: "hotel.folio", action: "folio.correct" }`), pre 404 i
+pre ponavljanja ključa zahteva. Probna stavka se stornira. Pod `hard_lock` (i suspendovana + `hard_lock`) ruta je
+`expired_hard_lock` kao naplata i odjava. Ključ za automatizaciju ne dolazi do rute (`api_key_write_closed`).
+
 **Odluka vlasnika (2026-12-27): „Recepcija sme da vidi goste radi odjave."** Pod suspenzijom, otkazom i opozivom
 instalacije recepcija čita goste koji su sada u kući (`stay.status = in_house`) i njihove račune, koliko ekran odjave i
 naplate traži. Otvoreno je tačno pet čitanja, označenih `@InHouseRead` (akcije `reservation.view` i `folio.view`,
