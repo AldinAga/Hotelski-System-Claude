@@ -530,6 +530,9 @@ describe('e-Turista (e2e)', () => {
         expect(out.text).not.toContain('et-ref-5');
       } finally {
         fd.fake.setLicence({ subscription_status: 'active' });
+        // The service keeps the last answer until the next heartbeat: without this the queue below is still read as suspended.
+        await licence.heartbeat();
+        await licence.idle();
       }
       const after = await fd.get('/eturista/queue?kind=check_out');
       expect(after.body).toEqual([expect.objectContaining({ stayId: s.stayId, status: 'failed', note: 'Portal nije radio', reference: 'et-ref-5' })]);
