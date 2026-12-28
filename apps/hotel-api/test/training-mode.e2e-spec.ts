@@ -1,5 +1,6 @@
 import { FolioService } from '../src/folio/folio.service';
-import { startFrontDesk, type FrontDesk } from './front-desk';
+import { LicenceService } from '../src/licensing/licence.service';
+import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
 
 /** The id of a card link the hub reported paid (payFromHub takes the link id as its key). */
 const CARD_LINK = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -379,6 +380,123 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     const paid = await pay(s.stayId, 'pay-mixed-0002', { amountMinor: 5_000 });
     expect([paid.status, paid.body.receiptKind]).toEqual([201, null]);
     expect((await checkOut()).status).toBe(200);
+  });
+
+  // Owner rule of 2026-12-28: a training charge holds the payment and the check-out until it is reversed, so its storno
+  // works wherever they do (folio.line.reverse in SAFE_MODE_ALLOWED and SUSPENDED_STILL_ALLOWED). The storno of a real
+  // line stays refused with the code the guard gave it before (refusalFor 'folio.correct' in FolioService.reverseLine).
+  // Mutations: drop folio.line.reverse from SAFE_MODE_ALLOWED (expired) or SUSPENDED_STILL_ALLOWED (suspended, revoked),
+  // or put the route back on folio.correct -> the training storno is 403 and this fails; drop the realRefused check in
+  // reverseLine -> the real storno is 201 and this fails; move it after the line lookup's 404 -> the unknown id is 404.
+  it.each([
+    ['expired (safe_mode)', 'safe_mode_blocked'],
+    ['suspended', 'licence_suspended'],
+    ['revoked', 'licence_revoked'],
+  ] as const)('licence %s: the storno of a training line works, of a real line it is 403 %s and writes nothing', async (state, code) => {
+    const s = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+    const charge = (key: string, description: string) =>
+      fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description, amountMinor: 5_000, key });
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    const trainingLine = (await charge('chg-lock-00001', 'Obuka')).body;
+    expect((await setMode(false, fd.owner)).status).toBe(200);
+    const realLine = (await charge('chg-lock-00002', 'Mini bar')).body;
+    expect([trainingLine.training, realLine.training]).toEqual([true, false]);
+
+    const licence = fd.app.get(LicenceService);
+    try {
+      if (state === 'expired (safe_mode)') {
+        fd.shiftLicence(400 * DAY_MS);
+      } else if (state === 'suspended') {
+        fd.fake.setLicence({ subscription_status: 'suspended' });
+        await licence.heartbeat();
+        await licence.idle();
+      } else {
+        // As licence-states.e2e-spec.ts: revoked, restarted, the Admin Panel down; the signed licence still says VALID.
+        fd.fake.setRefusal({ status: 403, code: 'installation_revoked' });
+        await licence.heartbeat();
+        await licence.idle();
+        await licence.reload();
+        fd.fake.setRefusal(null);
+        fd.fake.setDown(true);
+        await licence.heartbeat();
+        await licence.idle();
+      }
+      const reverse = (lineId: string, key: string) => fd.post(`/folio-lines/${lineId}/reverse`, { reason: 'obuka', key }, fd.manager);
+
+      // Real money waits for the training charge (training_charges_open), whatever the licence.
+      const early = await pay(s.stayId, 'pay-lock-00001', { amountMinor: 1_005_000 });
+      expect([early.status, early.body.code]).toEqual([409, 'training_charges_open']);
+
+      const real = await reverse(realLine.id, 'rev-lock-00001');
+      expect([real.status, real.body.code, real.body.details]).toEqual([403, code, { module: 'hotel.folio', action: 'folio.correct' }]);
+      // An unknown id answers the same refusal, not 404: a refused desk learns nothing about which lines exist.
+      const none = await reverse('00000000-0000-4000-8000-000000000000', 'rev-lock-00002');
+      expect([none.status, none.body.code]).toEqual([403, code]);
+      expect(await fd.sql(`SELECT 1 FROM folio_line WHERE kind = 'correction'`)).toEqual([]);
+
+      const storno = await reverse(trainingLine.id, 'rev-lock-00003');
+      expect([storno.status, storno.body.training, storno.body.reversesLineId]).toEqual([201, true, trainingLine.id]);
+
+      // The storno frees the folio: real money for the real line and the night, then the check-out.
+      const paid = await pay(s.stayId, 'pay-lock-00002', { amountMinor: 1_005_000 });
+      expect([paid.status, paid.body.receiptKind]).toEqual([201, null]);
+      expect((await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version })).status).toBe(200);
+    } finally {
+      fd.fake.setLicence({ subscription_status: 'active' });
+      fd.fake.setRefusal(null);
+      fd.fake.setDown(false);
+    }
+  });
+
+  it('a training payment does not settle a real night: check-out is refused although the total is 0, and writes nothing', async () => {
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    const s = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+    expect((await pay(s.stayId, 'pay-split-0001', { amountMinor: 1_000_000 })).body.receiptKind).toBe('training');
+    expect((await setMode(false, fd.owner)).status).toBe(200);
+    // No training charge on the folio, so training_charges_open does not apply; check-out posts the night as real, and
+    // the total (1_000_000 night - 1_000_000 training payment) is 0.
+    // Mutation: compare the total (balanceMinor of balancesOf) with 0 in StayLifecycleService.checkOut, as before ->
+    // the check-out is 200, the training cash settles the real night and this fails.
+    const refused = await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version });
+    expect([refused.status, refused.body.code, refused.body.details]).toEqual([
+      409,
+      'folio_balance_open',
+      { balanceMinor: 1_000_000, trainingBalanceMinor: -1_000_000 },
+    ]);
+    // Rolled back: the night is not posted and the guest is still in the house.
+    expect((await fd.get(`/stays/${s.stayId}/folio`)).body.lines).toEqual([]);
+    expect(await fd.sql(`SELECT status FROM stay WHERE id = $1`, [s.stayId])).toEqual([{ status: 'in_house' }]);
+
+    // Real money for the real night: the real part is settled, the training payment is still a training credit.
+    expect((await pay(s.stayId, 'pay-split-0002', { amountMinor: 1_000_000 })).body.receiptKind).toBeNull();
+    // Mutation: drop the trainingBalanceMinor check in StayLifecycleService.checkOut -> the check-out is 200 with the
+    // training credit left on a closed folio and this fails.
+    const credit = await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version });
+    expect([credit.status, credit.body.code, credit.body.details]).toEqual([409, 'training_balance_open', { trainingBalanceMinor: -1_000_000 }]);
+
+    // The training payment is voided (a training void); then the stay leaves.
+    const training =((await fd.get(`/stays/${s.stayId}/folio`)).body.payments as Array<{ id: string; receiptKind: string | null }>).find(
+      (p) => p.receiptKind === 'training',
+    )!;
+    expect((await fd.post(`/payments/${training.id}/void`, { reason: 'obuka', key: 'void-split-001' }, fd.manager)).status).toBe(201);
+    expect((await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version })).status).toBe(200);
+  });
+
+  it('a real line charged before training mode is not settled by a training payment in training mode either', async () => {
+    const s = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+    const charged = await fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description: 'Mini bar', amountMinor: 5_000, key: 'chg-split-0001' });
+    expect([charged.status, charged.body.training]).toEqual([201, false]);
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    // In training mode the night check-out posts is a training night; the training payment covers it and the real line.
+    expect((await pay(s.stayId, 'pay-split-0003', { amountMinor: 1_005_000 })).body.receiptKind).toBe('training');
+    // Mutation: compare the total with 0 in StayLifecycleService.checkOut -> the total is 0, the check-out is 200 and this fails.
+    const refused = await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version });
+    expect([refused.status, refused.body.code, refused.body.details]).toEqual([
+      409,
+      'folio_balance_open',
+      { balanceMinor: 5_000, trainingBalanceMinor: -5_000 },
+    ]);
+    expect(await fd.sql(`SELECT status FROM stay WHERE id = $1`, [s.stayId])).toEqual([{ status: 'in_house' }]);
   });
 
   it('the nights check-out posts in training mode are training nights', async () => {

@@ -169,6 +169,9 @@ export const MESSAGES: Record<string, string> = {
   stay_not_expected: 'Prijaviti se može samo gost čiji se dolazak očekuje. Osvežite prikaz.',
   stay_not_in_house: 'Odjaviti se može samo gost koji je prijavljen. Osvežite prikaz.',
   folio_balance_open: 'Saldo folija nije nula ({balanceMinor}). Naplatite ili vratite razliku pre odjave.',
+  // Real and training money are settled apart (proforma-and-test-mode.md, "Saldo"): the total may be 0 and still refused.
+  training_balance_open:
+    'Probne uplate (obuka) ne pokrivaju prava zaduženja, niti prave uplate probna. Probni deo folija mora biti izmiren pre odjave: stornirajte probnu uplatu ili probnu stavku.',
 
   // guests of a stay
   guest_not_found: 'Gost ne postoji. Osvežite stranicu.',

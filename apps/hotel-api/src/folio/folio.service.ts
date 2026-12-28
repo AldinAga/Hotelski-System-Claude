@@ -11,6 +11,7 @@ import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { B2B_MODULE } from '../companies/companies.service';
 import { LegalProfileService } from '../legal/legal-profile.service';
+import { refusalFor } from '../licensing/licence.guard';
 import { LicenceService } from '../licensing/licence.service';
 import type { Actor } from '../reservations/reservations.service';
 import { fiscalAllowed, nonFiscalAllowed, PAYMENT_RECEIPT_KINDS, TrainingModeService, type PaymentReceiptKind } from './training-mode.service';
@@ -304,19 +305,41 @@ export class FolioService {
    * row locked (or in a read-only transaction, for display).
    */
   async balanceOf(tx: Tx, folioId: string): Promise<{ chargesMinor: number; paymentsMinor: number; balanceMinor: number }> {
-    const { rows } = await tx.execute<{ charges: string; payments: string }>(sql`
+    const { chargesMinor, paymentsMinor, balanceMinor } = await this.balancesOf(tx, folioId);
+    return { chargesMinor, paymentsMinor, balanceMinor };
+  }
+
+  /**
+   * balanceOf, plus the training part of the balance: training lines (0045, with their corrections) minus training
+   * payments (receipt_kind 'training', with their voids and refunds; the same rule as refundKind). The real part is
+   * balanceMinor - trainingBalanceMinor. Check-out needs both at 0, so training money never settles a real line nor real
+   * money a training one (proforma-and-test-mode.md, "Saldo").
+   */
+  async balancesOf(
+    tx: Tx,
+    folioId: string,
+  ): Promise<{ chargesMinor: number; paymentsMinor: number; balanceMinor: number; trainingBalanceMinor: number }> {
+    const { rows } = await tx.execute<{ charges: string; payments: string; training_charges: string; training_payments: string }>(sql`
       SELECT (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
                WHERE l.folio_id = f.id AND l.property_id = f.property_id)::text AS charges,
              (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
-               WHERE p.folio_id = f.id AND p.property_id = f.property_id)::text AS payments
+               WHERE p.folio_id = f.id AND p.property_id = f.property_id)::text AS payments,
+             (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
+               WHERE l.folio_id = f.id AND l.property_id = f.property_id AND l.training)::text AS training_charges,
+             (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
+                LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
+               WHERE p.folio_id = f.id AND p.property_id = f.property_id
+                 AND coalesce(p.receipt_kind, o.receipt_kind, '') = 'training')::text AS training_payments
         FROM folio f WHERE f.id = ${folioId}`);
     if (!rows[0]) throw new Error(`folio: ${folioId} not found`);
     const charges = fromMinor(minorFrom(rows[0].charges), CURRENCY);
     const payments = fromMinor(minorFrom(rows[0].payments), CURRENCY);
+    const training = subtract(fromMinor(minorFrom(rows[0].training_charges), CURRENCY), fromMinor(minorFrom(rows[0].training_payments), CURRENCY));
     return {
       chargesMinor: charges.amount_minor,
       paymentsMinor: payments.amount_minor,
       balanceMinor: subtract(charges, payments).amount_minor,
+      trainingBalanceMinor: training.amount_minor,
     };
   }
 
@@ -478,6 +501,9 @@ export class FolioService {
     if (!isUuid(lineId)) throw lineNotFound();
     const propertyId = await this.property.id();
     const hash = requestHash('folio.reverse', lineId, { reason });
+    // The route's action (folio.line.reverse) is open after expiry and under a lock, for the storno of a training line;
+    // a real line is still held to folio.correct, with the refusal the guard gave it before.
+    const realRefused = refusalFor(this.licence, { module: 'hotel.folio', action: 'folio.correct' });
 
     return this.write(async (tx) => {
       const businessDate = await this.days.lockOpen(tx, propertyId, 'share');
@@ -492,6 +518,8 @@ export class FolioService {
         SELECT folio_id, kind, description, amount_minor::text AS amount_minor, vat_rate_bp, training
           FROM folio_line WHERE id = ${lineId} AND property_id = ${propertyId}`);
       const original = lines[0];
+      // Before the 404 and the replay: a refused desk learns nothing about ids and gets no earlier result back.
+      if (realRefused && !original?.training) throw realRefused;
       if (!original) throw lineNotFound();
       const folio = await this.lockFolio(tx, propertyId, original.folio_id);
       const replayed = await this.replay(tx, propertyId, key, 'folio_line', hash);

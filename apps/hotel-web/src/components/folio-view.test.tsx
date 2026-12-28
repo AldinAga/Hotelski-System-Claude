@@ -878,6 +878,47 @@ describe('FolioView: licence', () => {
     expect(screen.getByRole('button', { name: /^Storniraj plaćanje:/ })).toBeDisabled();
   });
 
+  // Training lines (2026-12-28): payment and check-out wait for the storno of a training line, so the API opens it
+  // (folio.line.reverse) after expiry and under a lock; a real line stays held to folio.correct.
+  // Mutation: gate the training line on `disabled` like a real one -> its Storniraj is disabled and this fails.
+  // Mutation: gate every line on trainingDisabled -> the real line's Storniraj is enabled and this fails.
+  describe('the storno of a training line', () => {
+    const MIXED: Partial<Folio> = {
+      lines: [line({ id: 'line-t', description: 'Obuka', training: true }), line({ id: 'line-r', description: 'Mini bar', training: false })],
+      chargesMinor: 2_000_000,
+      paymentsMinor: 0,
+      balanceMinor: 2_000_000,
+    };
+    const licenceBody = (state: string, extra: object = {}) => ({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.folio'], limits: {}, state, ...extra } },
+    });
+
+    it.each([
+      ['EXPIRED safe_mode', licenceBody('EXPIRED', { expiryMode: 'safe_mode' })],
+      ['suspended', licenceBody('EXPIRED', { subscriptionStatus: 'suspended' })],
+      ['revoked', licenceBody('VALID', { subscriptionStatus: 'revoked' })],
+    ])('%s: stays enabled for a training line and disabled for a real one', async (_name, extra) => {
+      await open({ folio: MIXED, extra });
+      await screen.findByText(/naplata i dokumenti rade/);
+      expect(screen.getByRole('button', { name: 'Storniraj: Obuka' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Mini bar' })).toBeDisabled();
+    });
+
+    it('hard_lock: disabled for both, as Naplati is', async () => {
+      await open({ folio: MIXED, extra: licenceBody('EXPIRED', { expiryMode: 'hard_lock', subscriptionStatus: 'suspended' }) });
+      await screen.findByText(/sistem je zaključan/);
+      expect(screen.getByRole('button', { name: 'Naplati' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Obuka' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Mini bar' })).toBeDisabled();
+    });
+
+    it('with a valid licence both are enabled', async () => {
+      await open({ licence: 'VALID', folio: MIXED });
+      expect(await screen.findByRole('button', { name: 'Storniraj: Obuka' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Storniraj: Mini bar' })).toBeEnabled();
+    });
+  });
+
   // Owner decision L2 (2026-12-28): under hard_lock the API refuses folio.pay and folio.document too (expired_hard_lock),
   // also when the subscription is suspended or the installation revoked. Everything is off and the screen says so.
   // Mutation: useLicenceAccess reading hard_lock as safe mode (the old modeOf) -> Naplati, Vrati novac and the

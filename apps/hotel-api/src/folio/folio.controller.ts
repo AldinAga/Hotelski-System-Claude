@@ -12,7 +12,10 @@ import { FolioService, type FolioView, type Written } from './folio.service';
 // owner) reads folios, charges and takes payments; corrections, refunds and
 // voids are for the owner and the manager. In safe mode folio.view and
 // folio.pay keep working (SAFE_MODE_ALLOWED: the guests in the house pay and
-// leave); folio.charge and folio.correct do not.
+// leave); folio.charge and folio.correct do not. The line storno has its own
+// action, folio.line.reverse, open there too (and under a suspension or
+// revocation): a training line is reversed, a real line only when folio.correct
+// would pass (FolioService.reverseLine).
 //
 // A write answers 201 with what it created; a repeated request key answers
 // 200 with the first result (FolioService, request keys). Nest fixes one
@@ -49,7 +52,7 @@ export class FolioController {
 
   @Post('folio-lines/:id/reverse')
   @Roles('owner', 'manager')
-  @LicensedAction('hotel.folio', 'folio.correct')
+  @LicensedAction('hotel.folio', 'folio.line.reverse')
   async reverse(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown, @Res() res: Response) {
     send(res, await this.folio.reverseLine(id, body, actor));
   }

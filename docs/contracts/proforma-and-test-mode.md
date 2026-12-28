@@ -137,8 +137,17 @@ režim uključen je probna i nikad ne ulazi u pravi promet.
   režim, isto kao storno plaćanja. Storno probne stavke posle gašenja test režima ostaje probni i ne umanjuje pravi
   promet.
 - **Gašenje test režima ne menja stare stavke**: ostaju probne.
-- **Saldo folija** i dalje sabira sve stavke i sva plaćanja (odjava traži saldo 0). Povraćaj računa
-  pravu preplatu kao prave uplate minus prave stavke.
+- **Saldo folija** (`balanceMinor` folija i pregleda odjave) i dalje sabira sve stavke i sva plaćanja. Odjava (od
+  28.12.2026) traži da **oba dela** budu 0: pravi (prave stavke minus prave uplate) i probni (probne stavke sa
+  stornima minus probne uplate sa stornima i povraćajima; ista podela kao kod povraćaja, `FolioService.balancesOf`).
+  Probna uplata zato ne pokriva pravu stavku, ni prava uplata probnu, iako je ukupni saldo 0:
+  - pravi deo nije 0: 409 `folio_balance_open`, `details.balanceMinor` je pravi deo, a `details.trainingBalanceMinor`
+    probni kad nije 0 (npr. probna uplata noći u test režimu, test režim ugašen, odjava knjiži pravu noć:
+    `{ "balanceMinor": 1000000, "trainingBalanceMinor": -1000000 }`);
+  - pravi deo je 0, probni nije: 409 `training_balance_open`, `details.trainingBalanceMinor` (probna uplata ostala kao
+    kredit). Izlaz: storno probne uplate (vlasnik ili menadžer) ili storno probne stavke.
+
+  Povraćaj računa pravu preplatu kao prave uplate minus prave stavke.
 - **Izveštaj zatvaranja dana**: `roomRevenueMinor` i `chargesByKindMinor` sadrže samo prave stavke. Probne stavke
   dana (sa svojim stornima) su u polju `trainingChargesByKind`, blok „Probna zaduženja (obuka, ne ulaze u zbir)":
   po vrsti broj redova i zbir, npr. `{ "accommodation": { "count": 1, "amountMinor": 1000000 } }`. Polje postoji samo
@@ -157,6 +166,12 @@ režim uključen je probna i nikad ne ulazi u pravi promet.
   Ne odbija se: link za karticu koji je gost već platio (`payFromHub`, novac je već uzet), povraćaj, storno plaćanja i
   storno stavke. U test režimu probna uplata i odjava prolaze. Recepcija stornira probne stavke (storno je probni) i,
   ako je gost pravi, zaduži pravi iznos ručno; posle toga naplata i odjava rade.
+- **Storno probne stavke pod isteklom i zaključanom licencom** (28.12.2026). Ruta `POST /folio-lines/:id/reverse` ima
+  akciju `folio.line.reverse`, koja je u `SAFE_MODE_ALLOWED` i `SUSPENDED_STILL_ALLOWED`: storno probne stavke radi
+  posle isteka (`safe_mode`), pod suspenzijom i pod opozivom, svuda gde rade naplata i odjava. Storno prave stavke i
+  dalje traži `folio.correct`: servis vraća isti 403 kao ranije guard (`safe_mode_blocked`, `licence_suspended`,
+  `licence_revoked`), i za nepoznat id. Pod `hard_lock` je sve `expired_hard_lock`. Ekran: dugme „Storniraj" probne
+  stavke je aktivno kad i „Naplati", prave samo uz punu licencu bez zaključavanja. Detalji: `admin-panel.md`.
 - **Dokumenti.** Dokument obuke (`T-`, test režim uključen) navodi sve stavke i sva plaćanja. Pravi dokument navodi
   samo prave stavke i prava plaćanja: stornirana probna stavka i njen storno (zbir 0) se izostavljaju, a probna
   uplata (i njen storno i povraćaj, koji nose njenu vrstu) se ne računa u `paidMinor`, pa ne umanjuje pravi dug.

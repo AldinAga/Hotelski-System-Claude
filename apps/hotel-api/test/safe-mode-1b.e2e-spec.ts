@@ -12,6 +12,7 @@ const ALLOWED_IN_SAFE_MODE = new Set([
   'GET /stays/:id/folio',
   'POST /stays/:id/folio/payments',
   'POST /stays/:id/folio/refunds',
+  'POST /folio-lines/:id/reverse', // folio.line.reverse: a training line only; a real one answers safe_mode_blocked from the service
   'POST /stays/:id/folio/documents',
   'GET /stays/:id/folio/documents',
   'GET /folio-documents/:id',

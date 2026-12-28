@@ -240,10 +240,24 @@ export class StayLifecycleService {
           postedNights.push(night);
         }
       }
-      const { balanceMinor } = await this.folio.balanceOf(tx, folio.id);
+      // Real and training money are settled apart: a training payment never covers a real line (nor the other way), so
+      // a folio whose total is 0 can still be refused. Thrown inside the transaction: the posted nights and the inventory
+      // roll back with it.
+      const { balanceMinor: totalMinor, trainingBalanceMinor } = await this.folio.balancesOf(tx, folio.id);
+      const balanceMinor = totalMinor - trainingBalanceMinor;
       if (balanceMinor !== 0) {
-        // Thrown inside the transaction: the posted nights and the inventory roll back with it.
-        throw new DomainError('folio_balance_open', 'Saldo folija mora biti nula pre odjave.', 409, { balanceMinor });
+        throw new DomainError('folio_balance_open', 'Saldo folija mora biti nula pre odjave.', 409, {
+          balanceMinor,
+          ...(trainingBalanceMinor !== 0 ? { trainingBalanceMinor } : {}),
+        });
+      }
+      if (trainingBalanceMinor !== 0) {
+        throw new DomainError(
+          'training_balance_open',
+          'Probne uplate (obuka) ne pokrivaju prava zaduženja, niti prave uplate probna. Probni saldo mora biti nula pre odjave: stornirajte probnu uplatu ili probnu stavku.',
+          409,
+          { trainingBalanceMinor },
+        );
       }
 
       const at = this.clock().toISOString();
