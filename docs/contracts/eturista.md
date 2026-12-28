@@ -139,7 +139,10 @@ u zajedničku `eturista_note`.
 
 - `sent` je konačan: svaki dalji upis te vrste je 409 `eturista_status_final`.
 - Odjava se označava tek kad je prijava `sent` ili `not_required`, inače 409 `eturista_not_reported`.
-- Odjava se ne označava `sent` dok je gost još u kući (boravak `in_house`): 409 `eturista_guest_in_house`.
+- Odjava se ne označava `sent` dok boravak nije `checked_out` (gost je još u kući ili tek treba da stigne, `in_house`
+  i `expected`): 409 `eturista_guest_in_house`.
+- Pod suspenzijom, otkazom pretplate ili opozivom instalacije odgovor na označavanje (`check-out`) ne nosi `note` ni
+  `reference` (oba `null`), kao ni lista; upis se i dalje čuva.
 - `not_required` traži napomenu u istom zahtevu (stara napomena se ne računa), inače 422 `validation_failed`
   (`details.field = note`), pre bilo kakvog čitanja ili upisa.
 - `failed` se može označiti ponovo bilo kojim statusom (ponavljanje, E6).
@@ -158,7 +161,7 @@ prijavljene (odnosno odjavljene) do tog dana, prijava i odjava se broje posebno.
 | Kod | Status | Poruka u recepciji |
 |---|---|---|
 | `stay_guest_not_found` | 404 | Gost nije na tom boravku. Osvežite listu. |
-| `eturista_guest_in_house` | 409 | Gost je još u objektu. Odjavu na e-Turisti unesite posle odjave gosta. |
+| `eturista_guest_in_house` | 409 | Gost još nije odjavljen. Odjavu na e-Turisti unesite posle odjave gosta. |
 | `guest_reported_eturista` | 409 | Gost je već prijavljen na e-Turistu, pa se ne može ukloniti sa boravka. |
 | `eturista_status_final` | 409 | Ova prijava je već uneta na e-Turistu i više se ne menja. |
 | `eturista_not_reported` | 409 | Odjava se beleži tek kad je prijava gosta uneta na e-Turistu (ili nije obavezna). |

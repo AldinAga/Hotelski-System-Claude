@@ -265,7 +265,7 @@ export class EturistaService {
   /**
    * Sets the status of one guest's report by hand. sent is final (409 eturista_status_final); a check-out report
    * needs the check-in report sent or not_required first (409 eturista_not_reported); not_required needs a note
-   * (422); a check-out is not marked sent while the guest is still in the house (409 eturista_guest_in_house).
+   * (422); a check-out is not marked sent before the guest is checked out, expected or in the house (409 eturista_guest_in_house).
    * failed can be marked again, that is how a report is retried (owner decision E6). Reporting a check-in as
    * sent after the guest left opens the check-out report too (pending), as the check-out hook would have.
    */
@@ -301,8 +301,8 @@ export class EturistaService {
         sql`SELECT status FROM stay WHERE id = ${stayId} AND property_id = ${propertyId}`,
       );
       const stayStatus = stays[0]?.status;
-      if (kind === 'check_out' && status === 'sent' && stayStatus === 'in_house') {
-        throw new DomainError('eturista_guest_in_house', 'Gost je još u objektu; odjava na e-Turisti se unosi posle odjave gosta.', 409);
+      if (kind === 'check_out' && status === 'sent' && stayStatus !== 'checked_out') {
+        throw new DomainError('eturista_guest_in_house', 'Gost još nije odjavljen; odjava na e-Turisti se unosi posle odjave gosta.', 409);
       }
 
       const cols = kind === 'check_in' ? { status: 'eturista_status', ref: 'eturista_checkin_ref' } : { status: 'eturista_out_status', ref: 'eturista_checkout_ref' };
@@ -327,7 +327,8 @@ export class EturistaService {
         after: { guestId, kind, status },
       });
       const [view] = await this.select(tx, propertyId, kind, sql`sg.stay_id = ${stayId} AND sg.guest_id = ${guestId}`);
-      return rowOf(view, kind);
+      // Under a suspension or revocation the answer carries no note and no reference, as the list does.
+      return this.lockedLicence() ? { ...rowOf(view, kind), note: null, reference: null } : rowOf(view, kind);
     });
   }
 

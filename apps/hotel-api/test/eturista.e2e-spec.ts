@@ -500,6 +500,41 @@ describe('e-Turista (e2e)', () => {
       expect([garbled.status, garbled.body.code]).toEqual([404, 'stay_guest_not_found']);
     });
 
+    // Mutation: test only stayStatus === 'in_house' in mark (not !== 'checked_out') and an expected stay's check-out is accepted as sent.
+    it('a check-out is not marked sent for a stay that is not checked out, expected included', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
+      await fd.sql(`UPDATE stay SET status = 'expected' WHERE id = $1`, [s.stayId]);
+      const res = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent' });
+      expect([res.status, res.body.code]).toEqual([409, 'eturista_guest_in_house']);
+      expect((await rowsOf(s.stayId))[0].eturista_out_status).toBe('not_required');
+    });
+
+    // Mutation: return rowOf(view, kind) as it is under a suspension and the answer carries the note and the reference.
+    it('suspended subscription: the answer to a check-out mark carries no note and no reference, the values are stored', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
+      await checkOut(s);
+      const licence = fd.app.get(LicenceService);
+      try {
+        fd.fake.setLicence({ subscription_status: 'suspended' });
+        await licence.heartbeat();
+        await licence.idle();
+        const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'failed', reference: 'et-ref-5', note: 'Portal nije radio' });
+        expect([out.status, out.body.status, out.body.note, out.body.reference]).toEqual([200, 'failed', null, null]);
+        expect(out.text).not.toContain('Portal nije radio');
+        expect(out.text).not.toContain('et-ref-5');
+      } finally {
+        fd.fake.setLicence({ subscription_status: 'active' });
+      }
+      const after = await fd.get('/eturista/queue?kind=check_out');
+      expect(after.body).toEqual([expect.objectContaining({ stayId: s.stayId, status: 'failed', note: 'Portal nije radio', reference: 'et-ref-5' })]);
+    });
+
     // Mutation: drop the checked_out branch of mark and the holder's check-out report stays not_required.
     it('a check-in reported as sent after the guest left opens the check-out report', async () => {
       await setUp(WITH_MODULE);
