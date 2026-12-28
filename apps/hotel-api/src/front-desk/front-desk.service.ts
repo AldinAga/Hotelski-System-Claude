@@ -5,6 +5,7 @@ import { asBody, requireDate } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { localDate } from '../inventory/inventory.service';
+import type { InHouseLock } from '../licensing/licence.guard';
 
 /** The most rows of one list; a longer list is cut and `truncated` says so. */
 export const BOARD_LIMIT = 500;
@@ -40,6 +41,8 @@ export interface FrontDeskBoard {
   inHouse: BoardStay[];
   /** At least one list was cut at BOARD_LIMIT rows. */
   truncated: boolean;
+  /** Why both lists of arrivals are empty on purpose: the licence lock that hid them (InHouseLock), else null. */
+  arrivalsHidden: InHouseLock['code'] | null;
 }
 
 interface Row {
@@ -74,8 +77,9 @@ export class FrontDeskService {
     private readonly property: PropertyContext,
   ) {}
 
-  /** `inHouseOnly`: under a suspension or revocation (InHouseGate) the two lists of arrivals stay empty, nothing else changes. */
-  async board(query: unknown, { inHouseOnly }: { inHouseOnly: boolean }): Promise<FrontDeskBoard> {
+  /** `arrivalsHidden`: under a suspension or revocation (InHouseGate) the two lists of arrivals stay empty and the board says why. */
+  async board(query: unknown, { arrivalsHidden }: { arrivalsHidden: InHouseLock['code'] | null }): Promise<FrontDeskBoard> {
+    const inHouseOnly = arrivalsHidden !== null;
     const raw = asBody(query).day;
     const asked = raw === undefined ? undefined : requireDate({ day: raw }, 'day');
     const propertyId = await this.property.id();
@@ -96,6 +100,7 @@ export class FrontDeskService {
           departures: departures.slice(0, BOARD_LIMIT),
           inHouse: inHouse.slice(0, BOARD_LIMIT),
           truncated: lists.some((l) => l.length > BOARD_LIMIT),
+          arrivalsHidden,
         };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },

@@ -64,12 +64,14 @@ Ključevi su ugovor sa Admin Panelom i objavljuju se u manifestu proizvoda.
 |---|---|
 | `hotel.core` | Objekat i pravni profil, jedinice i tipovi, osnovni cenovnik, rezervacije, kalendar, check-in/out, gosti, korisnici i uloge, audit, email potvrde |
 | `hotel.folio` | Folio, plaćanja, nefiskalni računi i predračuni, IPS QR, avansi, noćni audit (automatski ili ručni) |
-| `hotel.eturista` | Prijava i odjava gostiju, boravišna taksa (po gostu ili paušalno, po profilu) |
 
 ### 4.2 Dodaci
 
+`hotel.eturista` je dodatak od 27.12.2026 (odluka vlasnika): hotel ga plaća samo ako mu treba.
+
 | Ključ | Sadržaj | Zavisi od |
 |---|---|---|
+| `hotel.eturista` | Prijava i odjava gostiju, boravišna taksa (po gostu ili paušalno, po profilu) |  |
 | `hotel.fiscal_rs` | Fiskalizacija; zakonski obavezna za profile koji je zahtevaju | folio |
 | `hotel.card_payments` | Link za plaćanje karticom | folio |
 | `hotel.rates_advanced` | Sezone, restrikcije, pansioni, paketi, izvedeni planovi | core |

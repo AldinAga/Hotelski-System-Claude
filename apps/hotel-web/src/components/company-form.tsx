@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, navigation, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import type { Company } from '@/lib/types';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { useReadOnly } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { SelectField, TextField } from './form-fields';
 
@@ -74,7 +74,7 @@ function bodyOf(v: Values) {
 export function CompanyForm({ id }: { id: string }) {
   const isNew = id === 'nova';
   const role = useRole();
-  const licence = useLicenceMode();
+  const readOnly = useReadOnly();
   const canManage = role === null || SETTINGS_ROLES.has(role);
   const [values, setValues] = useState<Values>(EMPTY);
   const [company, setCompany] = useState<Company | null>(null);
@@ -103,7 +103,7 @@ export function CompanyForm({ id }: { id: string }) {
   }, [id, isNew]);
 
   const set = <K extends keyof Values>(key: K) => (value: Values[K]) => setValues((v) => ({ ...v, [key]: value }));
-  const disabled = busy || licence !== 'full' || !canManage || (!isNew && company?.active === false);
+  const disabled = busy || readOnly || !canManage || (!isNew && company?.active === false);
 
   function check(): typeof fieldErrors {
     const errors: typeof fieldErrors = {};
@@ -245,7 +245,7 @@ export function CompanyForm({ id }: { id: string }) {
               {isNew ? 'Dodaj firmu' : 'Sačuvaj'}
             </button>
             {!isNew && company?.active && canManage && !confirmingOff && (
-              <button type="button" className="danger" disabled={busy || licence !== 'full'} onClick={() => setConfirmingOff(true)}>
+              <button type="button" className="danger" disabled={busy || readOnly} onClick={() => setConfirmingOff(true)}>
                 Deaktiviraj
               </button>
             )}

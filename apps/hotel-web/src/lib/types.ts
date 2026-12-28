@@ -567,6 +567,8 @@ export interface FrontDeskBoard {
   departures: BoardStay[];
   inHouse: BoardStay[];
   truncated: boolean;
+  /** The licence lock that left both lists of arrivals empty on purpose (hotel-api FrontDeskService.board), else null. */
+  arrivalsHidden: 'licence_suspended' | 'licence_revoked' | null;
 }
 
 /** GET /reservations?q=: one row per reservation, at most RESERVATION_LIST_LIMIT rows. */

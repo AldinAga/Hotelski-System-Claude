@@ -60,7 +60,12 @@ export function useLicenceMode(): LicenceMode {
   return useLicenceAccess().mode;
 }
 
-/** True outside full: the screens whose every control is a change disable them all. */
+/**
+ * True outside full or under a lock: the screens whose every control is a change disable them all. A revoked
+ * installation can still be VALID (mode full), but the guard refuses every change (licence_revoked). The few actions a
+ * lock leaves on (check-out, payment, documents, closing the day) live on screens that read useLicenceAccess themselves.
+ */
 export function useReadOnly(): boolean {
-  return useLicenceMode() !== 'full';
+  const { mode, lock } = useLicenceAccess();
+  return mode !== 'full' || lock !== null;
 }

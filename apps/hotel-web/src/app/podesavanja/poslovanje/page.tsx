@@ -14,8 +14,9 @@ import {
   type TouristTaxMode,
 } from '@/lib/business';
 import { formatAmountInput, parseRsd } from '@/lib/format';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useCanChangeSettings } from '@/lib/use-role';
 
 /** The API's own rule for the automatic close time (hotel-api settings.service.ts); 24:00 does not exist. */
@@ -27,7 +28,9 @@ type Errors = Partial<Record<'autoCloseTime' | 'accommodationVatBp' | 'newRate' 
 
 export default function BusinessSettingsPage() {
   const canChange = useCanChangeSettings();
-  const licence = useLicenceMode();
+  const licence = useLicenceAccess();
+  // A revoked installation can still be VALID (mode full); the guard refuses settings.manage all the same.
+  const locked = licence.mode !== 'full' || licence.lock !== null;
   const [loaded, setLoaded] = useState(false);
   const [autoCloseTime, setAutoCloseTime] = useState('');
   const [noShowCharge, setNoShowCharge] = useState<BusinessSettings['noShowCharge']>('none');
@@ -92,7 +95,7 @@ export default function BusinessSettingsPage() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (inFlight.current || licence !== 'full') return;
+    if (inFlight.current || locked) return;
 
     const next: Errors = {};
     if (autoCloseTime !== '' && !TIME.test(autoCloseTime)) {
@@ -148,8 +151,6 @@ export default function BusinessSettingsPage() {
     }
   }
 
-  const locked = licence !== 'full';
-
   return (
     <main className="settings-page">
       <h1 tabIndex={-1}>Poslovanje</h1>
@@ -167,7 +168,7 @@ export default function BusinessSettingsPage() {
               {notice}
             </p>
           )}
-          {locked && <p className="muted">Licenca ne dozvoljava izmene. Podešavanja su samo za pregled.</p>}
+          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: podešavanja su samo za pregled.`}</p>}
 
           {loaded && (
             <form className="card stack" noValidate aria-label="Podešavanja poslovanja" onSubmit={(e) => void save(e)}>

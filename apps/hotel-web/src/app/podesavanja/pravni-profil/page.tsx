@@ -13,8 +13,9 @@ import {
   type LegalProfile,
 } from '@/lib/business';
 import { FORM_ORDER, bodyOf, formOf, isShownMask, validate, type LegalForm, type LegalFormErrors, type LegalFormField } from '@/lib/legal-form';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
-import { useLicenceMode } from '@/lib/use-read-only';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useCanChangeSettings } from '@/lib/use-role';
 
 const KIND_LABEL = Object.fromEntries(LEGAL_KINDS.map((k) => [k.value, k.label])) as Record<LegalKind, string>;
@@ -25,7 +26,9 @@ function isField(name: unknown): name is LegalFormField {
 
 export default function LegalProfilePage() {
   const canChange = useCanChangeSettings();
-  const licence = useLicenceMode();
+  const licence = useLicenceAccess();
+  // A revoked installation can still be VALID (mode full); the guard refuses legal_profile.manage all the same.
+  const locked = licence.mode !== 'full' || licence.lock !== null;
   const [profile, setProfile] = useState<LegalProfile | null>(null);
   const [form, setForm] = useState<LegalForm | null>(null);
   const [errors, setErrors] = useState<LegalFormErrors>({});
@@ -81,7 +84,7 @@ export default function LegalProfilePage() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!profile || !form || inFlight.current || licence !== 'full') return;
+    if (!profile || !form || inFlight.current || locked) return;
     const found = validate(form, profile);
     setErrors(found);
     if (Object.values(found).some(Boolean)) {
@@ -112,7 +115,6 @@ export default function LegalProfilePage() {
     }
   }
 
-  const locked = licence !== 'full';
   const kind: LegalKind | null = profile?.kind ?? (form && form.kind !== '' ? form.kind : null);
   const natural = kind === 'natural_person';
   const masked = profile && form ? isShownMask(form, profile) : false;
@@ -135,7 +137,7 @@ export default function LegalProfilePage() {
               {notice}
             </p>
           )}
-          {locked && <p className="muted">Licenca ne dozvoljava izmene. Pravni profil je samo za pregled.</p>}
+          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: pravni profil je samo za pregled.`}</p>}
 
           {profile && profile.missing.length > 0 && (
             <p role="status" className="warn">
