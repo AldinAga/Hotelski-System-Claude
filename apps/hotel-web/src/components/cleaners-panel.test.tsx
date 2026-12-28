@@ -48,6 +48,21 @@ describe('CleanersPanel', () => {
     expect(screen.queryByRole('button', { name: 'Novi link: Stara' })).toBeNull();
   });
 
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to cleaner changes (the
+  // link revoke too: it is not in SUSPENDED_STILL_ALLOWED). The reason is the licence banner of the app shell
+  // (REVOKED_TEXT); the panel has no hint of its own, as in safe mode.
+  // Mutation: useReadOnly from the mode alone (mode !== 'full'): the buttons stay enabled.
+  it('revoked but still VALID: Novi čistač, Novi link and Deaktiviraj are disabled', async () => {
+    setup('manager', {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.housekeeping'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    render(<CleanersPanel />);
+    await screen.findByText('Mira');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Novi čistač' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Novi link: Mira' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Deaktiviraj: Mira' })).toBeDisabled();
+  });
+
   it('is not shown to housekeeping or a receptionist and does not ask for the list', async () => {
     for (const role of ['housekeeping', 'receptionist']) {
       const calls = setup(role);
