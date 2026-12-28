@@ -7,6 +7,7 @@ import { isUuid, requireDate } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { FolioNotOpen, FolioService, NightWithoutPrice } from '../folio/folio.service';
+import { TrainingModeService } from '../folio/training-mode.service';
 import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { HubOutbox } from '../hub-link/hub-outbox.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -57,10 +58,15 @@ export interface AuditReport {
   /** In-house stays whose night D was posted by this close. */
   inHouse: number;
   noShows: NoShowEntry[];
-  /** Accommodation lines with business date D, with their corrections (preflight F26). */
+  /** Real accommodation lines with business date D, with their corrections (preflight F26); training lines never. */
   roomRevenueMinor: number;
-  /** All lines with business date D by kind; a correction counts for the kind it reverses (F26). */
+  /** All real lines with business date D by kind; a correction counts for the kind it reverses (F26). */
   chargesByKindMinor: Record<string, number>;
+  /**
+   * "Probna zaduženja (obuka, ne ulaze u zbir)": training lines (0045) with business date D and their corrections, by
+   * kind, with their count; never in roomRevenueMinor or chargesByKindMinor. Present only on a day that had them.
+   */
+  trainingChargesByKind?: Record<string, { count: number; amountMinor: number }>;
   /** Payments (refunds and voids included) with business date D, by method. */
   paymentsByMethodMinor: Record<string, number>;
   /**
@@ -94,7 +100,12 @@ export interface ClosedDaySummary {
 }
 
 /** The fields of an AuditReport that are money (or hold money): owner and manager only. */
-type AuditAmounts = 'roomRevenueMinor' | 'chargesByKindMinor' | 'paymentsByMethodMinor' | 'trainingPaymentsByMethod';
+type AuditAmounts =
+  | 'roomRevenueMinor'
+  | 'chargesByKindMinor'
+  | 'trainingChargesByKind'
+  | 'paymentsByMethodMinor'
+  | 'trainingPaymentsByMethod';
 
 /**
  * An AuditReport as a role without amounts gets it: the keys of the amounts are absent (not 0), also
@@ -180,6 +191,7 @@ export class NightAuditService {
     private readonly inventory: InventoryService,
     private readonly portal: GuestPortalService,
     private readonly hub: HubOutbox,
+    private readonly training: TrainingModeService,
   ) {}
 
   /** Closes the open business day `day` (YYYY-MM-DD); see the comment at the top. `actor` null: the scheduler. */
@@ -225,8 +237,10 @@ export class NightAuditService {
       ].sort((a, b) => (a.stayId < b.stayId ? -1 : a.stayId > b.stayId ? 1 : 0));
       const charged = new Map<string, number>();
       let postedNights = 0;
+      // Decision (proforma-and-test-mode.md): the nights this close posts take the training mode at the close, read once.
+      const { trainingMode } = await this.training.statusIn(tx, propertyId);
       for (const p of postings) {
-        const priceMinor = await this.post(tx, propertyId, p.stayId, p.night, d, p.source);
+        const priceMinor = await this.post(tx, propertyId, p.stayId, p.night, d, p.source, trainingMode);
         if (priceMinor !== null) {
           postedNights += 1;
           if (p.source === 'no_show') charged.set(p.stayId, priceMinor);
@@ -417,12 +431,13 @@ export class NightAuditService {
     night: string,
     d: string,
     source: 'night_audit' | 'no_show',
+    training: boolean,
   ): Promise<number | null> {
     const folio = await this.folio.ensureFolio(tx, propertyId, stayId);
     if (folio.status !== 'open') throw closeFailed(stayId, night);
     let posted: boolean;
     try {
-      posted = await this.folio.postNight(tx, propertyId, folio.id, { id: stayId }, night, d, source);
+      posted = await this.folio.postNight(tx, propertyId, folio.id, { id: stayId }, night, d, source, training);
     } catch (err) {
       if (err instanceof NightWithoutPrice || err instanceof FolioNotOpen) throw closeFailed(stayId, night);
       throw err;
@@ -446,13 +461,14 @@ export class NightAuditService {
     tx: Tx,
     propertyId: string,
     d: string,
-  ): Promise<Pick<AuditReport, 'roomRevenueMinor' | 'chargesByKindMinor' | 'paymentsByMethodMinor' | 'trainingPaymentsByMethod'>> {
-    const { rows: lines } = await tx.execute<{ kind: string; amount: string }>(sql`
-      SELECT coalesce(o.kind, l.kind) AS kind, sum(l.amount_minor)::text AS amount
+  ): Promise<Pick<AuditReport, AuditAmounts>> {
+    // A correction carries the mark of the line it reverses (FolioService.reverseLine), so l.training alone splits them.
+    const { rows: lines } = await tx.execute<{ kind: string; training: boolean; n: number; amount: string }>(sql`
+      SELECT coalesce(o.kind, l.kind) AS kind, l.training, count(*)::int AS n, sum(l.amount_minor)::text AS amount
         FROM folio_line l
         LEFT JOIN folio_line o ON o.property_id = l.property_id AND o.id = l.reverses_line_id
        WHERE l.property_id = ${propertyId} AND l.business_date = ${d}::date
-       GROUP BY 1 ORDER BY 1`);
+       GROUP BY 1, 2 ORDER BY 1, 2`);
     // A void counts as what it voids: the void of a training payment is training too.
     const { rows: payments } = await tx.execute<{ method: string; training: boolean; n: number; amount: string }>(sql`
       SELECT p.method, coalesce(p.receipt_kind, o.receipt_kind, '') = 'training' AS training,
@@ -462,7 +478,11 @@ export class NightAuditService {
        WHERE p.property_id = ${propertyId} AND p.business_date = ${d}::date
        GROUP BY 1, 2 ORDER BY 1, 2`);
     const chargesByKindMinor: Record<string, number> = {};
-    for (const l of lines) chargesByKindMinor[l.kind] = minorFrom(l.amount);
+    const trainingChargesByKind: Record<string, { count: number; amountMinor: number }> = {};
+    for (const l of lines) {
+      if (l.training) trainingChargesByKind[l.kind] = { count: l.n, amountMinor: minorFrom(l.amount) };
+      else chargesByKindMinor[l.kind] = minorFrom(l.amount);
+    }
     // Training turnover is shown apart and never counts in the real totals (owner P3, P7).
     const paymentsByMethodMinor: Record<string, number> = {};
     const trainingPaymentsByMethod: Record<string, { count: number; amountMinor: number }> = {};
@@ -473,6 +493,7 @@ export class NightAuditService {
     return {
       roomRevenueMinor: chargesByKindMinor.accommodation ?? 0,
       chargesByKindMinor,
+      ...(Object.keys(trainingChargesByKind).length > 0 ? { trainingChargesByKind } : {}),
       paymentsByMethodMinor,
       // Only on a day that had training turnover, so the report of every other day keeps its shape.
       ...(Object.keys(trainingPaymentsByMethod).length > 0 ? { trainingPaymentsByMethod } : {}),

@@ -11,6 +11,7 @@ import {
   DOCUMENT_KIND_LABELS,
   PAYMENT_METHODS,
   paymentMethodLabel,
+  TRAINING_LINE,
   TRAINING_MARK,
   TRAINING_RECEIPT,
   type TrainingModeView,
@@ -538,6 +539,7 @@ function LinesTable({
             <td data-label="Opis">
               <div className="cell">
                 <span className="desc">{l.description}</span>
+                {l.training && <span className="muted">{`${TRAINING_LINE} - obuka, ne ulazi u promet`}</span>}
                 {l.reversedBy && (
                   <a className="trail" href={`#line-${l.reversedBy}`}>
                     Stornirano (vidi storno)

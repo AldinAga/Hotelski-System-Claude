@@ -149,6 +149,8 @@ export const MESSAGES: Record<string, string> = {
   fiscal_device_missing: 'Fiskalni uređaj nije povezan, pa fiskalni račun ne može da se izda.',
   sef_training_document: 'Faktura izdata u test režimu (obuka) se ne šalje na SEF.',
   proforma_folio_closed: 'Folio je zatvoren: predračun se izdaje samo za otvoren folio.',
+  training_charges_open:
+    'Folio ima probna zaduženja (obuka) koja nisu stornirana, pa pravi dokument ne može da se izda. Stornirajte ih i, ako treba, zadužite pravi iznos.',
   idempotency_key_reused:
     'Ovaj zahtev je već zabeležen, ali sa drugačijim podacima. Zatvorite prozor i proverite folio pre nego što pokušate ponovo.',
   stay_not_chargeable: 'Na boravak u ovom stanju ne mogu se dodavati zaduženja.',

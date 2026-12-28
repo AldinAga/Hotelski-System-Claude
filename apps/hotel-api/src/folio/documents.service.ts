@@ -223,7 +223,7 @@ export class DocumentsService {
         }
 
         const issuedAt = this.clock().toISOString();
-        const body = await this.contentOf(tx, propertyId, stayId, folio.id, kind);
+        const body = await this.contentOf(tx, propertyId, stayId, folio.id, kind, trainingMode);
         if (kind === 'company_invoice' && (body.lines.length === 0 || body.totalMinor <= 0)) {
           throw new DomainError('document_empty', 'Folio nema stavku za naplatu (zbir stavki nije veći od nule), pa faktura firmi ne može da se izda.', 409);
         }
@@ -347,16 +347,32 @@ export class DocumentsService {
     return rows[0];
   }
 
-  /** Everything of the content but its number, kind and dates, read under the locked folio. */
+  /**
+   * Everything of the content but its number, kind and dates, read under the locked folio.
+   *
+   * Training lines (0045, docs/contracts/proforma-and-test-mode.md "Mešovit folio"): a training document (T-) lists
+   * every line. A real document never lists a training line: while the folio has a training charge that is not reversed
+   * it is refused (409 training_charges_open, before a number is taken); a reversed training line and its correction
+   * (net 0) are left out of it.
+   */
   private async contentOf(
     tx: Tx,
     propertyId: string,
     stayId: string,
     folioId: string,
     kind: DocumentKind,
+    trainingMode: boolean,
   ): Promise<Omit<DocumentContent, 'kind' | 'number' | 'issuedAt' | 'businessDate' | 'notice'>> {
     const settings = await this.settings.read(tx, propertyId);
-    const folioLines = await this.folio.folioLines(tx, propertyId, folioId);
+    const allLines = await this.folio.folioLines(tx, propertyId, folioId);
+    if (!trainingMode && allLines.some((l) => l.training && l.kind !== 'correction' && l.reversedBy === null)) {
+      throw new DomainError(
+        'training_charges_open',
+        'Folio ima probna zaduženja (obuka) koja nisu stornirana, pa pravi dokument ne može da se izda. Stornirajte ih i, ako treba, zadužite pravi iznos.',
+        409,
+      );
+    }
+    const folioLines = trainingMode ? allLines : allLines.filter((l) => !l.training);
     // A tourist tax line, or the correction of one: never VAT turnover, so never in the VAT recap.
     const taxIds = new Set(folioLines.filter((l) => l.kind === 'tourist_tax').map((l) => l.id));
     const isTax = (l: { id: string; reversesLineId: string | null }) =>

@@ -237,6 +237,19 @@ describe('FolioView: what is shown', () => {
     expect(within(reversal).getByText('Razlog: Pogrešna noć')).toBeInTheDocument();
   });
 
+  it('marks a training charge PROBNO and leaves a real one unmarked (0045)', async () => {
+    await open({
+      folio: {
+        lines: [line({ id: 'line-t', training: true }), line({ id: 'line-r', description: 'Smeštaj 3.11.2026', training: false })],
+      },
+    });
+    // Mutation: drop the l.training tag in LinesTable -> the mark is missing and this fails.
+    const marked = document.getElementById('line-line-t') as HTMLElement;
+    expect(within(marked).getByText('PROBNO - obuka, ne ulazi u promet')).toBeInTheDocument();
+    // Mutation: show the tag on every line -> the real line has it and this fails.
+    expect(within(document.getElementById('line-line-r') as HTMLElement).queryByText(/PROBNO/)).toBeNull();
+  });
+
   it('shows payments by method, with refunds, voids and references named', async () => {
     await open({
       folio: {
