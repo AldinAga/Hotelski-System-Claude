@@ -1595,6 +1595,12 @@ body.modal-open {
   text-align: center;
 }
 
+/* Training mode: dashed, so it reads apart from the notice also on a black-and-white thermal print. */
+.doc-training {
+  border-style: dashed;
+  letter-spacing: 0.04em;
+}
+
 .doc-dates {
   color: #444444;
   font-size: 0.9rem;

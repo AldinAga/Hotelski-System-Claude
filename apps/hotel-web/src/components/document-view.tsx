@@ -6,12 +6,15 @@ import { formatDateTime, formatDay, formatRsd, formatVatRate } from '@/lib/forma
 import { newKey } from '@/lib/idempotency';
 import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
-import { DOCUMENT_KIND_LABELS, paymentMethodLabel, type FolioDocument, type SefSubmission } from '@/lib/types';
+import { DOCUMENT_KIND_LABELS, paymentMethodLabel, TRAINING_MARK, type FolioDocument, type SefSubmission } from '@/lib/types';
 import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 
-/** The words every non-fiscal document carries (Ruling 4); shown whatever the stored snapshot says. */
-const NOT_FISCAL = 'Ovo nije fiskalni račun.';
+/**
+ * The words every non-fiscal document carries (Ruling 4), in capitals on screen and in print (owner P5); shown whatever
+ * the stored snapshot says (its notice stays 'Ovo nije fiskalni račun.', a snapshot is never changed).
+ */
+const NOT_FISCAL = 'OVO NIJE FISKALNI RAČUN';
 
 type PrintFormat = 'a4' | 'thermal';
 
@@ -111,7 +114,9 @@ export function DocumentView({ id }: { id: string }) {
               <h1 id="doc-title" tabIndex={-1}>
                 {`${DOCUMENT_KIND_LABELS[doc.kind] ?? doc.kind} ${doc.number}`}
               </h1>
-              <p className="doc-notice">{NOT_FISCAL}</p>
+              {c.trainingMode && <p className="doc-notice doc-training">{TRAINING_MARK}</p>}
+              {/* A pro forma's own title replaces the notice; both say the same, once is enough. */}
+              <p className="doc-notice">{c.title ?? NOT_FISCAL}</p>
               <p className="doc-dates">
                 {`Izdato ${formatDateTime(doc.issuedAt)} · poslovni datum ${formatDay(c.businessDate)}`}
               </p>

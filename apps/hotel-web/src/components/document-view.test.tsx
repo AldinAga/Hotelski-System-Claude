@@ -65,13 +65,14 @@ describe('DocumentView', () => {
   it('names the document and says in plain words that it is not a fiscal receipt', async () => {
     show(docOf());
     expect(await screen.findByRole('heading', { level: 1, name: 'Nefiskalni račun N-2026-000012' })).toBeInTheDocument();
-    expect(screen.getByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    // Mutation: show the snapshot's notice text instead of the capitals (owner P5) -> this fails.
+    expect(screen.getByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
     expect(screen.getByText('Izdato 3.11.2026 14:05 · poslovni datum 3.11.2026')).toBeInTheDocument();
   });
 
   it('shows the notice even if the stored snapshot lost its notice text', async () => {
     show(docOf({ notice: '' }));
-    expect(await screen.findByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    expect(await screen.findByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 
   it('shows the seller, the guest, the stay, the lines and the payments', async () => {
@@ -200,8 +201,8 @@ describe('DocumentView', () => {
     expect(within(rows[1]).queryByText('očekivano')).toBeNull();
     expect(within(rows[2]).getByText('očekivano')).toBeInTheDocument();
     expect(screen.getByText('Predračun uključuje noći koje još nisu proknjižene; one su označene kao očekivane.')).toBeInTheDocument();
-    // The not-fiscal notice is on a pro forma too.
-    expect(screen.getByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    // The not-fiscal notice is on a pro forma too (one issued before 0043 has no title of its own).
+    expect(screen.getByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 
   it('a receipt without expected nights has no such note', async () => {
@@ -304,7 +305,7 @@ describe('company invoice', () => {
     expect(within(buyer).getByText('PIB 101134702')).toBeInTheDocument();
     expect(within(buyer).getByText('MB 20012345')).toBeInTheDocument();
     expect(within(buyer).getByText(/15 dana · do 18\.11\.2026/)).toBeInTheDocument();
-    expect(screen.getByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    expect(screen.getByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 
   it('a receipt has no customer block and asks nothing about SEF', async () => {
@@ -423,5 +424,19 @@ describe('print stylesheet', () => {
   it('prints the document on white without its screen frame', () => {
     expect(printBlock).toMatch(/background:\s*#ffffff\s*!important/);
     expect(printBlock).toMatch(/\.doc\s*\{[^}]*border:\s*0/);
+  });
+});
+
+describe('training mode and the pro forma title (0043)', () => {
+  it('a document issued in training mode carries the training mark', async () => {
+    // Mutation: drop the trainingMode line in DocumentView -> the mark is missing and this fails.
+    show(docOf({ trainingMode: true }));
+    expect(await screen.findByText('TEST REŽIM - OBUKA, NE VAŽI')).toBeInTheDocument();
+  });
+
+  it('a pro forma shows its title NIJE FISKALNI RAČUN', async () => {
+    // Mutation: drop the title line in DocumentView -> this fails.
+    show(docOf({ title: 'NIJE FISKALNI RAČUN', receiptKind: 'proforma' }, 'proforma'));
+    expect(await screen.findByText('NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 });

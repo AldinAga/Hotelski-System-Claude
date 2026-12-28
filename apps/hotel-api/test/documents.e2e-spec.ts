@@ -346,6 +346,17 @@ describe('folio documents (e2e)', () => {
     expect(await fd.sql(`SELECT status FROM folio`)).toEqual([{ status: 'closed' }]);
   });
 
+  it('a pro forma of a closed folio is 409 proforma_folio_closed and takes no number (owner P6)', async () => {
+    const s = await inHouse(0, '2026-11-02', '2026-11-03');
+    expect((await pay(s.stayId, 1_000_000, 'pay-closedp-01')).status).toBe(201);
+    expect((await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version })).status).toBe(200);
+    // Mutation: drop the closed-folio check in DocumentsService.issueKind -> the pro forma is 201 and this fails.
+    const res = await issue(s.stayId, 'proforma', 'doc-closedp-01');
+    expect([res.status, res.body.code]).toEqual([409, 'proforma_folio_closed']);
+    expect(await fd.sql('SELECT 1 FROM folio_document')).toHaveLength(0);
+    expect(await counters()).toEqual([]); // the refusal rolled the counter row back
+  });
+
   it('the guest of a stay without a stay_guest row is the holder of the reservation', async () => {
     const s = await inHouse(0, '2026-11-02', '2026-11-03');
     await fd.sql('DELETE FROM stay_guest WHERE stay_id = $1', [s.stayId]); // a stay as phase 1a left it

@@ -17,7 +17,8 @@ import { formatAmountInput, parseRsd } from '@/lib/format';
 import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import { useLicenceAccess } from '@/lib/use-read-only';
-import { useCanChangeSettings } from '@/lib/use-role';
+import { useCanChangeSettings, useRole } from '@/lib/use-role';
+import { TrainingModeToggle } from '@/components/training-mode-toggle';
 
 /** The API's own rule for the automatic close time (hotel-api settings.service.ts); 24:00 does not exist. */
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -28,6 +29,7 @@ type Errors = Partial<Record<'autoCloseTime' | 'accommodationVatBp' | 'newRate' 
 
 export default function BusinessSettingsPage() {
   const canChange = useCanChangeSettings();
+  const role = useRole();
   const licence = useLicenceAccess();
   // A revoked installation can still be VALID (mode full); the guard refuses settings.manage all the same.
   const locked = licence.mode !== 'full' || licence.lock !== null;
@@ -291,6 +293,12 @@ export default function BusinessSettingsPage() {
                 Sačuvaj
               </button>
             </form>
+          )}
+          {/* Training mode is the owner's alone (PUT /settings/training-mode); its own form, so a manager's save never touches it. */}
+          {role === 'owner' ? (
+            <TrainingModeToggle locked={locked} />
+          ) : (
+            <p className="muted">Test režim (obuka) uključuje i isključuje samo vlasnik.</p>
           )}
         </>
       )}

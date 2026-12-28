@@ -11,6 +11,9 @@ import {
   DOCUMENT_KIND_LABELS,
   PAYMENT_METHODS,
   paymentMethodLabel,
+  TRAINING_MARK,
+  TRAINING_RECEIPT,
+  type TrainingModeView,
   type DocumentKind,
   type Folio,
   type FolioDocument,
@@ -93,6 +96,19 @@ export function FolioView({ stayId }: { stayId: string }) {
   const latest = useRef(0);
   const receiptKey = useIdempotencyKey();
   const proformaKey = useIdempotencyKey();
+  // Training mode (GET /settings/training-mode): a failed read leaves it off, as the folio worked before it existed.
+  const [training, setTraining] = useState<TrainingModeView | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<TrainingModeView>('/settings/training-mode')
+      .then((t) => {
+        if (live) setTraining(t);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const read = useCallback(async (seq: number) => {
     const [f, d] = await Promise.all([
@@ -268,6 +284,11 @@ export function FolioView({ stayId }: { stayId: string }) {
               {FISCAL_NOTICE}
             </p>
           )}
+          {training?.trainingMode && (
+            <p className="fiscal-notice" role="note">
+              {`${TRAINING_MARK}. Naplate i dokumenti se označavaju kao obuka.`}
+            </p>
+          )}
 
           <dl className="folio-totals">
             <div className="folio-total">
@@ -377,7 +398,7 @@ export function FolioView({ stayId }: { stayId: string }) {
         <ChargeDialog stayId={stayId} rates={folio.vatRatesBp} onClose={closeDialog} onDone={() => done('Zaduženje je dodato.')} onRefused={refused} />
       )}
       {folio && dialog?.type === 'pay' && (
-        <PayDialog stayId={stayId} balanceMinor={folio.balanceMinor} hasCompany={hasCompany} onClose={closeDialog} onDone={() => done('Naplata je zabeležena.')} onRefused={refused} />
+        <PayDialog stayId={stayId} balanceMinor={folio.balanceMinor} hasCompany={hasCompany} training={training} onClose={closeDialog} onDone={() => done('Naplata je zabeležena.')} onRefused={refused} />
       )}
       {folio && dialog?.type === 'refund' && (
         <RefundDialog stayId={stayId} creditMinor={creditOf(folio)} onClose={closeDialog} onDone={() => done('Povraćaj je zabeležen.')} onRefused={refused} />
@@ -441,7 +462,7 @@ function FolioActions({
         ? `${licenceBlockedBy(licence, lock)}: naplata i dokumenti rade, zaduženja i storno ne.`
         : open
           ? null
-          : 'Folio je zatvoren: možete ga pregledati i izdati dokumente.';
+          : 'Folio je zatvoren: možete ga pregledati i izdati nefiskalni račun. Predračun se izdaje samo za otvoren folio.';
   return (
     <div className="stack folio-actions-block">
       <div className="folio-actions">
@@ -463,9 +484,12 @@ function FolioActions({
         <button type="button" className="secondary" disabled={licence === 'none' || issuing !== null} onClick={() => onIssue('receipt')}>
           Nefiskalni račun
         </button>
-        <button type="button" className="secondary" disabled={licence === 'none' || issuing !== null} onClick={() => onIssue('proforma')}>
-          Predračun
-        </button>
+        {/* A pro forma is a preview of an open folio only (owner P6); the API refuses it on a closed one. */}
+        {open && (
+          <button type="button" className="secondary" disabled={licence === 'none' || issuing !== null} onClick={() => onIssue('proforma')}>
+            Predračun
+          </button>
+        )}
         {invoice}
       </div>
       {hint && <p className="muted">{hint}</p>}
@@ -595,6 +619,8 @@ function PaymentsTable({
                     Storno plaćanja (vidi original)
                   </a>
                 )}
+                {p.receiptKind === 'training' && <span className="muted">{TRAINING_RECEIPT}</span>}
+                {p.receiptKind === 'non_fiscal' && <span className="muted">Nefiskalni račun</span>}
                 {p.reference && <span className="muted">{`Referenca: ${p.reference}`}</span>}
                 {p.reason && <span className="muted">{`Razlog: ${p.reason}`}</span>}
               </div>
@@ -829,11 +855,26 @@ function MethodField({ value, onChange, withCompany = false }: { value: string; 
   );
 }
 
-function PayDialog({ stayId, balanceMinor, hasCompany, ...handlers }: DialogHandlers & { stayId: string; balanceMinor: number; hasCompany: boolean }) {
+function PayDialog({
+  stayId,
+  balanceMinor,
+  hasCompany,
+  training,
+  ...handlers
+}: DialogHandlers & { stayId: string; balanceMinor: number; hasCompany: boolean; training: TrainingModeView | null }) {
   const [method, setMethod] = useState('cash');
   // The balance the server computed is the default amount; the person can type any other.
   const [amount, setAmount] = useState(balanceMinor > 0 ? formatAmountInput(balanceMinor) : '');
   const [reference, setReference] = useState('');
+  // The desk chooses the receipt in training mode (a training receipt), or when the property may go non-fiscal (owner
+  // P1). Without a fiscal device a real fiscal receipt is never offered (P8); with no choice nothing is sent, as before.
+  const trainingOn = training?.trainingMode === true;
+  const offered: Array<'fiscal' | 'non_fiscal'> = [
+    ...(trainingOn ? (['fiscal'] as const) : []),
+    ...(training?.canChooseNonFiscal ? (['non_fiscal'] as const) : []),
+  ];
+  const choosing = offered.length > 0;
+  const [receiptKind, setReceiptKind] = useState<'fiscal' | 'non_fiscal'>(offered[0] ?? 'fiscal');
   return (
     <FormDialog
       {...handlers}
@@ -848,7 +889,7 @@ function PayDialog({ stayId, balanceMinor, hasCompany, ...handlers }: DialogHand
         const over = parsed.minor > Math.max(balanceMinor, 0);
         return {
           path: `/stays/${stayId}/folio/payments`,
-          body: { method, amountMinor: parsed.minor, ...(ref ? { reference: ref } : {}) },
+          body: { method, amountMinor: parsed.minor, ...(ref ? { reference: ref } : {}), ...(choosing ? { receiptKind } : {}) },
           ...(over
             ? { confirm: `Iznos je veći od salda. Gost će imati preplatu od ${formatRsd(parsed.minor - balanceMinor)}. Pritisnite „Naplati“ još jednom da potvrdite.` }
             : {}),
@@ -864,6 +905,16 @@ function PayDialog({ stayId, balanceMinor, hasCompany, ...handlers }: DialogHand
       <Field label="Referenca (nije obavezna)">
         {(id) => <input id={id} value={reference} maxLength={100} autoComplete="off" onChange={(e) => setReference(e.target.value)} />}
       </Field>
+      {choosing && (
+        <Field label="Vrsta računa">
+          {(id) => (
+            <select id={id} value={receiptKind} onChange={(e) => setReceiptKind(e.target.value as 'fiscal' | 'non_fiscal')}>
+              {offered.includes('fiscal') && <option value="fiscal">{`Probni fiskalni (${TRAINING_RECEIPT})`}</option>}
+              {offered.includes('non_fiscal') && <option value="non_fiscal">Nefiskalni račun</option>}
+            </select>
+          )}
+        </Field>
+      )}
     </FormDialog>
   );
 }

@@ -195,7 +195,22 @@ export interface FolioPayment {
   voidedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** What the desk chose at the payment (0043); null or absent: nothing chosen. */
+  receiptKind?: 'fiscal' | 'training' | 'non_fiscal' | null;
 }
+
+/** GET /settings/training-mode (training-mode.service.ts). */
+export interface TrainingModeView {
+  trainingMode: boolean;
+  trainingAvailable: boolean;
+  complianceMode: string | null;
+  canChooseNonFiscal: boolean;
+}
+
+/** Printed on every document and screen issued in training mode. */
+export const TRAINING_MARK = 'TEST REŽIM - OBUKA, NE VAŽI';
+/** The label of a training receipt (fiscal contract, chat 5). */
+export const TRAINING_RECEIPT = 'PROBNI RAČUN - NIJE PRAVI FISKALNI';
 
 export interface Folio {
   /** null while the stay has no folio (nothing was charged or paid yet). */
@@ -268,6 +283,12 @@ export interface FolioDocumentContent {
   issuedAt: string;
   businessDate: string;
   notice: string;
+  /** Since 0043; absent on older documents. */
+  receiptKind?: 'proforma' | 'non_fiscal';
+  /** 'NIJE FISKALNI RAČUN' on a pro forma, since 0043. */
+  title?: string;
+  /** The property was in training mode when the document was issued. */
+  trainingMode?: boolean;
   seller: {
     legalName: string | null;
     taxId: string | null;

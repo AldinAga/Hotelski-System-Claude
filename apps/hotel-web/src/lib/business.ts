@@ -65,6 +65,8 @@ export interface AuditReport {
   roomRevenueMinor?: number;
   chargesByKindMinor?: Record<string, number>;
   paymentsByMethodMinor?: Record<string, number>;
+  /** Training turnover by method with its count, apart from the totals; only on a day that had it, owner and manager only. */
+  trainingPaymentsByMethod?: Record<string, { count: number; amountMinor: number }>;
   postedNights: number;
 }
 
