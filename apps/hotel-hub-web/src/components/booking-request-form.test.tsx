@@ -6,7 +6,7 @@ const KEY = 'pk_demo_hotel_2026_abcdef';
 const STAY = { arrival: '2027-07-01', departure: '2027-07-04', adults: 2, children: 0 };
 const TYPE = { id: '0b6f5c1a-2d3e-4f50-8a61-7b8c9d0e1f02', name: 'Dvokrevetna soba' };
 
-/** A Turnstile that hands out tok-1, tok-2, … : one at render, a new one at each reset. */
+/** A Turnstile that hands out tok-1, tok-2, … : the test calls solve() for each token, also after a reset. */
 function fakeTurnstile() {
   let n = 0;
   let solved: ((t: string) => void) | null = null;
@@ -15,7 +15,7 @@ function fakeTurnstile() {
       solved = opts.callback as (t: string) => void;
       return 'w1';
     }),
-    reset: vi.fn(() => setTimeout(() => solved?.(`tok-${++n}`), 0)),
+    reset: vi.fn(),
     remove: vi.fn(),
     solve: () => act(() => solved?.(`tok-${++n}`)),
   };
@@ -119,9 +119,9 @@ describe('booking request form', () => {
     await act(async () => fail({ status: 503, body: { code: 'captcha_unavailable', message: 'x', details: null } }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Provera da niste robot trenutno ne radi');
     expect(ts.reset).toHaveBeenCalledWith('w1');
-    // The reset hands out a fresh token; then the guest sends again.
+    // The reset hands out a fresh token (solved explicitly: a timer and a fixed sleep raced the re-render); then the guest sends again.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Pošalji zahtev' })).toBeEnabled());
-    await act(() => new Promise((r) => setTimeout(r, 5)));
+    ts.solve();
     send();
     await screen.findByRole('status');
 

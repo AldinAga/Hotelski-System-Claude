@@ -184,9 +184,12 @@ describe('signed licence check (CentralAdminClient)', () => {
 
   it('issued_at up to 5 minutes ahead of the hub clock is accepted, 6 minutes is not', async () => {
     const at = (ms: number) => new Date(ms).toISOString();
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() + 4 * MIN), expires_at: at(Date.now() + 14 * MIN) }) });
+    // One clock read per answer: two reads a millisecond apart make the lifetime 10 min + 1 ms (refused as `format`).
+    let t = Date.now();
+    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(t + 4 * MIN), expires_at: at(t + 14 * MIN) }) });
     await expect(client.check(clientId, installationId)).resolves.toMatchObject({ status: 'active' });
-    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(Date.now() + 6 * MIN), expires_at: at(Date.now() + 16 * MIN) }) });
+    t = Date.now();
+    fake.setTamper({ payload: (p) => ({ ...p, issued_at: at(t + 6 * MIN), expires_at: at(t + 16 * MIN) }) });
     await refused(/signed answer refused: issued_at in the future/);
   });
 
