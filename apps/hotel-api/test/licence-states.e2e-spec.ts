@@ -237,6 +237,8 @@ interface Scenario {
   B: string | null;
   /** What the in-house S routes (SUSPENDED_STILL_ALLOWED actions) answer; absent: the same as S. */
   H?: string | null;
+  /** What GET /licence must say as subscriptionStatus; absent: not checked. A trial row must not pass as an active licence. */
+  status?: string;
   prepare(fd: FrontDesk): Promise<void>;
 }
 
@@ -270,6 +272,20 @@ async function suspended(fd: FrontDesk, expiry_mode: 'safe_mode' | 'hard_lock', 
   const licence = fd.app.get(LicenceService);
   await licence.heartbeat();
   await licence.idle();
+}
+
+/**
+ * A trial licence (subscription_status 'trial'), then the licence clock moved by `shiftMs`. Set through the fake's
+ * setLicence and a heartbeat, like suspended(): afterEach pins the fake's global patch to 'active', and that patch wins
+ * over what fd.reset() passes, so a trial given to reset() would be issued as active from the second scenario on.
+ */
+async function trial(fd: FrontDesk, expiry_mode: 'safe_mode' | 'hard_lock', shiftMs: number): Promise<void> {
+  await fd.reset(withModules(expiry_mode));
+  fd.fake.setLicence({ subscription_status: 'trial' });
+  const licence = fd.app.get(LicenceService);
+  await licence.heartbeat();
+  await licence.idle();
+  fd.shiftLicence(shiftMs);
 }
 
 /**
@@ -322,6 +338,17 @@ const SCENARIOS: Scenario[] = [
       fd.shiftLicence(400 * DAY_MS);
     },
   },
+  // A trial (probna) licence: SPEC rule 8 says trial (like past_due) is ordinary and follows the dates, and the hotel
+  // adds nothing of its own, so each row is the paid row above it. VALID and GRACE open every route; the only hotel-side
+  // line that could tell a trial apart is LOCKING_SUBSCRIPTION_STATUSES (safe-mode.ts), which counts only once EXPIRED.
+  // Mutation (VALID, GRACE rows): none in the hotel's code reaches these with one edit; the rule is the kit's (evaluate:
+  // trial treated like suspended, or the resolver's GRACE line refusing). The status check fails if the fake issued active.
+  // Mutation (EXPIRED rows): add 'trial' to LOCKING_SUBSCRIPTION_STATUSES: the S and B routes then answer
+  // licence_suspended instead of passing / safe_mode_blocked / expired_hard_lock.
+  { name: 'trial, VALID', state: 'VALID', status: 'trial', S: null, B: null, prepare: (fd) => trial(fd, 'safe_mode', 0) },
+  { name: 'trial, GRACE (past valid_until, before grace_until)', state: 'GRACE', status: 'trial', S: null, B: null, prepare: (fd) => trial(fd, 'safe_mode', 33 * DAY_MS) },
+  { name: 'trial, EXPIRED, safe_mode', state: 'EXPIRED', status: 'trial', S: null, B: 'safe_mode_blocked', prepare: (fd) => trial(fd, 'safe_mode', 400 * DAY_MS) },
+  { name: 'trial, EXPIRED, hard_lock', state: 'EXPIRED', status: 'trial', S: 'expired_hard_lock', B: 'expired_hard_lock', prepare: (fd) => trial(fd, 'hard_lock', 400 * DAY_MS) },
   // The library evaluates a suspended or cancelled subscription as EXPIRED at once, but "reading stays after expiry"
   // is for a real expiry only: the guard locks every licensed route with licence_suspended. The in-house actions
   // (check-out, payment, documents, closing the day) keep what they had (H): the expiry_mode decides, as before.
@@ -497,11 +524,64 @@ describe('licence states across every route (e2e)', () => {
     });
   });
 
+  // What the banner and the licence screen get for a trial: the same fields as for a paid licence, with
+  // subscriptionStatus 'trial'. daysLeft and expiryWarning exist in VALID only (licence.service.ts evaluate); in GRACE
+  // the screen has graceUntil and no day count. The fake issues valid_until = issue + 30 days, grace_until = + 7 more.
+  describe('a trial licence on GET /licence and /licence/details', () => {
+    // Mutation: drop `subscriptionStatus: payload.subscription_status` from evaluate() in licence.service.ts (fails here);
+    // compute daysLeft for every state instead of `evaluation.state === 'VALID'` (fails the GRACE and EXPIRED steps).
+    it('VALID shows trial and the days left; 23.5 days later the 7-day warning; GRACE shows graceUntil and no day count; past grace_until EXPIRED, still trial', async () => {
+      await trial(fd, 'safe_mode', 0);
+      const valid = (await fd.get('/licence', fd.owner)).body;
+      expect(valid).toMatchObject({ activated: true, state: 'VALID', subscriptionStatus: 'trial', expiryMode: 'safe_mode', daysLeft: 30, expiryWarning: null });
+      expect(Date.parse(valid.graceUntil) - Date.parse(valid.validUntil)).toBe(7 * DAY_MS);
+      expect((await fd.get('/licence/details', fd.owner)).body).toMatchObject({ state: 'VALID', subscriptionStatus: 'trial', graceUntil: valid.graceUntil });
+
+      // Mid-day, so ceil() is not on a boundary: 6.5 days left is 7, the 7-day threshold.
+      fd.shiftLicence(23.5 * DAY_MS);
+      expect((await fd.get('/licence', fd.owner)).body).toMatchObject({ state: 'VALID', subscriptionStatus: 'trial', daysLeft: 7, expiryWarning: 7 });
+
+      fd.shiftLicence(33 * DAY_MS);
+      const grace = (await fd.get('/licence', fd.owner)).body;
+      expect(grace).toMatchObject({ state: 'GRACE', subscriptionStatus: 'trial', validUntil: valid.validUntil, graceUntil: valid.graceUntil });
+      expect(grace).not.toHaveProperty('daysLeft');
+      expect(grace).not.toHaveProperty('expiryWarning');
+      // GRACE refuses nothing: a write gets past the licence (a validation answer, not a licence code).
+      const write = await fd.post('/guests', {});
+      expect([write.status, LICENCE_CODES.has(write.body?.code)]).not.toEqual([403, true]);
+      expect(write.status).toBeLessThan(500);
+
+      // One running installation, the clock past grace_until: the expiry behaviour of a paid licence (safe_mode).
+      fd.shiftLicence(38 * DAY_MS);
+      const expired = (await fd.get('/licence', fd.owner)).body;
+      expect(expired).toMatchObject({ state: 'EXPIRED', subscriptionStatus: 'trial', graceUntil: valid.graceUntil });
+      expect(expired).not.toHaveProperty('daysLeft');
+      expect((await fd.get('/licence/details', fd.owner)).body).toMatchObject({ state: 'EXPIRED', subscriptionStatus: 'trial' });
+      // Mutation: add 'trial' to LOCKING_SUBSCRIPTION_STATUSES (safe-mode.ts): both answer licence_suspended.
+      const blocked = await fd.post('/guests', {});
+      expect([blocked.status, blocked.body.code]).toEqual([403, 'safe_mode_blocked']);
+      expect((await fd.get('/guests')).status).toBe(200);
+    });
+
+    it('hard_lock: GRACE still opens reads and writes, past grace_until everything licensed is expired_hard_lock', async () => {
+      await trial(fd, 'hard_lock', 33 * DAY_MS);
+      expect((await fd.get('/licence', fd.owner)).body).toMatchObject({ state: 'GRACE', subscriptionStatus: 'trial', expiryMode: 'hard_lock' });
+      expect((await fd.get('/guests')).status).toBe(200);
+
+      fd.shiftLicence(38 * DAY_MS);
+      expect((await fd.get('/licence', fd.owner)).body).toMatchObject({ state: 'EXPIRED', subscriptionStatus: 'trial' });
+      for (const res of [await fd.get('/guests'), await fd.post('/guests', {})]) {
+        expect([res.status, res.body.code]).toEqual([403, 'expired_hard_lock']);
+      }
+    });
+  });
+
   describe.each(SCENARIOS)('$name', (scenario) => {
     it('every route answers as the rules say', async () => {
       await scenario.prepare(fd);
       const licence = (await fd.get('/licence', fd.owner)).body;
       expect([licence.state, scenario.name]).toEqual([scenario.state, scenario.name]);
+      if (scenario.status !== undefined) expect([licence.subscriptionStatus, scenario.name]).toEqual([scenario.status, scenario.name]);
 
       // A throwaway session: POST /auth/logout ends the one it is sent with.
       const logoutCookie = await sessionCookieFor(fd.app, fd.managerId);
