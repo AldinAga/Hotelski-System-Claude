@@ -633,6 +633,28 @@ describe('ReservationDetail: licence modes on the stay actions', () => {
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Prijavi gosta' })).toBeDisabled());
   });
 
+  // Owner decision L2 (2026-12-28): under hard_lock the API refuses check-out too (expired_hard_lock), also suspended or
+  // revoked. Here the reservation is readable on purpose, so the screen itself must turn check-out off and say why.
+  // Mutation: useLicenceAccess reading hard_lock as safe mode (the old modeOf: Odjavi gosta enabled), or hardLock not
+  // passed to StayActions (the reason is missing).
+  it.each([
+    ['active', 'Licenca je istekla i sistem je zaključan: odjava nije moguća.'],
+    ['suspended', 'Pretplata je suspendovana i sistem je zaključan: odjava nije moguća.'],
+    ['revoked', 'Instalacija je opozvana i sistem je zaključan: odjava nije moguća.'],
+  ])('hard_lock (%s), guest in the house: Odjavi gosta is disabled with the reason', async (subscriptionStatus, reason) => {
+    mockFetch(
+      routes('EXPIRED', {
+        ...live('in_house'),
+        'GET /api/licence': {
+          body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'EXPIRED', expiryMode: 'hard_lock', subscriptionStatus },
+        },
+      }),
+    );
+    render(<ReservationDetail id={RES} />);
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Odjavi gosta' })).toBeDisabled();
+  });
+
   it.each(['INVALID', 'NOT_ACTIVATED'])('%s: Odjavi gosta is disabled too', async (state) => {
     mockFetch(routes(state, live('in_house')));
     render(<ReservationDetail id={RES} />);

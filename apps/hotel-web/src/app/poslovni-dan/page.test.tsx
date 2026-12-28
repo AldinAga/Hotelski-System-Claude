@@ -213,12 +213,21 @@ describe('Poslovni dan: blockers and when closing is possible', () => {
   it.each([
     ['suspended', 'EXPIRED', 'licence_suspended'],
     ['revoked', 'VALID', 'licence_revoked'],
-  ] as const)('%s: the open day is shown and "Zatvori dan" is enabled, though the closed days are locked', async (status, state, code) => {
-    setup([VIEW], { ...licenceBody(state, status), 'GET /api/business-days': apiError(403, code) });
+  ] as const)('%s: the open day is shown and "Zatvori dan" closes it, though the closed days are locked', async (status, state, code) => {
+    const calls = setup([VIEW, view({ day: '2026-11-03', lagDays: 0 })], {
+      ...licenceBody(state, status),
+      'GET /api/business-days': apiError(403, code),
+      'POST /api/business-day/close': { body: { alreadyClosed: false, report: REPORT } },
+    });
+    const user = userEvent.setup();
     render(<BusinessDayPage />);
     expect(await screen.findByText('2.11.2026')).toBeInTheDocument();
     await screen.findByRole('button', { name: 'Zatvori dan 2.11.' });
     await waitFor(() => expect(closeButton()).toBeEnabled());
+    await user.click(closeButton());
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Potvrdi zatvaranje' }));
+    expect(await screen.findByText('Dan 2.11.2026 je zatvoren.')).toBeInTheDocument();
+    expect(posts(calls)).toEqual([{ method: 'POST', url: '/api/business-day/close', body: { day: '2026-11-02' } }]);
   });
 
   // Owner decision L2 (2026-12-28): under hard_lock the API refuses the close (expired_hard_lock), also suspended or
