@@ -7,7 +7,7 @@ import { DomainError } from '../common/domain-error';
 import { isUuid } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
-import { FolioService } from '../folio/folio.service';
+import { FolioService, trainingChargesOpen } from '../folio/folio.service';
 import { TrainingModeService } from '../folio/training-mode.service';
 import { GuestPortalService } from '../guest-portal/guest-portal.service';
 import { GuestsService } from '../guests/guests.service';
@@ -232,6 +232,9 @@ export class StayLifecycleService {
       const postedNights: string[] = [];
       // The nights check-out posts take the training mode at check-out, read once for all of them.
       const { trainingMode } = await this.training.statusIn(tx, propertyId);
+      // Outside training mode a stay with unreversed training charges does not leave: real money would have settled
+      // charges that are in no turnover (proforma-and-test-mode.md, "Mešovit folio").
+      if (!trainingMode && (await this.folio.hasOpenTrainingCharges(tx, propertyId, folio.id))) throw trainingChargesOpen();
       for (const { night } of await this.folio.unpostedNights(tx, propertyId, stayId, keptUntil)) {
         if (await this.folio.postNight(tx, propertyId, folio.id, { id: stayId }, night, businessDate, 'check_out', trainingMode)) {
           postedNights.push(night);

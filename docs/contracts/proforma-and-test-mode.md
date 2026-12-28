@@ -148,11 +148,19 @@ režim uključen je probna i nikad ne ulazi u pravi promet.
 - **Izveštaj prihoda** (`/reports/revenue`, ADR, RevPAR, po jedinicama) i iznos zadužene boravišne takse
   (`/reports/tourist-tax`) ne sabiraju probne stavke. Probni blok imaju samo izveštaj dana i dnevni izveštaj.
 - **Folio** vraća `LineView.training`; ekran uz probnu stavku ispisuje „PROBNO - obuka, ne ulazi u promet".
-- **Mešovit folio i dokumenti.** Dokument obuke (`T-`, test režim uključen) navodi sve stavke. Pravi dokument
-  (`N-`, `P-`, `F-`) nikad ne navodi probnu stavku: dok folio ima probno zaduženje koje nije stornirano, izdavanje je
-  409 `training_charges_open` i broj se ne troši; stornirana probna stavka i njen storno (zbir 0) se izostavljaju.
-  Recepcija tada stornira probne stavke i, ako je gost pravi, zaduži pravi iznos ručno. Plaćanja na pravom dokumentu
-  su kao i ranije (i probna).
+- **Mešovit folio.** Van test režima, dok folio ima probno zaduženje koje nije stornirano (`training = true`, bez
+  storna), odgovor je 409 `training_charges_open` za:
+  - pravu uplatu koja se knjiži sada (`POST /stays/:id/folio/payments`, svaki način, i `company_account`);
+  - odjavu (`POST /stays/:id/check-out`);
+  - pravi dokument (`N-`, `P-`, `F-`), pre nego što se potroši broj.
+
+  Ne odbija se: link za karticu koji je gost već platio (`payFromHub`, novac je već uzet), povraćaj, storno plaćanja i
+  storno stavke. U test režimu probna uplata i odjava prolaze. Recepcija stornira probne stavke (storno je probni) i,
+  ako je gost pravi, zaduži pravi iznos ručno; posle toga naplata i odjava rade.
+- **Dokumenti.** Dokument obuke (`T-`, test režim uključen) navodi sve stavke i sva plaćanja. Pravi dokument navodi
+  samo prave stavke i prava plaćanja: stornirana probna stavka i njen storno (zbir 0) se izostavljaju, a probna
+  uplata (i njen storno i povraćaj, koji nose njenu vrstu) se ne računa u `paidMinor`, pa ne umanjuje pravi dug.
+  Pravi dokument folija koji ima samo probne uplate i nijednu pravu stavku je 409 `document_empty`.
 
 Poznata ograničenja: ručno zaduženje nema vrstu `accommodation`, pa se prava noć umesto probne zadužuje kao usluga.
 Popunjenost, prodate noći (imenilac ADR-a i RevPAR-a) i noćenja za boravišnu taksu se računaju iz boravaka, ne iz

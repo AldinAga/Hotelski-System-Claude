@@ -18,6 +18,7 @@ import {
   FolioService,
   keyReused,
   nightDescription,
+  trainingChargesOpen,
   type Written,
 } from './folio.service';
 import { TrainingModeService } from './training-mode.service';
@@ -366,11 +367,7 @@ export class DocumentsService {
     const settings = await this.settings.read(tx, propertyId);
     const allLines = await this.folio.folioLines(tx, propertyId, folioId);
     if (!trainingMode && allLines.some((l) => l.training && l.kind !== 'correction' && l.reversedBy === null)) {
-      throw new DomainError(
-        'training_charges_open',
-        'Folio ima probna zaduženja (obuka) koja nisu stornirana, pa pravi dokument ne može da se izda. Stornirajte ih i, ako treba, zadužite pravi iznos.',
-        409,
-      );
+      throw trainingChargesOpen();
     }
     const folioLines = trainingMode ? allLines : allLines.filter((l) => !l.training);
     // A tourist tax line, or the correction of one: never VAT turnover, so never in the VAT recap.
@@ -402,8 +399,11 @@ export class DocumentsService {
       }
     }
     // A company invoice is what the company owes, so what was settled to its account (and the voids of it) is not "paid".
+    // A real document counts real money only: a training payment (and its void or refund, which carry its kind) never
+    // lowers what a real N-/P-/F- document says is owed. A training document lists every payment.
     const payments = (await this.folio.folioPayments(tx, propertyId, folioId))
       .filter((p) => !(kind === 'company_invoice' && p.method === 'company_account'))
+      .filter((p) => trainingMode || p.receiptKind !== 'training')
       .map((p) => ({
         method: p.method,
         amountMinor: p.amountMinor,

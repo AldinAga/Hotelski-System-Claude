@@ -166,6 +166,17 @@ const stayNotFound = () => new DomainError('stay_not_found', 'Boravak ne postoji
 const lineNotFound = () => new DomainError('line_not_found', 'Stavka folija ne postoji.', 404);
 const paymentNotFound = () => new DomainError('payment_not_found', 'Plaćanje ne postoji.', 404);
 const folioClosed = () => new DomainError('folio_closed', 'Folio je zatvoren i ne prima nove stavke ni plaćanja.', 409);
+/**
+ * Outside training mode, real money taken now (a payment at the desk), a check-out and a real document wait until the
+ * folio's training charges are reversed (proforma-and-test-mode.md, "Mešovit folio"): otherwise real cash would settle
+ * charges that are in no turnover and no VAT.
+ */
+export const trainingChargesOpen = () =>
+  new DomainError(
+    'training_charges_open',
+    'Folio ima probna zaduženja (obuka) koja nisu stornirana. Stornirajte ih i, ako treba, zadužite pravi iznos, pa pokušajte ponovo.',
+    409,
+  );
 export const keyReused = () =>
   new DomainError('idempotency_key_reused', 'Ključ zahteva je već upotrebljen za drugi zahtev.', 409);
 
@@ -307,6 +318,16 @@ export class FolioService {
       paymentsMinor: payments.amount_minor,
       balanceMinor: subtract(charges, payments).amount_minor,
     };
+  }
+
+  /** Whether the folio has a training charge (0045) that no correction reverses; read under the caller's folio lock. */
+  async hasOpenTrainingCharges(tx: Tx, propertyId: string, folioId: string): Promise<boolean> {
+    const { rows } = await tx.execute(sql`
+      SELECT 1 FROM folio_line l
+       WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId} AND l.training AND l.kind <> 'correction'
+         AND NOT EXISTS (SELECT 1 FROM folio_line r WHERE r.property_id = l.property_id AND r.reverses_line_id = l.id)
+       LIMIT 1`);
+    return rows.length > 0;
   }
 
   /**
@@ -543,6 +564,9 @@ export class FolioService {
       // In training mode a payment taken at the desk is a training payment, also without a choice (a card link is
       // refused in training mode and posts through payFromHub, never here, so it stays real).
       const mode = await this.training.statusIn(tx, propertyId);
+      // Real money may not settle training charges (refused before any receipt rule). A card link paid through the hub
+      // (payFromHub) is money already taken and is never refused; a training payment in training mode passes.
+      if (!mode.trainingMode && (await this.hasOpenTrainingCharges(tx, propertyId, folio.id))) throw trainingChargesOpen();
       let receiptKind: PaymentReceiptKind | null = mode.trainingMode ? 'training' : null;
       if (asked) {
         if (asked === 'non_fiscal' && !nonFiscalAllowed(mode.trainingMode, mode.complianceMode)) {
