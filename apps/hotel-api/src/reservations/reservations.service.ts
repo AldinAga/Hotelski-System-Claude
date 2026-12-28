@@ -125,6 +125,8 @@ export interface ReservationView {
   };
   stays: StayView[];
   totalMinor: number;
+  /** The property's name (property.name), for the printed confirmation; nothing else of the legal profile. */
+  propertyName: string;
 }
 
 export interface ReservationSummary {
@@ -962,11 +964,14 @@ export class ReservationsService {
         email: string | null;
         phone: string | null;
         language: string;
+        property_name: string;
       }>(sql`
         SELECT r.id, r.number, r.status, r.source, r.channel, r.external_id, r.guarantee, r.note, r.company_id, r.version, r.created_at,
-               g.id AS guest_id, g.first_name, g.last_name, g.email::text AS email, g.phone, g.language
+               g.id AS guest_id, g.first_name, g.last_name, g.email::text AS email, g.phone, g.language,
+               p.name AS property_name
           FROM reservation r
           JOIN guest g ON g.id = r.holder_guest_id AND g.property_id = r.property_id
+          JOIN property p ON p.id = r.property_id
          WHERE r.id = ${id} AND r.property_id = ${propertyId}`);
       const r = rows[0];
       if (!r) throw reservationNotFound();
@@ -1031,6 +1036,7 @@ export class ReservationsService {
         },
         stays,
         totalMinor: stays.reduce((sum, s) => sum + s.totalMinor, 0),
+        propertyName: r.property_name,
       };
     });
   }

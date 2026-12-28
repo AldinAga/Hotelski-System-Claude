@@ -86,6 +86,24 @@ describe('reservation note (e2e)', () => {
     });
   });
 
+  // The view carries the property's name for the printed confirmation (property.name, nothing of the legal profile).
+  // With a second property in the database each reservation answers with the name of its own property, and the other
+  // property's reservation stays 404.
+  // Mutation: drop "AND p.id = r.property_id"-style join (JOIN property p ON true) or read another column and the names
+  // disagree; drop propertyName from the view and the first expectation fails.
+  it("GET /reservations/:id carries its own property's name, never the other property's", async () => {
+    await fd.sql(`UPDATE property SET name = 'Hotel Jezero'`);
+    const b = await fd.bookStay({ typeId, planId }, '2026-11-05', '2026-11-07');
+    expect((await fd.get(`/reservations/${b.reservationId}`)).body.propertyName).toBe('Hotel Jezero');
+    await fd.withForeignProperty(async (foreign) => {
+      const own = await fd.get(`/reservations/${b.reservationId}`);
+      expect([own.status, own.body.propertyName]).toEqual([200, 'Hotel Jezero']);
+      const other = await fd.get(`/reservations/${foreign.reservationId}`);
+      expect([other.status, other.body.code]).toEqual([404, 'reservation_not_found']);
+      expect(JSON.stringify(other.body)).not.toContain('Drugi objekat');
+    });
+  });
+
   // Mutation: put @Roles('housekeeping') on the route (or remove the controller's @Roles) and this fails.
   it('housekeeping cannot change a note', async () => {
     const b = await fd.bookStay({ typeId, planId }, '2026-11-05', '2026-11-07');

@@ -37,6 +37,7 @@ const RESERVATION = {
   note: 'Kasni dolazak',
   version: 2,
   createdAt: '2026-11-01T09:00:00.000Z',
+  propertyName: 'Hotel Jezero',
   holder: { id: 'g', firstName: 'Petar', lastName: 'Petrović', email: 'petar@example.com', phone: '+381 11 123 456', language: 'sr' },
   stays: [STAY],
   totalMinor: 2_000_000,
@@ -152,6 +153,8 @@ describe('ReservationDetail: Štampaj potvrdu', () => {
     await user.click(await screen.findByRole('button', { name: 'Štampaj potvrdu' }));
     const doc = screen.getByRole('article', { name: 'Potvrda rezervacije R-2026-000042' });
     expect(doc).toHaveClass('doc');
+    // Mutation: drop the propertyName line from the confirmation and this fails.
+    expect(within(doc).getByText('Hotel Jezero')).toBeInTheDocument();
     expect(doc).toHaveTextContent('Petar Petrović');
     const stay = within(doc).getByRole('region', { name: 'Boravak 5.11.2026 – 7.11.2026' });
     expect(stay).toHaveTextContent('Dolazak 5.11.2026');
@@ -230,7 +233,7 @@ describe('ReservationDetail: Štampaj potvrdu', () => {
   // confirmation and the note editor are not offered on it.
   // Mutation: drop "'note' in r" from canPrintConfirmation (or the same check in ReservationNote) and this fails.
   it('the in-house view of a suspended licence offers neither the confirmation nor the editor', async () => {
-    const { note: _note, ...inHouse } = RESERVATION;
+    const { note: _note, propertyName: _propertyName, ...inHouse } = RESERVATION;
     mockFetch(
       routes(
         'EXPIRED',

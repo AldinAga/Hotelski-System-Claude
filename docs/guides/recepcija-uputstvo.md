@@ -202,9 +202,9 @@ zatvara polje bez izmene.
 
 ### Štampaj potvrdu
 
-„Štampaj potvrdu" otvara potvrdu rezervacije na A4: broj rezervacije, nosilac, dolazak i odlazak sa brojem noći, tip
-smeštaja, broj osoba i ukupan iznos. Napomena, e-adresa, telefon i podaci kartice nisu na potvrdi. Ime objekta za sada
-nije na potvrdi. Boravak koji je otkazan ili „Nije došao" se ne štampa i ne ulazi u ukupan iznos. „Štampaj" šalje potvrdu
+„Štampaj potvrdu" otvara potvrdu rezervacije na A4: broj rezervacije, naziv objekta, nosilac, dolazak i odlazak sa
+brojem noći, tip smeštaja, broj osoba i ukupan iznos. Napomena, e-adresa, telefon, podaci kartice i podaci iz pravnog
+profila (adresa, PIB) nisu na potvrdi. Boravak koji je otkazan ili „Nije došao" se ne štampa i ne ulazi u ukupan iznos. „Štampaj" šalje potvrdu
 na štampač (meni i dugmad se ne štampaju), „‹ Nazad" vraća na rezervaciju. Dugme postoji samo na potvrđenoj
 rezervaciji: nema ga na rezervaciji „Na upitu", otkazanoj, „Gost nije došao" ni na skraćenom prikazu gosta u kući pri
 suspendovanoj pretplati.

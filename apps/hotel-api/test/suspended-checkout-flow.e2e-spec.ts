@@ -235,12 +235,15 @@ describe('a suspended subscription: the front desk finds the guest in the house,
     // Control: with an active licence the session gets them.
     const open = (await fd.get(`/reservations/${id}`)).body;
     expect([open.holder.email, open.holder.phone, open.note]).toEqual(['mila@example.com', '+381601234567', 'Kasni dolazak, napomena recepcije']);
+    expect(typeof open.propertyName).toBe('string');
 
     await suspend();
     const locked = await fd.get(`/reservations/${id}`);
     expect(locked.status).toBe(200);
     expect(Object.keys(locked.body.holder).sort()).toEqual(['firstName', 'id', 'language', 'lastName']);
     expect(locked.body).not.toHaveProperty('note');
+    // Mutation: drop propertyName from inHouseViewOf's cut and the in-house view carries it.
+    expect(locked.body).not.toHaveProperty('propertyName');
     for (const g of locked.body.stays[0].guests as Array<Record<string, unknown>>) {
       expect(Object.keys(g).sort()).toEqual(['firstName', 'id', 'isPrimary', 'language', 'lastName']);
     }

@@ -16,11 +16,9 @@ export function canPrintConfirmation(r: Reservation): boolean {
 
 /**
  * A one-page A4 confirmation of the booking, from GET /reservations/:id as the screen already has it: number, holder,
- * dates, room type and people of the stays that are not cancelled or no-show, and the sum of those stays. The note is
- * the front desk's internal remark and is never printed; no card data, no e-mail or phone. The print CSS (globals.css,
- * @media print) prints only the article; the toolbar is .no-print.
- * shortcut: the property's name is not in the reservation view and the receptionist cannot read the legal profile, so
- * the confirmation has no hotel name; add it when a view every desk role can read carries it.
+ * the property's name, dates, room type and people of the stays that are not cancelled or no-show, and the sum of those
+ * stays. The note is the front desk's internal remark and is never printed; no card data, no e-mail or phone, nothing of
+ * the legal profile. The print CSS (globals.css, @media print) prints only the article; the toolbar is .no-print.
  */
 export function ReservationConfirmation({
   reservation: r,
@@ -64,6 +62,7 @@ export function ReservationConfirmation({
             {`Potvrda rezervacije ${r.number}`}
           </h1>
           {training && <p className="doc-notice doc-training">{TRAINING_MARK}</p>}
+          {r.propertyName && <p className="doc-seller-name">{r.propertyName}</p>}
         </header>
         <section className="doc-block" aria-label="Nosilac rezervacije">
           <p>

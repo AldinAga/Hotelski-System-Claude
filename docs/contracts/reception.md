@@ -67,10 +67,13 @@ napomene pre i posle i verzije, nikad tekst. Ključ za automatizaciju dobija 403
 (`docs/contracts/mcp-keys.md`). Rezervacija drugog objekta je 404 `reservation_not_found`. Test:
 `apps/hotel-api/test/reservation-note.e2e-spec.ts`.
 
+`GET /reservations/:id` (i odgovor na izmenu napomene) nosi `propertyName`: samo `property.name` objekta kome rezervacija
+pripada, bez ostatka pravnog profila. Skraćeni pregled gosta u kući pod suspenzijom (`InHouseReservationView`) ga nema.
+
 Web: „Štampaj potvrdu" na stranici rezervacije pravi A4 potvrdu iz istog `GET /reservations/:id`, bez nove rute (broj,
-nosilac, datumi, tip, osobe i zbir `totalMinor` boravaka koji nisu `cancelled` ni `no_show`; takvi boravci se ne
-štampaju). Napomena je interna beleška recepcije i nije na potvrdi, kao ni e-adresa, telefon i kartica. Ime objekta
-nije na potvrdi jer ga pregled rezervacije ne vraća, a pravni profil recepcija ne čita. Dugme je ponuđeno samo za
+naziv objekta, nosilac, datumi, tip, osobe i zbir `totalMinor` boravaka koji nisu `cancelled` ni `no_show`; takvi
+boravci se ne štampaju). Napomena je interna beleška recepcije i nije na potvrdi, kao ni e-adresa, telefon, kartica i
+adresa ili PIB objekta. Dugme je ponuđeno samo za
 rezervaciju u statusu `confirmed`, i nije na skraćenom pregledu gosta u kući (pregled bez polja `note`).
 
 ## Tabla dana i kalendar
