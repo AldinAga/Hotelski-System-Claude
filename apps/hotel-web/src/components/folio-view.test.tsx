@@ -780,6 +780,32 @@ describe('FolioView: licence', () => {
     expect(screen.getByRole('button', { name: /^Storniraj plaćanje:/ })).toBeDisabled();
   });
 
+  // A revoked installation can still be VALID (mode full); the guard answers licence_revoked to folio.charge,
+  // folio.correct and the company invoice, while folio.pay and folio.document stay allowed (SUSPENDED_STILL_ALLOWED).
+  // Mutation: gate Dodaj zaduženje, the storno buttons or Izdaj fakturu on the mode alone (licence !== 'full') -> the revoked case fails.
+  // Mutation: gate Naplati, Vrati novac or the documents on the lock as well -> both cases fail.
+  it.each([
+    ['suspended', 'EXPIRED', 'Pretplata je suspendovana'],
+    ['revoked', 'VALID', 'Instalacija je opozvana'],
+  ])('%s: Naplati, Vrati novac and the documents work; charges, stornos and the invoice do not, and the screen says why', async (status, state, why) => {
+    await open({
+      folio: BUSY,
+      extra: {
+        'GET /api/licence': { body: { activated: true, modules: ['hotel.folio', 'hotel.b2b'], limits: {}, state, subscriptionStatus: status } },
+        [`GET /api/reservations/${RES}`]: { body: { ...RESERVATION, companyId: 'company-1' } },
+      },
+    });
+    await screen.findByText(`${why}: naplata i dokumenti rade, zaduženja i storno ne.`);
+    for (const name of ['Naplati', 'Vrati novac', 'Nefiskalni račun', 'Predračun']) {
+      expect(screen.getByRole('button', { name }), name).toBeEnabled();
+    }
+    for (const name of ['Dodaj zaduženje', 'Izdaj fakturu']) {
+      expect(screen.getByRole('button', { name }), name).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: /^Storniraj:/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Storniraj plaćanje:/ })).toBeDisabled();
+  });
+
   it('with a valid licence everything is enabled and no licence hint is shown', async () => {
     await open({ licence: 'VALID', folio: BUSY });
     for (const name of ['Naplati', 'Vrati novac', 'Nefiskalni račun', 'Predračun', 'Dodaj zaduženje']) {

@@ -212,6 +212,8 @@ export function FolioView({ stayId }: { stayId: string }) {
   const chargeable = stay ? CHARGEABLE.has(stay.status) : true;
   // "Na račun firme" and the invoice only make sense on a reservation that has a company.
   const hasCompany = Boolean(header?.reservation.companyId);
+  // Charges, stornos and the company invoice: a full licence without a lock (a revoked one can still be VALID).
+  const changesOff = licence !== 'full' || lock !== null;
 
   return (
     <main className="folio-page">
@@ -297,7 +299,7 @@ export function FolioView({ stayId }: { stayId: string }) {
               hasCompany && modules.has('hotel.b2b') ? (
                 <CompanyInvoiceButton
                   stayId={stayId}
-                  disabled={licence !== 'full' || issuing !== null}
+                  disabled={changesOff || issuing !== null}
                   onError={(message) => {
                     setNotice(null);
                     setError(message);
@@ -338,7 +340,7 @@ export function FolioView({ stayId }: { stayId: string }) {
             <LinesTable
               folio={folio}
               canReverse={canCorrect && folio.status === 'open'}
-              disabled={licence !== 'full' || stale}
+              disabled={changesOff || stale}
               onReverse={(line) => void openDialog({ type: 'reverse', line })}
             />
           </section>
@@ -348,7 +350,7 @@ export function FolioView({ stayId }: { stayId: string }) {
             <PaymentsTable
               folio={folio}
               canVoid={canCorrect && folio.status === 'open'}
-              disabled={licence !== 'full' || stale}
+              disabled={changesOff || stale}
               onVoid={(payment) => void openDialog({ type: 'void', payment })}
             />
           </section>
@@ -433,10 +435,10 @@ function FolioActions({
 }) {
   const open = folio.status !== 'closed';
   const hint =
-    licence === 'safe'
-      ? `${licenceBlockedBy(licence, lock)}: naplata i dokumenti rade, zaduženja i storno ne.`
-      : licence === 'none'
-        ? 'Licenca nije ispravna: izmene i dokumenti nisu dostupni.'
+    licence === 'none'
+      ? 'Licenca nije ispravna: izmene i dokumenti nisu dostupni.'
+      : licence === 'safe' || lock !== null
+        ? `${licenceBlockedBy(licence, lock)}: naplata i dokumenti rade, zaduženja i storno ne.`
         : open
           ? null
           : 'Folio je zatvoren: možete ga pregledati i izdati dokumente.';
@@ -444,7 +446,7 @@ function FolioActions({
     <div className="stack folio-actions-block">
       <div className="folio-actions">
         {open && chargeable && (
-          <button type="button" disabled={licence !== 'full' || stale} onClick={() => onOpen({ type: 'charge' })}>
+          <button type="button" disabled={licence !== 'full' || lock !== null || stale} onClick={() => onOpen({ type: 'charge' })}>
             Dodaj zaduženje
           </button>
         )}

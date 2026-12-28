@@ -95,6 +95,25 @@ describe('HubLinkPanel', () => {
     expect(screen.getByLabelText('Adresa huba')).toHaveValue(HUB);
   });
 
+  // POST /hub/pair is class B. After expiry the status stays readable (hub.view); under a lock the API refuses it too, yet
+  // the owner's form is drawn anyway, so the button must be off by itself.
+  // Mutation: drop readOnly from the button and submit() -> every case fails; readOnly from the mode alone -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla', { body: UNPAIRED }],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana', apiError(403, 'licence_suspended')],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana', apiError(403, 'licence_revoked')],
+  ] as const)('%s: the owner cannot pair, and the form says why', async (_name, state, subscriptionStatus, why, status) => {
+    const calls = setup('owner', UNPAIRED, {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.website'], limits: {}, state, subscriptionStatus } },
+      'GET /api/hub/status': status,
+    });
+    render(<HubLinkPanel />);
+    expect(await screen.findByText(`${why}: uparivanje sa hubom nije moguće.`)).toBeInTheDocument();
+    await fillAndPair();
+    expect(screen.getByRole('button', { name: 'Upari' })).toBeDisabled();
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
   it('a receptionist gets neither the status nor the form', async () => {
     const calls = setup('receptionist', CONNECTED);
     render(<HubLinkPanel />);

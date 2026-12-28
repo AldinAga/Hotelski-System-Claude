@@ -3,9 +3,11 @@
 import { useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { GUARANTEE_LABELS, requestsMessage } from '@/lib/requests-messages';
 import type { BookingRequestView, Guarantee } from '@/lib/requests-types';
 import type { RatePlan } from '@/lib/types';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { SelectField, TextField } from './form-fields';
 
 interface Props {
@@ -33,10 +35,13 @@ export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const keys = { confirm: useIdempotencyKey(), offer: useIdempotencyKey(), decline: useIdempotencyKey() };
+  // Every decision is request.decide (class B); the queue stays readable after expiry (request.view).
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
 
   async function decide(e: FormEvent, action: keyof typeof keys, body: object) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || readOnly) return;
     setBusy(true);
     setError(null);
     try {
@@ -59,6 +64,7 @@ export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, 
           {error}
         </p>
       )}
+      {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: zahtev ne može da se potvrdi, odbije ni da se ponudi drugo.`}</p>}
       <form className="stack" onSubmit={(e) => void decide(e, 'confirm', { guarantee, ratePlanId: planId })}>
         <fieldset>
           <legend>Garancija</legend>
@@ -83,7 +89,7 @@ export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, 
           options={plans.map((p) => ({ value: p.id, label: `${p.code} — ${p.name.sr}` }))}
         />
         <div className="row">
-          <button type="submit" disabled={busy || guarantee === '' || planId === ''}>
+          <button type="submit" disabled={busy || readOnly || guarantee === '' || planId === ''}>
             Potvrdi
           </button>
         </div>
@@ -93,7 +99,7 @@ export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, 
         <form className="stack" onSubmit={(e) => void decide(e, 'offer', { message: offer.trim() })}>
           <TextField id={name('offer')} label="Predlog gostu" help="Npr. drugi datumi ili druga soba." value={offer} onChange={setOffer} maxLength={2000} />
           <div className="row">
-            <button type="submit" disabled={busy || !offer.trim()}>
+            <button type="submit" disabled={busy || readOnly || !offer.trim()}>
               Pošalji predlog
             </button>
           </div>
@@ -104,7 +110,7 @@ export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, 
         <form className="stack" onSubmit={(e) => void decide(e, 'decline', { reason: reason.trim() })}>
           <TextField id={name('reason')} label="Razlog (gost ga dobija mejlom)" value={reason} onChange={setReason} maxLength={2000} />
           <div className="row">
-            <button type="submit" className="danger" disabled={busy || !reason.trim()}>
+            <button type="submit" className="danger" disabled={busy || readOnly || !reason.trim()}>
               Odbij zahtev
             </button>
           </div>

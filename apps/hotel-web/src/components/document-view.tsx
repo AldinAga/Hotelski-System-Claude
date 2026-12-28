@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, navigation, send } from '@/lib/api';
 import { formatDateTime, formatDay, formatRsd, formatVatRate } from '@/lib/format';
 import { newKey } from '@/lib/idempotency';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import { DOCUMENT_KIND_LABELS, paymentMethodLabel, type FolioDocument, type SefSubmission } from '@/lib/types';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 
 /** The words every non-fiscal document carries (Ruling 4); shown whatever the stored snapshot says. */
@@ -262,6 +264,9 @@ export function DocumentView({ id }: { id: string }) {
  */
 function SefStatus({ documentId }: { documentId: string }) {
   const role = useRole();
+  // POST /documents/:id/sef is class B (refused after expiry and under a lock); the state stays readable after expiry.
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
   const [state, setState] = useState<SefSubmission | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -317,8 +322,9 @@ function SefStatus({ documentId }: { documentId: string }) {
           {error}
         </p>
       )}
+      {loaded && canSubmit && readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: slanje na SEF nije moguće.`}</p>}
       {loaded && canSubmit && (
-        <button type="button" disabled={busy} onClick={() => void submit()}>
+        <button type="button" disabled={busy || readOnly} onClick={() => void submit()}>
           {state ? 'Pošalji ponovo' : 'Pošalji na SEF'}
         </button>
       )}

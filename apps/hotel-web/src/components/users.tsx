@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, send } from '@/lib/api';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, type UserRole } from '@/lib/use-role';
 import {
   ROLE_LABEL,
@@ -272,6 +274,9 @@ export function Users() {
   // "Aktiviraj" has no dialog: the ref drops a second click while the PATCH runs, the state disables the button.
   const activating = useRef(false);
   const [activatingId, setActivatingId] = useState<string | null>(null);
+  // Every user change is class B (refused after expiry and under a lock); the list (user.view) stays readable after expiry.
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
 
   useEffect(() => {
     let live = true;
@@ -336,7 +341,11 @@ export function Users() {
         Svako ko radi u sistemu ima svoj nalog. Deaktiviran nalog ne može da se prijavi; promena uloge i deaktivacija odmah
         završavaju prijave tog korisnika.
       </p>
-      <CreateForm me={me} onCreated={(s) => saved(s, `Korisnik ${s.name} je dodat.`)} onFailed={load} />
+      {readOnly ? (
+        <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: korisnici su samo za pregled.`}</p>
+      ) : (
+        <CreateForm me={me} onCreated={(s) => saved(s, `Korisnik ${s.name} je dodat.`)} onFailed={load} />
+      )}
       <section className="card stack" aria-labelledby="user-list-title">
         <h2 id="user-list-title">Korisnici</h2>
         {error && (
@@ -367,7 +376,7 @@ export function Users() {
                       TOTP_ROLES.has(u.role) ? (u.totpConfigured ? 'podešena' : 'nije podešena') : 'nije potrebna'
                     }`}
                   </p>
-                  {(editable || canResetTotp(me, u)) && (
+                  {!readOnly && (editable || canResetTotp(me, u)) && (
                     <div className="row">
                       {editable && u.active && (
                         <button type="button" className="secondary" aria-label={`Promeni ulogu: ${u.name}`} onClick={() => setDialog({ kind: 'role', user: u })}>
