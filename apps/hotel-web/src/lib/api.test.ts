@@ -251,7 +251,7 @@ describe('messageFor', () => {
   it('covers every code of the e-Turista list, read from the service (eturista/eturista.service.ts)', () => {
     const codes = [...new Set(codesIn(resolve(__dirname, '../../../hotel-api/src/eturista/eturista.service.ts')))];
     // The scan must find the list's own codes, or an empty scan would pass.
-    expect(codes).toEqual(expect.arrayContaining(['stay_guest_not_found', 'eturista_status_final', 'eturista_not_reported']));
+    expect(codes).toEqual(expect.arrayContaining(['stay_guest_not_found', 'eturista_status_final', 'eturista_not_reported', 'eturista_guest_in_house']));
     expect(codes.filter((c) => !MESSAGES[c])).toEqual([]);
   });
 

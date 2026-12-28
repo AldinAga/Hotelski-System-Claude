@@ -166,7 +166,7 @@ describe('licensed routes (e2e)', () => {
           'POST /stays/:id/move-unit hotel.core:reservation.update',
           // e-Turista (Task 9)
           'GET /eturista/queue hotel.eturista:eturista.view',
-          'GET /eturista/export hotel.eturista:eturista.view',
+          'GET /eturista/export hotel.eturista:eturista.export',
           'POST /eturista/check-in/:stayGuestId hotel.eturista:eturista.check_in',
           'POST /eturista/check-out/:stayGuestId hotel.eturista:eturista.check_out',
         ];

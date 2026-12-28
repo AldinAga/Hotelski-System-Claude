@@ -347,15 +347,16 @@ describe('product manifest', () => {
     // Phase 1c (e-Turista, recepcija plan Task 9): prefix eturista. sits on hotel.eturista only; in safe mode the list,
     // the export and the check-out report work, the check-in does not. Whether hotel.eturista is core or an add-on is
     // pinned by the core test above (PR #128 makes it an add-on, core false, remote_toggle true), not here.
+    // eturista.export is its own action (28.12.2026) so that a suspension can keep the list and lock the export.
     // Mutation: put one route on hotel.core, rename an action, or add eturista.check_in to SAFE_MODE_ALLOWED and this fails.
-    const PHASE_1C_ACTIONS = ['eturista.check_in', 'eturista.check_out', 'eturista.view'];
+    const PHASE_1C_ACTIONS = ['eturista.check_in', 'eturista.check_out', 'eturista.export', 'eturista.view'];
 
-    it('phase 1c: the eturista. actions are exactly the plan list, only on hotel.eturista; safe mode has view and check_out', () => {
+    it('phase 1c: the eturista. actions are exactly the plan list, only on hotel.eturista; safe mode has view, export and check_out', () => {
       const mine = licensedActions(ta.app).filter((a) => a.action.startsWith('eturista.'));
       expect([...new Set(mine.map((a) => a.action))].sort()).toEqual(PHASE_1C_ACTIONS);
       expect([...new Set(mine.map((a) => a.module))]).toEqual(['hotel.eturista']);
       expect(manifest.modules.some((m) => m.key === 'hotel.eturista')).toBe(true);
-      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('eturista.')).sort()).toEqual(['eturista.check_out', 'eturista.view']);
+      expect([...SAFE_MODE_ALLOWED].filter((a) => a.startsWith('eturista.')).sort()).toEqual(['eturista.check_out', 'eturista.export', 'eturista.view']);
     });
 
     // Phase 3 adds five read actions to safe mode (plan, Global Constraints), and three more list reads (hub status,

@@ -282,8 +282,16 @@ describe('LicenceGuard', () => {
   });
 
   it('SUSPENDED_STILL_ALLOWED is only the in-house actions and a subset of SAFE_MODE_ALLOWED', () => {
-    // eturista.check_out: owner decision Q3 of 2026-12-28 (a guest who leaves under a suspension is still reported out).
-    expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual(['business_day.close', 'eturista.check_out', 'folio.document', 'folio.pay', 'stay.check_out']);
+    // eturista.check_out and eturista.view: owner decisions of 2026-12-28 (a guest who leaves is still reported out; the
+    // list stays readable, cut to the guests in the house by the service). eturista.export and eturista.check_in are not here.
+    expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual([
+      'business_day.close',
+      'eturista.check_out',
+      'eturista.view',
+      'folio.document',
+      'folio.pay',
+      'stay.check_out',
+    ]);
     for (const action of SUSPENDED_STILL_ALLOWED) expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
   });
 
