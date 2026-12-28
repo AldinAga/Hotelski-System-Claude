@@ -6,8 +6,8 @@ import { viewport } from './layout';
 /*
  * The reception app follows the device theme (prefers-color-scheme), with no switch of its own. jsdom applies no
  * stylesheet, so the theme is pinned in the CSS text (like mobile-375.test.ts and the print tests in
- * document-view.test.tsx). The look itself, and the contrast table, are in D:\ClaudeData\dark-theme-report.md;
- * a visual check is staging-screenshots.mjs with prefers-color-scheme: dark emulated.
+ * document-view.test.tsx). The contrast ratios are in the comment above the dark block in globals.css; the look
+ * itself is checked on staging screenshots (scripts/staging-screenshots.mjs) with prefers-color-scheme: dark.
  */
 const SRC = resolve(__dirname, '..');
 const css = readFileSync(resolve(__dirname, 'globals.css'), 'utf8');
@@ -98,6 +98,7 @@ function tsxFiles(dir = SRC, found: string[] = []): string[] {
   return found;
 }
 
+// shortcut: a "#140"-style issue number in a comment also matches; add it to ALLOWED_TSX or strip comments if it happens.
 const HEX_IN_CODE = /(?<![\w&])#[0-9a-fA-F]{6}\b|(?<![\w&])#[0-9a-fA-F]{3}\b(?![\w-])|\b(?:rgba?|hsla?)\(/g;
 
 describe('dark theme follows the device', () => {
@@ -110,6 +111,9 @@ describe('dark theme follows the device', () => {
     expect(app!.body).toMatch(/:root \{[^}]*color-scheme:\s*dark/);
     // Mutation: write @media (prefers-color-scheme: dark) without "screen and" -> a dark device prints dark tokens.
     expect(app!.query).toBe('screen and (prefers-color-scheme: dark)');
+    // Tokens only (and the portal's color-scheme, whose base rule comes before it). A rule would lose to the same
+    // selector further down. Mutation: add `.modal { ... }` to any dark block -> fails.
+    for (const b of blocks) expect(b.body.replace(/\n\s+(?::root|\.portal) \{[^}]*\}/g, '').trim(), b.query).toBe('');
     expect(lightTokens(bare).get('--bg'), 'the light :root keeps its tokens').toBe('#f6f7f9');
     expect(bare).toMatch(/(?:^|\n):root \{[^}]*color-scheme:\s*light/);
   });

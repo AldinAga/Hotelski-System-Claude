@@ -24,6 +24,10 @@
   --channel-text: #4d2380;
   --channel-line: #7b4bb8;
   --channel-hover: #e4d5f7;
+  /* A dialog's edge: none in light (the shadow lifts it); a shadow does not lift a dark card off a dark page. */
+  --modal-edge: transparent;
+  /* A unit the guest has left: dark text on a lighter fill needs less fading to stay at 4.5:1. */
+  --moved-out-opacity: 0.6;
   /* The document is paper: light on screen in both themes, exactly as it prints. */
   --doc-paper: #ffffff;
   --doc-ink: #111111;
@@ -36,8 +40,13 @@
 
 /*
  * Dark theme: follows the device (no switch of its own). Screen only, so a page printed from a
- * dark device keeps the light tokens above (documents, reports, folio). Every ratio is in
- * D:\ClaudeData\dark-theme-report.md; changing a colour here means recomputing it.
+ * dark device keeps the light tokens above (documents, reports, folio). Tokens only: a rule here
+ * would lose to the same selector further down.
+ *
+ * WCAG ratios, worst case per kind: body text 13.4:1, muted text 6.1:1 (on --closed), links and
+ * secondary buttons 7.4:1, primary button 8.3:1, danger 7.6:1, warn 8.7:1, ok 8.5:1, channel bar
+ * 7.7:1, moved-out bar text 5.2:1 (composited at the opacity below), focus ring 7.4:1, field
+ * border 3.7:1, conflict ring 6.4:1. Changing a colour here means recomputing those numbers.
  */
 @media screen and (prefers-color-scheme: dark) {
   :root {
@@ -65,12 +74,9 @@
     --channel-text: #d9c2f7;
     --channel-line: #a986e3;
     --channel-hover: #3b2c56;
+    --modal-edge: var(--line);
+    --moved-out-opacity: 0.75;
     color-scheme: dark;
-  }
-
-  /* A shadow does not lift a dark card off a dark page; the dialog gets an edge instead. */
-  .modal {
-    box-shadow: 0 0 0 1px var(--line), 0 24px 60px -20px rgba(0, 0, 0, 0.7);
   }
 }
 
@@ -554,7 +560,7 @@ button.bar:focus-visible {
 
 /* A unit the guest has left: the nights already slept there, quieter than the current bar. */
 .bar.stay.moved-out {
-  opacity: 0.6;
+  opacity: var(--moved-out-opacity);
   border-style: dashed;
 }
 
@@ -1518,7 +1524,7 @@ body.modal-open {
   padding: 20px;
   border-radius: 14px;
   background: var(--surface);
-  box-shadow: 0 24px 60px -20px rgba(20, 27, 38, 0.55);
+  box-shadow: 0 0 0 1px var(--modal-edge), 0 24px 60px -20px rgba(20, 27, 38, 0.55);
   animation: modal-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
