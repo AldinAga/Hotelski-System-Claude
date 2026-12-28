@@ -85,6 +85,7 @@ Akcija `settings.manage`: u sigurnom režimu 403 `safe_mode_blocked`. Automatiza
 | menadžer ili recepcija | 403 `forbidden_role` |
 | `enabled` nije boolean | 422 `validation_failed`, `details.field = "enabled"` |
 | `enabled: true` posle prve prave uplate | 409 `training_closed` |
+| `enabled: true` dok postoji otvoren link za plaćanje karticom | 409 `card_link_in_training` |
 | ostalo | 200 sa istim oblikom kao `GET` |
 
 Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after` sa `trainingMode`).
@@ -104,8 +105,17 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
   <način> (obuka, ne ulazi u zbir)" kad bar jedan dan ima probni promet. `paymentsByMethodMinor` i kolone „Uplata"
   sadrže samo stvarni promet. Probni iznosi su iznos kao i ostali: vide ih vlasnik i menadžer, ne recepcija.
   Ekran „Poslovni dan" prikazuje blok u izveštaju dana.
-- Uplata u test režimu bez izabranog `receiptKind` (automatizacija, link za karticu, POS) nije probna: ulazi u
-  stvarni promet i trajno gasi test režim.
+- Svako plaćanje na recepciji (`POST /stays/:id/folio/payments`) dok je test režim uključen je probno, i bez
+  izabranog `receiptKind` (i kroz automatizacioni ključ).
+- Povraćaj (`POST /stays/:id/folio/refunds`) nosi vrstu novca koji vraća: probni je kad folio bez probnih uplata
+  (i njihovih storna i povraćaja) nema preplatu, inače je pravi. Povraćaj iz preplate koja meša pravi i probni
+  novac računa se kao pravi u celini (redak slučaj; tada ga podeliti na dva povraćaja). Probni povraćaj je u
+  odvojenom bloku, ne ulazi u zbir i ne gasi test režim.
+- Storno (`POST /payments/:id/void`) nasleđuje `receipt_kind` plaćanja koje poništava.
+- Link za plaćanje karticom je pravi novac i ne ide uz test režim: pravljenje linka dok je test režim uključen je
+  409 `card_link_in_training`, a uključivanje test režima dok postoji otvoren (`pending`, neistekao) link je takođe
+  409 `card_link_in_training`. Link plaćen u bilo kom trenutku se knjiži kao prava uplata (`receipt_kind = NULL`,
+  `payFromHub`) i trajno gasi test režim.
 - Podaci obuke ostaju u bazi, označeni (P7): plaćanja po `receipt_kind`, dokumenti po `trainingMode` i `T-` broju.
   Zaduženja (stavke folija) iz obuke nemaju oznaku i ulaze u izveštaje kao i ranije.
 - Ne gasi nijedno pravilo: storno, zatvaranje dana, licenca i fiskalni režim rade isto kao van test režima.
@@ -115,7 +125,8 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
 `POST /stays/:id/folio/payments` prima opciono `receiptKind`: `fiscal` ili `non_fiscal` (ostalo je 422
 `validation_failed`, polje `receiptKind`).
 
-- Bez polja plaćanje radi kao do sada i čuva `receipt_kind = NULL`. Heš ključa zahteva se ne menja.
+- Bez polja plaćanje van test režima radi kao do sada i čuva `receipt_kind = NULL`; u test režimu je `training`.
+  Heš ključa zahteva se ne menja.
 - U test režimu svaki izabran račun postaje `training`, i `fiscal` (probni fiskalni) i `non_fiscal`: obe su uplate
   obuke i ne gase test režim. Izbor između njih se u test režimu ne pamti.
 - `fiscal`: van test režima traži fiskalni uređaj

@@ -18,6 +18,6 @@ import { TrainingModeService } from './training-mode.service';
   imports: [BusinessDayModule, LegalModule, LicensingModule],
   controllers: [FolioController, IpsController, TrainingModeController],
   providers: [FolioService, DocumentsService, TrainingModeService],
-  exports: [FolioService, DocumentsService],
+  exports: [FolioService, DocumentsService, TrainingModeService],
 })
 export class FolioModule {}

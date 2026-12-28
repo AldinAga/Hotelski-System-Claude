@@ -527,9 +527,11 @@ export class FolioService {
       if (method === 'company_account' && companyId === null) {
         throw new DomainError('no_company', 'Rezervacija nema firmu; plaćanje na račun firme nije moguće.', 422);
       }
-      let receiptKind: PaymentReceiptKind | null = null;
+      // In training mode a payment taken at the desk is a training payment, also without a choice (a card link is
+      // refused in training mode and posts through payFromHub, never here, so it stays real).
+      const mode = await this.training.statusIn(tx, propertyId);
+      let receiptKind: PaymentReceiptKind | null = mode.trainingMode ? 'training' : null;
       if (asked) {
-        const mode = await this.training.statusIn(tx, propertyId);
         if (asked === 'non_fiscal' && !nonFiscalAllowed(mode.trainingMode, mode.complianceMode)) {
           throw new DomainError(
             'non_fiscal_not_allowed',
@@ -593,6 +595,7 @@ export class FolioService {
         throw new DomainError('refund_exceeds_credit', 'Povraćaj ne može biti veći od preplate na foliju.', 422, { creditMinor });
       }
       const refunded = negate(fromMinor(amountMinor, CURRENCY)).amount_minor;
+      const receiptKind = await this.refundKind(tx, propertyId, folio.id);
       const id = await this.insertPayment(tx, {
         propertyId,
         folioId: folio.id,
@@ -605,6 +608,7 @@ export class FolioService {
         key,
         hash,
         actor,
+        receiptKind,
       });
       await this.audit.record(tx, {
         propertyId,
@@ -612,10 +616,27 @@ export class FolioService {
         action: 'folio.refund',
         entity: 'payment',
         entityId: id,
-        after: { folioId: folio.id, stayId, method, amountMinor: refunded, businessDate, reason },
+        after: { folioId: folio.id, stayId, method, amountMinor: refunded, businessDate, reason, ...(receiptKind ? { receiptKind } : {}) },
       });
       return { created: true, view: await this.payment(tx, propertyId, id) };
     });
+  }
+
+  /**
+   * A refund returns the money it comes out of, so it takes that money's kind: 'training' when the folio has no real
+   * credit (its credit without training payments and their voids and refunds is 0 or less), otherwise real (NULL).
+   * shortcut: a refund out of a credit that mixes real and training money is real as a whole; split it into two
+   * refunds when that case shows up.
+   */
+  private async refundKind(tx: Tx, propertyId: string, folioId: string): Promise<PaymentReceiptKind | null> {
+    const { rows } = await tx.execute<{ real_credit: string }>(sql`
+      SELECT ((SELECT coalesce(sum(p.amount_minor), 0) FROM payment p
+                 LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
+                WHERE p.property_id = ${propertyId} AND p.folio_id = ${folioId}
+                  AND coalesce(p.receipt_kind, o.receipt_kind, '') <> 'training')
+            - (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
+                WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId}))::text AS real_credit`);
+    return minorFrom(rows[0].real_credit) > 0 ? null : 'training';
   }
 
   /** A void: a payment of −amount, same method, that reverses `paymentId`. */
@@ -634,8 +655,9 @@ export class FolioService {
         method: string;
         amount_minor: string;
         reverses_payment_id: string | null;
+        receipt_kind: PaymentReceiptKind | null;
       }>(sql`
-        SELECT folio_id, method, amount_minor::text AS amount_minor, reverses_payment_id
+        SELECT folio_id, method, amount_minor::text AS amount_minor, reverses_payment_id, receipt_kind
           FROM payment WHERE id = ${paymentId} AND property_id = ${propertyId}`);
       const original = found[0];
       if (!original) throw paymentNotFound();
@@ -662,6 +684,8 @@ export class FolioService {
         key,
         hash,
         actor,
+        // A void is the same money going back: it keeps the kind of what it voids (a training refund's void stays training).
+        receiptKind: original.receipt_kind,
       });
       await this.audit.record(tx, {
         propertyId,

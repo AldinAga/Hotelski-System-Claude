@@ -145,6 +145,7 @@ export const MESSAGES: Record<string, string> = {
   // training mode (proforma-and-test-mode.md)
   training_closed: 'Objekat već ima pravu uplatu, pa se test režim više ne može uključiti.',
   non_fiscal_not_allowed: 'Nefiskalni račun pri naplati je dozvoljen objektu kome je fiskalni račun po izboru, a ostalima samo u test režimu.',
+  card_link_in_training: 'Link za plaćanje karticom je pravi novac i ne ide uz test režim (obuka): dok je test režim uključen link se ne šalje, a dok postoji otvoren link test režim se ne uključuje.',
   fiscal_device_missing: 'Fiskalni uređaj nije povezan, pa fiskalni račun ne može da se izda.',
   sef_training_document: 'Faktura izdata u test režimu (obuka) se ne šalje na SEF.',
   proforma_folio_closed: 'Folio je zatvoren: predračun se izdaje samo za otvoren folio.',

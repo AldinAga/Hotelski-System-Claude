@@ -97,6 +97,16 @@ export class TrainingModeService {
       if (enabled && !before.trainingAvailable) {
         throw new DomainError('training_closed', 'Objekat već ima pravu uplatu, pa se test režim više ne može uključiti.', 409);
       }
+      // A pending card link is real money the guest may still pay: no training mode beside it (card links refuse the
+      // other way round). A link past its expiry no longer counts.
+      if (enabled) {
+        const { rows: links } = await tx.execute(sql`
+          SELECT 1 FROM card_link WHERE property_id = ${propertyId} AND status = 'pending'
+             AND expires_at > ${this.clock().toISOString()}::timestamptz LIMIT 1`);
+        if (links.length > 0) {
+          throw new DomainError('card_link_in_training', 'Postoji otvoren link za plaćanje karticom, pa se test režim ne može uključiti.', 409);
+        }
+      }
       await tx.execute(sql`
         UPDATE property_settings SET training_mode = ${enabled}, updated_at = ${this.clock().toISOString()}::timestamptz
          WHERE property_id = ${propertyId}`);
