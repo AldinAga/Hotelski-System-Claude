@@ -245,7 +245,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />
-                  <StayGuests stay={s} readOnly={readOnly} />
+                  <StayGuests stay={s} readOnly={readOnly} onChanged={() => void load().catch(() => undefined)} />
                 </li>
               );
             })}

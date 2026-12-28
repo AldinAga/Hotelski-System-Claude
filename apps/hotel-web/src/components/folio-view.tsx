@@ -461,12 +461,16 @@ function FolioActions({
   onIssue: (kind: DocumentKind) => void;
 }) {
   const open = folio.status !== 'closed';
+  // The storno of a training line stays open after expiry and under a lock (folio.line.reverse); say so where the
+  // button is really offered (same condition as Storniraj in FolioLines).
+  const trainingStorno =
+    canCorrect && open && folio.lines.some((l) => l.training === true && l.kind !== 'correction' && l.reversedBy === null);
   const hint = hardLock
     ? `${licenceBlockedBy(licence, lock, true)}: naplata, dokumenti, zaduženja i storno nisu dostupni.`
     : licence === 'none'
       ? 'Licenca nije ispravna: izmene i dokumenti nisu dostupni.'
       : licence === 'safe' || lock !== null
-        ? `${licenceBlockedBy(licence, lock)}: naplata i dokumenti rade, zaduženja i storno ne.`
+        ? `${licenceBlockedBy(licence, lock)}: naplata i dokumenti rade, zaduženja i storno ne${trainingStorno ? ' (storno probne stavke radi)' : ''}.`
         : open
           ? null
           : 'Folio je zatvoren: možete ga pregledati i izdati nefiskalni račun. Predračun se izdaje samo za otvoren folio.';
