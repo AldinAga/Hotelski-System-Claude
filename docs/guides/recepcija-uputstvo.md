@@ -183,6 +183,10 @@ Deo „Gosti (x od y)" pokazuje ko je upisan na boravak. Nosilac ima oznaku „N
   mesta za još jednog gosta."
 - Uz svakog gosta koji nije nosilac stoje „Postavi kao nosioca" i „Ukloni". Nosioca ne možete ukloniti dok ne postavite
   drugog.
+- „Izmeni" stoji uz svakog gosta, i uz nosioca. Ispravljate ime, prezime, e-adresu i telefon, pa „Sačuvaj". Šalje se samo
+  ono što ste promenili; obrisana e-adresa ili telefon se brišu i kod gosta. Izmena važi za tog gosta na svim
+  rezervacijama, a ime nosioca na vrhu stranice se odmah osveži. Ime i prezime ne smeju ostati prazni („Unesite ime i
+  prezime gosta."). Radi samo uz punu licencu, dok boravak čeka dolazak ili je u objektu.
 - Gosti se menjaju dok boravak čeka dolazak ili je u objektu. Pri tome je potrebna puna licenca.
 
 ### Napomena rezervacije
@@ -379,14 +383,17 @@ koji su već u kući.
 - pretraga rezervacija i spisak gostiju,
 - promena datuma, premeštanje, dodavanje i uklanjanje gosta, otkaz rezervacije,
 - jedinice i tipovi (zato stranica gosta u kući ne zna ime jedinice i ne piše „Jedinica nije dodeljena"),
-- ekran „Poslovni dan".
+- spisak zatvorenih dana na ekranu „Poslovni dan" i njihovi izveštaji.
 
 Ekrani koji ne mogu da se pročitaju pišu „Pretplata je suspendovana ili otkazana. Obratite se podršci." Traka iznad
 ekrana kaže da pregled i nove radnje ne rade i da se neki ekrani možda neće otvoriti. U zaključanom režimu dodaje da
 ne rade ni odjava ni naplata.
 
-Zatvaranje dana: ekran „Poslovni dan" pod suspenzijom ne može da pročita dan, pa se dan iz njega ne zatvara. Server
-zatvaranje dozvoljava, ali samo kroz API, ne kroz ekran. Ako dan treba zatvoriti, javite menadžeru.
+Zatvaranje dana: ekran „Poslovni dan" i pod suspenzijom pokazuje otvoren dan i nudi „Zatvori dan", isto kao inače
+(poglavlje 9). Ispod njega se ne vidi spisak zatvorenih dana.
+
+Folio pod isteklom licencom ili suspenzijom: menadžer i vlasnik i dalje storniraju stavku napravljenu u test režimu
+(„probna"), jer naplata i odjava čekaju na nju. Folio tada piše „(storno probne stavke radi)". Pravu stavku ne storniraju.
 
 Ako je pretplata suspendovana, a objekat je podešen na potpuno zaključavanje, ne radi ništa, ni odjava ni naplata. Tada
 gosta ne možete odjaviti u programu dok se pretplata ne obnovi.
@@ -505,4 +512,4 @@ Ako greška nije ovde, prepišite je tačno kako piše i javite menadžeru.
 
 ---
 
-Dopunjeno 27.12.2026. Pitanja ili ispravke šaljite vlasniku sistema.
+Dopunjeno 28.12.2026. Pitanja ili ispravke šaljite vlasniku sistema.
