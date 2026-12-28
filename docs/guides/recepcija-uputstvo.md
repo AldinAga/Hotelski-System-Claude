@@ -183,7 +183,31 @@ Deo „Gosti (x od y)" pokazuje ko je upisan na boravak. Nosilac ima oznaku „N
   mesta za još jednog gosta."
 - Uz svakog gosta koji nije nosilac stoje „Postavi kao nosioca" i „Ukloni". Nosioca ne možete ukloniti dok ne postavite
   drugog.
+- „Izmeni" stoji uz svakog gosta, i uz nosioca. Ispravljate ime, prezime, e-adresu i telefon, pa „Sačuvaj". Šalje se samo
+  ono što ste promenili; obrisana e-adresa ili telefon se brišu i kod gosta. Izmena važi za tog gosta na svim
+  rezervacijama, a ime nosioca na vrhu stranice se odmah osveži. Ime i prezime ne smeju ostati prazni („Unesite ime i
+  prezime gosta."). Radi samo uz punu licencu, dok boravak čeka dolazak ili je u objektu.
 - Gosti se menjaju dok boravak čeka dolazak ili je u objektu. Pri tome je potrebna puna licenca.
+
+### Napomena rezervacije
+
+Napomena stoji ispod nosioca. „Izmeni napomenu" otvara polje sa brojačem (najviše 2000 znakova). „Snimi" čuva tekst i
+stranica se ponovo učita; piše „Napomena je sačuvana.". Prazno polje briše napomenu („Napomena je obrisana."). „Otkaži"
+zatvara polje bez izmene.
+
+- Napomena se menja dok je rezervacija „Na upitu" ili „Potvrđena". Otkazana rezervacija i „Gost nije došao" nemaju dugme.
+- Potrebna je puna licenca. Posle isteka, uz suspenziju ili opozvanu instalaciju dugme je ugašeno.
+- U napomenu ne upisujte broj kartice ni podatke iz ličnog dokumenta. Napomena je interna beleška recepcije: vidi se
+  samo na ekranu, nikad na odštampanoj potvrdi.
+
+### Štampaj potvrdu
+
+„Štampaj potvrdu" otvara potvrdu rezervacije na A4: broj rezervacije, naziv objekta, nosilac, dolazak i odlazak sa
+brojem noći, tip smeštaja, broj osoba i ukupan iznos. Napomena, e-adresa, telefon, podaci kartice i podaci iz pravnog
+profila (adresa, PIB) nisu na potvrdi. Boravak koji je otkazan ili „Nije došao" se ne štampa i ne ulazi u ukupan iznos. „Štampaj" šalje potvrdu
+na štampač (meni i dugmad se ne štampaju), „‹ Nazad" vraća na rezervaciju. Dugme postoji samo na potvrđenoj
+rezervaciji: nema ga na rezervaciji „Na upitu", otkazanoj, „Gost nije došao" ni na skraćenom prikazu gosta u kući pri
+suspendovanoj pretplati.
 
 ### Poruke gostu, firma, otkaz
 
@@ -349,7 +373,7 @@ koji su već u kući.
 - Gost koji je u objektu može da se vidi, naplati i odjavi. Na spisku „Rezervacije" ostaju „Odlasci" i „U kući", a
   „Dolasci" su prazni uz poruku da se prikazuju samo gosti u kući.
 - Stranica rezervacije gosta u kući se otvara, ali pokazuje samo boravke u kući. Od nosioca i gostiju vidite samo ime i
-  prezime. E-adresa, telefon i napomena rezervacije se ne vide.
+  prezime. E-adresa, telefon i napomena rezervacije se ne vide, a „Štampaj potvrdu" i „Izmeni napomenu" nisu ponuđeni.
 - Folio gosta u kući i njegovi dokumenti se otvaraju. „Naplati" i izdavanje računa rade, a „Dodaj zaduženje" je ugašeno.
 - „Odjavi gosta" radi. Posle odjave stranica rezervacije više ne može da se pročita jer gost nije u kući. Program zato
   zadrži poruku „Gost je odjavljen." i prikaže boravak kao odjavljen. Izdati račun otvorite pre odjave, jer se posle nje
@@ -362,14 +386,17 @@ koji su već u kući.
 - pretraga rezervacija i spisak gostiju,
 - promena datuma, premeštanje, dodavanje i uklanjanje gosta, otkaz rezervacije,
 - jedinice i tipovi (zato stranica gosta u kući ne zna ime jedinice i ne piše „Jedinica nije dodeljena"),
-- ekran „Poslovni dan".
+- spisak zatvorenih dana na ekranu „Poslovni dan" i njihovi izveštaji.
 
 Ekrani koji ne mogu da se pročitaju pišu „Pretplata je suspendovana ili otkazana. Obratite se podršci." Traka iznad
 ekrana kaže da pregled i nove radnje ne rade i da se neki ekrani možda neće otvoriti. U zaključanom režimu dodaje da
 ne rade ni odjava ni naplata.
 
-Zatvaranje dana: ekran „Poslovni dan" pod suspenzijom ne može da pročita dan, pa se dan iz njega ne zatvara. Server
-zatvaranje dozvoljava, ali samo kroz API, ne kroz ekran. Ako dan treba zatvoriti, javite menadžeru.
+Zatvaranje dana: ekran „Poslovni dan" i pod suspenzijom pokazuje otvoren dan i nudi „Zatvori dan", isto kao inače
+(poglavlje 9). Ispod njega se ne vidi spisak zatvorenih dana.
+
+Folio pod isteklom licencom ili suspenzijom: menadžer i vlasnik i dalje storniraju stavku napravljenu u test režimu
+(„probna"), jer naplata i odjava čekaju na nju. Folio tada piše „(storno probne stavke radi)". Pravu stavku ne storniraju.
 
 Ako je pretplata suspendovana, a objekat je podešen na potpuno zaključavanje, ne radi ništa, ni odjava ni naplata. Tada
 gosta ne možete odjaviti u programu dok se pretplata ne obnovi.
@@ -488,4 +515,4 @@ Ako greška nije ovde, prepišite je tačno kako piše i javite menadžeru.
 
 ---
 
-Dopunjeno 27.12.2026. Pitanja ili ispravke šaljite vlasniku sistema.
+Dopunjeno 28.12.2026. Pitanja ili ispravke šaljite vlasniku sistema.

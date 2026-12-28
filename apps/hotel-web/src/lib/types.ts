@@ -390,6 +390,8 @@ export interface Reservation {
   companyId?: string | null;
   version: number;
   createdAt: string;
+  /** The property's name (for the printed confirmation); absent from the in-house view of a suspended licence. */
+  propertyName?: string;
   holder: { id: string; firstName: string; lastName: string; email: string | null; phone: string | null; language: string };
   stays: Array<{
     id: string;

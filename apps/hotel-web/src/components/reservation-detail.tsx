@@ -20,7 +20,9 @@ import { CardLinkButton } from './card-link-button';
 import { IpsQr } from './ips-qr';
 import { OnlineCheckinPanel } from './online-checkin-panel';
 import { ReservationCompany } from './reservation-company';
+import { canPrintConfirmation, ReservationConfirmation } from './reservation-confirmation';
 import { ReservationMessages } from './reservation-messages';
+import { ReservationNote } from './reservation-note';
 import { StayActions } from './stay-actions';
 import { StayDatesPanel } from './stay-dates-panel';
 import { StayGuests } from './stay-guests';
@@ -59,6 +61,7 @@ export function ReservationDetail({ id }: { id: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [printing, setPrinting] = useState(false);
 
   const load = useCallback(async () => {
     const [res, types, units, view] = await Promise.all([
@@ -160,6 +163,10 @@ export function ReservationDetail({ id }: { id: string }) {
   const canCancel =
     r !== null && CANCELLABLE.has(r.status) && !r.stays.some((s) => s.status === 'in_house' || s.status === 'checked_out');
 
+  if (printing && r && canPrintConfirmation(r)) {
+    return <ReservationConfirmation reservation={r} types={names.types} onClose={() => setPrinting(false)} />;
+  }
+
   return (
     <main>
       <p>
@@ -187,8 +194,15 @@ export function ReservationDetail({ id }: { id: string }) {
             {(r.holder.email || r.holder.phone) && (
               <div className="muted">{[r.holder.email, r.holder.phone].filter(Boolean).join(' · ')}</div>
             )}
-            {r.note && <div>{r.note}</div>}
+            <ReservationNote reservation={r} readOnly={readOnly} onChanged={changed} />
             <div className="muted">{`Napravljena ${formatDate(r.createdAt)}`}</div>
+            {canPrintConfirmation(r) && (
+              <div className="row">
+                <button type="button" className="secondary" onClick={() => setPrinting(true)}>
+                  Štampaj potvrdu
+                </button>
+              </div>
+            )}
           </div>
           {readOnly && <p className="muted">{`${licenceBlockedBy(licence, lock, hardLock)}: izmene rezervacije nisu moguće.`}</p>}
 
@@ -245,7 +259,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />
-                  <StayGuests stay={s} readOnly={readOnly} />
+                  <StayGuests stay={s} readOnly={readOnly} onChanged={() => void load().catch(() => undefined)} />
                 </li>
               );
             })}

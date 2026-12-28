@@ -205,6 +205,7 @@ W POST /reservations/quote
 R GET /reservations
 R GET /reservations/:id
 W POST /reservations/:id/company
+W POST /reservations/:id/note
 A POST /reservations/:id/cancel
 A POST /stays/:id/assign-unit
 W POST /stays/:id/move-unit
@@ -1543,6 +1544,7 @@ describe('automation keys (MCP) (e2e)', () => {
         ['POST', '/business-day/close', {}],
         ['POST', '/reservations/quote', { stays: [stayBody] }],
         ['POST', `/reservations/${guest.reservationId}/company`, { companyId: null, version: guest.version }],
+        ['POST', `/reservations/${guest.reservationId}/note`, { note: 'Kasni dolazak', version: guest.version }],
         ['POST', `/stays/${guest.stayId}/check-out`, { version: guest.version }],
         ['POST', `/stays/${guest.stayId}/move-unit`, { unitId: unitIds[1], version: guest.version }],
         ['POST', `/stays/${guest.stayId}/change-dates`, { departure: '2026-11-05', version: guest.version }],

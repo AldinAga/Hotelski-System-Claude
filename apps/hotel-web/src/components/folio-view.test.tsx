@@ -904,6 +904,22 @@ describe('FolioView: licence', () => {
       expect(screen.getByRole('button', { name: 'Storniraj: Mini bar' })).toBeDisabled();
     });
 
+    // T-015: the hint said "storno ne" while the training line's Storniraj was enabled next to it.
+    // Mutation: drop the trainingStorno suffix from the hint -> the exact text is not found and this fails; compute it
+    // without canCorrect -> the receptionist case shows the suffix and fails.
+    it('EXPIRED safe_mode: the hint says the training storno works, only to whom the button is offered', async () => {
+      await open({ folio: MIXED, extra: licenceBody('EXPIRED', { expiryMode: 'safe_mode' }) });
+      expect(
+        await screen.findByText('Licenca je istekla: naplata i dokumenti rade, zaduženja i storno ne (storno probne stavke radi).'),
+      ).toBeInTheDocument();
+    });
+
+    it('a receptionist (no Storniraj at all) gets the plain hint', async () => {
+      await open({ role: 'receptionist', folio: MIXED, extra: licenceBody('EXPIRED', { expiryMode: 'safe_mode' }) });
+      expect(await screen.findByText('Licenca je istekla: naplata i dokumenti rade, zaduženja i storno ne.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Storniraj/ })).toBeNull();
+    });
+
     it('hard_lock: disabled for both, as Naplati is', async () => {
       await open({ folio: MIXED, extra: licenceBody('EXPIRED', { expiryMode: 'hard_lock', subscriptionStatus: 'suspended' }) });
       await screen.findByText(/sistem je zaključan/);
