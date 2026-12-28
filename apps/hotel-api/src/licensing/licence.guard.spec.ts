@@ -2,10 +2,10 @@ import { Reflector } from '@nestjs/core';
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
 import type { LicenseEvaluation, LicensePayload } from '@platform/licensing';
 import { DomainError } from '../common/domain-error';
-import { LicenceGuard } from './licence.guard';
+import { LicenceGuard, refusalFor } from './licence.guard';
 import type { LicenceService } from './licence.service';
 import { InHouseRead, LicensedAction, Unlicensed } from './licensed-action';
-import { SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_STILL_ALLOWED } from './safe-mode';
+import { SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_SESSION_ONLY, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 // Routes as a controller would declare them.
 class Reservations {
@@ -53,6 +53,15 @@ class Cleaners {
 
   @LicensedAction('hotel.core', 'cleaner.link.revoke')
   rotate(): void {}
+}
+
+// The folio corrections as folio.controller.ts declares them: the line storno has its own action.
+class FolioLines {
+  @LicensedAction('hotel.folio', 'folio.correct')
+  correct(): void {}
+
+  @LicensedAction('hotel.folio', 'folio.line.reverse')
+  reverse(): void {}
 }
 
 @Unlicensed()
@@ -281,18 +290,71 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SUSPENDED_STILL_ALLOWED is only the in-house actions and a subset of SAFE_MODE_ALLOWED', () => {
-    // eturista.check_out and eturista.view: owner decisions of 2026-12-28 (a guest who leaves is still reported out; the
-    // list stays readable, cut to the guests in the house by the service). eturista.export and eturista.check_in are not here.
+  // business_day.status (GET /business-day, the open day the close sends) joined on 2026-12-28 (owner decision L1);
+  // business_day.view (the closed days and their reports) must stay out.
+  // folio.line.reverse joined on 2026-12-28 (training lines): the storno of a training line, which the payment and the
+  // check-out wait for; a real line is still held to folio.correct (refusalFor, tested below and in training-mode.e2e-spec).
+  // eturista.check_out and eturista.view: owner decisions of 2026-12-28 (a guest who leaves is still reported out; the
+  // list stays readable, cut to the guests in the house by the service). eturista.export and eturista.check_in are not here.
+  // Mutation: drop business_day.status, folio.line.reverse or an eturista action from SUSPENDED_STILL_ALLOWED, or add
+  // business_day.view, eturista.export or folio.correct (payment voids) to it -> this fails.
+  it('SUSPENDED_STILL_ALLOWED is only the in-house actions, the open day the close needs and the e-Turista check-out and list, a subset of SAFE_MODE_ALLOWED', () => {
     expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual([
       'business_day.close',
+      'business_day.status',
       'eturista.check_out',
       'eturista.view',
       'folio.document',
+      'folio.line.reverse',
       'folio.pay',
       'stay.check_out',
     ]);
     for (const action of SUSPENDED_STILL_ALLOWED) expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
+  });
+
+  // FolioService.reverseLine holds a real line to folio.correct with refusalFor; it must give exactly what the guard gives
+  // that action, in every state, while the route's own action (folio.line.reverse) is let through wherever payment is.
+  // Mutations: refusalFor without the lock branch (suspended answers allow) or without why() (hard_lock loses
+  // licenceStatus); folio.line.reverse out of either set -> the second half fails.
+  it('refusalFor answers what the guard answers a signed-in person, and folio.line.reverse opens where folio.correct does not', () => {
+    const FOLIO = ['hotel.core', 'hotel.folio'];
+    const cases: Array<[string, LicenseEvaluation | null, boolean]> = [
+      ['VALID', { state: 'VALID', payload: payload({ modules: FOLIO }), memory }, false],
+      ['GRACE', { state: 'GRACE', payload: payload({ modules: FOLIO }), memory }, false],
+      ['EXPIRED safe_mode', { state: 'EXPIRED', payload: payload({ modules: FOLIO }), memory }, false],
+      ['EXPIRED hard_lock', { state: 'EXPIRED', payload: payload({ modules: FOLIO, expiry_mode: 'hard_lock' }), memory }, false],
+      ['suspended safe_mode', { state: 'EXPIRED', payload: payload({ modules: FOLIO, subscription_status: 'suspended' }), memory }, false],
+      ['suspended hard_lock', { state: 'EXPIRED', payload: payload({ modules: FOLIO, subscription_status: 'suspended', expiry_mode: 'hard_lock' }), memory }, false],
+      ['revoked', { state: 'VALID', payload: payload({ modules: FOLIO }), memory }, true],
+      ['INVALID', STATES.INVALID, false],
+      ['not activated', null, false],
+      ['VALID without hotel.folio', STATES.VALID, false],
+    ];
+    const seen = cases.map(([name, evaluation, revoked]) => {
+      const licence = { evaluation: () => evaluation, isRevoked: () => revoked, snapshot: () => ({ reason: undefined }) } as unknown as LicenceService;
+      const service = refusalFor(licence, { module: 'hotel.folio', action: 'folio.correct' });
+      const guard = refusal(evaluation, FolioLines, 'correct', revoked);
+      expect([name, service?.code, service?.details]).toEqual([name, guard?.code, guard?.details]);
+      return [name, guard?.code ?? 'allow', decide(evaluation, FolioLines, 'reverse', revoked)];
+    });
+    expect(seen).toEqual([
+      ['VALID', 'allow', 'allow'],
+      ['GRACE', 'allow', 'allow'],
+      ['EXPIRED safe_mode', 'safe_mode_blocked', 'allow'],
+      ['EXPIRED hard_lock', 'expired_hard_lock', 'expired_hard_lock'],
+      ['suspended safe_mode', 'licence_suspended', 'allow'],
+      ['suspended hard_lock', 'licence_suspended', 'expired_hard_lock'],
+      ['revoked', 'licence_revoked', 'allow'],
+      ['INVALID', 'invalid_license', 'invalid_license'],
+      ['not activated', 'not_activated', 'not_activated'],
+      ['VALID without hotel.folio', 'module_not_licensed', 'module_not_licensed'],
+    ]);
+  });
+
+  // Owner decision D1 (2026-12-28): under a lock a key does not read the open day. Mutation: empty SUSPENDED_SESSION_ONLY.
+  it('SUSPENDED_SESSION_ONLY is the open day alone, inside SUSPENDED_STILL_ALLOWED', () => {
+    expect([...SUSPENDED_SESSION_ONLY]).toEqual(['business_day.status']);
+    for (const action of SUSPENDED_SESSION_ONLY) expect(SUSPENDED_STILL_ALLOWED.has(action)).toBe(true);
   });
 
   it('module not in the licence: 403 module_not_licensed even in safe mode', () => {
@@ -411,10 +473,11 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links), cleaner.link.revoke and the automation key list and revocation', () => {
+  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions (business_day.view split into it and business_day.status), folio.line.reverse (the storno of a training line), hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links), cleaner.link.revoke and the automation key list and revocation', () => {
     expect([...SAFE_MODE_ALLOWED].sort()).toEqual(
       [
         'business_day.close',
+        'business_day.status',
         'business_day.view',
         'calendar.view',
         'card_link.view',
@@ -423,6 +486,7 @@ describe('LicenceGuard', () => {
         'cleaner.view',
         'company.view',
         'folio.document',
+        'folio.line.reverse',
         'folio.pay',
         'folio.view',
         'gallery.view',

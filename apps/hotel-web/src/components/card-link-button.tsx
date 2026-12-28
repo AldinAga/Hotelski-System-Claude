@@ -5,9 +5,11 @@ import { api, send } from '@/lib/api';
 import { CARD_LINK_TEXT as T, type CardLink } from '@/lib/card-link-messages';
 import { formatDateTime, formatRsd } from '@/lib/format';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import type { Reservation } from '@/lib/types';
 import { useModules } from '@/lib/use-modules';
+import { useLicenceAccess } from '@/lib/use-read-only';
 
 /**
  * The card payment link of a reservation (hotel.card_payments). The link goes
@@ -20,6 +22,9 @@ import { useModules } from '@/lib/use-modules';
 export function CardLinkButton({ reservationId, reservation }: { reservationId: string; reservation: Reservation }) {
   const modules = useModules();
   const enabled = modules.has('hotel.card_payments');
+  // card_link.create is refused after expiry and under a lock; the list (card_link.view) stays readable after expiry.
+  const { mode, lock, hardLock } = useLicenceAccess();
+  const readOnly = mode !== 'full' || lock !== null;
   const [links, setLinks] = useState<CardLink[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,10 +92,20 @@ export function CardLinkButton({ reservationId, reservation }: { reservationId: 
       )}
       {links !== null && (latest === null || failed) && (
         <div className="row">
-          <button type="button" disabled={busy} onClick={() => void sendLink()}>
+          <button
+            type="button"
+            disabled={busy || readOnly}
+            aria-describedby={readOnly ? `card-link-locked-${reservationId}` : undefined}
+            onClick={() => void sendLink()}
+          >
             {latest === null ? T.send : T.resend}
           </button>
         </div>
+      )}
+      {readOnly && (
+        <p id={`card-link-locked-${reservationId}`} className="help">
+          {`${licenceBlockedBy(mode, lock, hardLock)}: link za plaćanje karticom ne može da se pošalje.`}
+        </p>
       )}
       {error && (
         <p role="alert" className="error">

@@ -4,7 +4,7 @@ import { createAccessResolver, type LicenseEvaluation } from '@platform/licensin
 import { DomainError } from '../common/domain-error';
 import { LicenceService } from './licence.service';
 import { IN_HOUSE_READ, LICENSED_ACTION, UNLICENSED, type LicensedActionMeta } from './licensed-action';
-import { LOCKING_SUBSCRIPTION_STATUSES, SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_STILL_ALLOWED } from './safe-mode';
+import { LOCKING_SUBSCRIPTION_STATUSES, SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_SESSION_ONLY, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 const MESSAGES: Record<string, string> = {
   not_activated: 'Instalacija još nije aktivirana. Prvo unesite aktivacioni kod iz Centralnog admina.',
@@ -21,6 +21,46 @@ const MESSAGES: Record<string, string> = {
 
 export function deny(code: string, details?: Record<string, unknown>): DomainError {
   return new DomainError(code, MESSAGES[code] ?? 'Pristup nije dozvoljen licencom.', 403, details);
+}
+
+const resolveAccess = createAccessResolver({ safeModeAllowed: SAFE_MODE_ALLOWED });
+
+/** A revocation or a suspended/cancelled subscription: locks whatever the dates say (reading too). */
+function lockOf(licence: LicenceService, evaluation: LicenseEvaluation): 'licence_revoked' | 'licence_suspended' | null {
+  // Revoked by the Admin Panel (stored, so also after a restart): locked like a suspended subscription, reading too.
+  // Not a real expiry: "reading stays after expiry" does not cover a suspended or cancelled subscription either.
+  if (licence.isRevoked()) return 'licence_revoked';
+  return evaluation.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status) ? 'licence_suspended' : null;
+}
+
+/** Extra details only for display: why the licence is invalid, or what really locks an expired hard_lock licence. */
+function why(licence: LicenceService, reason: string, evaluation: LicenseEvaluation): Record<string, string> {
+  if (reason === 'invalid_license') {
+    // The synthesised INVALID of local refusals carries a placeholder; the snapshot has the real reason.
+    const real = licence.snapshot().reason;
+    return real ? { reason: real } : {};
+  }
+  if (reason !== 'expired_hard_lock' && reason !== 'safe_mode_blocked') return {};
+  if (licence.isRevoked()) return { licenceStatus: 'revoked' };
+  if (evaluation.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status)) {
+    return { licenceStatus: evaluation.payload.subscription_status };
+  }
+  return {};
+}
+
+/**
+ * The refusal LicenceGuard would give a signed-in person (no automation key, no @InHouseRead) for `action` now, or null
+ * when it would let it through. For a service whose route the guard opened under a wider action and that must still
+ * hold part of it to the narrower one (FolioService.reverseLine: a training line under folio.line.reverse, a real line
+ * under folio.correct), so the code and details are the guard's own.
+ */
+export function refusalFor(licence: LicenceService, { module, action }: LicensedActionMeta): DomainError | null {
+  const evaluation = licence.evaluation();
+  if (!evaluation) return deny('not_activated', { module, action });
+  const lock = lockOf(licence, evaluation);
+  if (lock !== null && !SUSPENDED_STILL_ALLOWED.has(action)) return deny(lock, { module, action });
+  const decision = resolveAccess(evaluation, { module, action });
+  return decision.allowed ? null : deny(decision.reason, { module, action, ...why(licence, decision.reason, evaluation) });
 }
 
 /** Set by the guard on an @InHouseRead route it let through under a suspension or revocation: the refusal to give for anything not in the house. */
@@ -41,8 +81,6 @@ export type LicenceRequest = { user?: unknown; apiKey?: unknown; licenceInHouseO
  */
 @Injectable()
 export class LicenceGuard implements CanActivate {
-  private readonly resolve = createAccessResolver({ safeModeAllowed: SAFE_MODE_ALLOWED });
-
   constructor(
     private readonly reflector: Reflector,
     private readonly licence: LicenceService,
@@ -65,13 +103,8 @@ export class LicenceGuard implements CanActivate {
     const signedIn = Boolean(req.user);
     const evaluation = this.licence.evaluation();
     if (!evaluation) throw deny('not_activated', { module, action });
-    // Revoked by the Admin Panel (stored, so also after a restart): locked like a suspended subscription, reading too.
-    // Not a real expiry: "reading stays after expiry" does not cover a suspended or cancelled subscription either.
-    const lock = this.licence.isRevoked()
-      ? 'licence_revoked'
-      : evaluation.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status)
-        ? 'licence_suspended'
-        : null;
+    const lock = lockOf(this.licence, evaluation);
+    if (lock !== null && req.apiKey && SUSPENDED_SESSION_ONLY.has(action)) throw deny(lock, { module, action });
     if (lock !== null && !SUSPENDED_STILL_ALLOWED.has(action)) {
       // The guests in the house stay readable for a person at the desk (SUSPENDED_IN_HOUSE_READ); an automation key gets nothing new.
       const inHouseRead =
@@ -79,23 +112,8 @@ export class LicenceGuard implements CanActivate {
       if (!inHouseRead) throw deny(lock, { module, action });
       req.licenceInHouseOnly = { code: lock, module, action };
     }
-    const decision = this.resolve(evaluation, { module, action });
-    if (!decision.allowed) throw deny(decision.reason, { module, action, ...(signedIn ? this.why(decision.reason, evaluation) : {}) });
+    const decision = resolveAccess(evaluation, { module, action });
+    if (!decision.allowed) throw deny(decision.reason, { module, action, ...(signedIn ? why(this.licence, decision.reason, evaluation) : {}) });
     return true;
-  }
-
-  /** Extra details only for display: why the licence is invalid, or what really locks an expired hard_lock licence. */
-  private why(reason: string, evaluation: LicenseEvaluation): Record<string, string> {
-    if (reason === 'invalid_license') {
-      // The synthesised INVALID of local refusals carries a placeholder; the snapshot has the real reason.
-      const real = this.licence.snapshot().reason;
-      return real ? { reason: real } : {};
-    }
-    if (reason !== 'expired_hard_lock' && reason !== 'safe_mode_blocked') return {};
-    if (this.licence.isRevoked()) return { licenceStatus: 'revoked' };
-    if (evaluation.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status)) {
-      return { licenceStatus: evaluation.payload.subscription_status };
-    }
-    return {};
   }
 }

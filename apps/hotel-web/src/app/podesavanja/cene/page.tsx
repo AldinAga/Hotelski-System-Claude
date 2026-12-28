@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { addDays, formatDay, formatRsd, isDay, nightsBetween, parseRsd, today } from '@/lib/format';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useCanChangeSettings } from '@/lib/use-role';
 import { BOARDS, typeLabel, type RateDay, type RatePlan, type Scope, type Unit, type UnitType } from '@/lib/types';
 
@@ -56,8 +58,12 @@ interface Selection {
 }
 
 export default function RatesPage() {
-  // Prices and plans change for owner and manager only (@Roles in hotel-api).
-  const canChange = useCanChangeSettings();
+  // Prices and plans change for owner and manager only (@Roles in hotel-api), and only with a full licence without a lock:
+  // after expiry the prices stay readable (rate.view), the changes are class B.
+  const roleCanChange = useCanChangeSettings();
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
+  const canChange = roleCanChange && !readOnly;
   const [plans, setPlans] = useState<RatePlan[] | null>(null);
   const [scopes, setScopes] = useState<ScopeOption[]>([]);
   const [planId, setPlanId] = useState('');
@@ -201,7 +207,8 @@ export default function RatesPage() {
         </p>
       )}
       {!plans && !error && <p className="muted">Učitavanje…</p>}
-      {!canChange && <p className="help">Cene menja vlasnik ili menadžer.</p>}
+      {!roleCanChange && <p className="help">Cene menja vlasnik ili menadžer.</p>}
+      {roleCanChange && readOnly && <p className="help">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: cene i cenovnici su samo za pregled.`}</p>}
 
       {plans && (
         <>

@@ -330,6 +330,61 @@ describe('tenant licence (Admin Panel /v1/licenses/check) and @TenantModule', ()
     await request(app.getHttpServer()).get('/health').expect(200, { status: 'ok' });
   });
 
+  // GRACE on the hub: the hub never judges dates itself while the Admin Panel answers. A subscription past its
+  // current_period_end and before grace_until still comes as a signed `active` (docs/contracts/admin-panel.md, the
+  // answer table), here for a trial. The hub's own part is the outage: the answer holds to grace_until (holdsUntil),
+  // not to the period end that has already passed. After grace: a signed `expired` keeps reads; an outage past
+  // grace_until is `none`, which closes reads too.
+  it('trial in grace (period ended, grace_until ahead): reads and writes open, an outage holds to grace_until and not the period end, then none; a signed expired keeps reads only', async () => {
+    const start = clock;
+    const { id, clientId } = await tenant('t', 'pk_t');
+    const periodEnd = new Date(start - 3 * DAY_MS).toISOString();
+    const graceUntil = start + 4 * DAY_MS;
+    // Both dates given: the fake copies one into the other when either is missing.
+    fake.setAnswer(clientId, {
+      status: 'active',
+      subscriptionStatus: 'trial',
+      modules: ['hotel.booking_engine'],
+      limits: {},
+      currentPeriodEnd: periodEnd,
+      graceUntil: new Date(graceUntil).toISOString(),
+    });
+    const active = { status: 'active', modules: ['hotel.booking_engine'], limits: {} };
+    const none = { status: 'none', modules: [], limits: {} };
+    const server = app.getHttpServer();
+    const readAndWrite = async () => [
+      (await request(server).get('/v1/public/pk_t/probe-read')).status,
+      (await request(server).get('/v1/public/pk_t/probe')).status,
+    ];
+
+    expect(await licence.modules(id)).toEqual(active);
+    expect(await readAndWrite()).toEqual([200, 200]);
+
+    // Mutation: holdsUntil from p.current_period_end first (central-admin.client.ts, check): the outage then holds only
+    // the 5 minute cache, and the tenant is none here.
+    fake.setDown(true);
+    clock += LICENCE_CACHE_MS;
+    expect(await licence.modules(id)).toEqual(active);
+    expect(await readAndWrite()).toEqual([200, 200]);
+    clock = graceUntil - 1;
+    expect(await licence.modules(id)).toEqual(active);
+    expect(await readAndWrite()).toEqual([200, 200]);
+
+    // Mutation: `< entry.holdsUntil` -> `<=` in held(): still active at the instant of grace_until.
+    clock = graceUntil;
+    expect(await licence.modules(id)).toEqual(none);
+    expect(await readAndWrite()).toEqual([403, 403]);
+
+    // The Admin Panel answers again, past grace: a signed expired (signed later than the active one).
+    fake.setDown(false);
+    await new Promise((r) => setTimeout(r, 5));
+    clock += LICENCE_CACHE_MS;
+    fake.setAnswer(clientId, { status: 'expired', modules: [], limits: {}, currentPeriodEnd: periodEnd, graceUntil: new Date(graceUntil).toISOString() });
+    // Mutation: modulesBeforeExpiry() returns [] (tenant-licence.service.ts): the read route is 403 too.
+    expect(await licence.modules(id)).toEqual({ status: 'expired', modules: ['hotel.booking_engine'], limits: {} });
+    expect(await readAndWrite()).toEqual([200, 403]);
+  });
+
   it('Admin Panel down: an active answer without currentPeriodEnd or graceUntil holds only for the 5 minute cache; a tenant never answered for is none', async () => {
     const a = await tenant('a');
     const b = await tenant('b');

@@ -197,5 +197,28 @@ describe('/podesavanja/cene', () => {
         expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
       });
     }
+
+    // Prices and plans are rate.manage (class B): refused after expiry and under a suspension or a revocation, while
+    // rate.view keeps the grid readable after expiry. Under a lock the API refuses the reads too; they are answered
+    // here so the page's own gate is checked.
+    // Mutation: canChange from the role alone -> every case fails; readOnly from the mode alone -> revoked fails.
+    it.each([
+      ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla'],
+      ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+      ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+    ])('%s: a manager sees the prices, no change controls, and why', async (_name, state, subscriptionStatus, why) => {
+      const calls = mockFetch(
+        routes({
+          ...me('manager'),
+          'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state, subscriptionStatus } },
+        }),
+      );
+      render(<RatesPage />);
+      expect(await screen.findByRole('button', { name: /^2026-11-02, 10\.000,00 RSD/ })).toBeInTheDocument();
+      expect(await screen.findByText(`${why}: cene i cenovnici su samo za pregled.`)).toBeInTheDocument();
+      expect(changeControls()).toEqual([null, null, null, null, null]);
+      expect(screen.queryByText('Cene menja vlasnik ili menadžer.')).toBeNull();
+      expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    });
   });
 });

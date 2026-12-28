@@ -113,6 +113,27 @@ describe('CardLinkButton', () => {
     expect(container).not.toHaveTextContent('undefined');
   });
 
+  // card_link.create is class B: refused after expiry (safe_mode_blocked) and under a suspension or a revocation, while the
+  // list (card_link.view) stays readable after expiry. Under a lock the API refuses the list as well; it is answered here
+  // so the button itself is checked, not only the failed read.
+  // Mutation: drop readOnly from the button's disabled -> every case fails; drop the lock from readOnly -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla'],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+  ])('%s: the link cannot be sent, and the card says why', async (_name, state, subscriptionStatus, why) => {
+    const calls = mockFetch({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.card_payments'], limits: {}, state, subscriptionStatus } },
+      'GET /api/reservations/r1/card-links': { body: [] },
+    });
+    render(<CardLinkButton reservationId="r1" reservation={RES} />);
+    expect(await screen.findByText(`${why}: link za plaćanje karticom ne može da se pošalje.`)).toBeInTheDocument();
+    const send = await screen.findByRole('button', { name: 'Pošalji link za plaćanje karticom' });
+    expect(send).toBeDisabled();
+    await userEvent.click(send);
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
   it('no link yet: the send button; without hotel.card_payments nothing and no request', async () => {
     mockFetch({ ...licence(['hotel.card_payments']), 'GET /api/reservations/r1/card-links': { body: [] } });
     const { unmount } = render(<CardLinkButton reservationId="r1" reservation={RES} />);

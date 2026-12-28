@@ -119,6 +119,27 @@ describe('card payment links (e2e)', () => {
       expect((await create()).status).toBe(201);
     });
 
+    it('a card link is real money: none in training mode, and no training mode beside a pending link (proforma-and-test-mode.md)', async () => {
+      const training = (enabled: boolean) => fd.put('/settings/training-mode', { enabled }, fd.owner);
+      expect((await training(true)).status).toBe(200);
+      // Mutation: drop the trainingMode check in CardLinksService.createIn -> the link is 201 and this fails.
+      const refused = await create();
+      expect([refused.status, refused.body.code]).toEqual([409, 'card_link_in_training']);
+      expect(await links()).toHaveLength(0);
+
+      expect((await training(false)).status).toBe(200);
+      const link = (await create()).body;
+      // Mutation: drop the pending card link check in TrainingModeService.update -> training mode goes on (200) and this fails.
+      const blocked = await training(true);
+      expect([blocked.status, blocked.body.code]).toEqual([409, 'card_link_in_training']);
+      expect((await fd.get('/settings/training-mode')).body.trainingMode).toBe(false);
+
+      // Even if the guest pays it while the flag is on, the card payment is real, never a training one.
+      await fd.sql(`UPDATE property_settings SET training_mode = true`);
+      await result(link.id, 'paid');
+      expect((await fd.sql<{ receipt_kind: string | null }>(`SELECT receipt_kind FROM payment`)).map((p) => p.receipt_kind)).toEqual([null]);
+    });
+
     it('card-link bez modula: 403 module_not_licensed; housekeeping 403; no hub pairing 409', async () => {
       expect((await create({}, fd.housekeeping)).status).toBe(403);
       await setUp(['hotel.core', 'hotel.folio']);

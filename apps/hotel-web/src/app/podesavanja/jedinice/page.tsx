@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, send } from '@/lib/api';
 import { addDays, formatDay, isDay, today } from '@/lib/format';
 import { CHANNEL_BLOCK_LABEL } from '@/lib/ical-messages';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useCanChangeSettings } from '@/lib/use-role';
 import {
   BLOCK_REASONS,
@@ -45,8 +47,12 @@ const reasonLabel = (r: BlockReason | 'channel') =>
   r === 'channel' ? CHANNEL_BLOCK_LABEL : (BLOCK_REASONS.find((x) => x.value === r)?.label ?? r);
 
 export default function UnitsPage() {
-  // Units, types and blocks change for owner and manager only (@Roles in hotel-api).
-  const canChange = useCanChangeSettings();
+  // Units, types and blocks change for owner and manager only (@Roles in hotel-api), and only with a full licence without
+  // a lock: after expiry they stay readable (unit.view, calendar.view), the changes are class B.
+  const roleCanChange = useCanChangeSettings();
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
+  const canChange = roleCanChange && !readOnly;
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -130,7 +136,10 @@ export default function UnitsPage() {
         </p>
       )}
       {!data && !error && <p className="muted">Učitavanje…</p>}
-      {!canChange && <p className="help">Jedinice i blokade menja vlasnik ili menadžer.</p>}
+      {!roleCanChange && <p className="help">Jedinice i blokade menja vlasnik ili menadžer.</p>}
+      {roleCanChange && readOnly && (
+        <p className="help">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: jedinice, tipovi i blokade su samo za pregled.`}</p>
+      )}
 
       {data && (
         <>

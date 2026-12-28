@@ -453,6 +453,29 @@ samo gosti u kući i odjave tog poslovnog dana, bez napomene i reference). `etur
 (`eturista.export`, posebna radnja) ostaju zaključani. `SUSPENDED_STILL_ALLOWED` sada ima šest radnji.
 Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
 
+**Odluka vlasnika (2026-12-28, L1): ekran poslovnog dana sme da pročita dan koji zatvara.** `GET /business-day` dobija
+sopstvenu akciju `business_day.status` (odvojenu od `business_day.view`, koja i dalje pokriva zatvorene dane
+`GET /business-days`, `GET /business-days/:day` i `GET /reports/daily`) i ona je u `SUSPENDED_STILL_ALLOWED` i u
+`SAFE_MODE_ALLOWED`. Pod suspenzijom i opozivom vraća isto što i inače: otvoreni dan, današnji datum, kašnjenje,
+poslednje zatvaranje, grešku automatskog zatvaranja, blokade (broj rezervacije, jedinica, odlazak; bez imena i
+kontakata gostiju) i brojeve za dan. Zatvoreni dani i njihovi izveštaji ostaju zaključani. Kao i ostale akcije iz tog
+skupa, ide kroz resolver, pa je pod `hard_lock` i dalje `expired_hard_lock`.
+**Odluka vlasnika (2026-12-28, D1): ključ za automatizaciju ovu rutu pod suspenzijom i opozivom ne čita** (važi pravilo
+od 27.12. da ključ pod zaključavanjem ne dobija ništa novo): dobija 403 `licence_suspended` / `licence_revoked` kao i
+ostale rute. Prijavljena osoba je čita. Van zaključavanja ključ je čita kao i pre. U kodu: `SUSPENDED_SESSION_ONLY` u
+`safe-mode.ts` i provera `req.apiKey` u `licence.guard.ts`; testovi `mcp-keys.e2e-spec.ts` (ključ i vlasnik u svakom
+stanju) i `suspended-checkout-flow.e2e-spec.ts`.
+
+**Storno probne stavke (2026-12-28, test režim, `docs/contracts/proforma-and-test-mode.md`).** Neponištena probna
+stavka drži naplatu i odjavu (409 `training_charges_open`), pa bi ih bez storna pod istekom i zaključavanjem zaključala.
+`POST /folio-lines/:id/reverse` zato dobija sopstvenu akciju `folio.line.reverse` (ranije `folio.correct`, koju i dalje
+ima `POST /payments/:id/void`) i ona je u `SAFE_MODE_ALLOWED` i u `SUSPENDED_STILL_ALLOWED`. Guard propušta rutu, a
+servis (`FolioService.reverseLine`) za pravu stavku, i za nepoznat id, pita `refusalFor(licence, folio.correct)` u
+`licence.guard.ts` i vraća isti odgovor koji je guard davao do sada: `safe_mode_blocked` posle isteka, `licence_suspended`
+pod suspenzijom, `licence_revoked` pod opozivom (`details: { module: "hotel.folio", action: "folio.correct" }`), pre 404 i
+pre ponavljanja ključa zahteva. Probna stavka se stornira. Pod `hard_lock` (i suspendovana + `hard_lock`) ruta je
+`expired_hard_lock` kao naplata i odjava. Ključ za automatizaciju ne dolazi do rute (`api_key_write_closed`).
+
 **Odluka vlasnika (2026-12-27): „Recepcija sme da vidi goste radi odjave."** Pod suspenzijom, otkazom i opozivom
 instalacije recepcija čita goste koji su sada u kući (`stay.status = in_house`) i njihove račune, koliko ekran odjave i
 naplate traži. Otvoreno je tačno pet čitanja, označenih `@InHouseRead` (akcije `reservation.view` i `folio.view`,
@@ -470,7 +493,8 @@ Za sve drugo isti je odgovor kao pre: 403 `licence_suspended` (opoziv: `licence_
 (`module`, `action`). To važi i za nepoznat id, pa odgovor ne otkriva da li nešto postoji. Ostaje zaključano:
 dolasci (`expected`), gosti koji nisu u kući i oni koji su odjavljeni (posle odjave njihov folio i potvrda više se ne
 čitaju), pretraga i lista rezervacija (`GET /reservations`, i sa `q`), cena (`POST /reservations/quote`), nove
-rezervacije, kalendar, lista gostiju, jedinice i tipovi, poslovni dan (`GET /business-day`), izveštaji i sve ostalo.
+rezervacije, kalendar, lista gostiju, jedinice i tipovi, zatvoreni poslovni dani (`GET /business-days`; otvoreni dan
+`GET /business-day` je otvoren od 2026-12-28, vidi gore), izveštaji i sve ostalo.
 Pod suspenzijom gost u kući dakle može da se vidi, naplati i odjavi; dolasci, nove rezervacije, izmene i prijava
 (check-in) ostaju zaključani. Odluka vlasnika (2026-12-27) važi i za automatizaciju: „MCP ne sme da dira novac", pa
 nijedna novčana ruta (naplata, povraćaj, dokumenti, zatvaranje dana) nema `@AllowApiKey`.
@@ -488,16 +512,16 @@ Ekran rezervacije (`components/reservation-detail.tsx`) jedinice i tipove sada �
 zaključani, a stranica i dugme „Odjavi gosta" moraju da se otvore; ime nepoznate jedinice se ne prikazuje (umesto
 pogrešnog „Jedinica nije dodeljena"). Poznata ograničenja koja nismo širili: posle odjave ekran ponovo čita
 rezervaciju i dobija 403 (gost više nije u kući), pa poruka o odjavi ustupa mesto poruci o suspenziji; izdatu potvrdu
-treba otvoriti pre odjave. Ekran poslovnog dana i dalje ne može da pročita dan, pa zatvaranje dana pod suspenzijom
-ostaje dostupno samo kroz API (`POST /business-day/close`, dan iz `check-out-preview`).
+treba otvoriti pre odjave. Ekran poslovnog dana od 2026-12-28 čita otvoreni dan i pod suspenzijom i opozivom
+(`business_day.status`), pa nudi „Zatvori dan"; lista zatvorenih dana ispod njega ostaje zaključana.
 
 Baner i ekran Licenca razlikuju suspenziju (isto važi za opoziv) sa `safe_mode` (pregled i nove radnje ne rade;
 odjava, naplata, računi i zatvaranje dana su na serveru dozvoljeni, ali se neki ekrani možda neće otvoriti; tekst
 banera nije menjan u ovom zadatku) od
 suspenzije sa `hard_lock` (ne radi ništa, ni odjava ni naplata, jer guard zatvara i te četiri akcije). Ekrani koji
-čitaju zaključano (lista rezervacija, poslovni dan, rezervacija gosta koji nije u kući) umesto prazne strane ili šifre
-greške prikazuju poruku „Pretplata je suspendovana ili otkazana. Obratite se podršci.", bez dugmeta za zatvaranje
-dana koji ne mogu da prikažu.
+čitaju zaključano (lista rezervacija, zatvoreni poslovni dani, rezervacija gosta koji nije u kući) umesto prazne strane
+ili šifre greške prikazuju poruku „Pretplata je suspendovana ili otkazana. Obratite se podršci.". Pod `hard_lock`
+(i suspenzija i opoziv sa njim) recepcija od 2026-12-28 gasi i odjavu, naplatu, račune i zatvaranje dana, sa razlogom.
 
 Link čistačice: javno čitanje `GET /public/cleaning/:token` ostaje otvoreno pod pravim istekom (`cleaner.task.view`),
 pa su rotiranje i deaktivacija linka (`POST /cleaners/:id/rotate`, `POST /cleaners/:id/deactivate`) izdvojeni u akciju

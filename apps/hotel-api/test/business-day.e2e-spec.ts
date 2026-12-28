@@ -4,6 +4,8 @@ import { PropertyContext } from '../src/common/property-context';
 import { startFrontDesk, type FrontDesk } from './front-desk';
 
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** The tourist tax defaults of 0040: no tax, shown as its own line. */
+const NO_TAX = { touristTaxMode: 'none', touristTaxAmountMinor: null, touristTaxOnReceipt: 'line' };
 
 describe('business day (e2e)', () => {
   let fd: FrontDesk;
@@ -193,6 +195,7 @@ describe('business day (e2e)', () => {
       noShowCharge: 'none',
       accommodationVatBp: null,
       vatRatesBp: [],
+      ...NO_TAX,
     });
     const ok = await fd.put('/settings/business', {
       autoCloseTime: '03:30',
@@ -217,19 +220,19 @@ describe('business day (e2e)', () => {
     expect((await fd.get('/settings/business', fd.owner)).status).toBe(200);
     expect(await fd.sql('SELECT 1 FROM property_settings')).toHaveLength(0);
 
-    const full = { autoCloseTime: '03:30', noShowCharge: 'first_night', accommodationVatBp: 1000, vatRatesBp: [2000, 0, 1000] };
+    const full = { autoCloseTime: '03:30', noShowCharge: 'first_night', accommodationVatBp: 1000, vatRatesBp: [2000, 0, 1000], ...NO_TAX };
     const first = await fd.put('/settings/business', full);
     expect(first.status).toBe(200);
     expect(first.body).toEqual(full);
 
     const partial = await fd.put('/settings/business', { accommodationVatBp: null, autoCloseTime: '23:59' }, fd.owner);
     expect(partial.status).toBe(200);
-    const expected = { autoCloseTime: '23:59', noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [2000, 0, 1000] };
+    const expected = { autoCloseTime: '23:59', noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [2000, 0, 1000], ...NO_TAX };
     expect(partial.body).toEqual(expected);
     expect((await fd.get('/settings/business', fd.manager)).body).toEqual(expected);
 
     const cleared = await fd.put('/settings/business', { autoCloseTime: null, vatRatesBp: [] });
-    expect(cleared.body).toEqual({ autoCloseTime: null, noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [] });
+    expect(cleared.body).toEqual({ autoCloseTime: null, noShowCharge: 'first_night', accommodationVatBp: null, vatRatesBp: [], ...NO_TAX });
     expect(await fd.sql('SELECT 1 FROM property_settings')).toHaveLength(1);
 
     const audit = await fd.sql<{ actor_user_id: string; entity: string; entity_id: string; before: unknown; after: unknown }>(
@@ -240,7 +243,7 @@ describe('business day (e2e)', () => {
       actor_user_id: fd.managerId,
       entity: 'property_settings',
       entity_id: pid,
-      before: { autoCloseTime: null, noShowCharge: 'none', accommodationVatBp: null, vatRatesBp: [] },
+      before: { autoCloseTime: null, noShowCharge: 'none', accommodationVatBp: null, vatRatesBp: [], ...NO_TAX },
       after: full,
     });
     expect(audit[1]).toMatchObject({ before: full, after: expected });
@@ -279,6 +282,74 @@ describe('business day (e2e)', () => {
     });
     expect(edges.status).toBe(200);
     expect(await fd.sql(`SELECT 1 FROM audit_log WHERE action = 'settings.update'`)).toHaveLength(1);
+  });
+
+  // Owner decision E4 (2026-12-27): the tourist tax settings are per property and change at any time.
+  // Amounts here are invented (FAKE_TAX), not any municipality's rate.
+  describe('tourist tax settings (0040)', () => {
+    const FAKE_TAX = 12_345;
+
+    it('every bad value is 422 naming the field and changes nothing', async () => {
+      // Mutation: drop any one check in parseSettingsInput and its case answers 200.
+      const cases: Array<[string, unknown]> = [
+        ['touristTaxMode', 'per_night'],
+        ['touristTaxMode', null],
+        ['touristTaxMode', 1],
+        ['touristTaxAmountMinor', 0],
+        ['touristTaxAmountMinor', -1],
+        ['touristTaxAmountMinor', 1.5],
+        ['touristTaxAmountMinor', '100'],
+        ['touristTaxAmountMinor', 100_000_001],
+        ['touristTaxOnReceipt', 'hidden'],
+        ['touristTaxOnReceipt', null],
+      ];
+      const seen = [];
+      for (const [field, value] of cases) {
+        const res = await fd.put('/settings/business', { [field]: value });
+        seen.push({ field, value, status: res.status, details: res.body.details });
+      }
+      expect(seen).toEqual(cases.map(([field, value]) => ({ field, value, status: 422, details: { field } })));
+      expect(await fd.sql('SELECT 1 FROM audit_log WHERE action = $1', ['settings.update'])).toHaveLength(0);
+    });
+
+    it('a mode needs an amount, checked on the merged settings; the owner changes all three at any time', async () => {
+      // Mutation: remove checkTouristTax(after) in update() and the first PUT answers 500 (the 0040 CHECK) instead of 422.
+      const noAmount = await fd.put('/settings/business', { touristTaxMode: 'per_guest_night' });
+      expect(noAmount.status).toBe(422);
+      expect(noAmount.body.details).toEqual({ field: 'touristTaxAmountMinor' });
+
+      const set = await fd.put('/settings/business', { touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'excluded' });
+      expect(set.status).toBe(200);
+      expect(set.body).toMatchObject({ touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'excluded' });
+
+      // The mode alone keeps the stored amount.
+      const flat = await fd.put('/settings/business', { touristTaxMode: 'flat_per_stay' }, fd.owner);
+      expect(flat.body).toMatchObject({ touristTaxMode: 'flat_per_stay', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'excluded' });
+
+      // Clearing the amount while a mode is set is refused; with mode none it passes.
+      const cleared = await fd.put('/settings/business', { touristTaxAmountMinor: null });
+      expect(cleared.status).toBe(422);
+      expect(cleared.body.details).toEqual({ field: 'touristTaxAmountMinor' });
+      const off = await fd.put('/settings/business', { touristTaxMode: 'none', touristTaxAmountMinor: null, touristTaxOnReceipt: 'line' });
+      expect(off.body).toMatchObject(NO_TAX);
+      expect((await fd.get('/settings/business', fd.manager)).body).toMatchObject(NO_TAX);
+
+      const audit = await fd.sql<{ before: Record<string, unknown>; after: Record<string, unknown> }>(
+        `SELECT before, after FROM audit_log WHERE action = 'settings.update' ORDER BY id`,
+      );
+      expect(audit).toHaveLength(3);
+      expect(audit[0].before).toMatchObject(NO_TAX);
+      expect(audit[0].after).toMatchObject({ touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'excluded' });
+      expect(audit[2].after).toMatchObject(NO_TAX);
+    });
+
+    it('the database refuses a mode without an amount (0040 CHECK)', async () => {
+      // Mutation: drop property_settings_tourist_tax_amount_set from 0040 and the UPDATE succeeds.
+      await fd.put('/settings/business', { noShowCharge: 'none' });
+      await expect(fd.sql(`UPDATE property_settings SET tourist_tax_mode = 'per_guest_night'`)).rejects.toThrow(
+        /property_settings_tourist_tax_amount_set/,
+      );
+    });
   });
 
   it('roles: housekeeping cannot see the business day; a receptionist cannot see settings', async () => {

@@ -65,13 +65,14 @@ describe('DocumentView', () => {
   it('names the document and says in plain words that it is not a fiscal receipt', async () => {
     show(docOf());
     expect(await screen.findByRole('heading', { level: 1, name: 'Nefiskalni račun N-2026-000012' })).toBeInTheDocument();
-    expect(screen.getByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    // Mutation: show the snapshot's notice text instead of the capitals (owner P5) -> this fails.
+    expect(screen.getByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
     expect(screen.getByText('Izdato 3.11.2026 14:05 · poslovni datum 3.11.2026')).toBeInTheDocument();
   });
 
   it('shows the notice even if the stored snapshot lost its notice text', async () => {
     show(docOf({ notice: '' }));
-    expect(await screen.findByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    expect(await screen.findByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 
   it('shows the seller, the guest, the stay, the lines and the payments', async () => {
@@ -102,6 +103,22 @@ describe('DocumentView', () => {
     expect(screen.getByText('Ukupno').nextElementSibling).toHaveTextContent('11.200,00 RSD');
     expect(screen.getByText('Plaćeno').nextElementSibling).toHaveTextContent('5.000,00 RSD');
     expect(screen.getByText('Za uplatu').nextElementSibling).toHaveTextContent('6.200,00 RSD');
+  });
+
+  it('a receipt with the tourist tax "van računa" shows it separately, right below the total', async () => {
+    // Mutation: drop the touristTaxBelow row in document-view.tsx and the label is missing.
+    show(docOf({ touristTaxBelow: { lines: [{ description: 'Boravišna taksa', amountMinor: 12_345 }], totalMinor: 12_345 } }));
+    await screen.findByText('Ukupno');
+    const row = screen.getByText('Boravišna taksa (van računa)');
+    expect(row.nextElementSibling).toHaveTextContent('123,45 RSD');
+    expect(screen.getByText('Ukupno').parentElement?.nextElementSibling).toBe(row.parentElement);
+  });
+
+  it('a receipt without tax below the total has no such row', async () => {
+    // Mutation: render the row without the c.touristTaxBelow guard and it shows (and throws on the missing total).
+    show(docOf());
+    await screen.findByText('Ukupno');
+    expect(screen.queryByText('Boravišna taksa (van računa)')).toBeNull();
   });
 
   it('a negative amount due is a prepayment, shown as a positive amount', async () => {
@@ -184,8 +201,8 @@ describe('DocumentView', () => {
     expect(within(rows[1]).queryByText('očekivano')).toBeNull();
     expect(within(rows[2]).getByText('očekivano')).toBeInTheDocument();
     expect(screen.getByText('Predračun uključuje noći koje još nisu proknjižene; one su označene kao očekivane.')).toBeInTheDocument();
-    // The not-fiscal notice is on a pro forma too.
-    expect(screen.getByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    // The not-fiscal notice is on a pro forma too (one issued before 0043 has no title of its own).
+    expect(screen.getByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 
   it('a receipt without expected nights has no such note', async () => {
@@ -288,7 +305,7 @@ describe('company invoice', () => {
     expect(within(buyer).getByText('PIB 101134702')).toBeInTheDocument();
     expect(within(buyer).getByText('MB 20012345')).toBeInTheDocument();
     expect(within(buyer).getByText(/15 dana · do 18\.11\.2026/)).toBeInTheDocument();
-    expect(screen.getByText('Ovo nije fiskalni račun.')).toBeInTheDocument();
+    expect(screen.getByText('OVO NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 
   it('a receipt has no customer block and asks nothing about SEF', async () => {
@@ -330,6 +347,29 @@ describe('company invoice', () => {
     render(<DocumentView id={ID} />);
     expect(await screen.findByText('Nije poslato na SEF.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Pošalji/ })).toBeNull();
+  });
+
+  // POST /documents/:id/sef is class B. After expiry the SEF state stays readable (404 sef_not_submitted here); under a lock
+  // the API refuses it too, but the document itself opens for a guest in the house (@InHouseRead) and the button is drawn
+  // after the failed read, so it must be off by itself.
+  // Mutation: drop readOnly from the button -> every case fails; readOnly from the mode alone -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla', apiError(404, 'sef_not_submitted')],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana', apiError(403, 'licence_suspended')],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana', apiError(403, 'licence_revoked')],
+  ] as const)('%s: the invoice opens, Pošalji na SEF is off and the reason is shown', async (_name, state, subscriptionStatus, why, sef) => {
+    const calls = showInvoice({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.folio', 'hotel.b2b'], limits: {}, state, subscriptionStatus } },
+      [`GET /api/documents/${ID}/sef`]: sef,
+    });
+    const user = userEvent.setup();
+    render(<DocumentView id={ID} />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Faktura F-2026-000001' })).toBeInTheDocument();
+    expect(await screen.findByText(`${why}: slanje na SEF nije moguće.`)).toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: 'Pošalji na SEF' });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
   });
 
   it('a refused submission shows the dictionary message', async () => {
@@ -384,5 +424,19 @@ describe('print stylesheet', () => {
   it('prints the document on white without its screen frame', () => {
     expect(printBlock).toMatch(/background:\s*#ffffff\s*!important/);
     expect(printBlock).toMatch(/\.doc\s*\{[^}]*border:\s*0/);
+  });
+});
+
+describe('training mode and the pro forma title (0043)', () => {
+  it('a document issued in training mode carries the training mark', async () => {
+    // Mutation: drop the trainingMode line in DocumentView -> the mark is missing and this fails.
+    show(docOf({ trainingMode: true }));
+    expect(await screen.findByText('TEST REŽIM - OBUKA, NE VAŽI')).toBeInTheDocument();
+  });
+
+  it('a pro forma shows its title NIJE FISKALNI RAČUN', async () => {
+    // Mutation: drop the title line in DocumentView -> this fails.
+    show(docOf({ title: 'NIJE FISKALNI RAČUN', receiptKind: 'proforma' }, 'proforma'));
+    expect(await screen.findByText('NIJE FISKALNI RAČUN')).toBeInTheDocument();
   });
 });

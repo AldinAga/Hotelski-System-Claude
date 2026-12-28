@@ -175,7 +175,8 @@ describe('an expired licence in a running hotel (e2e)', () => {
         'GET /guests': await fd.get('/guests'),
         // The arrival is not in the house: its folio stays locked (only the guest in the house is readable, 2026-12-27).
         'GET /stays/:id/folio': await fd.get(`/stays/${incoming.stayId}/folio`),
-        'GET /business-day': await fd.get('/business-day'),
+        // The closed days (business_day.view) stay locked; only the open day the close needs is readable (business_day.status).
+        'GET /business-days': await fd.get('/business-days?from=2026-11-01&to=2026-11-04'),
         'POST /reservations': await fd.post('/reservations', {
           source: 'front_desk',
           holder: DEFAULT_HOLDER,
@@ -209,17 +210,41 @@ describe('an expired licence in a running hotel (e2e)', () => {
       expect(answer(await fd.get(`/stays/${guest.stayId}/folio`))).toEqual([403, 'licence_suspended']);
     });
 
+    // Owner decision of 2026-12-28 (L1): the open day the close sends is readable under a suspension (business_day.status
+    // in SUSPENDED_STILL_ALLOWED), the closed days and their reports are not (business_day.view).
     // Mutations: business_day.close leaving SUSPENDED_STILL_ALLOWED (the close answers licence_suspended and no night is
-    // posted); business_day.view entering it (the day becomes readable under a suspension).
-    it('safe_mode: the day closes and posts the night of the guest who stays, though the day cannot be read', async () => {
+    // posted); business_day.status leaving it (GET /business-day answers licence_suspended); business_day.view entering
+    // it (GET /business-days answers 200).
+    it('safe_mode: the open day is read, the day closes and posts the night of the guest who stays; the closed days stay locked', async () => {
       const guest = await house({ expiry_mode: 'safe_mode' }, '2026-11-04');
-      expect((await fd.get('/business-day')).status).toBe(200); // control: readable until the suspension
+      expect((await fd.get('/business-day')).status).toBe(200); // control: readable before the suspension too
       await suspend();
       const before = (await counts())[0];
-      expect(answer(await fd.get('/business-day'))).toEqual([403, 'licence_suspended']);
-      expect((await fd.post('/business-day/close', { day: '2026-11-02' })).status).toBe(200);
+      const view = await fd.get('/business-day');
+      expect(view.status).toBe(200);
+      expect(view.body.day).toBe('2026-11-02');
+      // No guest data in the view: blockers carry the reservation number and the unit only.
+      expect(JSON.stringify(view.body)).not.toMatch(/firstName|lastName|email|phone/);
+      expect(answer(await fd.get('/business-days?from=2026-11-01&to=2026-11-04'))).toEqual([403, 'licence_suspended']);
+      expect((await fd.post('/business-day/close', { day: view.body.day })).status).toBe(200);
       expect((await counts())[0].lines).toBeGreaterThan(before.lines);
       expect(await stayStatus(guest.stayId)).toBe('in_house');
+    });
+
+    // What the open day shows under a suspension when a guest blocks the close: the reservation number and the unit,
+    // never the guest (BusinessDayService.blockersOf). Mutation: a blocker carrying the holder (name, email) fails the
+    // key list and the name check; business_day.status leaving SUSPENDED_STILL_ALLOWED fails the 200.
+    it('safe_mode: a blocker of the open day is shown by number and unit only, without guest data', async () => {
+      const guest = await house({ expiry_mode: 'safe_mode' }, '2026-11-03');
+      expect((await fd.post('/business-day/close', { day: '2026-11-02' })).status).toBe(200);
+      await fd.travel(new Date('2026-11-03T22:00:00Z'));
+      await suspend();
+      const view = await fd.get('/business-day');
+      expect([view.status, view.body.day]).toEqual([200, '2026-11-03']);
+      expect(view.body.blockers.map((b: { stayId: string }) => b.stayId)).toEqual([guest.stayId]);
+      expect(Object.keys(view.body.blockers[0]).sort()).toEqual(['departure', 'number', 'reservationId', 'stayId', 'unitName']);
+      const text = JSON.stringify(view.body);
+      for (const value of [DEFAULT_HOLDER.firstName, DEFAULT_HOLDER.lastName, DEFAULT_HOLDER.email]) expect(text).not.toContain(value);
     });
 
     // Mutations: the guard returning before the resolver for the four actions (they would work in hard_lock); the

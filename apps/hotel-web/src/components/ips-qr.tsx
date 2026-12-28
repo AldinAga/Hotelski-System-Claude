@@ -28,7 +28,7 @@ interface IpsQrView {
  */
 export function IpsQr({ reservationId }: { reservationId: string; reservation: Reservation }) {
   const modules = useModules();
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   const [qr, setQr] = useState<{ view: IpsQrView; src: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,7 +65,7 @@ export function IpsQr({ reservationId }: { reservationId: string; reservation: R
       </div>
       {lock && (
         <p id={`ips-qr-locked-${reservationId}`} className="help">
-          {`${licenceBlockedBy(mode, lock)}: IPS QR nije dostupan.`}
+          {`${licenceBlockedBy(mode, lock, hardLock)}: IPS QR nije dostupan.`}
         </p>
       )}
       {qr && (

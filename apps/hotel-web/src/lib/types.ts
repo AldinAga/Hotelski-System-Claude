@@ -186,6 +186,8 @@ export interface FolioLine {
   reversedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** Made in training mode, or the correction of such a line (0045); absent on older answers: real. */
+  training?: boolean;
 }
 
 export interface FolioPayment {
@@ -199,7 +201,24 @@ export interface FolioPayment {
   voidedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** What the desk chose at the payment (0043); null or absent: nothing chosen. */
+  receiptKind?: 'fiscal' | 'training' | 'non_fiscal' | null;
 }
+
+/** GET /settings/training-mode (training-mode.service.ts). */
+export interface TrainingModeView {
+  trainingMode: boolean;
+  trainingAvailable: boolean;
+  complianceMode: string | null;
+  canChooseNonFiscal: boolean;
+}
+
+/** Printed on every document and screen issued in training mode. */
+export const TRAINING_MARK = 'TEST REŽIM - OBUKA, NE VAŽI';
+/** The label of a training receipt (fiscal contract, chat 5). */
+export const TRAINING_RECEIPT = 'PROBNI RAČUN - NIJE PRAVI FISKALNI';
+/** The mark of a training charge on the folio (0045): never part of the real turnover. */
+export const TRAINING_LINE = 'PROBNO';
 
 export interface Folio {
   /** null while the stay has no folio (nothing was charged or paid yet). */
@@ -272,6 +291,12 @@ export interface FolioDocumentContent {
   issuedAt: string;
   businessDate: string;
   notice: string;
+  /** Since 0043; absent on older documents. */
+  receiptKind?: 'proforma' | 'non_fiscal';
+  /** 'NIJE FISKALNI RAČUN' on a pro forma, since 0043. */
+  title?: string;
+  /** The property was in training mode when the document was issued. */
+  trainingMode?: boolean;
   seller: {
     legalName: string | null;
     taxId: string | null;
@@ -311,6 +336,8 @@ export interface FolioDocumentContent {
   };
   /** VAT contained in the prices, per rate; null when the seller is not a VAT payer or a line has no rate. */
   vat: Array<{ rateBp: number; baseMinor: number; vatMinor: number }> | null;
+  /** Receipt issued with the tourist tax "van računa": the tax lines, outside `lines` and `totalMinor`; dueMinor includes them. */
+  touristTaxBelow?: { lines: Array<{ description: string; amountMinor: number }>; totalMinor: number };
 }
 
 export interface FolioDocument {

@@ -76,6 +76,29 @@ describe('PublishPanel', () => {
     expect(calls.filter((c) => c.url === '/api/site/rollback')).toEqual([{ method: 'POST', url: '/api/site/rollback', body: { version: 1 } }]);
   });
 
+  // POST /site/publish and /site/rollback are class B: refused after expiry and under a suspension or a revocation, while
+  // the history (site.view) stays readable after expiry. Under a lock the API refuses the history too (Objavi is drawn all
+  // the same); it is answered here so the rollback button is checked as well.
+  // Mutation: drop readOnly from the buttons and run() -> every case fails; readOnly from the mode alone -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla'],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+  ])('%s: the owner sees the history, Objavi and Vrati are off, and the panel says why', async (_name, state, subscriptionStatus, why) => {
+    const calls = setup('owner', TWO, {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.website'], limits: {}, state, subscriptionStatus } },
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<PublishPanel />);
+    expect(await screen.findByText(`${why}: objava i vraćanje verzije nisu mogući.`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Objavi' })).toBeDisabled();
+    const back = await screen.findByRole('button', { name: /Vrati ovu verziju/ });
+    expect(back).toBeDisabled();
+    await userEvent.click(back);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
   it('a receptionist sees the history without Objavi or Vrati', async () => {
     const calls = setup('receptionist', TWO);
     render(<PublishPanel />);

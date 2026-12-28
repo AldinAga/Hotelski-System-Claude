@@ -22,11 +22,14 @@ function TaskCard({
   task,
   onDone,
   onGone,
+  onFailed,
 }: {
   token: string;
   task: Task;
   onDone: (id: string) => void;
   onGone: (id: string) => Promise<string | null>;
+  /** A refused "done": the page drops the success notice of an earlier task, so no "završen" stands next to the refusal. */
+  onFailed: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,8 +46,11 @@ function TaskCard({
       setBusy(false);
       if (isGone(err)) {
         // 404 can be a lost response of an earlier tap (already done), a task given to someone else, or a dead link: read the list again.
-        setError(await onGone(task.id));
+        const failed = await onGone(task.id);
+        if (failed !== null) onFailed();
+        setError(failed);
       } else {
+        onFailed();
         setError(messageOf(err));
       }
     }
@@ -142,7 +148,7 @@ export function CleanerTasksPage({ token }: { token: string }) {
       {data && data.tasks.length > 0 && (
         <ul className="cleaning-list">
           {data.tasks.map((t) => (
-            <TaskCard key={t.id} token={token} task={t} onDone={onDone} onGone={onGone} />
+            <TaskCard key={t.id} token={token} task={t} onDone={onDone} onGone={onGone} onFailed={() => setNotice(null)} />
           ))}
         </ul>
       )}

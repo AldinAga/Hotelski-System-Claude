@@ -137,7 +137,7 @@ export default function LegalProfilePage() {
               {notice}
             </p>
           )}
-          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: pravni profil je samo za pregled.`}</p>}
+          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: pravni profil je samo za pregled.`}</p>}
 
           {profile && profile.missing.length > 0 && (
             <p role="status" className="warn">
@@ -262,12 +262,13 @@ export default function LegalProfilePage() {
 
               <fieldset className="fieldset" disabled={locked || busy}>
                 <legend>Fiskalizacija</legend>
+                {/* "Po izboru" is for a household only; the API refuses it for a company or an entrepreneur. */}
                 <SelectField
                   id="fiscalComplianceMode"
                   label="Način fiskalizacije"
                   value={form.fiscalComplianceMode}
                   onChange={(v) => set('fiscalComplianceMode', v as LegalForm['fiscalComplianceMode'])}
-                  options={[{ value: '', label: 'Prema vrsti lica' }, ...FISCAL_COMPLIANCE_MODES]}
+                  options={[{ value: '', label: 'Prema vrsti lica' }, ...FISCAL_COMPLIANCE_MODES.filter((m) => natural || m.value !== 'optional')]}
                   help={idsEmpty ? 'Prvo upišite PIB i matični broj; bez njih se profil ne čuva.' : undefined}
                   error={errors.fiscalComplianceMode}
                 />

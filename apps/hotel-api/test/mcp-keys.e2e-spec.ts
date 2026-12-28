@@ -105,6 +105,8 @@ X POST /settings/online/rotate-key
 R GET /business-day
 R GET /settings/business
 X PUT /settings/business
+R GET /settings/training-mode
+X PUT /settings/training-mode
 W POST /business-day/close
 R GET /business-days
 R GET /business-days/:day
@@ -2156,9 +2158,14 @@ describe('automation keys (MCP) (e2e)', () => {
       }
       // The one difference (owner decision 2026-12-27): under a suspension or revocation a session reads the guests in the
       // house (the board needs no id; the zero ids are not in the house, so the id reads answer alike), a key does not.
-      // Mutation: drop the req.apiKey condition in LicenceGuard (the key's board answers 200 and this list is empty).
+      // The second (owner decision D1, 2026-12-28): the open day (GET /business-day, business_day.status) is read by a
+      // session under a lock, not by a key (SUSPENDED_SESSION_ONLY).
+      // Mutation: drop the req.apiKey condition in LicenceGuard (the key's board answers 200), or the SUSPENDED_SESSION_ONLY
+      // check (the key's GET /business-day answers 200): this list loses that line.
       const locked = refusal === 'licence_suspended' || refusal === 'licence_revoked';
-      expect(differ).toEqual(locked ? [`GET /front-desk/board: owner 200 , key 403 ${refusal}`] : []);
+      expect([...differ].sort()).toEqual(
+        locked ? [`GET /business-day: owner 200 , key 403 ${refusal}`, `GET /front-desk/board: owner 200 , key 403 ${refusal}`] : [],
+      );
       // Not vacuous: the state really locked routes, and only with licence codes.
       expect(refused).toBeGreaterThanOrEqual(min);
       expect(reads.length).toBeGreaterThanOrEqual(40);

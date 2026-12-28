@@ -18,12 +18,19 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   'folio.view',
   'folio.pay',
   'folio.document',
+  // Training lines (0045): a training charge holds the payment and the check-out (409 training_charges_open) until it
+  // is reversed, so its storno must work wherever they do. The route lets a real line through only when folio.correct
+  // would pass (FolioService.reverseLine, refusalFor), so a real storno stays blocked as before.
+  'folio.line.reverse',
   // 1b: without a day close, nights of the guests in the house stop being
   // posted and a folio cannot be settled (plan, open question 1; Ruling 5).
   'business_day.view',
+  // The open day alone (GET /business-day), split from business_day.view so a lock can leave it open (see below).
+  'business_day.status',
   'business_day.close',
   // 1b: reading only; settings.manage, legal_profile.manage, stay.check_in,
-  // guest.manage, folio.charge, folio.correct and message.resend stay out.
+  // guest.manage, folio.charge, folio.correct (payment voids, and the storno of a real line inside folio.line.reverse)
+  // and message.resend stay out.
   'settings.view',
   'legal_profile.view',
   'message.view',
@@ -74,19 +81,31 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
 
 // A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"
 // does not apply). Only what the guest already in the house needs is left as it was, by the owner's confirmed
-// decision of 2026-12-23 (docs/contracts/admin-panel.md): check-out, payment, documents and closing the day; and, by
-// the owner decisions of 2026-12-28, the e-Turista check-out report of a guest who leaves (Q3) and the e-Turista list
+// decision of 2026-12-23 (docs/contracts/admin-panel.md): check-out, payment, documents and closing the day.
+// These still go through the normal resolver, so the licence's own expiry_mode and modules apply to them.
+// Owner decisions of 2026-12-28, e-Turista: the check-out report of a guest who leaves (Q3) and the list
 // (eturista.view), which the service then cuts to the guests in the house, without notes (EturistaService.queue).
-// eturista.check_in and eturista.export stay locked. These still go through the normal resolver, so the licence's own
-// expiry_mode and modules apply to them.
+// eturista.check_in and eturista.export stay locked.
+// Owner decision of 2026-12-28: the open day the close sends (GET /business-day, business_day.status: the day, its
+// blockers by reservation number and unit, and counts; no guest data) is read with it. The closed days and their
+// reports (business_day.view) stay locked.
+// 2026-12-28 (training lines): folio.line.reverse, the storno of a training line, without which a folio with a training
+// charge can be neither paid nor checked out; a real line is still refused with licence_suspended / licence_revoked
+// (FolioService.reverseLine asks refusalFor about folio.correct).
 export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
   'stay.check_out',
   'folio.pay',
   'folio.document',
+  'folio.line.reverse',
+  'business_day.status',
   'business_day.close',
   'eturista.check_out',
   'eturista.view',
 ]);
+
+// Owner decision of 2026-12-28 (D1): under a lock an automation key gets nothing new (rule of 2026-12-27), so the open
+// day stays locked for a key; a person with a session reads it. A key outside a lock is not affected.
+export const SUSPENDED_SESSION_ONLY: ReadonlySet<string> = new Set(['business_day.status']);
 
 // Owner decision of 2026-12-27 ("Recepcija sme da vidi goste radi odjave"): under a suspension or a revocation the
 // front desk may read the guests in the house and their folios, as far as the check-out and payment screens need.

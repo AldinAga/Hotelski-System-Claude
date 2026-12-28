@@ -25,6 +25,8 @@ interface Props {
   licence: LicenceMode;
   /** A suspension or revocation (use-read-only.ts): check-in is refused whatever the mode, and the reason names it. */
   lock?: LicenceLock;
+  /** hard_lock (use-read-only.ts): licence is none and check-out is refused too; the hint names it. */
+  hardLock?: boolean;
   /**
    * Called after the action (with the text to show) or after a refusal that means the page is out of date. After a
    * check-out the stay's id comes too, so the page can show it as checked out when it cannot read it again.
@@ -43,7 +45,7 @@ function dayMonth(day: string): string {
  * arrival day of the open business day; check-out opens a preview of what it
  * will post and release, and confirms only with a zero balance.
  */
-export function StayActions({ stay, reservation, businessDate, today = null, lagDays = 0, dayCheck = null, role = null, licence, lock = null, onChanged }: Props) {
+export function StayActions({ stay, reservation, businessDate, today = null, lagDays = 0, dayCheck = null, role = null, licence, lock = null, hardLock = false, onChanged }: Props) {
   const canCheckInNow = licence === 'full' && lock === null;
   const [busy, setBusy] = useState(false);
   // The night(s) lost to an unclosed day were read and understood (asked again for every preview).
@@ -154,9 +156,9 @@ export function StayActions({ stay, reservation, businessDate, today = null, lag
               {' da biste prijavili gosta.'}
             </>
           )}
-          {!canCheckInNow && `${licenceBlockedBy(licence, lock)}, pa prijava gosta nije moguća.`}
-          {/* Only a real expiry keeps the day screen readable; under a lock it may not open (licence-texts.ts SUSPENDED_TEXT). */}
-          {licence === 'safe' && lock === null && (
+          {!canCheckInNow && `${licenceBlockedBy(licence, lock, hardLock)}, pa prijava gosta nije moguća.`}
+          {/* The day screen reads the open day and closes it in safe mode and under a lock (business_day.status, 2026-12-28); not under hard_lock. */}
+          {!canCheckInNow && licence !== 'none' && (
             <>
               {' Dan možete zatvoriti na ekranu '}
               <a href="/poslovni-dan">Poslovni dan</a>
@@ -181,6 +183,7 @@ export function StayActions({ stay, reservation, businessDate, today = null, lag
           )}
         </div>
       )}
+      {inHouse && hardLock && <p className="muted">{`${licenceBlockedBy(licence, lock, true)}: odjava nije moguća.`}</p>}
       {preview && (
         <section className="card stack" aria-labelledby={`checkout-${stay.id}`}>
           <h4 id={`checkout-${stay.id}`} tabIndex={-1} ref={headingRef} className="stay-subhead">

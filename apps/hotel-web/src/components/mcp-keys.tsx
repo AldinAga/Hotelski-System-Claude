@@ -20,7 +20,9 @@ import {
   type McpKey,
   type McpKeyScope,
 } from '@/lib/mcp-keys';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { TextField } from './form-fields';
 import { Modal } from './modal';
@@ -121,7 +123,16 @@ function RevokeDialog({ mcpKey, onClose, onRevoked }: { mcpKey: McpKey; onClose:
   );
 }
 
-function CreateForm({ onCreated, onFailed }: { onCreated: (name: string, secret: string) => Promise<void>; onFailed: () => Promise<void> }) {
+function CreateForm({
+  locked,
+  onCreated,
+  onFailed,
+}: {
+  /** Why a new key is refused (mcp_key.manage is class B), or null. */
+  locked: string | null;
+  onCreated: (name: string, secret: string) => Promise<void>;
+  onFailed: () => Promise<void>;
+}) {
   const [name, setName] = useState('');
   const [scope, setScope] = useState<McpKeyScope>('read');
   const [days, setDays] = useState(String(EXPIRY_DAYS_DEFAULT));
@@ -130,7 +141,7 @@ function CreateForm({ onCreated, onFailed }: { onCreated: (name: string, secret:
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || locked) return;
     const trimmed = name.trim();
     const expiresInDays = parseExpiryDays(days);
     if (!trimmed) {
@@ -213,8 +224,9 @@ function CreateForm({ onCreated, onFailed }: { onCreated: (name: string, secret:
         maxLength={3}
         disabled={busy}
       />
+      {locked && <p className="muted">{locked}</p>}
       <div className="row">
-        <button type="submit" disabled={busy}>
+        <button type="submit" disabled={busy || locked !== null}>
           Napravi ključ
         </button>
       </div>
@@ -231,6 +243,13 @@ export function McpKeys() {
   const [forbidden, setForbidden] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // A new key is class B; the list and the revoke stay allowed after expiry (mcp_key.view, mcp_key.revoke), not under a lock.
+  const { mode, lock, hardLock } = useLicenceAccess();
+  const createLocked =
+    mode !== 'full' || lock !== null
+      ? `${licenceBlockedBy(mode, lock, hardLock)}: novi ključ ne može da se napravi.${lock === null && mode === 'safe' ? ` ${SAFE_MODE_KEYS_NOTE}` : ''}`
+      : null;
+  const revokeOff = mode === 'none' || lock !== null;
 
   const load = useCallback(async () => {
     try {
@@ -257,6 +276,7 @@ export function McpKeys() {
         napravio, važi do izabranog roka i može se opozvati u svakom trenutku.
       </p>
       <CreateForm
+        locked={createLocked}
         onCreated={async (name, secret) => {
           setNotice(null);
           setDialog({ kind: 'secret', name, secret });
@@ -294,7 +314,13 @@ export function McpKeys() {
                   </p>
                   {status === 'active' && (
                     <div className="row">
-                      <button type="button" className="danger" aria-label={`Opozovi ključ ${k.name}`} onClick={() => setDialog({ kind: 'revoke', key: k })}>
+                      <button
+                        type="button"
+                        className="danger"
+                        aria-label={`Opozovi ključ ${k.name}`}
+                        disabled={revokeOff}
+                        onClick={() => setDialog({ kind: 'revoke', key: k })}
+                      >
                         Opozovi
                       </button>
                     </div>

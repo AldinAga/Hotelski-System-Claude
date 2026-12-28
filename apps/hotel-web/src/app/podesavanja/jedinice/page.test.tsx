@@ -228,5 +228,28 @@ describe('/podesavanja/jedinice', () => {
         expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
       });
     }
+
+    // Unit, type and block changes are class B: refused after expiry and under a suspension or a revocation, while the lists
+    // stay readable after expiry (unit.view, calendar.view). Under a lock the API refuses the reads too; they are answered
+    // here so the page's own gate is checked.
+    // Mutation: canChange from the role alone -> every case fails; readOnly from the mode alone -> revoked fails.
+    it.each([
+      ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla'],
+      ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+      ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+    ])('%s: a manager sees units and blocks, no change controls, and why', async (_name, state, subscriptionStatus, why) => {
+      const calls = mockFetch(
+        routes({
+          ...me('manager'),
+          'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state, subscriptionStatus } },
+        }),
+      );
+      render(<UnitsPage />);
+      const unitRow = await screen.findByRole('listitem', { name: 'Soba 101' });
+      expect(within(unitRow).getByText('10.11.2026 – 11.11.2026 · Održavanje')).toBeInTheDocument();
+      expect(await screen.findByText(`${why}: jedinice, tipovi i blokade su samo za pregled.`)).toBeInTheDocument();
+      expect(changeControls()).toEqual([0, 0, 0, 0, 0]);
+      expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    });
   });
 });
