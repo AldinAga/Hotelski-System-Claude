@@ -536,8 +536,9 @@ export class FolioService {
         if (asked === 'fiscal' && !fiscalAllowed(mode.trainingMode)) {
           throw new DomainError('fiscal_device_missing', 'Fiskalni uređaj nije povezan, pa fiskalni račun ne može da se izda.', 409);
         }
-        // A fiscal receipt asked for in training mode is a training receipt; no fiscal provider is called either way.
-        receiptKind = asked === 'fiscal' && mode.trainingMode ? 'training' : asked;
+        // In training mode every chosen receipt is a training one, so the property's first real payment, not a training
+        // non-fiscal one, closes training mode (TrainingModeService.statusIn). No fiscal provider is called either way.
+        receiptKind = mode.trainingMode ? 'training' : asked;
       }
       const id = await this.insertPayment(tx, {
         propertyId,

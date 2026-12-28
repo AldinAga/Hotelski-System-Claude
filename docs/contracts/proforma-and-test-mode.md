@@ -64,10 +64,13 @@ Uloge vlasnik, menadžer i recepcija; modul `hotel.folio`, akcija `settings.view
 { "trainingMode": false, "trainingAvailable": true, "complianceMode": "disabled", "canChooseNonFiscal": false }
 ```
 
-- `trainingAvailable` je `false` čim objekat ima pravi fiskalni dokument. Dok hotel nema provajdera, to znači:
-  postoji plaćanje sa `fiscal_document_id IS NOT NULL`.
-- `trainingMode` je uključen samo dok je sačuvan kao uključen i dok je `trainingAvailable`. Prvi pravi fiskalni
-  dokument ga time trajno gasi, bez upisa.
+- `trainingAvailable` je `false` čim objekat ima ijednu pravu uplatu: svako plaćanje koje nije probno
+  (`receipt_kind` različit od `training` ili `NULL`, dakle i plaćanja bez oznake), ili plaćanje sa
+  `fiscal_document_id`. Poništena i stornirana prava uplata i dalje postoji i računa se. Storno probne uplate se
+  računa kao probno (gleda se vrsta uplate koju poništava). Hotel nema fiskalni uređaj, pa se `fiscal_document_id`
+  danas nikad ne upisuje i stvarni pokazatelj je prva prava uplata.
+- `trainingMode` je uključen samo dok je sačuvan kao uključen i dok je `trainingAvailable`. Prva prava uplata ga
+  time trajno gasi, bez upisa. Isključivanje je uvek dozvoljeno, uključivanje posle prve prave uplate nikad.
 - `complianceMode` je `fiscalComplianceMode` pravnog profila (`null` bez profila).
 - `canChooseNonFiscal` je `nonFiscalAllowed(trainingMode, complianceMode)`.
 
@@ -81,7 +84,7 @@ Akcija `settings.manage`: u sigurnom režimu 403 `safe_mode_blocked`. Automatiza
 |---|---|
 | menadžer ili recepcija | 403 `forbidden_role` |
 | `enabled` nije boolean | 422 `validation_failed`, `details.field = "enabled"` |
-| `enabled: true` posle pravog fiskalnog dokumenta | 409 `training_closed` |
+| `enabled: true` posle prve prave uplate | 409 `training_closed` |
 | ostalo | 200 sa istim oblikom kao `GET` |
 
 Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after` sa `trainingMode`).
@@ -93,9 +96,16 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
 - Folio prikazuje istu oznaku, a plaćanje sa `receiptKind: "training"` nosi „PROBNI RAČUN - NIJE PRAVI FISKALNI".
 - Faktura firmi izdata u test režimu nikad ne ide na SEF, ni posle gašenja test režima (P4): 409
   `sef_training_document`, bez pokušaja i bez reda u `sef_submission`.
-- Uplate obuke (`receipt_kind = 'training'`) i njihova storna ne ulaze u izveštaj zatvaranja dana
-  (`paymentsByMethodMinor`), pa ni u `GET /business-days`, dnevni izveštaj i njegov CSV (P3). Uplata u test režimu
-  bez izabranog `receiptKind` (automatizacija, link za karticu, POS) nije označena i ulazi u izveštaj.
+- Uplate obuke (`receipt_kind = 'training'`) i njihova storna se prikazuju odvojeno i ne ulaze u zbir stvarnog
+  prometa (P3). Izveštaj zatvaranja dana ima polje `trainingPaymentsByMethod`, blok „Probni promet (obuka, ne ulazi
+  u zbir)": po načinu plaćanja broj redova i zbir, npr. `{ "cash": { "count": 3, "amountMinor": 10000 } }`. Polje
+  postoji samo za dan koji je imao probni promet. Isto polje vraćaju `GET /business-days/:day` i dnevni izveštaj
+  (`GET /reports/daily`), a CSV dnevnog izveštaja dobija kolone „Probni promet <način> broj" i „Probni promet
+  <način> (obuka, ne ulazi u zbir)" kad bar jedan dan ima probni promet. `paymentsByMethodMinor` i kolone „Uplata"
+  sadrže samo stvarni promet. Probni iznosi su iznos kao i ostali: vide ih vlasnik i menadžer, ne recepcija.
+  Ekran „Poslovni dan" prikazuje blok u izveštaju dana.
+- Uplata u test režimu bez izabranog `receiptKind` (automatizacija, link za karticu, POS) nije probna: ulazi u
+  stvarni promet i trajno gasi test režim.
 - Podaci obuke ostaju u bazi, označeni (P7): plaćanja po `receipt_kind`, dokumenti po `trainingMode` i `T-` broju.
   Zaduženja (stavke folija) iz obuke nemaju oznaku i ulaze u izveštaje kao i ranije.
 - Ne gasi nijedno pravilo: storno, zatvaranje dana, licenca i fiskalni režim rade isto kao van test režima.
@@ -106,7 +116,9 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
 `validation_failed`, polje `receiptKind`).
 
 - Bez polja plaćanje radi kao do sada i čuva `receipt_kind = NULL`. Heš ključa zahteva se ne menja.
-- `fiscal`: u test režimu postaje `training` (probni račun). Van test režima traži fiskalni uređaj
+- U test režimu svaki izabran račun postaje `training`, i `fiscal` (probni fiskalni) i `non_fiscal`: obe su uplate
+  obuke i ne gase test režim. Izbor između njih se u test režimu ne pamti.
+- `fiscal`: van test režima traži fiskalni uređaj
   (`fiscalAllowed`); hotel ga još nema, pa je odgovor 409 `fiscal_device_missing` i ništa se ne upisuje (P8).
   Neobveznik sa uređajem se ne odbija. Nijedan fiskalni servis se ne zove.
 - `non_fiscal` (P1): `nonFiscalAllowed = complianceMode === 'optional' || trainingMode`. Neobveznik (`optional`)
@@ -123,6 +135,8 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
 1. Da li predračun u hotelu ostaje nefiskalni dokument hotela (`P-`), ili kad provajder stigne ide kroz PFR kao tip
    `Proforma`.
 2. Da li probni račun (`training`) kad provajder stigne ide kroz PFR kao tip `Training`, i šta se dotle štampa gostu.
-3. Šta je „pravi fiskalni dokument" za `trainingAvailable`: `payment.fiscal_document_id` je privremeni pokazatelj.
+3. Test režim se gasi prvom pravom uplatom (pravilo vlasnika); kad uređaj stigne, da li prvi pravi fiskalni račun
+   ostaje dodatni pokazatelj (`fiscal_document_id`, danas uvek prazan).
 4. Kako hotel saznaje da ima fiskalni uređaj (`FISCAL_DEVICE_AVAILABLE` je danas konstanta `false`).
 5. Pravilo P1 (`optional` bira nefiskalno i van test režima) je blaže od ranije potvrđenog strožeg pravila.
+6. Da li u test režimu treba pamtiti razliku probni fiskalni / nefiskalni (danas su obe `training`).

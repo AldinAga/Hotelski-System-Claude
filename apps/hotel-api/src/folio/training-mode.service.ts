@@ -11,8 +11,9 @@ import type { Actor } from '../reservations/reservations.service';
 
 // Training mode of a property (owner rule 2026-12-28, docs/contracts/proforma-and-test-mode.md). Only the owner
 // switches it (@Roles('owner') on the PUT). It marks documents and payments and never turns a rule off. It counts
-// only while the property has issued no real fiscal document: the first one closes it for good (409 training_closed).
-// Hotel has no fiscal provider yet, so "a real fiscal document" is a payment with fiscal_document_id set.
+// only while the property has no real payment: the first one closes it for good (409 training_closed on switching it
+// on; switching it off is always allowed). The hotel has no fiscal device, so fiscal_document_id is never written and
+// a real payment is any payment that is not a training one.
 
 /** What the front desk may ask for at a payment (POST /stays/:id/folio/payments, field receiptKind). */
 export const PAYMENT_RECEIPT_KINDS = ['fiscal', 'non_fiscal'] as const;
@@ -44,7 +45,7 @@ export function fiscalAllowed(trainingMode: boolean, deviceAvailable = FISCAL_DE
 export interface TrainingModeView {
   /** On only while switched on and still available. */
   trainingMode: boolean;
-  /** False once the property has a real fiscal document; training mode can then never be switched on again. */
+  /** False once the property has a real (not training) payment; training mode can then never be switched on again. */
   trainingAvailable: boolean;
   /** The legal profile's mode; null before the profile is saved. */
   complianceMode: FiscalComplianceMode | null;
@@ -69,9 +70,15 @@ export class TrainingModeService {
 
   /** The state inside a caller's transaction (documents, payments); writes nothing, takes no lock. */
   async statusIn(tx: Tx, propertyId: string): Promise<TrainingModeView> {
+    // Closed by the first real payment: any payment that is not a training one (unmarked ones included; a voided real
+    // payment still exists), or one with a fiscal document. A void counts as what it voids, so a voided training
+    // payment does not close it.
     const { rows } = await tx.execute<{ stored: boolean | null; closed: boolean }>(sql`
       SELECT (SELECT training_mode FROM property_settings WHERE property_id = ${propertyId}) AS stored,
-             EXISTS (SELECT 1 FROM payment WHERE property_id = ${propertyId} AND fiscal_document_id IS NOT NULL) AS closed`);
+             EXISTS (SELECT 1 FROM payment p
+                       LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
+                      WHERE p.property_id = ${propertyId}
+                        AND (coalesce(p.receipt_kind, o.receipt_kind, '') <> 'training' OR p.fiscal_document_id IS NOT NULL)) AS closed`);
     const available = !rows[0].closed;
     const trainingMode = rows[0].stored === true && available;
     const complianceMode = (await this.legal.getIn(tx, propertyId)).fiscalComplianceMode;
@@ -88,7 +95,7 @@ export class TrainingModeService {
       await tx.execute(sql`SELECT 1 FROM property_settings WHERE property_id = ${propertyId} FOR UPDATE`);
       const before = await this.statusIn(tx, propertyId);
       if (enabled && !before.trainingAvailable) {
-        throw new DomainError('training_closed', 'Objekat je već izdao pravi fiskalni račun, pa se test režim više ne može uključiti.', 409);
+        throw new DomainError('training_closed', 'Objekat već ima pravu uplatu, pa se test režim više ne može uključiti.', 409);
       }
       await tx.execute(sql`
         UPDATE property_settings SET training_mode = ${enabled}, updated_at = ${this.clock().toISOString()}::timestamptz

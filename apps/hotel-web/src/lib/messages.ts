@@ -143,7 +143,7 @@ export const MESSAGES: Record<string, string> = {
   payment_not_found: 'Plaćanje ne postoji. Osvežite stranicu.',
   folio_closed: 'Folio je zatvoren i ne prima nove stavke ni plaćanja.',
   // training mode (proforma-and-test-mode.md)
-  training_closed: 'Objekat je već izdao pravi fiskalni račun, pa se test režim više ne može uključiti.',
+  training_closed: 'Objekat već ima pravu uplatu, pa se test režim više ne može uključiti.',
   non_fiscal_not_allowed: 'Nefiskalni račun pri naplati je dozvoljen objektu kome je fiskalni račun po izboru, a ostalima samo u test režimu.',
   fiscal_device_missing: 'Fiskalni uređaj nije povezan, pa fiskalni račun ne može da se izda.',
   sef_training_document: 'Faktura izdata u test režimu (obuka) se ne šalje na SEF.',

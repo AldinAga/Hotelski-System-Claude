@@ -52,10 +52,10 @@ export function TrainingModeToggle({ locked }: { locked: boolean }) {
           : 'Isključen. Dokumenti se izdaju bez oznake obuke.'}
       </p>
       <p className="muted">
-        Test režim samo označava dokumente i naplate. Pravila naplate, fiskalizacije i storna ostaju ista. Prvi pravi fiskalni
-        račun ga trajno gasi.
+        Test režim samo označava dokumente i naplate. Pravila naplate, fiskalizacije i storna ostaju ista. Prva prava
+        uplata ga trajno gasi.
       </p>
-      {!state.trainingAvailable && <p className="muted">Objekat je već izdao pravi fiskalni račun, pa test režim više nije dostupan.</p>}
+      {!state.trainingAvailable && <p className="muted">Objekat već ima pravu uplatu, pa test režim više nije dostupan.</p>}
       {error && (
         <p role="alert" className="error">
           {error}

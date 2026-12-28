@@ -63,6 +63,11 @@ export interface AuditReport {
   chargesByKindMinor: Record<string, number>;
   /** Payments (refunds and voids included) with business date D, by method. */
   paymentsByMethodMinor: Record<string, number>;
+  /**
+   * "Probni promet (obuka, ne ulazi u zbir)": training payments and their voids by method, with their count; never in
+   * paymentsByMethodMinor. Present only on a day that had training turnover.
+   */
+  trainingPaymentsByMethod?: Record<string, { count: number; amountMinor: number }>;
   /** Accommodation lines this close wrote: in-house nights and no-show first nights. */
   postedNights: number;
 }
@@ -89,7 +94,7 @@ export interface ClosedDaySummary {
 }
 
 /** The fields of an AuditReport that are money (or hold money): owner and manager only. */
-type AuditAmounts = 'roomRevenueMinor' | 'chargesByKindMinor' | 'paymentsByMethodMinor';
+type AuditAmounts = 'roomRevenueMinor' | 'chargesByKindMinor' | 'paymentsByMethodMinor' | 'trainingPaymentsByMethod';
 
 /**
  * An AuditReport as a role without amounts gets it: the keys of the amounts are absent (not 0), also
@@ -441,25 +446,37 @@ export class NightAuditService {
     tx: Tx,
     propertyId: string,
     d: string,
-  ): Promise<Pick<AuditReport, 'roomRevenueMinor' | 'chargesByKindMinor' | 'paymentsByMethodMinor'>> {
+  ): Promise<Pick<AuditReport, 'roomRevenueMinor' | 'chargesByKindMinor' | 'paymentsByMethodMinor' | 'trainingPaymentsByMethod'>> {
     const { rows: lines } = await tx.execute<{ kind: string; amount: string }>(sql`
       SELECT coalesce(o.kind, l.kind) AS kind, sum(l.amount_minor)::text AS amount
         FROM folio_line l
         LEFT JOIN folio_line o ON o.property_id = l.property_id AND o.id = l.reverses_line_id
        WHERE l.property_id = ${propertyId} AND l.business_date = ${d}::date
        GROUP BY 1 ORDER BY 1`);
-    const { rows: payments } = await tx.execute<{ method: string; amount: string }>(sql`
-      SELECT p.method, sum(p.amount_minor)::text AS amount FROM payment p
+    // A void counts as what it voids: the void of a training payment is training too.
+    const { rows: payments } = await tx.execute<{ method: string; training: boolean; n: number; amount: string }>(sql`
+      SELECT p.method, coalesce(p.receipt_kind, o.receipt_kind, '') = 'training' AS training,
+             count(*)::int AS n, sum(p.amount_minor)::text AS amount
+        FROM payment p
         LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
        WHERE p.property_id = ${propertyId} AND p.business_date = ${d}::date
-         -- Training payments and their voids stay on the folio, marked, but never count in a report (owner P3, P7).
-         AND coalesce(p.receipt_kind, o.receipt_kind, '') <> 'training'
-       GROUP BY 1 ORDER BY 1`);
+       GROUP BY 1, 2 ORDER BY 1, 2`);
     const chargesByKindMinor: Record<string, number> = {};
     for (const l of lines) chargesByKindMinor[l.kind] = minorFrom(l.amount);
+    // Training turnover is shown apart and never counts in the real totals (owner P3, P7).
     const paymentsByMethodMinor: Record<string, number> = {};
-    for (const p of payments) paymentsByMethodMinor[p.method] = minorFrom(p.amount);
-    return { roomRevenueMinor: chargesByKindMinor.accommodation ?? 0, chargesByKindMinor, paymentsByMethodMinor };
+    const trainingPaymentsByMethod: Record<string, { count: number; amountMinor: number }> = {};
+    for (const p of payments) {
+      if (p.training) trainingPaymentsByMethod[p.method] = { count: p.n, amountMinor: minorFrom(p.amount) };
+      else paymentsByMethodMinor[p.method] = minorFrom(p.amount);
+    }
+    return {
+      roomRevenueMinor: chargesByKindMinor.accommodation ?? 0,
+      chargesByKindMinor,
+      paymentsByMethodMinor,
+      // Only on a day that had training turnover, so the report of every other day keeps its shape.
+      ...(Object.keys(trainingPaymentsByMethod).length > 0 ? { trainingPaymentsByMethod } : {}),
+    };
   }
 
   private async closedRow(q: Pick<Db, 'execute'>, propertyId: string, day: string): Promise<ClosedRow | null> {

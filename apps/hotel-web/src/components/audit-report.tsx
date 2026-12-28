@@ -98,6 +98,19 @@ export const AuditReport = forwardRef<HTMLHeadingElement, { report: Report }>(fu
 
       {report.chargesByKindMinor && <Amounts title="Stavke po vrsti" amounts={report.chargesByKindMinor} labels={LINE_KIND_LABELS} />}
       {report.paymentsByMethodMinor && <Amounts title="Plaćanja po načinu" amounts={report.paymentsByMethodMinor} labels={PAYMENT_METHOD_LABELS} />}
+      {report.trainingPaymentsByMethod && (
+        <section aria-label="Probni promet (obuka, ne ulazi u zbir)">
+          <h3 className="report-subhead">Probni promet (obuka, ne ulazi u zbir)</h3>
+          <dl className="report-amounts">
+            {Object.entries(report.trainingPaymentsByMethod).map(([k, t]) => (
+              <div key={k}>
+                <dt>{`${labelOf(PAYMENT_METHOD_LABELS, k)} (${t.count})`}</dt>
+                <dd className="num">{formatRsd(t.amountMinor)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
     </section>
   );
 });
