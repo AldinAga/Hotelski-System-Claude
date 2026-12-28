@@ -2,8 +2,10 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { GUARANTEE_LABELS, requestsMessage } from '@/lib/requests-messages';
 import { GUARANTEES, type Guarantee, type OnlineSettings } from '@/lib/requests-types';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { TextField } from './form-fields';
 
@@ -15,6 +17,9 @@ import { TextField } from './form-fields';
 export function WidgetSettingsForm() {
   const role = useRole();
   const allowed = role !== null && SETTINGS_ROLES.has(role);
+  // Saving and a new public key are class B; the settings stay readable after expiry (widget.view).
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
   const [settings, setSettings] = useState<OnlineSettings | null>(null);
   const [options, setOptions] = useState<Guarantee[]>([]);
   const [reply, setReply] = useState('');
@@ -40,7 +45,7 @@ export function WidgetSettingsForm() {
   }, [allowed]);
 
   async function run(action: () => Promise<OnlineSettings>, done: string) {
-    if (busy) return;
+    if (busy || readOnly) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -129,14 +134,15 @@ export function WidgetSettingsForm() {
         readOnly
         selectOnFocus
       />
+      {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: online rezervacije su samo za pregled.`}</p>}
       <div className="row">
-        <button type="submit" disabled={busy || options.length === 0}>
+        <button type="submit" disabled={busy || readOnly || options.length === 0}>
           Sačuvaj
         </button>
         {settings.publicKey && (
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || readOnly}
             onClick={() => void run(() => api<OnlineSettings>('/settings/online/rotate-key', send('POST')), 'Napravljen je novi javni ključ.')}
           >
             Napravi novi ključ

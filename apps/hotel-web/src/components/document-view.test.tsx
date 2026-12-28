@@ -349,6 +349,29 @@ describe('company invoice', () => {
     expect(screen.queryByRole('button', { name: /Pošalji/ })).toBeNull();
   });
 
+  // POST /documents/:id/sef is class B. After expiry the SEF state stays readable (404 sef_not_submitted here); under a lock
+  // the API refuses it too, but the document itself opens for a guest in the house (@InHouseRead) and the button is drawn
+  // after the failed read, so it must be off by itself.
+  // Mutation: drop readOnly from the button -> every case fails; readOnly from the mode alone -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla', apiError(404, 'sef_not_submitted')],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana', apiError(403, 'licence_suspended')],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana', apiError(403, 'licence_revoked')],
+  ] as const)('%s: the invoice opens, Pošalji na SEF is off and the reason is shown', async (_name, state, subscriptionStatus, why, sef) => {
+    const calls = showInvoice({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.folio', 'hotel.b2b'], limits: {}, state, subscriptionStatus } },
+      [`GET /api/documents/${ID}/sef`]: sef,
+    });
+    const user = userEvent.setup();
+    render(<DocumentView id={ID} />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Faktura F-2026-000001' })).toBeInTheDocument();
+    expect(await screen.findByText(`${why}: slanje na SEF nije moguće.`)).toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: 'Pošalji na SEF' });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
   it('a refused submission shows the dictionary message', async () => {
     showInvoice({
       [`GET /api/documents/${ID}/sef`]: apiError(404, 'sef_not_submitted'),

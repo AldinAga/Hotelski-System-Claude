@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { hubLinkReason, hubMessageFor, type HubStatus } from '@/lib/hub-messages';
+import { licenceBlockedBy } from '@/lib/licence-texts';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { TextField } from './form-fields';
 
@@ -16,6 +18,9 @@ export function HubLinkPanel() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const allowed = role !== null && SETTINGS_ROLES.has(role);
+  // POST /hub/pair is class B; the link state stays readable after expiry (hub.view).
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
 
   const load = useCallback(async () => {
     try {
@@ -32,7 +37,7 @@ export function HubLinkPanel() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || readOnly) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -111,8 +116,9 @@ export function HubLinkPanel() {
             maxLength={100}
             autoComplete="off"
           />
+          {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: uparivanje sa hubom nije moguće.`}</p>}
           <div className="row">
-            <button type="submit" disabled={busy || !hubUrl.trim() || !code.trim()}>
+            <button type="submit" disabled={busy || readOnly || !hubUrl.trim() || !code.trim()}>
               Upari
             </button>
           </div>

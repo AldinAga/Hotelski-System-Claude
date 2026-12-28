@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navigation } from '@/lib/api';
 import { WRITE_CLOSED, WRITE_OPEN } from '@/lib/mcp-keys';
-import { MESSAGES } from '@/lib/messages';
 import { apiError, mockFetch, type Call } from '@/test/fetch-mock';
 import SettingsLayout from '../layout';
 import McpKeysPage from './page';
@@ -255,19 +254,38 @@ describe('MCP ključevi: a new key', () => {
     expect(writes(calls)).toEqual([]);
   });
 
-  // Mutation: drop the safe-mode note, or disable the list's revoke in safe mode -> this fails.
-  it('in safe mode a new key is refused with the licence text, and the list and its revoke stay', async () => {
-    setup('owner', {
+  // mcp_key.manage is class B, mcp_key.revoke is class S (allowed after expiry, not under a lock).
+  // Mutation: leave "Napravi ključ" enabled in safe mode, drop the safe-mode note, or disable the revoke in safe mode -> this fails.
+  it('in safe mode a new key is not offered, the form says why, and the list and its revoke stay', async () => {
+    const calls = setup('owner', {
       'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state: 'EXPIRED' } },
-      'POST /api/mcp-keys': apiError(403, 'safe_mode_blocked'),
     });
     render(<McpKeysPage />);
-    const form = await fillAndSubmit();
-    expect(await within(form).findByRole('alert')).toHaveTextContent(
-      `${MESSAGES.safe_mode_blocked} Postojeći ključevi i dalje mogu da se pregledaju i opozovu.`,
-    );
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Opozovi ključ Asistent za cene' })).toBeEnabled();
+    const form = await screen.findByRole('form', { name: 'Novi ključ' });
+    expect(
+      await within(form).findByText('Licenca je istekla: novi ključ ne može da se napravi. Postojeći ključevi i dalje mogu da se pregledaju i opozovu.'),
+    ).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: 'Napravi ključ' })).toBeDisabled();
+    fireEvent.submit(form);
+    expect(await screen.findByRole('button', { name: 'Opozovi ključ Asistent za cene' })).toBeEnabled();
+    expect(writes(calls)).toEqual([]);
+  });
+
+  // Under a lock the API refuses the list too; it is answered here so the revoke button itself is checked.
+  // Mutation: gate "Napravi ključ" on the mode alone -> revoked fails; leave "Opozovi" on under a lock -> both fail.
+  it.each([
+    ['suspended', 'EXPIRED', 'Pretplata je suspendovana'],
+    ['revoked', 'VALID', 'Instalacija je opozvana'],
+  ])('%s: neither a new key nor a revoke is offered, and the form says why', async (subscriptionStatus, state, why) => {
+    const calls = setup('owner', {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core'], limits: {}, state, subscriptionStatus } },
+    });
+    render(<McpKeysPage />);
+    const form = await screen.findByRole('form', { name: 'Novi ključ' });
+    expect(await within(form).findByText(`${why}: novi ključ ne može da se napravi.`)).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: 'Napravi ključ' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Opozovi ključ Asistent za cene' })).toBeDisabled();
+    expect(writes(calls)).toEqual([]);
   });
 
   // Mutation: drop the onFailed reload in CreateForm -> the list is read once only and the new row never shows.

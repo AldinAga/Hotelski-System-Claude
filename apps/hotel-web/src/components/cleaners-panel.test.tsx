@@ -49,18 +49,43 @@ describe('CleanersPanel', () => {
   });
 
   // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to cleaner changes (the
-  // link revoke too: it is not in SUSPENDED_STILL_ALLOWED). The reason is the licence banner of the app shell
-  // (REVOKED_TEXT); the panel has no hint of its own, as in safe mode.
-  // Mutation: useReadOnly from the mode alone (mode !== 'full'): the buttons stay enabled.
-  it('revoked but still VALID: Novi čistač, Novi link and Deaktiviraj are disabled', async () => {
-    setup('manager', {
-      'GET /api/licence': { body: { activated: true, modules: ['hotel.housekeeping'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+  // link revoke too: it is not in SUSPENDED_STILL_ALLOWED); a suspension does the same. Under a lock the API refuses the
+  // list too; it is answered here so the buttons themselves are checked.
+  // Mutation: readOnly or linkOff from the mode alone (mode !== 'full' / mode === 'none'): revoked keeps buttons enabled.
+  it.each([
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+  ])('%s: Novi čistač, Novi link and Deaktiviraj are disabled, and the panel says why', async (_name, state, subscriptionStatus, why) => {
+    const calls = setup('manager', {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.housekeeping'], limits: {}, state, subscriptionStatus } },
     });
     render(<CleanersPanel />);
     await screen.findByText('Mira');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Novi čistač' })).toBeDisabled());
+    expect(await screen.findByText(`${why}: čistači i njihovi linkovi ne mogu da se menjaju.`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Novi čistač' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Novi link: Mira' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Deaktiviraj: Mira' })).toBeDisabled();
+    expect(writes(calls)).toEqual([]);
+  });
+
+  // After a real expiry cleaner.link.revoke is class S (SAFE_MODE_ALLOWED): the owner can still rotate or cut off a link
+  // that keeps reading the tasks. Only a new cleaner (cleaner.manage) is refused.
+  // Mutation: disable Novi link / Deaktiviraj on readOnly (as before) -> they are disabled and this fails.
+  it('expired (safe mode): Novi čistač is disabled with the reason, Novi link and Deaktiviraj still work', async () => {
+    const calls = setup('manager', {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.housekeeping'], limits: {}, state: 'EXPIRED' } },
+      'POST /api/cleaners/c1/deactivate': { body: { id: 'c1' } },
+    });
+    const user = userEvent.setup();
+    render(<CleanersPanel />);
+    await screen.findByText('Mira');
+    expect(await screen.findByText('Licenca je istekla: novi čistač ne može da se doda; postojeći link može da se zameni ili ugasi.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Novi čistač' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Novi link: Mira' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Deaktiviraj: Mira' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Deaktiviraj' }));
+    await waitFor(() => expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toEqual(['POST /api/cleaners/c1/deactivate']));
   });
 
   it('is not shown to housekeeping or a receptionist and does not ask for the list', async () => {
