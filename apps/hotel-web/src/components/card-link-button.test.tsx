@@ -128,7 +128,7 @@ describe('CardLinkButton', () => {
     });
     render(<CardLinkButton reservationId="r1" reservation={RES} />);
     expect(await screen.findByText(`${why}: link za plaćanje karticom ne može da se pošalje.`)).toBeInTheDocument();
-    const send = screen.getByRole('button', { name: 'Pošalji link za plaćanje karticom' });
+    const send = await screen.findByRole('button', { name: 'Pošalji link za plaćanje karticom' });
     expect(send).toBeDisabled();
     await userEvent.click(send);
     expect(calls.filter((c) => c.method === 'POST')).toEqual([]);

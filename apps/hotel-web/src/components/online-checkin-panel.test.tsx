@@ -96,7 +96,7 @@ describe('OnlineCheckinPanel', () => {
     expect(await screen.findByText(`${why}: link za online prijavu ne može da se pošalje ni prijava da se prenese.`)).toBeInTheDocument();
     const send = screen.getByRole('button', { name: /Pošalji (novi )?link za online prijavu/ });
     expect(send).toBeDisabled();
-    if (state === 'EXPIRED' && !subscriptionStatus) expect(screen.getByRole('button', { name: 'Označi kao preneto' })).toBeDisabled();
+    if (state === 'EXPIRED' && !subscriptionStatus) expect(await screen.findByRole('button', { name: 'Označi kao preneto' })).toBeDisabled();
     await userEvent.click(send);
     expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
   });

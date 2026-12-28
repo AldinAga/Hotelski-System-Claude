@@ -34,6 +34,8 @@ describe('BookingRequestActions', () => {
   });
 
   it('the plan starts on the online plan only while it is active, else on the first active plan', () => {
+    // The component reads GET /licence on mount; unanswered here, it stays on the full licence.
+    mockFetch({});
     const plans = [
       ...PLANS,
       { id: '44444444-4444-4444-8444-444444444444', code: 'WEB', name: { sr: 'Online' }, active: true },
