@@ -170,6 +170,22 @@ describe('ReservationDetail: Štampaj potvrdu', () => {
     expect(screen.getByRole('button', { name: 'Štampaj potvrdu' })).toBeInTheDocument();
   });
 
+  // Mutation: drop the training branch of the confirmation (or read the wrong field) and the mark is missing.
+  it('in training mode the confirmation carries the training mark; otherwise it does not', async () => {
+    mockFetch(routes('VALID', { 'GET /api/settings/training-mode': { body: { trainingMode: true, trainingAvailable: true } } }));
+    const user = userEvent.setup();
+    const { unmount } = render(<ReservationDetail id={RES} />);
+    await user.click(await screen.findByRole('button', { name: 'Štampaj potvrdu' }));
+    expect(await screen.findByText('TEST REŽIM - OBUKA, NE VAŽI')).toBeInTheDocument();
+    unmount();
+    mockFetch(routes('VALID', { 'GET /api/settings/training-mode': { body: { trainingMode: false, trainingAvailable: true } } }));
+    render(<ReservationDetail id={RES} />);
+    await user.click(await screen.findByRole('button', { name: 'Štampaj potvrdu' }));
+    await screen.findByRole('article');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText('TEST REŽIM - OBUKA, NE VAŽI')).toBeNull();
+  });
+
   // Mutation: drop the note branch of the confirmation's block and the empty "Napomena" region appears.
   it('without a note the confirmation has no note block', async () => {
     mockFetch(routes('VALID', { [`GET /api/reservations/${RES}`]: { body: { ...RESERVATION, note: null } } }));

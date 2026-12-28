@@ -93,5 +93,6 @@ uprave i potvrdu knjigovođe (§12.7). Procena: 8 do 12 dana, od čega veći deo
 `hotel.core`, vlasnik, menadžer i recepcija), `GET /reports/revenue` (prihod, `hotel.folio`, samo vlasnik i menadžer),
 `GET /reports/tourist-tax` (boravišna taksa, `hotel.folio`; recepcija dobija odgovor bez iznosa) i `GET /reports/daily`
 (zatvoreni dani, `hotel.folio`; recepcija bez iznosa). Svaka ruta vraća i CSV sa `?format=csv`. Akcije `report.*` su samo
-za čitanje i rade i posle isteka licence (safe mode). Recepcija ih otvara na ekranu `/izvestaji`
-(`apps/hotel-web/src/app/izvestaji`). Pre puštanja ostaje provera brojki na pravim podacima objekta, zajedno sa knjigovođom.
+za čitanje i rade i posle isteka licence (safe mode); suspenzija i opoziv ih zaključavaju. Ekran `/izvestaji`
+(`apps/hotel-web/src/app/izvestaji/page.tsx`) prikazuje popunjenost, prihod (samo vlasniku i menadžeru) i boravišnu taksu;
+`GET /reports/daily` web za sada ne poziva. Brojke na pravim podacima objekta nisu proverene.

@@ -76,7 +76,8 @@ describe('reservation note (e2e)', () => {
     expect(await noteOf(b.reservationId)).toEqual({ note: null, version: cancel.body.version });
   });
 
-  // Mutation: drop "AND property_id" from lockReservation or from the UPDATE in setNote and this fails.
+  // Mutation: drop "AND property_id" from lockReservation and this fails (the UPDATE alone is not reached: the lock
+  // answers 404 first, so its own predicate is not what this test proves).
   it("another property's reservation is 404 and its note does not change", async () => {
     await fd.withForeignProperty(async (foreign) => {
       const res = await send(foreign.reservationId, { note: 'Tuđa', version: foreign.version });

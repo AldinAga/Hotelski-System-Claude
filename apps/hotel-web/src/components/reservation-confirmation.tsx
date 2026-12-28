@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { api } from '@/lib/api';
 import { formatDay, formatRsd, nightsBetween, nightsLabel } from '@/lib/format';
-import { typeLabel, type Reservation, type UnitType } from '@/lib/types';
+import { TRAINING_MARK, typeLabel, type Reservation, type TrainingModeView, type UnitType } from '@/lib/types';
 
 /**
  * "Štampaj potvrdu" is offered for a reservation that is not cancelled, and only on the full view: the in-house view
@@ -30,6 +31,19 @@ export function ReservationConfirmation({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => headingRef.current?.focus(), []);
+  // Training mode (as on the folio): a confirmation printed while staff practise says so; a failed read leaves it off.
+  const [training, setTraining] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api<TrainingModeView>('/settings/training-mode')
+      .then((t) => {
+        if (live) setTraining(t.trainingMode);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   const stays = r.stays.filter((s) => s.status !== 'cancelled' && s.status !== 'no_show');
 
   return (
@@ -47,6 +61,7 @@ export function ReservationConfirmation({
           <h1 id="confirmation-title" tabIndex={-1} ref={headingRef}>
             {`Potvrda rezervacije ${r.number}`}
           </h1>
+          {training && <p className="doc-notice doc-training">{TRAINING_MARK}</p>}
         </header>
         <section className="doc-block" aria-label="Nosilac rezervacije">
           <p>
