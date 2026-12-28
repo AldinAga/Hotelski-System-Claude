@@ -71,7 +71,23 @@ describe('Poslovanje: showing the settings', () => {
     expect(field('Vreme automatskog zatvaranja')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Dodaj stopu' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Ukloni stopu 20 %' })).toBeDisabled();
-    expect(screen.getByText('Licenca ne dozvoljava izmene. Podešavanja su samo za pregled.')).toBeInTheDocument();
+    expect(screen.getByText('Licenca je istekla: podešavanja su samo za pregled.')).toBeInTheDocument();
+  });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to settings.manage.
+  // Mutation: locked from the mode alone (licence.mode !== 'full'): Sačuvaj stays enabled and the submit sends a PUT.
+  it('revoked but still VALID: every control is off, the page says why and a submit sends nothing', async () => {
+    const calls = setup({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.core', 'hotel.folio'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    await open();
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Sačuvaj' })).toBeDisabled());
+    expect(field('Vreme automatskog zatvaranja')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Dodaj stopu' })).toBeDisabled();
+    expect(screen.getByText('Instalacija je opozvana: podešavanja su samo za pregled.')).toBeInTheDocument();
+    fireEvent.submit(screen.getByRole('form', { name: 'Podešavanja poslovanja' }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(puts(calls)).toHaveLength(0);
   });
 
   it('in safe mode a submit that gets past the disabled controls still sends nothing', async () => {

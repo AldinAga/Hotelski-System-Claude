@@ -107,6 +107,21 @@ describe('IcalFeeds', () => {
     const button = await screen.findByRole('button', { name: /^Osveži sada/ });
     await waitFor(() => expect(button).toBeDisabled());
   });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to every iCal change. The
+  // reason is the licence banner of the app shell (REVOKED_TEXT); this list has no hint of its own, as in safe mode.
+  // Mutation: readOnly from the mode alone (useReadOnly without the lock): every button stays enabled.
+  it('revoked but still VALID: Dodaj feed and every row control are disabled', async () => {
+    setup('manager', [FEED], {
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.channels'], limits: {}, state: 'VALID', subscriptionStatus: 'revoked' } },
+    });
+    render(<IcalFeeds />);
+    const buttons: HTMLElement[] = [];
+    for (const name of [/^Osveži sada/, /^Pauziraj/, /^Promeni adresu/, /^Obriši/]) buttons.push(await screen.findByRole('button', { name }));
+    buttons.push(screen.getByRole('button', { name: 'Dodaj feed' }));
+    await waitFor(() => buttons.forEach((b) => expect(b).toBeDisabled()));
+  });
+
   it('does not ask for feeds without the module or for housekeeping', async () => {
     for (const [role, modules] of [['manager', ['hotel.core']], ['housekeeping', ['hotel.channels']]] as const) {
       const calls = setup(role, [FEED], {}, [...modules]);

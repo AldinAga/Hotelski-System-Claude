@@ -22,10 +22,10 @@ const CLEAN: BoardRow = {
   stay: { stayId: 's1', departure: '2026-12-10', departsToday: false, guest: 'Petar Petrović' },
 };
 
-function setup(role: string, boards: BoardRow[][] = [[DIRTY, CLEAN]], state = 'VALID') {
+function setup(role: string, boards: BoardRow[][] = [[DIRTY, CLEAN]], state = 'VALID', subscriptionStatus?: string) {
   let n = 0;
   return mockFetch({
-    'GET /api/licence': { body: { activated: true, modules: ['hotel.housekeeping'], limits: {}, state } },
+    'GET /api/licence': { body: { activated: true, modules: ['hotel.housekeeping'], limits: {}, state, subscriptionStatus } },
     'GET /api/auth/me': { body: { role } },
     'GET /api/housekeeping/board': () => ({ body: boards[Math.min(n++, boards.length - 1)] }),
     'GET /api/cleaners': {
@@ -135,6 +135,21 @@ describe('HousekeepingBoard', () => {
     render(<HousekeepingBoard />);
     await screen.findByRole('rowheader', { name: 'Soba 1' });
     // The licence and the role answer separately; wait until both have.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Označi čistim: Soba 1' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Završi zadatak: Soba 1' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Novi zadatak' })).toBeDisabled();
+    });
+    expect(writes(calls)).toEqual([]);
+  });
+
+  // A revoked installation is still VALID (mode full), but the guard answers licence_revoked to hk.update. The reason is
+  // the licence banner of the app shell (REVOKED_TEXT); the board has no hint of its own, as in safe mode.
+  // Mutation: useReadOnly from the mode alone (mode !== 'full'): every control stays enabled.
+  it('revoked but still VALID: every control is off', async () => {
+    const calls = setup('manager', [[DIRTY, CLEAN]], 'VALID', 'revoked');
+    render(<HousekeepingBoard />);
+    await screen.findByRole('rowheader', { name: 'Soba 1' });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Označi čistim: Soba 1' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Završi zadatak: Soba 1' })).toBeDisabled();
