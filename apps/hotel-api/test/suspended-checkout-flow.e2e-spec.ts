@@ -252,6 +252,20 @@ describe('a suspended subscription: the front desk finds the guest in the house,
   // Who else asks. The role guard runs before the licence guard, so housekeeping never reaches the in-house reads
   // (forbidden_role, as with an active licence) and its own board is licence_suspended. An automation key gets nothing
   // new: the same reads of the same guest are licence_suspended for it.
+  // Owner decision D1 (2026-12-28): the open day is for the person at the desk; an automation key gets nothing new under a
+  // lock (licence_suspended), while it reads the day with an active licence. mcp-keys.e2e-spec.ts ("a key gets the answers
+  // the owner gets") covers the revocation the same way. Mutation: drop the SUSPENDED_SESSION_ONLY check in LicenceGuard
+  // (the key's GET /business-day answers 200 under the suspension).
+  it('an automation key reads GET /business-day with an active licence, not under a suspension; the session still does', async () => {
+    await fd.reset({ expiry_mode: 'safe_mode' });
+    const key = await readKey();
+    expect((await withKey('/business-day', key)).status).toBe(200); // control: a key outside a lock is unchanged
+    await suspend();
+    const byKey = await withKey('/business-day', key);
+    expect([byKey.status, byKey.body.code]).toEqual([403, 'licence_suspended']);
+    expect((await fd.get('/business-day')).status).toBe(200);
+  });
+
   // Mutation: drop the req.apiKey condition in LicenceGuard (the key's three reads answer 200), or open hk.view under a
   // suspension (GET /housekeeping/board answers 200).
   it('housekeeping and an automation key do not get the in-house reads', async () => {

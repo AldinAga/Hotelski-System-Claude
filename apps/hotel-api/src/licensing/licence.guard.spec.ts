@@ -5,7 +5,7 @@ import { DomainError } from '../common/domain-error';
 import { LicenceGuard } from './licence.guard';
 import type { LicenceService } from './licence.service';
 import { InHouseRead, LicensedAction, Unlicensed } from './licensed-action';
-import { SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_STILL_ALLOWED } from './safe-mode';
+import { SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_SESSION_ONLY, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 // Routes as a controller would declare them.
 class Reservations {
@@ -287,6 +287,12 @@ describe('LicenceGuard', () => {
   it('SUSPENDED_STILL_ALLOWED is only the in-house actions and the open day the close needs, a subset of SAFE_MODE_ALLOWED', () => {
     expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual(['business_day.close', 'business_day.status', 'folio.document', 'folio.pay', 'stay.check_out']);
     for (const action of SUSPENDED_STILL_ALLOWED) expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
+  });
+
+  // Owner decision D1 (2026-12-28): under a lock a key does not read the open day. Mutation: empty SUSPENDED_SESSION_ONLY.
+  it('SUSPENDED_SESSION_ONLY is the open day alone, inside SUSPENDED_STILL_ALLOWED', () => {
+    expect([...SUSPENDED_SESSION_ONLY]).toEqual(['business_day.status']);
+    for (const action of SUSPENDED_SESSION_ONLY) expect(SUSPENDED_STILL_ALLOWED.has(action)).toBe(true);
   });
 
   it('module not in the licence: 403 module_not_licensed even in safe mode', () => {

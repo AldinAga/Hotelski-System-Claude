@@ -84,6 +84,10 @@ export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
   'business_day.close',
 ]);
 
+// Owner decision of 2026-12-28 (D1): under a lock an automation key gets nothing new (rule of 2026-12-27), so the open
+// day stays locked for a key; a person with a session reads it. A key outside a lock is not affected.
+export const SUSPENDED_SESSION_ONLY: ReadonlySet<string> = new Set(['business_day.status']);
+
 // Owner decision of 2026-12-27 ("Recepcija sme da vidi goste radi odjave"): under a suspension or a revocation the
 // front desk may read the guests in the house and their folios, as far as the check-out and payment screens need.
 // Only on routes marked @InHouseRead (an action alone would also open the search, the quote and the other lists),

@@ -4,7 +4,7 @@ import { createAccessResolver, type LicenseEvaluation } from '@platform/licensin
 import { DomainError } from '../common/domain-error';
 import { LicenceService } from './licence.service';
 import { IN_HOUSE_READ, LICENSED_ACTION, UNLICENSED, type LicensedActionMeta } from './licensed-action';
-import { LOCKING_SUBSCRIPTION_STATUSES, SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_STILL_ALLOWED } from './safe-mode';
+import { LOCKING_SUBSCRIPTION_STATUSES, SAFE_MODE_ALLOWED, SUSPENDED_IN_HOUSE_READ, SUSPENDED_SESSION_ONLY, SUSPENDED_STILL_ALLOWED } from './safe-mode';
 
 const MESSAGES: Record<string, string> = {
   not_activated: 'Instalacija još nije aktivirana. Prvo unesite aktivacioni kod iz Centralnog admina.',
@@ -72,6 +72,7 @@ export class LicenceGuard implements CanActivate {
       : evaluation.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status)
         ? 'licence_suspended'
         : null;
+    if (lock !== null && req.apiKey && SUSPENDED_SESSION_ONLY.has(action)) throw deny(lock, { module, action });
     if (lock !== null && !SUSPENDED_STILL_ALLOWED.has(action)) {
       // The guests in the house stay readable for a person at the desk (SUSPENDED_IN_HOUSE_READ); an automation key gets nothing new.
       const inHouseRead =

@@ -455,9 +455,12 @@ sopstvenu akciju `business_day.status` (odvojenu od `business_day.view`, koja i 
 `SAFE_MODE_ALLOWED`. Pod suspenzijom i opozivom vraća isto što i inače: otvoreni dan, današnji datum, kašnjenje,
 poslednje zatvaranje, grešku automatskog zatvaranja, blokade (broj rezervacije, jedinica, odlazak; bez imena i
 kontakata gostiju) i brojeve za dan. Zatvoreni dani i njihovi izveštaji ostaju zaključani. Kao i ostale akcije iz tog
-skupa, ide kroz resolver, pa je pod `hard_lock` i dalje `expired_hard_lock`. Ključ za automatizaciju sa pravom čitanja
-ovu rutu pod zaključavanjem takođe čita (guard ne razlikuje ključ za akcije iz `SUSPENDED_STILL_ALLOWED`); ruta nema
-podataka o gostima ni novcu.
+skupa, ide kroz resolver, pa je pod `hard_lock` i dalje `expired_hard_lock`.
+**Odluka vlasnika (2026-12-28, D1): ključ za automatizaciju ovu rutu pod suspenzijom i opozivom ne čita** (važi pravilo
+od 27.12. da ključ pod zaključavanjem ne dobija ništa novo): dobija 403 `licence_suspended` / `licence_revoked` kao i
+ostale rute. Prijavljena osoba je čita. Van zaključavanja ključ je čita kao i pre. U kodu: `SUSPENDED_SESSION_ONLY` u
+`safe-mode.ts` i provera `req.apiKey` u `licence.guard.ts`; testovi `mcp-keys.e2e-spec.ts` (ključ i vlasnik u svakom
+stanju) i `suspended-checkout-flow.e2e-spec.ts`.
 
 **Odluka vlasnika (2026-12-27): „Recepcija sme da vidi goste radi odjave."** Pod suspenzijom, otkazom i opozivom
 instalacije recepcija čita goste koji su sada u kući (`stay.status = in_house`) i njihove račune, koliko ekran odjave i
