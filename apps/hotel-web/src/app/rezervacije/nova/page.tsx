@@ -267,7 +267,7 @@ export default function NewReservationPage() {
               <p>
                 <strong>{`Ukupno: ${formatRsd(current.totalMinor)}`}</strong>
               </p>
-              {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: rezervacija se ne može potvrditi.`}</p>}
+              {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: rezervacija se ne može potvrditi.`}</p>}
               <div className="row">
                 <button type="button" disabled={busy || readOnly} onClick={confirm}>
                   Potvrdi rezervaciju

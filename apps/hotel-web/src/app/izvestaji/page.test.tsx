@@ -215,9 +215,8 @@ describe('Izveštaji: licence', () => {
     expect(screen.queryByText('Licenca je istekla: izveštaji su samo za pregled.')).toBeNull();
   });
 
-  it('EXPIRED with hard_lock: the strip says "samo za pregled" (the page does not read expiryMode), while the API refuses; the message of the API is shown too', async () => {
-    // Finding, not a wish: the strip follows the state only. With expiry_mode hard_lock the API answers
-    // 403 expired_hard_lock on every report, so the strip over-promises; the card message is the truth.
+  it('EXPIRED with hard_lock: the strip says the system is locked and nothing is readable, as the API answers (owner decision L2, 2026-12-28)', async () => {
+    // With expiry_mode hard_lock the API answers 403 expired_hard_lock on every report; the strip says so now.
     const refused = apiError(403, 'expired_hard_lock');
     setup({
       state: 'EXPIRED',
@@ -230,8 +229,9 @@ describe('Izveštaji: licence', () => {
     });
     page();
     expect((await screen.findAllByText(MESSAGES.expired_hard_lock)).length).toBeGreaterThan(0);
-    // Mutation caught: hiding the strip (removing it, or reading expiryMode to drop it) fails here; the test used to pass either way.
-    expect(await screen.findByText('Licenca je istekla: izveštaji su samo za pregled.')).toBeInTheDocument();
+    // Mutation: the page not reading hardLock (the old "samo za pregled" strip comes back) fails both lines.
+    expect(await screen.findByText('Licenca je istekla i sistem je zaključan: izveštaji nisu dostupni.')).toBeInTheDocument();
+    expect(screen.queryByText('Licenca je istekla: izveštaji su samo za pregled.')).toBeNull();
   });
 
   // A suspension or a revocation locks reading too (licence.guard.ts), so the strip names it and says nothing is readable.

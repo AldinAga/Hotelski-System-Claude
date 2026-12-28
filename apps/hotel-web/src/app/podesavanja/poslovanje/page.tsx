@@ -170,7 +170,7 @@ export default function BusinessSettingsPage() {
               {notice}
             </p>
           )}
-          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: podešavanja su samo za pregled.`}</p>}
+          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: podešavanja su samo za pregled.`}</p>}
 
           {loaded && (
             <form className="card stack" noValidate aria-label="Podešavanja poslovanja" onSubmit={(e) => void save(e)}>

@@ -41,6 +41,7 @@ function setup(
     businessDate?: string | null;
     licence?: LicenceMode;
     lock?: LicenceLock;
+    hardLock?: boolean;
     reservation?: Partial<Reservation>;
     /** The calendar date and how far the business day lags behind it (GET /business-day). */
     today?: string | null;
@@ -59,6 +60,7 @@ function setup(
       role={over.role ?? null}
       licence={licence}
       lock={over.lock ?? null}
+      hardLock={over.hardLock ?? false}
       onChanged={onChanged}
     />
   );
@@ -401,18 +403,39 @@ describe('StayActions: a business day that was not closed (W2)', () => {
     expect(screen.getByRole('link', { name: 'Poslovni dan' })).toHaveAttribute('href', '/poslovni-dan');
   });
 
-  // Under a lock the page cannot read GET /business-day, so in practice the late-day reason is reached through the props
-  // only; the text still has to name the lock. A suspension is mode safe, a revocation can be mode full (VALID).
-  // Mutation: the safe branch as the fixed "Licenca je istekla" (the suspended row fails), or the check-in gate on the
-  // mode alone (the revoked row shows "Zatvorite dan" and the link assert fails).
+  // Under a lock the day screen reads the open day and closes it (GET /business-day is business_day.status, owner
+  // decision 2026-12-28), so the reason names the lock and links to it. A suspension is mode safe, a revocation can be
+  // mode full (VALID). Mutation: the safe branch as the fixed "Licenca je istekla" (the suspended row fails); the
+  // check-in gate on the mode alone (the revoked row shows "Zatvorite dan"); the link kept for lock === null only
+  // (as before 2026-12-28: the link assert fails).
   it.each([
-    ['safe', 'suspended', 'Poslovni dan 12.11.2026 nije zatvoren. Pretplata je suspendovana, pa prijava gosta nije moguća.'],
-    ['full', 'revoked', 'Poslovni dan 12.11.2026 nije zatvoren. Instalacija je opozvana, pa prijava gosta nije moguća.'],
-  ] as const)('%s with lock %s: the reason names the lock and offers no link', (licence, lock, reason) => {
+    ['safe', 'suspended', 'Poslovni dan 12.11.2026 nije zatvoren. Pretplata je suspendovana, pa prijava gosta nije moguća. Dan možete zatvoriti na ekranu Poslovni dan.'],
+    ['full', 'revoked', 'Poslovni dan 12.11.2026 nije zatvoren. Instalacija je opozvana, pa prijava gosta nije moguća. Dan možete zatvoriti na ekranu Poslovni dan.'],
+  ] as const)('%s with lock %s: the reason names the lock and links to the day screen', (licence, lock, reason) => {
     const { container } = setup({ ...LATE, ...ARRIVES_TODAY, licence, lock });
     expect(container).toHaveTextContent(reason);
     expect(container).not.toHaveTextContent('istekla');
-    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Poslovni dan' })).toHaveAttribute('href', '/poslovni-dan');
+  });
+
+  // hard_lock (owner decision L2, 2026-12-28): the API refuses check-out too, so the button is off and the reason says
+  // the system is locked. Mutation: check-out gated on lock/safe only (enabled here), or the hint without hardLock.
+  it.each([
+    [null, 'Licenca je istekla i sistem je zaključan: odjava nije moguća.'],
+    ['suspended', 'Pretplata je suspendovana i sistem je zaključan: odjava nije moguća.'],
+    ['revoked', 'Instalacija je opozvana i sistem je zaključan: odjava nije moguća.'],
+  ] as const)('hard_lock with lock %s: check-out is disabled with the reason, no link to the day', (lock, reason) => {
+    const { container } = setup({ ...LATE, stay: inHouse, licence: 'none', lock, hardLock: true });
+    expect(screen.getByRole('button', { name: 'Odjavi gosta' })).toBeDisabled();
+    expect(container).toHaveTextContent(reason);
+    expect(screen.queryByRole('link', { name: 'Poslovni dan' })).toBeNull();
+  });
+
+  // Control for the row above: safe mode without hard_lock keeps check-out (the API allows stay.check_out).
+  it('safe mode without hard_lock: check-out stays enabled and no lock reason is shown', () => {
+    const { container } = setup({ stay: inHouse, licence: 'safe' });
+    expect(screen.getByRole('button', { name: 'Odjavi gosta' })).toBeEnabled();
+    expect(container).not.toHaveTextContent('zaključan');
   });
 
   it('revoked but still VALID: the check-in button is disabled on the arrival day', () => {

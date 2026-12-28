@@ -79,7 +79,7 @@ function creditOf(folio: Folio): number {
  * manager) and the licence (safe mode: payments and documents only).
  */
 export function FolioView({ stayId }: { stayId: string }) {
-  const { mode: licence, lock } = useLicenceAccess();
+  const { mode: licence, lock, hardLock } = useLicenceAccess();
   const role = useRole();
   const modules = useModules();
   const [folio, setFolio] = useState<Folio | null>(null);
@@ -310,6 +310,7 @@ export function FolioView({ stayId }: { stayId: string }) {
             folio={folio}
             licence={licence}
             lock={lock}
+            hardLock={hardLock}
             canCorrect={canCorrect}
             chargeable={chargeable}
             issuing={issuing}
@@ -435,6 +436,7 @@ function FolioActions({
   folio,
   licence,
   lock,
+  hardLock,
   canCorrect,
   chargeable,
   issuing,
@@ -447,6 +449,8 @@ function FolioActions({
   folio: Folio;
   licence: 'full' | 'safe' | 'none';
   lock: LicenceLock;
+  /** hard_lock: licence is none and the API refuses payment and documents too (expired_hard_lock). */
+  hardLock: boolean;
   canCorrect: boolean;
   chargeable: boolean;
   issuing: DocumentKind | null;
@@ -455,8 +459,9 @@ function FolioActions({
   onIssue: (kind: DocumentKind) => void;
 }) {
   const open = folio.status !== 'closed';
-  const hint =
-    licence === 'none'
+  const hint = hardLock
+    ? `${licenceBlockedBy(licence, lock, true)}: naplata, dokumenti, zaduženja i storno nisu dostupni.`
+    : licence === 'none'
       ? 'Licenca nije ispravna: izmene i dokumenti nisu dostupni.'
       : licence === 'safe' || lock !== null
         ? `${licenceBlockedBy(licence, lock)}: naplata i dokumenti rade, zaduženja i storno ne.`

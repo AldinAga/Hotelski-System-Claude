@@ -163,7 +163,7 @@ function ConfirmDialog({
  */
 export function CleanersPanel() {
   const role = useRole();
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   // A new cleaner is class B. Rotating or deactivating a link (cleaner.link.revoke) stays allowed after expiry, so the owner
   // can cut off a link that still reads the tasks; a lock refuses it.
   const readOnly = mode !== 'full' || lock !== null;
@@ -203,8 +203,8 @@ export function CleanersPanel() {
       {readOnly && (
         <p className="muted">
           {linkOff
-            ? `${licenceBlockedBy(mode, lock)}: čistači i njihovi linkovi ne mogu da se menjaju.`
-            : `${licenceBlockedBy(mode, lock)}: novi čistač ne može da se doda; postojeći link može da se zameni ili ugasi.`}
+            ? `${licenceBlockedBy(mode, lock, hardLock)}: čistači i njihovi linkovi ne mogu da se menjaju.`
+            : `${licenceBlockedBy(mode, lock, hardLock)}: novi čistač ne može da se doda; postojeći link može da se zameni ili ugasi.`}
         </p>
       )}
       {error && (

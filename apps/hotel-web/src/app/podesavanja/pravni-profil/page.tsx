@@ -137,7 +137,7 @@ export default function LegalProfilePage() {
               {notice}
             </p>
           )}
-          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: pravni profil je samo za pregled.`}</p>}
+          {locked && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: pravni profil je samo za pregled.`}</p>}
 
           {profile && profile.missing.length > 0 && (
             <p role="status" className="warn">

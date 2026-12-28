@@ -289,7 +289,8 @@ describe('a suspended subscription at the reception screens', () => {
     await user.click(main().getByRole('button', { name: 'Odjavi gosta' }));
     const unpaid = within(screen.getByRole('region', { name: 'Pregled odjave' }));
     expect(unpaid.getByText('Saldo: 12.000,00 RSD')).toBeInTheDocument();
-    // /business-day is locked: the lost-nights check could not run, and the preview says so instead of staying silent.
+    // /business-day is refused here (the fallback: since 2026-12-28 the API answers it under a suspension, business_day.status):
+    // the lost-nights check could not run, and the preview says so instead of staying silent.
     expect(unpaid.getByText(DAY_UNCHECKED)).toBeInTheDocument();
     expect(unpaid.queryByRole('button', { name: 'Potvrdi odjavu' })).toBeNull();
     const folioHref = hrefOf(unpaid.getByRole('link', { name: 'Folio' }));

@@ -24,7 +24,7 @@ export function OnlineCheckinPanel({ reservationId }: { reservationId: string; r
   const role = useRole();
   const enabled = modules.has('hotel.guest_portal') && role !== 'housekeeping';
   // Sending the link and "Označi kao preneto" are class B (refused after expiry and under a lock); the view stays readable after expiry.
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   const readOnly = mode !== 'full' || lock !== null;
   const [view, setView] = useState<OnlineCheckinView | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export function OnlineCheckinPanel({ reservationId }: { reservationId: string; r
           {view?.link ? 'Pošalji novi link za online prijavu' : 'Pošalji link za online prijavu'}
         </button>
       </div>
-      {readOnly && <p className="help">{`${licenceBlockedBy(mode, lock)}: link za online prijavu ne može da se pošalje ni prijava da se prenese.`}</p>}
+      {readOnly && <p className="help">{`${licenceBlockedBy(mode, lock, hardLock)}: link za online prijavu ne može da se pošalje ni prijava da se prenese.`}</p>}
       {notice && (
         <p role="status" className="help">
           {notice}

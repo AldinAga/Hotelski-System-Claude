@@ -865,6 +865,40 @@ describe('FolioView: licence', () => {
     expect(screen.getByRole('button', { name: /^Storniraj plaćanje:/ })).toBeDisabled();
   });
 
+  // Owner decision L2 (2026-12-28): under hard_lock the API refuses folio.pay and folio.document too (expired_hard_lock),
+  // also when the subscription is suspended or the installation revoked. Everything is off and the screen says so.
+  // Mutation: useLicenceAccess reading hard_lock as safe mode (the old modeOf) -> Naplati, Vrati novac and the
+  // documents are enabled and the hint is the safe-mode one; the hint without hardLock -> findByText fails.
+  it.each([
+    ['active', 'Licenca je istekla i sistem je zaključan'],
+    ['suspended', 'Pretplata je suspendovana i sistem je zaključan'],
+    ['revoked', 'Instalacija je opozvana i sistem je zaključan'],
+  ])('hard_lock (%s): payment, refund, documents, charges and stornos are all disabled with the reason', async (status, why) => {
+    await open({
+      folio: BUSY,
+      extra: {
+        'GET /api/licence': {
+          body: { activated: true, modules: ['hotel.folio'], limits: {}, state: 'EXPIRED', expiryMode: 'hard_lock', subscriptionStatus: status },
+        },
+      },
+    });
+    await screen.findByText(`${why}: naplata, dokumenti, zaduženja i storno nisu dostupni.`);
+    for (const name of ['Naplati', 'Vrati novac', 'Nefiskalni račun', 'Predračun', 'Dodaj zaduženje']) {
+      expect(screen.getByRole('button', { name }), name).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: /^Storniraj:/ })).toBeDisabled();
+  });
+
+  // Control: the same licence in safe_mode keeps payment and documents (no "zaključan" in the hint).
+  it('EXPIRED safe_mode: Naplati and the documents stay enabled', async () => {
+    await open({
+      folio: BUSY,
+      extra: { 'GET /api/licence': { body: { activated: true, modules: ['hotel.folio'], limits: {}, state: 'EXPIRED', expiryMode: 'safe_mode' } } },
+    });
+    await screen.findByText('Licenca je istekla: naplata i dokumenti rade, zaduženja i storno ne.');
+    for (const name of ['Naplati', 'Nefiskalni račun', 'Predračun']) expect(screen.getByRole('button', { name }), name).toBeEnabled();
+  });
+
   it('with a valid licence everything is enabled and no licence hint is shown', async () => {
     await open({ licence: 'VALID', folio: BUSY });
     for (const name of ['Naplati', 'Vrati novac', 'Nefiskalni račun', 'Predračun', 'Dodaj zaduženje']) {

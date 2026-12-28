@@ -106,6 +106,30 @@ describe('CleanerTasksPage', () => {
     expect(screen.getByText('Soba 1')).toBeInTheDocument();
   });
 
+  // After the licence expires (or is suspended, revoked, hard-locked) the API refuses "done". The page must not show a
+  // success next to that refusal: the notice of a task done a moment earlier goes away, the refused task stays, and the
+  // cleaner reads the refusal (CLEANER_UNAVAILABLE: the link has no session, the API sends no reason, and the cleaner is
+  // told to ask the front desk, not about the licence). Mutation: drop onFailed (the notice "Zadatak je označen kao
+  // završen." stays on screen beside the refusal) -> the status assertion fails.
+  it.each(['safe_mode_blocked', 'licence_suspended', 'licence_revoked', 'expired_hard_lock'])(
+    'a refused "done" (%s) after a done task: no success notice is left, the refusal shows and the task stays',
+    async (code) => {
+      mockFetch({
+        [`GET ${PATH}`]: { body: TASKS },
+        [`POST ${PATH}/tasks/t1/done`]: { body: { id: 't1', status: 'done' } },
+        [`POST ${PATH}/tasks/t2/done`]: apiError(403, code),
+      });
+      render(<CleanerTasksPage token={TOKEN} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Završeno: Soba 1' }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Zadatak je označen kao završen.');
+      await userEvent.click(screen.getByRole('button', { name: 'Završeno: Soba 2' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(CLEANER_UNAVAILABLE);
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.queryByText('Zadatak je označen kao završen.')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Završeno: Soba 2' })).toBeEnabled();
+    },
+  );
+
   it('a licence refusal of the list says the same, whichever code the guard used', async () => {
     for (const code of ['licence_suspended', 'expired_hard_lock', 'module_not_licensed']) {
       mockFetch({ [`GET ${PATH}`]: apiError(403, code) });

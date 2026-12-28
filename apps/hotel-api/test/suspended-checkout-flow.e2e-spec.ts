@@ -49,8 +49,8 @@ describe('a suspended subscription: the front desk finds the guest in the house,
   }
   const withKey = (path: string, key: string) => request(fd.app.getHttpServer()).get(path).set('Authorization', `Bearer ${key}`);
 
-  // Mutations (written, not run here): SUSPENDED_STILL_ALLOWED losing stay.check_out, folio.pay, folio.document or
-  // business_day.close (that step answers licence_suspended); the guard's @InHouseRead branch removed (step 0's
+  // Mutations (written, not run here): SUSPENDED_STILL_ALLOWED losing stay.check_out, folio.pay, folio.document,
+  // business_day.status or business_day.close (that step answers licence_suspended); the guard's @InHouseRead branch removed (step 0's
   // in-house reads answer licence_suspended); InHouseGate.stay / .reservation / .document passing every id, i.e. the
   // guard not checking in_house (the arrival's reads, and the folio and receipt after the check-out, answer 200);
   // FrontDeskService.board ignoring inHouseOnly (arrivals is not empty); business_day.view, guest.view, unit.view or
@@ -102,7 +102,8 @@ describe('a suspended subscription: the front desk finds the guest in the house,
       'GET /reservations': await fd.get('/reservations'),
       'GET /reservations?q=': await fd.get(`/reservations?q=${encodeURIComponent('Petrović')}`),
       'GET /calendar': await fd.get('/calendar?from=2026-11-01&to=2026-11-08'),
-      'GET /business-day': await fd.get('/business-day'),
+      // The closed days and their reports (business_day.view); the open day (business_day.status) is step 5.
+      'GET /business-days': await fd.get('/business-days?from=2026-11-01&to=2026-11-04'),
       'GET /guests': await fd.get('/guests'),
       'GET /units': await fd.get('/units'),
       'POST /reservations': await fd.post('/reservations', {
@@ -150,16 +151,20 @@ describe('a suspended subscription: the front desk finds the guest in the house,
     };
     expect(answers(after)).toEqual(every(after, [403, 'licence_suspended']));
 
-    // Step 5, POST /business-day/close (business_day.close): passes with the day from the preview, and posts the night
-    // of the guest who stays (the line count is the evidence). GET /business-day stays locked (the web's day screen
-    // cannot offer the close under a suspension; known limit, not widened).
+    // Step 5, GET /business-day (business_day.status, owner decision 2026-12-28) is what the web's day screen
+    // (app/poslovni-dan/page.tsx) reads before it offers the close: the open day, its blockers and counts, no guest
+    // data. Then POST /business-day/close (business_day.close) with that day posts the night of the guest who stays
+    // (the line count is the evidence).
+    const day = await fd.get('/business-day');
+    expect(day.status).toBe(200);
+    expect([day.body.day, day.body.blockers]).toEqual([preview.body.businessDate, []]);
+    expect(JSON.stringify(day.body)).not.toMatch(/firstName|lastName|email|phone/);
     const linesBefore = (await counts()).lines;
-    const closed = await fd.post('/business-day/close', { day: preview.body.businessDate });
+    const closed = await fd.post('/business-day/close', { day: day.body.day });
     expect(closed.status).toBe(200);
     expect(closed.body.alreadyClosed).toBe(false);
     expect((await counts()).lines).toBeGreaterThan(linesBefore);
     expect(await stayStatus(staying.stayId)).toBe('in_house');
-    expect(answer(await fd.get('/business-day'))).toEqual([403, 'licence_suspended']);
     expect((await counts()).reservations).toBe(before.reservations);
   });
 
@@ -247,6 +252,20 @@ describe('a suspended subscription: the front desk finds the guest in the house,
   // Who else asks. The role guard runs before the licence guard, so housekeeping never reaches the in-house reads
   // (forbidden_role, as with an active licence) and its own board is licence_suspended. An automation key gets nothing
   // new: the same reads of the same guest are licence_suspended for it.
+  // Owner decision D1 (2026-12-28): the open day is for the person at the desk; an automation key gets nothing new under a
+  // lock (licence_suspended), while it reads the day with an active licence. mcp-keys.e2e-spec.ts ("a key gets the answers
+  // the owner gets") covers the revocation the same way. Mutation: drop the SUSPENDED_SESSION_ONLY check in LicenceGuard
+  // (the key's GET /business-day answers 200 under the suspension).
+  it('an automation key reads GET /business-day with an active licence, not under a suspension; the session still does', async () => {
+    await fd.reset({ expiry_mode: 'safe_mode' });
+    const key = await readKey();
+    expect((await withKey('/business-day', key)).status).toBe(200); // control: a key outside a lock is unchanged
+    await suspend();
+    const byKey = await withKey('/business-day', key);
+    expect([byKey.status, byKey.body.code]).toEqual([403, 'licence_suspended']);
+    expect((await fd.get('/business-day')).status).toBe(200);
+  });
+
   // Mutation: drop the req.apiKey condition in LicenceGuard (the key's three reads answer 200), or open hk.view under a
   // suspension (GET /housekeeping/board answers 200).
   it('housekeeping and an automation key do not get the in-house reads', async () => {

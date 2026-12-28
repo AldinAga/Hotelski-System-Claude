@@ -244,10 +244,10 @@ export function McpKeys() {
   const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   // A new key is class B; the list and the revoke stay allowed after expiry (mcp_key.view, mcp_key.revoke), not under a lock.
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   const createLocked =
     mode !== 'full' || lock !== null
-      ? `${licenceBlockedBy(mode, lock)}: novi ključ ne može da se napravi.${lock === null && mode === 'safe' ? ` ${SAFE_MODE_KEYS_NOTE}` : ''}`
+      ? `${licenceBlockedBy(mode, lock, hardLock)}: novi ključ ne može da se napravi.${lock === null && mode === 'safe' ? ` ${SAFE_MODE_KEYS_NOTE}` : ''}`
       : null;
   const revokeOff = mode === 'none' || lock !== null;
 
