@@ -86,16 +86,20 @@ describe('ReservationDetail', () => {
   it('a corrected guest is read again, so the holder line follows', async () => {
     const petar = { ...RESERVATION.holder, note: null, isPrimary: true };
     const withGuest = { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], guests: [petar] }] };
-    let reads = 0;
+    // The server answers with the new name only after the PATCH, however often the page reads before it.
+    let saved = false;
+    let readsAfter = 0;
     const calls = mockFetch(
       routes('VALID', {
         [`GET /api/reservations/${RES}`]: () => {
-          reads += 1;
-          return reads === 1
-            ? { body: withGuest }
-            : { body: { ...withGuest, holder: { ...withGuest.holder, firstName: 'Pera' }, stays: [{ ...withGuest.stays[0], guests: [{ ...petar, firstName: 'Pera' }] }] } };
+          if (!saved) return { body: withGuest };
+          readsAfter += 1;
+          return { body: { ...withGuest, holder: { ...withGuest.holder, firstName: 'Pera' }, stays: [{ ...withGuest.stays[0], guests: [{ ...petar, firstName: 'Pera' }] }] } };
         },
-        'PATCH /api/guests/g': { body: { ...RESERVATION.holder, note: null, firstName: 'Pera' } },
+        'PATCH /api/guests/g': () => {
+          saved = true;
+          return { body: { ...RESERVATION.holder, note: null, firstName: 'Pera' } };
+        },
       }),
     );
     const user = userEvent.setup();
@@ -105,7 +109,7 @@ describe('ReservationDetail', () => {
     await user.clear(within(form).getByLabelText('Ime'));
     await user.type(within(form).getByLabelText('Ime'), 'Pera');
     await user.click(within(form).getByRole('button', { name: 'Sačuvaj' }));
-    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(readsAfter).toBeGreaterThan(0));
     expect(calls.find((c) => c.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/guests/g', body: { firstName: 'Pera' } });
     // The holder line and the guest row; without the re-read only the row would say it.
     await vi.waitFor(() => expect(screen.getAllByText('Pera Petrović').length).toBeGreaterThanOrEqual(2));
