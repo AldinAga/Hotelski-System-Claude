@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import type { ReservationStay, StayGuest } from '@/lib/types';
 import { StayGuests } from './stay-guests';
@@ -46,8 +46,8 @@ describe('StayGuests', () => {
     expect(within(ana).getByText('Nosilac')).toBeInTheDocument();
     expect(within(bojan).queryByText('Nosilac')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Gosti (2 od 3)' })).toBeInTheDocument();
-    // The primary guest can be neither removed nor "made primary" again.
-    expect(within(ana).queryByRole('button')).toBeNull();
+    // The primary guest can be neither removed nor "made primary" again; only corrected.
+    expect(within(ana).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Izmeni podatke: Ana Anić']);
     expect(within(bojan).getByRole('button', { name: 'Ukloni gosta Bojan Bošković' })).toBeEnabled();
   });
 
@@ -216,6 +216,96 @@ it('two clicks on Ukloni in the same tick (before the button is disabled) still 
     release();
     await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Bojan Bošković' })).toBeNull());
     expect(calls).toHaveLength(1);
+  });
+
+  // Correcting a guest (PATCH /guests/:id): T-015, the desk had no way to fix a misspelt name or add the e-mail that a
+  // confirmation needs.
+  // Mutation: send the whole form instead of the changed fields (body has lastName and phone), or keep the old row
+  // after the answer (the list still says Ana Anić): this test fails.
+  it('corrects a guest, sending only the fields that changed, and shows the saved values', async () => {
+    const calls = mockFetch({
+      'PATCH /api/guests/g1': { body: { ...ANA, isPrimary: undefined, firstName: 'Anja', email: 'anja@example.com' } },
+    });
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+    render(<StayGuests stay={STAY} readOnly={false} onChanged={onChanged} />);
+    await user.click(screen.getByRole('button', { name: 'Izmeni podatke: Ana Anić' }));
+    const form = screen.getByRole('form', { name: 'Izmena gosta Ana Anić' });
+    expect(within(form).getByLabelText('E-adresa')).toHaveValue('ana@example.com');
+    await user.clear(within(form).getByLabelText('Ime'));
+    await user.type(within(form).getByLabelText('Ime'), 'Anja');
+    await user.clear(within(form).getByLabelText('E-adresa'));
+    await user.type(within(form).getByLabelText('E-adresa'), 'anja@example.com');
+    await user.click(within(form).getByRole('button', { name: 'Sačuvaj' }));
+
+    const anja = await screen.findByRole('listitem', { name: 'Anja Anić' });
+    expect(within(anja).getByText('Nosilac')).toBeInTheDocument();
+    expect(within(anja).getByText('anja@example.com')).toBeInTheDocument();
+    expect(calls).toEqual([{ method: 'PATCH', url: '/api/guests/g1', body: { firstName: 'Anja', email: 'anja@example.com' } }]);
+    expect(screen.getByRole('status')).toHaveTextContent('Podaci gosta su sačuvani.');
+    expect(screen.queryByRole('form', { name: /Izmena gosta/ })).toBeNull();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  // Mutation: send '' for an emptied field instead of null (the API keeps '' as a value only for some fields and the
+  // contract says null clears): the body is { phone: '' } and this test fails.
+  it('an emptied phone is sent as null, which clears it', async () => {
+    const withPhone = { ...BOJAN, phone: '+381 11 123' };
+    const calls = mockFetch({ 'PATCH /api/guests/g2': { body: { ...withPhone, phone: null, isPrimary: undefined } } });
+    const user = userEvent.setup();
+    render(<StayGuests stay={stayWith({ guests: [ANA, withPhone] })} readOnly={false} />);
+    await user.click(screen.getByRole('button', { name: 'Izmeni podatke: Bojan Bošković' }));
+    const form = screen.getByRole('form', { name: 'Izmena gosta Bojan Bošković' });
+    await user.clear(within(form).getByLabelText('Telefon'));
+    await user.click(within(form).getByRole('button', { name: 'Sačuvaj' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ method: 'PATCH', url: '/api/guests/g2', body: { phone: null } });
+    await waitFor(() => expect(screen.queryByText('+381 11 123')).toBeNull());
+  });
+
+  // Mutation: drop the "nothing changed" early return: a PATCH with an empty body goes out and calls is not empty.
+  it('saving without a change sends nothing and closes the form', async () => {
+    const calls = mockFetch({});
+    const user = userEvent.setup();
+    render(<StayGuests stay={STAY} readOnly={false} />);
+    await user.click(screen.getByRole('button', { name: 'Izmeni podatke: Bojan Bošković' }));
+    await user.click(within(screen.getByRole('form', { name: 'Izmena gosta Bojan Bošković' })).getByRole('button', { name: 'Sačuvaj' }));
+    expect(screen.queryByRole('form', { name: /Izmena gosta/ })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  // Mutation: let a blank name through to the API: the PATCH goes out (calls not empty) and the alert is missing.
+  it('a blank name is refused on the screen and nothing is sent', async () => {
+    const calls = mockFetch({});
+    const user = userEvent.setup();
+    render(<StayGuests stay={STAY} readOnly={false} />);
+    await user.click(screen.getByRole('button', { name: 'Izmeni podatke: Bojan Bošković' }));
+    const form = screen.getByRole('form', { name: 'Izmena gosta Bojan Bošković' });
+    await user.clear(within(form).getByLabelText('Prezime'));
+    await user.type(within(form).getByLabelText('Prezime'), '   ');
+    fireEvent.submit(form);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unesite ime i prezime gosta.');
+    expect(calls).toEqual([]);
+  });
+
+  it('a refused correction shows the reason and keeps the form open', async () => {
+    mockFetch({ 'PATCH /api/guests/g2': apiError(422, 'validation_failed', 'x', { field: 'email' }) });
+    const user = userEvent.setup();
+    render(<StayGuests stay={STAY} readOnly={false} />);
+    await user.click(screen.getByRole('button', { name: 'Izmeni podatke: Bojan Bošković' }));
+    const form = screen.getByRole('form', { name: 'Izmena gosta Bojan Bošković' });
+    await user.type(within(form).getByLabelText('E-adresa'), 'bojan@example.com');
+    await user.click(within(form).getByRole('button', { name: 'Sačuvaj' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('E-adresa');
+    expect(screen.getByRole('form', { name: 'Izmena gosta Bojan Bošković' })).toBeInTheDocument();
+  });
+
+  // Mutation: drop readOnly from the Izmeni button (disabled={busy}): under an expired or locked licence it is enabled,
+  // while the API refuses guest.manage there (class B, docs/guides/recepcija-uputstvo.md chapter 10).
+  it('without a full licence Izmeni is disabled for every guest', () => {
+    render(<StayGuests stay={STAY} readOnly />);
+    expect(screen.getByRole('button', { name: 'Izmeni podatke: Ana Anić' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Izmeni podatke: Bojan Bošković' })).toBeDisabled();
   });
 
   it('takes the guests of a re-read reservation over its own list', () => {

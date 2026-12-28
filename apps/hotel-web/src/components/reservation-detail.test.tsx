@@ -81,6 +81,37 @@ describe('ReservationDetail', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Rezervacija je otkazana.');
   });
 
+  // Mutation: render StayGuests without onChanged: the reservation is not read again and the holder line at the top
+  // still says Petar Petrović after the correction; this test fails.
+  it('a corrected guest is read again, so the holder line follows', async () => {
+    const petar = { ...RESERVATION.holder, note: null, isPrimary: true };
+    const withGuest = { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], guests: [petar] }] };
+    let reads = 0;
+    const calls = mockFetch(
+      routes('VALID', {
+        [`GET /api/reservations/${RES}`]: () => {
+          reads += 1;
+          return reads === 1
+            ? { body: withGuest }
+            : { body: { ...withGuest, holder: { ...withGuest.holder, firstName: 'Pera' }, stays: [{ ...withGuest.stays[0], guests: [{ ...petar, firstName: 'Pera' }] }] } };
+        },
+        'PATCH /api/guests/g': { body: { ...RESERVATION.holder, note: null, firstName: 'Pera' } },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    await user.click(await screen.findByRole('button', { name: 'Izmeni podatke: Petar Petrović' }));
+    const form = screen.getByRole('form', { name: 'Izmena gosta Petar Petrović' });
+    await user.clear(within(form).getByLabelText('Ime'));
+    await user.type(within(form).getByLabelText('Ime'), 'Pera');
+    await user.click(within(form).getByRole('button', { name: 'Sačuvaj' }));
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(calls.find((c) => c.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/guests/g', body: { firstName: 'Pera' } });
+    // The holder line and the guest row; without the re-read only the row would say it.
+    await vi.waitFor(() => expect(screen.getAllByText('Pera Petrović').length).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByText('Petar Petrović')).toBeNull();
+  });
+
   it('a stale version shows the dictionary message', async () => {
     mockFetch(routes('VALID', { [`POST /api/reservations/${RES}/cancel`]: apiError(409, 'version_conflict', 'x', { version: 3 }) }));
     const user = userEvent.setup();

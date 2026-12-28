@@ -10,17 +10,28 @@ const EDITABLE = new Set(['expected', 'in_house']);
 
 const fullName = (g: Pick<Guest, 'firstName' | 'lastName'>) => `${g.firstName} ${g.lastName}`;
 
-/** The guests of one stay: who they are, who holds the stay, add, remove, change the holder. */
-export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly: boolean }) {
+type Contact = { firstName: string; lastName: string; email: string; phone: string };
+
+const contactOf = (g: StayGuest): Contact => ({ firstName: g.firstName, lastName: g.lastName, email: g.email ?? '', phone: g.phone ?? '' });
+
+/**
+ * The guests of one stay: who they are, who holds the stay, add, remove, change the holder, correct a guest's
+ * name, e-mail and phone (PATCH /guests/:id, the guest record itself: the change shows on every reservation of
+ * that guest). `onChanged` lets the page read the reservation again, so the holder's name there follows.
+ */
+export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationStay; readOnly: boolean; onChanged?: () => void }) {
   const [guests, setGuests] = useState<StayGuest[]>(stay.guests);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Guest[] | null>(null);
   const [fresh, setFresh] = useState({ firstName: '', lastName: '', email: '', phone: '' });
+  const [editing, setEditing] = useState<{ id: string; form: Contact } | null>(null);
   const inFlight = useRef(false);
   const addRef = useRef<HTMLButtonElement>(null);
+  const editRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   // The page read the reservation again: its guests win over what this list holds.
   useEffect(() => {
@@ -36,6 +47,7 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
     inFlight.current = true;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await action();
     } catch (err) {
@@ -94,6 +106,54 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
     });
   }
 
+  function startEdit(g: StayGuest) {
+    if (adding) closeAdding();
+    setNotice(null);
+    setEditing({ id: g.id, form: contactOf(g) });
+  }
+
+  function closeEdit(guestId: string) {
+    setEditing(null);
+    requestAnimationFrame(() => editRefs.current[guestId]?.focus());
+  }
+
+  function saveEdit(e: FormEvent, g: StayGuest, form: Contact) {
+    e.preventDefault();
+    const next = {
+      firstName: form.firstName.trim(),
+      lastName: form.lastName.trim(),
+      email: form.email.trim(),
+      phone: form.phone.trim(),
+    };
+    if (!next.firstName || !next.lastName) {
+      setError('Unesite ime i prezime gosta.');
+      return;
+    }
+    // Only what changed goes out; an emptied e-mail or phone is null, which clears it.
+    const was = contactOf(g);
+    const patch: Record<string, string | null> = {};
+    for (const k of ['firstName', 'lastName', 'email', 'phone'] as const) {
+      if (next[k] !== was[k]) patch[k] = next[k] === '' ? null : next[k];
+    }
+    if (Object.keys(patch).length === 0) {
+      closeEdit(g.id);
+      return;
+    }
+    return once(async () => {
+      const saved = await api<Guest>(`/guests/${g.id}`, send('PATCH', patch));
+      setGuests((list) =>
+        list.map((x) =>
+          x.id === g.id
+            ? { ...x, firstName: saved.firstName, lastName: saved.lastName, email: saved.email, phone: saved.phone }
+            : x,
+        ),
+      );
+      closeEdit(g.id);
+      setNotice('Podaci gosta su sačuvani.');
+      onChanged?.();
+    });
+  }
+
   function makePrimary(guestId: string) {
     return once(async () => {
       setGuests(await api<StayGuest[]>(`${base}/${guestId}/primary`, send('POST')));
@@ -112,6 +172,11 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
           {error}
         </p>
       )}
+      {notice && (
+        <p role="status" className="notice">
+          {notice}
+        </p>
+      )}
       {guests.length === 0 ? (
         <p className="muted">Gosti još nisu uneti. Nosilac rezervacije se upisuje pri prijavi.</p>
       ) : (
@@ -123,8 +188,22 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
                   <strong>{fullName(g)}</strong>
                   {g.isPrimary && <span className="badge">Nosilac</span>}
                 </span>
-                {editable && !g.isPrimary && (
+                {editable && (
                   <span className="stay-actions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      ref={(el) => {
+                        editRefs.current[g.id] = el;
+                      }}
+                      disabled={off || editing?.id === g.id}
+                      aria-label={`Izmeni podatke: ${fullName(g)}`}
+                      onClick={() => startEdit(g)}
+                    >
+                      Izmeni
+                    </button>
+                    {!g.isPrimary && (
+                      <>
                     <button
                       type="button"
                       className="secondary"
@@ -143,10 +222,70 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
                     >
                       Ukloni
                     </button>
+                      </>
+                    )}
                   </span>
                 )}
               </div>
               {(g.email || g.phone) && <div className="muted">{[g.email, g.phone].filter(Boolean).join(' · ')}</div>}
+              {editable && editing?.id === g.id && (
+                <form
+                  className="card stack"
+                  aria-label={`Izmena gosta ${fullName(g)}`}
+                  onSubmit={(e) => void saveEdit(e, g, editing.form)}
+                >
+                  <div className="row">
+                    <label>
+                      Ime
+                      <input
+                        value={editing.form.firstName}
+                        autoComplete="off"
+                        required
+                        autoFocus
+                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, firstName: e.target.value } })}
+                      />
+                    </label>
+                    <label>
+                      Prezime
+                      <input
+                        value={editing.form.lastName}
+                        autoComplete="off"
+                        required
+                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, lastName: e.target.value } })}
+                      />
+                    </label>
+                  </div>
+                  <div className="row">
+                    <label>
+                      E-adresa
+                      <input
+                        type="email"
+                        value={editing.form.email}
+                        autoComplete="off"
+                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, email: e.target.value } })}
+                      />
+                    </label>
+                    <label>
+                      Telefon
+                      <input
+                        type="tel"
+                        value={editing.form.phone}
+                        autoComplete="off"
+                        onChange={(e) => setEditing({ id: g.id, form: { ...editing.form, phone: e.target.value } })}
+                      />
+                    </label>
+                  </div>
+                  <p className="muted">Izmena važi za ovog gosta na svim rezervacijama.</p>
+                  <div className="stay-actions">
+                    <button type="submit" disabled={off}>
+                      Sačuvaj
+                    </button>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => closeEdit(g.id)}>
+                      Odustani
+                    </button>
+                  </div>
+                </form>
+              )}
             </li>
           ))}
         </ul>
@@ -154,7 +293,7 @@ export function StayGuests({ stay, readOnly }: { stay: ReservationStay; readOnly
 
       {editable && !adding && (
         <div className="stay-actions">
-          <button type="button" ref={addRef} className="secondary" disabled={off || full} onClick={() => setAdding(true)}>
+          <button type="button" ref={addRef} className="secondary" disabled={off || full} onClick={() => { setEditing(null); setAdding(true); }}>
             Dodaj gosta
           </button>
           {full && <span className="muted">Boravak je pun: nema mesta za još jednog gosta.</span>}
