@@ -16,7 +16,7 @@ import { useRole } from '@/lib/use-role';
 const LENGTHS = [14, 31] as const;
 
 export default function CalendarPage() {
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   // A revoked installation locks changes even while the licence is still VALID (licence.guard.ts: licence_revoked).
   const readOnly = mode !== 'full' || lock !== null;
   const role = useRole();
@@ -110,7 +110,7 @@ export default function CalendarPage() {
         <button
           type="button"
           disabled={readOnly}
-          title={readOnly ? `${licenceBlockedBy(mode, lock)}: nova rezervacija nije moguća.` : undefined}
+          title={readOnly ? `${licenceBlockedBy(mode, lock, hardLock)}: nova rezervacija nije moguća.` : undefined}
           onClick={() => navigation.go('/rezervacije/nova')}
         >
           Nova rezervacija

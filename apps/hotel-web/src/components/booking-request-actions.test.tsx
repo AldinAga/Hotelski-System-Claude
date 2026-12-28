@@ -34,6 +34,8 @@ describe('BookingRequestActions', () => {
   });
 
   it('the plan starts on the online plan only while it is active, else on the first active plan', () => {
+    // The component reads GET /licence on mount; unanswered here, it stays on the full licence.
+    mockFetch({});
     const plans = [
       ...PLANS,
       { id: '44444444-4444-4444-8444-444444444444', code: 'WEB', name: { sr: 'Online' }, active: true },
@@ -54,5 +56,27 @@ describe('BookingRequestActions', () => {
     // One option: it is the choice already.
     await userEvent.click(screen.getByRole('button', { name: 'Potvrdi' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Soba više nije slobodna');
+  });
+
+  // confirm, offer-alternative and decline are request.decide (class B): refused after expiry and under a suspension or a
+  // revocation, while the queue (request.view) stays readable after expiry and is the only place these forms appear.
+  // Mutation: drop readOnly from the buttons and decide() -> every case fails; readOnly from the mode alone -> revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla'],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana'],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana'],
+  ])('%s: Potvrdi, Pošalji predlog and Odbij zahtev are off, and the card says why', async (_name, state, subscriptionStatus, why) => {
+    const calls = mockFetch({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.booking_engine'], limits: {}, state, subscriptionStatus } },
+    });
+    render(<BookingRequestActions requestId={ID} guaranteeOptions={['pay_at_hotel']} ratePlans={PLANS} onDone={vi.fn()} />);
+    expect(await screen.findByText(`${why}: zahtev ne može da se potvrdi, odbije ni da se ponudi drugo.`)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Predlog gostu'), 'Drugi datumi');
+    await userEvent.type(screen.getByLabelText('Razlog (gost ga dobija mejlom)'), 'Popunjeno');
+    for (const name of ['Potvrdi', 'Pošalji predlog', 'Odbij zahtev']) {
+      expect(screen.getByRole('button', { name, hidden: true }), name).toBeDisabled();
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Potvrdi' }));
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
   });
 });

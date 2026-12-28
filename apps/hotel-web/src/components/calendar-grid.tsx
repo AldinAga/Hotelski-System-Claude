@@ -56,7 +56,9 @@ export interface ConvertResult {
 }
 
 const WEEKDAYS = ['ned', 'pon', 'uto', 'sre', 'čet', 'pet', 'sub'];
-const LABEL_COLUMN = 'minmax(96px, 140px)';
+/** The phone narrows the sticky label and widens the day cells to a touch target through these (globals.css, .cal). */
+const LABEL_COLUMN = 'minmax(96px, var(--cal-label-max, 140px))';
+const DAY_COLUMN = 'minmax(var(--cal-day-min, 36px), 1fr)';
 
 interface Span {
   /** Grid column of the first night (column 1 holds the row label). */
@@ -104,7 +106,7 @@ export function CalendarGrid({ view, readOnly, onPickCell, onAssign, onMove, can
   const dragging = useRef<DragPayload | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [converting, setConverting] = useState<{ unitName: string; events: IcalBlockEvent[] } | null>(null);
-  const columns: CSSProperties = { gridTemplateColumns: `${LABEL_COLUMN} repeat(${days.length}, minmax(36px, 1fr))` };
+  const columns: CSSProperties = { gridTemplateColumns: `${LABEL_COLUMN} repeat(${days.length}, ${DAY_COLUMN})` };
 
   const accepts = (unitTypeId: string | null, unitId: string) =>
     !readOnly &&

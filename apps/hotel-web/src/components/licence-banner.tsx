@@ -157,6 +157,20 @@ export function LicenceBanner() {
   }, [justHidden]);
 
   if (!licence) return null;
+  const trial = trialText(licence, new Date());
+  // The trial mark sits above the state banner (which stays as it was) on every screen of the shell.
+  return (
+    <>
+      {trial && (
+        <div role="status" className="banner grace">
+          {trial}
+        </div>
+      )}
+      {stateBanner(licence)}
+    </>
+  );
+
+  function stateBanner(licence: LicenceSnapshot) {
   // Revoked installation: the signed licence may still be valid, so this comes before its state.
   if (isRevoked(licence)) {
     return (
@@ -235,6 +249,36 @@ export function LicenceBanner() {
           {MESSAGES.not_activated}
         </div>
       );
+    default:
+      return null;
+  }
+  }
+}
+
+/** "danas", "sutra" or "za 12 dana": the day in the property's zone decides today, else whole days rounded up. */
+function whenText(until: string | undefined, n: number, now: Date): string {
+  if (until && dayInZone(new Date(until)) === dayInZone(now)) return 'danas';
+  return n <= 1 ? 'sutra' : `za ${days(n)}`;
+}
+
+const daysUntil = (until: string, now: Date) => Math.ceil((Date.parse(until) - now.getTime()) / 86_400_000);
+
+/**
+ * The visible mark of a trial subscription (subscriptionStatus 'trial'), else null. Paid, suspended, cancelled and
+ * revoked licences get none: the state banner already speaks for them.
+ */
+export function trialText(licence: LicenceSnapshot, now: Date): string | null {
+  if (licence.subscriptionStatus !== 'trial') return null;
+  switch (licence.state) {
+    case 'VALID':
+      // daysLeft comes from hotel-api (VALID only); validUntil only decides "danas".
+      return licence.daysLeft === undefined ? null : `Probna verzija, ističe ${whenText(licence.validUntil, licence.daysLeft, now)}.`;
+    case 'GRACE':
+      return licence.graceUntil
+        ? `Probna verzija je istekla, odlaganje ističe ${whenText(licence.graceUntil, daysUntil(licence.graceUntil, now), now)}.`
+        : 'Probna verzija je istekla.';
+    case 'EXPIRED':
+      return 'Probna verzija je istekla.';
     default:
       return null;
   }

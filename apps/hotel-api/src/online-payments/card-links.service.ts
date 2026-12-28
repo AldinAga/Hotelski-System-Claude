@@ -11,6 +11,7 @@ import { asBody, isUniqueViolation, isUuid, validationFailed } from '../common/i
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
 import { constraintOf, FolioService, keyReused, MAX_AMOUNT_MINOR, minorFrom, type Written } from '../folio/folio.service';
+import { TrainingModeService } from '../folio/training-mode.service';
 import { HubInboundRegistry } from '../hub-link/hub-inbound.registry';
 import { HubOutbox } from '../hub-link/hub-outbox.service';
 import { OutboxService } from '../mail/outbox.service';
@@ -106,6 +107,7 @@ export class CardLinksService implements OnModuleInit {
     private readonly hub: HubOutbox,
     private readonly registry: HubInboundRegistry,
     private readonly days: BusinessDayService,
+    private readonly training: TrainingModeService,
   ) {}
 
   onModuleInit(): void {
@@ -197,6 +199,13 @@ export class CardLinksService implements OnModuleInit {
 
     if (r.status !== 'requested' && r.status !== 'confirmed') {
       throw new DomainError('reservation_not_active', 'Za otkazanu rezervaciju ili no-show ne šaljemo link za plaćanje.', 409);
+    }
+    // A card link is real money: never during training (proforma-and-test-mode.md). Switching training on while a
+    // link is pending is refused on the other side (TrainingModeService.update).
+    // FOR SHARE: a concurrent switch-on (which holds this row FOR UPDATE) waits for the link, then sees it pending.
+    await tx.execute(sql`SELECT 1 FROM property_settings WHERE property_id = ${propertyId} FOR SHARE`);
+    if ((await this.training.statusIn(tx, propertyId)).trainingMode) {
+      throw new DomainError('card_link_in_training', 'Dok je test režim (obuka) uključen, link za plaćanje karticom se ne šalje.', 409);
     }
     const { rows: stays } = await tx.execute<{ id: string }>(sql`
       SELECT id FROM stay WHERE property_id = ${propertyId} AND reservation_id = ${reservationId} ORDER BY arrival, id`);

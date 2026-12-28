@@ -12,6 +12,7 @@ const ALLOWED_IN_SAFE_MODE = new Set([
   'GET /stays/:id/folio',
   'POST /stays/:id/folio/payments',
   'POST /stays/:id/folio/refunds',
+  'POST /folio-lines/:id/reverse', // folio.line.reverse: a training line only; a real one answers safe_mode_blocked from the service
   'POST /stays/:id/folio/documents',
   'GET /stays/:id/folio/documents',
   'GET /folio-documents/:id',
@@ -23,6 +24,7 @@ const ALLOWED_IN_SAFE_MODE = new Set([
   'GET /business-days/:day',
   'GET /reports/daily', // business_day.view, the same content as GET /business-days
   'GET /settings/business',
+  'GET /settings/training-mode', // settings.view (0043)
   'GET /legal-profile',
   'GET /reservations/:id/messages',
 ]);

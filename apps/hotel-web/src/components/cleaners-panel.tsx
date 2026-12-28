@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { formatDate } from '@/lib/format';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { messageFor } from '@/lib/messages';
 import type { Cleaner } from '@/lib/types';
-import { useReadOnly } from '@/lib/use-read-only';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 import { TextField } from './form-fields';
 import { Modal } from './modal';
@@ -162,7 +163,11 @@ function ConfirmDialog({
  */
 export function CleanersPanel() {
   const role = useRole();
-  const readOnly = useReadOnly();
+  const { mode, lock, hardLock } = useLicenceAccess();
+  // A new cleaner is class B. Rotating or deactivating a link (cleaner.link.revoke) stays allowed after expiry, so the owner
+  // can cut off a link that still reads the tasks; a lock refuses it.
+  const readOnly = mode !== 'full' || lock !== null;
+  const linkOff = mode === 'none' || lock !== null;
   const [cleaners, setCleaners] = useState<Cleaner[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -195,6 +200,13 @@ export function CleanersPanel() {
         </button>
       </div>
       <p className="help">Čistač otvara svoj link na telefonu, bez prijave, i vidi samo zadatke koji su mu dodeljeni.</p>
+      {readOnly && (
+        <p className="muted">
+          {linkOff
+            ? `${licenceBlockedBy(mode, lock, hardLock)}: čistači i njihovi linkovi ne mogu da se menjaju.`
+            : `${licenceBlockedBy(mode, lock, hardLock)}: novi čistač ne može da se doda; postojeći link može da se zameni ili ugasi.`}
+        </p>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -217,10 +229,10 @@ export function CleanersPanel() {
               </div>
               {c.active && (
                 <div className="row">
-                  <button type="button" className="secondary" disabled={readOnly} onClick={() => setDialog({ kind: 'rotate', cleaner: c })}>
+                  <button type="button" className="secondary" disabled={linkOff} onClick={() => setDialog({ kind: 'rotate', cleaner: c })}>
                     {`Novi link: ${c.name}`}
                   </button>
-                  <button type="button" className="danger" disabled={readOnly} onClick={() => setDialog({ kind: 'deactivate', cleaner: c })}>
+                  <button type="button" className="danger" disabled={linkOff} onClick={() => setDialog({ kind: 'deactivate', cleaner: c })}>
                     {`Deaktiviraj: ${c.name}`}
                   </button>
                 </div>

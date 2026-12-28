@@ -343,6 +343,34 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
       constraint: 'unit_registration_party_check',
     });
   });
+
+  // Mutation: give tourist_tax_mode another default, drop 'optional' from the new CHECK, or rename the CHECK, and this fails.
+  it('0040: the existing settings row has no tourist tax and shows it as a line; the legal row keeps its mode and accepts optional', async () => {
+    const { rows: settings } = await pool.query(
+      `SELECT tourist_tax_mode, tourist_tax_amount_minor, tourist_tax_on_receipt FROM property_settings WHERE property_id = $1`,
+      [seed.propertyId],
+    );
+    expect(settings).toEqual([{ tourist_tax_mode: 'none', tourist_tax_amount_minor: null, tourist_tax_on_receipt: 'line' }]);
+    const { rows: legal } = await pool.query(`SELECT fiscal_compliance_mode FROM legal_profile WHERE property_id = $1`, [seed.propertyId]);
+    expect(legal).toEqual([{ fiscal_compliance_mode: 'required' }]);
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      expect((await client.query(`UPDATE legal_profile SET fiscal_compliance_mode = 'optional'`)).rowCount).toBe(1);
+      await client.query('SAVEPOINT s');
+      await expect(client.query(`UPDATE legal_profile SET fiscal_compliance_mode = 'sometimes'`)).rejects.toMatchObject({
+        constraint: 'legal_profile_fiscal_compliance_mode_check',
+      });
+      await client.query('ROLLBACK TO SAVEPOINT s');
+      await expect(client.query(`UPDATE property_settings SET tourist_tax_mode = 'flat_per_stay'`)).rejects.toMatchObject({
+        constraint: 'property_settings_tourist_tax_amount_set',
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
 });
 
 // Wave 1 opens writes to automation keys, so 0038 revokes the write keys made before it. A database at 0037 with keys

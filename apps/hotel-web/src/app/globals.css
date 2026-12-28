@@ -13,7 +13,71 @@
   --ok-bg: #e7f5ec;
   --selected: #dbe8fb;
   --closed: #eceef1;
+  --ok: #17573a;
+  --focus-ring: 0 0 0 3px rgba(31, 95, 191, 0.35);
+  /* Form controls: the same grey as --line in light; dark needs 3:1 against the field (WCAG 1.4.11). */
+  --field-border: #d9dee5;
+  --in-house: #157347;
+  --on-danger: #ffffff;
+  --conflict-ring: #b42318;
+  --channel-bg: #f1e9fb;
+  --channel-text: #4d2380;
+  --channel-line: #7b4bb8;
+  --channel-hover: #e4d5f7;
+  /* A dialog's edge: none in light (the shadow lifts it); a shadow does not lift a dark card off a dark page. */
+  --modal-edge: transparent;
+  /* A unit the guest has left: dark text on a lighter fill needs less fading to stay at 4.5:1. */
+  --moved-out-opacity: 0.6;
+  /* The document is paper: light on screen in both themes, exactly as it prints. */
+  --doc-paper: #ffffff;
+  --doc-ink: #111111;
+  --doc-ink-soft: #444444;
+  --doc-label: #555555;
+  --doc-note-bg: #f1f1f1;
+  --doc-rule: #cccccc;
   color-scheme: light;
+}
+
+/*
+ * Dark theme: follows the device (no switch of its own). Screen only, so a page printed from a
+ * dark device keeps the light tokens above (documents, reports, folio). Tokens only: a rule here
+ * would lose to the same selector further down.
+ *
+ * WCAG ratios, worst case per kind: body text 13.4:1, muted text 6.1:1 (on --closed), links and
+ * secondary buttons 7.4:1, primary button 8.3:1, danger 7.6:1, warn 8.7:1, ok 8.5:1, channel bar
+ * 7.7:1, moved-out bar text 5.2:1 (composited at the opacity below), focus ring 7.4:1, field
+ * border 3.7:1, conflict ring 6.4:1. Changing a colour here means recomputing those numbers.
+ */
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161c;
+    --surface: #1b2129;
+    --text: #e6eaf0;
+    --muted: #a3adbb;
+    --line: #3d4756;
+    --accent: #7fb0ff;
+    --accent-text: #0b1526;
+    --danger: #ff9b91;
+    --danger-bg: #3d1a17;
+    --warn: #f2c063;
+    --warn-bg: #33270c;
+    --ok-bg: #14301f;
+    --selected: #213a5e;
+    --closed: #262d37;
+    --ok: #7ddba6;
+    --focus-ring: 0 0 0 3px rgba(127, 176, 255, 0.45);
+    --field-border: #6f7a8a;
+    --in-house: #6fd09a;
+    --on-danger: #1f0a08;
+    --conflict-ring: #5a0b06;
+    --channel-bg: #2c2140;
+    --channel-text: #d9c2f7;
+    --channel-line: #a986e3;
+    --channel-hover: #3b2c56;
+    --modal-edge: var(--line);
+    --moved-out-opacity: 0.75;
+    color-scheme: dark;
+  }
 }
 
 *,
@@ -31,6 +95,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* A long e-mail, link or key breaks instead of pushing the page sideways at 375 px. */
+  overflow-wrap: break-word;
 }
 
 main {
@@ -75,6 +141,8 @@ a {
 form.stack,
 .stack {
   display: grid;
+  /* minmax(0, 1fr), not the implicit auto: a wide child (iframe, table) scrolls in its box instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -102,11 +170,13 @@ textarea {
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-border);
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
   font: inherit;
+  /* A label is 0.9rem and the control inherits it; under 16px iOS zooms the page on focus. */
+  font-size: 1rem;
   font-weight: 400;
 }
 
@@ -224,6 +294,7 @@ button:disabled {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -269,6 +340,7 @@ button:disabled {
   width: 220px;
   max-width: 100%;
   height: auto;
+  /* Always white, in both themes: a scanner needs dark modules on a light quiet zone, never inverted. */
   background: #fff;
   padding: 8px;
   border: 1px solid var(--line);
@@ -419,7 +491,7 @@ main.wide {
 }
 
 .bar.stay.status-in_house {
-  background: #157347;
+  background: var(--in-house);
 }
 
 .bar.stay.unassigned {
@@ -437,9 +509,9 @@ main.wide {
 
 /* Nights taken on a channel (iCal): their own colour, and a button when it can be converted. */
 .bar.block.channel {
-  background: #f1e9fb;
-  color: #4d2380;
-  border: 1px solid #7b4bb8;
+  background: var(--channel-bg);
+  color: var(--channel-text);
+  border: 1px solid var(--channel-line);
   font-weight: 600;
 }
 
@@ -452,7 +524,7 @@ button.bar {
 }
 
 button.bar.block.channel:hover:not(:disabled) {
-  background: #e4d5f7;
+  background: var(--channel-hover);
 }
 
 button.bar:focus-visible {
@@ -462,7 +534,7 @@ button.bar:focus-visible {
 
 /* A stay with an open iCal conflict: an inner ring and a mark, never the colour alone (outline stays for focus). */
 .bar.stay.ical-conflict {
-  box-shadow: inset 0 0 0 3px var(--danger);
+  box-shadow: inset 0 0 0 3px var(--conflict-ring);
 }
 
 .ical-flag {
@@ -474,7 +546,7 @@ button.bar:focus-visible {
   margin-right: 4px;
   border-radius: 50%;
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
   font-weight: 700;
 }
 
@@ -488,7 +560,7 @@ button.bar:focus-visible {
 
 /* A unit the guest has left: the nights already slept there, quieter than the current bar. */
 .bar.stay.moved-out {
-  opacity: 0.6;
+  opacity: var(--moved-out-opacity);
   border-style: dashed;
 }
 
@@ -545,8 +617,8 @@ table.nights td.num {
  * gets its own palette (apricot, sea, dusk) and copper accent.
  *
  * Everything below is scoped to .portal, and the tokens use their own --p-*
- * names, so the signed-in app (calendar, settings) keeps its look. The app
- * itself has no dark theme; only the portal follows prefers-color-scheme.
+ * names, so the signed-in app (calendar, settings) keeps its look. Both the
+ * portal and the app follow prefers-color-scheme, each with its own tokens.
  *
  * Contrast was computed against the worst backdrop behind the card (page
  * background with every blob and every pair of blobs, then the glass tint):
@@ -1010,9 +1082,9 @@ html:has(.portal) body {
 }
 
 /*
- * Signed-in app: light only, so the button takes the app tokens and drops the
- * portal glass (whose --p-* tokens turn dark with a dark OS theme). It must
- * override every --p-* property of .back-to-top above.
+ * Signed-in app: the button takes the app tokens (light or dark with the
+ * device) and drops the portal glass. It must override every --p-* property
+ * of .back-to-top above.
  */
 .back-to-top--app {
   border: 1px solid var(--line);
@@ -1160,15 +1232,9 @@ html:has(.portal) body {
 /* ------------------------------------------------------------------------
  * Folio, payments and documents (/folio/[stayId], /dokumenti/[id]).
  *
- * Uses the app tokens only. The signed-in app has no dark theme (see the
- * back-to-top note above): :root pins color-scheme: light, so these pages
- * stay light, and legible, on a dark OS.
+ * Uses the app tokens only, so these pages follow the device theme; the
+ * document itself stays paper (--doc-* tokens) and prints light.
  * ---------------------------------------------------------------------- */
-:root {
-  --ok: #17573a;
-  --focus-ring: 0 0 0 3px rgba(31, 95, 191, 0.35);
-}
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -1237,7 +1303,8 @@ html:has(.portal) body {
 
 .folio-totals {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  /* 200 px holds "1.234.567,00 RSD" at 1.3rem; on a 375 px phone that is one total per row. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 12px;
   margin: 0 0 16px;
 }
@@ -1457,7 +1524,7 @@ body.modal-open {
   padding: 20px;
   border-radius: 14px;
   background: var(--surface);
-  box-shadow: 0 24px 60px -20px rgba(20, 27, 38, 0.55);
+  box-shadow: 0 0 0 1px var(--modal-edge), 0 24px 60px -20px rgba(20, 27, 38, 0.55);
   animation: modal-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
@@ -1571,8 +1638,8 @@ body.modal-open {
   padding: 32px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #ffffff;
-  color: #111111;
+  background: var(--doc-paper);
+  color: var(--doc-ink);
   box-shadow: 0 10px 34px -20px rgba(28, 36, 48, 0.4);
   font-variant-numeric: tabular-nums;
 }
@@ -1589,14 +1656,20 @@ body.modal-open {
 .doc-notice {
   margin: 0 0 8px;
   padding: 8px 12px;
-  border: 2px solid #111111;
+  border: 2px solid var(--doc-ink);
   font-size: 1.05rem;
   font-weight: 700;
   text-align: center;
 }
 
+/* Training mode: dashed, so it reads apart from the notice also on a black-and-white thermal print. */
+.doc-training {
+  border-style: dashed;
+  letter-spacing: 0.04em;
+}
+
 .doc-dates {
-  color: #444444;
+  color: var(--doc-ink-soft);
   font-size: 0.9rem;
 }
 
@@ -1611,14 +1684,14 @@ body.modal-open {
 .doc-label {
   display: inline-block;
   min-width: 6.5em;
-  color: #555555;
+  color: var(--doc-label);
 }
 
 .doc-expected-note {
   margin: 12px 0;
   padding: 8px 12px;
-  border-left: 4px solid #111111;
-  background: #f1f1f1;
+  border-left: 4px solid var(--doc-ink);
+  background: var(--doc-note-bg);
   font-size: 0.9rem;
 }
 
@@ -1639,14 +1712,14 @@ body.modal-open {
 
 .doc-table th {
   padding: 6px 0;
-  border-bottom: 2px solid #111111;
+  border-bottom: 2px solid var(--doc-ink);
   font-size: 0.8rem;
   text-align: left;
 }
 
 .doc-table td {
   padding: 6px 0;
-  border-bottom: 1px solid #cccccc;
+  border-bottom: 1px solid var(--doc-rule);
   vertical-align: top;
 }
 
@@ -1682,7 +1755,7 @@ body.modal-open {
 
 .doc-totals .doc-due {
   padding-top: 6px;
-  border-top: 2px solid #111111;
+  border-top: 2px solid var(--doc-ink);
   font-size: 1.15rem;
   font-weight: 700;
 }
@@ -1778,7 +1851,7 @@ body.modal-open {
 
 /* ------------------------------------------------------------------------
  * Business day, business settings and legal profile (Task 12).
- * Only the app's own tokens: the signed-in app has no dark theme of its own.
+ * Only the app's own tokens, so light and dark follow the device.
  * ---------------------------------------------------------------------- */
 .visually-hidden {
   position: absolute;
@@ -1938,6 +2011,8 @@ body.modal-open {
   display: grid;
   place-items: center;
   padding: 16px;
+  /* Like .modal: a short phone screen scrolls the dialog instead of cutting off its buttons. */
+  overflow: auto;
   background: rgba(28, 36, 48, 0.55);
   animation: dialog-fade 160ms ease-out both;
 }
@@ -1945,6 +2020,8 @@ body.modal-open {
 .dialog {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
   margin: 0;
   box-shadow: 0 24px 48px -16px rgba(28, 36, 48, 0.45);
   animation: dialog-rise 200ms cubic-bezier(0.23, 1, 0.32, 1) both;
@@ -2256,6 +2333,16 @@ p.is-late {
   display: flex;
   gap: 8px;
   align-items: center;
+  min-height: 44px;
+}
+
+/* Like .radio: the control keeps its own size instead of the 100% width every input gets. */
+.choice input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  margin: 0;
 }
 
 /* Reports (/izvestaji): wide tables scroll sideways inside their own box, so the page itself never does (375 px). */
@@ -2350,4 +2437,88 @@ table.report-table {
 .board-row a:focus-visible {
   outline: 3px solid currentColor;
   outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------------
+ * 375 px phone: no sideways page scroll, nothing cut off, 44 px touch targets.
+ * Static review 2026-12-28; the visual layout is confirmed on staging screenshots.
+ * ---------------------------------------------------------------------- */
+
+/* Flex children may shrink below a long name or e-mail, so it wraps (body overflow-wrap) instead of overflowing. */
+.list .head > *,
+.board-row > * {
+  min-width: 0;
+}
+
+/* Amounts at 1.3-1.5rem break rather than spill out of their tile. */
+.folio-total dd,
+.report-figures dd {
+  overflow-wrap: anywhere;
+}
+
+/* Price grid: seven ~41 px cells on a phone; a six-digit price or "zatvoreno" wraps inside its day, never over the next. */
+.grid button.day {
+  min-width: 0;
+}
+
+.grid button.day > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* The document's radio choices are labels: the whole row is the touch target. */
+.doc-format-option {
+  min-height: 44px;
+}
+
+/* screen: an 80 mm roll prints narrower than 599 px and must not get the extra bottom padding. */
+@media screen and (max-width: 599px) {
+  /* Room under the last button for the fixed back-to-top (48 px + 16 px margin). */
+  main {
+    padding-bottom: 80px;
+  }
+
+  /* Menu entries: 44 px tall targets; the rows themselves are the gap. */
+  .topnav {
+    gap: 0 16px;
+  }
+
+  .topnav > a,
+  .topnav > .nav-disabled {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .chip-remove {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* The reservation link is the tap target of a board row (arrivals, departures, search). */
+  .board-row a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  /* Calendar: a narrower sticky unit name (it ellipsizes), wider day cells, 44 px rows. */
+  .cal {
+    --cal-label-max: 104px;
+    --cal-day-min: 44px;
+  }
+
+  .cal-row,
+  .cal-cell,
+  .bar,
+  button.bar {
+    min-height: 44px;
+  }
+}
+
+/* The document card: 32 px padding leaves ~279 px for the lines on a phone; print keeps its own rules. */
+@media screen and (max-width: 480px) {
+  .doc:not(.doc--thermal) {
+    padding: 16px;
+  }
 }

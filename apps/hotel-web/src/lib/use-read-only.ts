@@ -9,7 +9,8 @@ import { api } from './api';
  * - full: VALID and GRACE, everything;
  * - safe: EXPIRED (safe mode), only the actions in SAFE_MODE_ALLOWED
  *   (hotel-api licensing/safe-mode.ts): viewing, check-out, payment, documents, closing the day;
- * - none: INVALID and NOT_ACTIVATED, the API refuses every change.
+ * - none: INVALID and NOT_ACTIVATED, and EXPIRED with expiry_mode hard_lock (also suspended or revoked): the API refuses
+ *   every change, check-out, payment, documents and the close included (expired_hard_lock).
  */
 export type LicenceMode = 'full' | 'safe' | 'none';
 
@@ -22,11 +23,22 @@ export type LicenceLock = 'suspended' | 'revoked' | null;
 export interface LicenceAccess {
   mode: LicenceMode;
   lock: LicenceLock;
+  /** EXPIRED with expiry_mode hard_lock: mode is none, and the reason says the system is locked (licenceBlockedBy). */
+  hardLock: boolean;
 }
 
-function modeOf(state: LicenceSnapshot['state']): LicenceMode {
-  if (state === 'EXPIRED') return 'safe';
-  if (state === 'INVALID' || state === 'NOT_ACTIVATED') return 'none';
+/**
+ * Only an explicit hard_lock: a snapshot without expiryMode stays safe mode, as the screens have always read it. A revoked
+ * licence that is still VALID is not a hard lock (the four in-house actions go through the resolver, which allows them).
+ */
+function isHardLock(l: LicenceSnapshot): boolean {
+  return l.state === 'EXPIRED' && l.expiryMode === 'hard_lock';
+}
+
+function modeOf(l: LicenceSnapshot): LicenceMode {
+  if (isHardLock(l)) return 'none';
+  if (l.state === 'EXPIRED') return 'safe';
+  if (l.state === 'INVALID' || l.state === 'NOT_ACTIVATED') return 'none';
   return 'full';
 }
 
@@ -41,12 +53,12 @@ function lockOf(l: LicenceSnapshot): LicenceLock {
  * the controls stay on and the API still refuses what it must.
  */
 export function useLicenceAccess(): LicenceAccess {
-  const [access, setAccess] = useState<LicenceAccess>({ mode: 'full', lock: null });
+  const [access, setAccess] = useState<LicenceAccess>({ mode: 'full', lock: null, hardLock: false });
   useEffect(() => {
     let live = true;
     api<LicenceSnapshot>('/licence')
       .then((l) => {
-        if (live) setAccess({ mode: modeOf(l.state), lock: lockOf(l) });
+        if (live) setAccess({ mode: modeOf(l), lock: lockOf(l), hardLock: isHardLock(l) });
       })
       .catch(() => undefined);
     return () => {

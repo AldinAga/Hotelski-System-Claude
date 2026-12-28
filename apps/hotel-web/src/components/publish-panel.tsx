@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, send } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { useIdempotencyKey } from '@/lib/idempotency';
+import { licenceBlockedBy } from '@/lib/licence-texts';
 import { publishMessage, type SiteVersions } from '@/lib/publish-messages';
+import { useLicenceAccess } from '@/lib/use-read-only';
 import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 
 /**
@@ -15,6 +17,9 @@ import { SETTINGS_ROLES, useRole } from '@/lib/use-role';
 export function PublishPanel() {
   const role = useRole();
   const canPublish = role !== null && SETTINGS_ROLES.has(role);
+  // Publish and rollback are class B; the history stays readable after expiry (site.view).
+  const licence = useLicenceAccess();
+  const readOnly = licence.mode !== 'full' || licence.lock !== null;
   const publishKey = useIdempotencyKey();
   const [data, setData] = useState<SiteVersions | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +39,7 @@ export function PublishPanel() {
   }, [load]);
 
   async function run(action: () => Promise<string>) {
-    if (busy) return;
+    if (busy || readOnly) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -79,9 +84,10 @@ export function PublishPanel() {
         </p>
       )}
       {role !== null && !canPublish && <p className="muted">Sajt objavljuju i vraćaju vlasnik i menadžer.</p>}
+      {canPublish && readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: objava i vraćanje verzije nisu mogući.`}</p>}
       {canPublish && (
         <div className="row">
-          <button type="button" onClick={() => void publish()} disabled={busy}>
+          <button type="button" onClick={() => void publish()} disabled={busy || readOnly}>
             {busy ? 'Objavljivanje…' : 'Objavi'}
           </button>
         </div>
@@ -100,7 +106,7 @@ export function PublishPanel() {
                 <span className="badge">Trenutno na sajtu</span>
               ) : (
                 canPublish && (
-                  <button type="button" className="secondary" onClick={() => rollback(v.version)} disabled={busy} aria-label={`Vrati ovu verziju (${v.version})`}>
+                  <button type="button" className="secondary" onClick={() => rollback(v.version)} disabled={busy || readOnly} aria-label={`Vrati ovu verziju (${v.version})`}>
                     Vrati ovu verziju
                   </button>
                 )

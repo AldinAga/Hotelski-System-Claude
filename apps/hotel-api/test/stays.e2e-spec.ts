@@ -265,7 +265,7 @@ describe('check-in and check-out (e2e)', () => {
     const posted = await fd.ta.testDb.db.transaction(async (tx) => {
       const businessDate = await days.lockOpen(tx, pid, 'share');
       const f = await folio.ensureFolio(tx, pid, s.stayId);
-      return folio.postNight(tx, pid, f.id, { id: s.stayId }, '2026-11-02', businessDate, 'night_audit');
+      return folio.postNight(tx, pid, f.id, { id: s.stayId }, '2026-11-02', businessDate, 'night_audit', false);
     });
     expect(posted).toBe(true);
     expect((await fd.get(`/stays/${s.stayId}/check-out-preview`)).body).toEqual({

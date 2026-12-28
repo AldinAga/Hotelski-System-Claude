@@ -79,6 +79,28 @@ describe('OnlineCheckinPanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Podešavanja → Hub');
   });
 
+  // POST portal-link and POST online-checkin/apply are class B. After expiry the view stays readable (portal.view); under a
+  // lock the API refuses it too, yet the send button is drawn anyway, so it must be off by itself.
+  // Mutation: drop readOnly from either button -> the case fails; drop the lock from readOnly -> suspended still passes
+  // (EXPIRED is safe mode) but revoked fails.
+  it.each([
+    ['expired (safe mode)', 'EXPIRED', undefined, 'Licenca je istekla', { body: RECEIVED }],
+    ['suspended', 'EXPIRED', 'suspended', 'Pretplata je suspendovana', apiError(403, 'licence_suspended')],
+    ['revoked but still VALID', 'VALID', 'revoked', 'Instalacija je opozvana', apiError(403, 'licence_revoked')],
+  ] as const)('%s: neither the link nor the copy can be sent, and the panel says why', async (_name, state, subscriptionStatus, why, view) => {
+    const calls = mockFetch({
+      'GET /api/licence': { body: { activated: true, modules: ['hotel.guest_portal'], limits: {}, state, subscriptionStatus } },
+      'GET /api/reservations/r1/online-checkin': view,
+    });
+    render(<OnlineCheckinPanel reservationId="r1" reservation={RES} />);
+    expect(await screen.findByText(`${why}: link za online prijavu ne može da se pošalje ni prijava da se prenese.`)).toBeInTheDocument();
+    const send = screen.getByRole('button', { name: /Pošalji (novi )?link za online prijavu/ });
+    expect(send).toBeDisabled();
+    if (state === 'EXPIRED' && !subscriptionStatus) expect(await screen.findByRole('button', { name: 'Označi kao preneto' })).toBeDisabled();
+    await userEvent.click(send);
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
   it('housekeeping (403 on these routes) sees nothing', async () => {
     mockFetch({
       ...licence(['hotel.guest_portal']),
