@@ -64,6 +64,8 @@ export interface AuditReport {
   /** The three amounts are absent for the receptionist: owner and manager only (hotel-api night-audit.controller.ts). */
   roomRevenueMinor?: number;
   chargesByKindMinor?: Record<string, number>;
+  /** Training charges by kind with their count (0045), apart from the totals; only on a day that had them, owner and manager only. */
+  trainingChargesByKind?: Record<string, { count: number; amountMinor: number }>;
   paymentsByMethodMinor?: Record<string, number>;
   /** Training turnover by method with its count, apart from the totals; only on a day that had it, owner and manager only. */
   trainingPaymentsByMethod?: Record<string, { count: number; amountMinor: number }>;

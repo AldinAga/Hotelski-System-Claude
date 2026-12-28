@@ -2,7 +2,8 @@
 
 Pravilo vlasnika od 28.12.2026, usklađeno sa ugovorom fiskala (chat 5, `@platform/fiscal-rs`), sa odgovorima vlasnika
 na PR #131 (P1 do P8). Hotel nema gateway: naplata je `POST /stays/:id/folio/payments`, dokumenti su
-`POST /stays/:id/folio/documents`. Migracije su `0043_training_mode.sql` i `0044_training_document_series.sql`.
+`POST /stays/:id/folio/documents`. Migracije su `0043_training_mode.sql`, `0044_training_document_series.sql` i
+`0045_training_folio_lines.sql`.
 
 ## Predračun (`P-`)
 
@@ -116,9 +117,55 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
   409 `card_link_in_training`, a uključivanje test režima dok postoji otvoren (`pending`, neistekao) link je takođe
   409 `card_link_in_training`. Link plaćen u bilo kom trenutku se knjiži kao prava uplata (`receipt_kind = NULL`,
   `payFromHub`) i trajno gasi test režim.
-- Podaci obuke ostaju u bazi, označeni (P7): plaćanja po `receipt_kind`, dokumenti po `trainingMode` i `T-` broju.
-  Zaduženja (stavke folija) iz obuke nemaju oznaku i ulaze u izveštaje kao i ranije.
+- Podaci obuke ostaju u bazi, označeni (P7): plaćanja po `receipt_kind`, dokumenti po `trainingMode` i `T-` broju,
+  zaduženja po `folio_line.training` (dole).
 - Ne gasi nijedno pravilo: storno, zatvaranje dana, licenca i fiskalni režim rade isto kao van test režima.
+
+### Probna zaduženja (`0045_training_folio_lines.sql`)
+
+`folio_line.training` (boolean, podrazumevano `false`; sve stavke pre `0045` su prave). Stavka nastala dok je test
+režim uključen je probna i nikad ne ulazi u pravi promet.
+
+- **Oznaka pri nastanku.** Ručno zaduženje (`POST /stays/:id/folio/charges`, i boravišna taksa), račun sa POS-a
+  (`/pos/charges`) i noćenje dobijaju `training` = test režim objekta u trenutku upisa (`TrainingModeService.statusIn`,
+  jednom po transakciji, ne po stavci). Oznaka nije deo heša ključa zahteva: ponovljen zahtev posle promene režima
+  vraća prvu stavku.
+- **Noćenja.** Zatvaranje dana knjiži noćenja (i prvu noć no-show-a) prema režimu **u trenutku zatvaranja**, odjava
+  prema režimu u trenutku odjave. Odluka: noć se knjiži tada, pa je tada i „nastala"; gost prijavljen pre uključivanja
+  test režima dobija probnu noć ako se dan zatvori u test režimu.
+- **Storno nasleđuje oznaku** stavke koju poništava (ručni storno i storno računa sa POS-a), bez obzira na trenutni
+  režim, isto kao storno plaćanja. Storno probne stavke posle gašenja test režima ostaje probni i ne umanjuje pravi
+  promet.
+- **Gašenje test režima ne menja stare stavke**: ostaju probne.
+- **Saldo folija** i dalje sabira sve stavke i sva plaćanja (odjava traži saldo 0). Povraćaj računa
+  pravu preplatu kao prave uplate minus prave stavke.
+- **Izveštaj zatvaranja dana**: `roomRevenueMinor` i `chargesByKindMinor` sadrže samo prave stavke. Probne stavke
+  dana (sa svojim stornima) su u polju `trainingChargesByKind`, blok „Probna zaduženja (obuka, ne ulaze u zbir)":
+  po vrsti broj redova i zbir, npr. `{ "accommodation": { "count": 1, "amountMinor": 1000000 } }`. Polje postoji samo
+  za dan koji ih je imao; vide ga vlasnik i menadžer. Isto vraćaju `GET /business-days/:day` i `GET /reports/daily`,
+  a CSV dnevnog izveštaja dobija kolone „Probno zaduženje <vrsta> broj" i „Probno zaduženje <vrsta> (obuka, ne ulazi
+  u zbir)". Ekran „Poslovni dan" prikazuje blok.
+- **Izveštaj prihoda** (`/reports/revenue`, ADR, RevPAR, po jedinicama) i iznos zadužene boravišne takse
+  (`/reports/tourist-tax`) ne sabiraju probne stavke. Probni blok imaju samo izveštaj dana i dnevni izveštaj.
+- **Folio** vraća `LineView.training`; ekran uz probnu stavku ispisuje „PROBNO - obuka, ne ulazi u promet".
+- **Mešovit folio.** Van test režima, dok folio ima probno zaduženje koje nije stornirano (`training = true`, bez
+  storna), odgovor je 409 `training_charges_open` za:
+  - pravu uplatu koja se knjiži sada (`POST /stays/:id/folio/payments`, svaki način, i `company_account`);
+  - odjavu (`POST /stays/:id/check-out`);
+  - pravi dokument (`N-`, `P-`, `F-`), pre nego što se potroši broj.
+
+  Ne odbija se: link za karticu koji je gost već platio (`payFromHub`, novac je već uzet), povraćaj, storno plaćanja i
+  storno stavke. U test režimu probna uplata i odjava prolaze. Recepcija stornira probne stavke (storno je probni) i,
+  ako je gost pravi, zaduži pravi iznos ručno; posle toga naplata i odjava rade.
+- **Dokumenti.** Dokument obuke (`T-`, test režim uključen) navodi sve stavke i sva plaćanja. Pravi dokument navodi
+  samo prave stavke i prava plaćanja: stornirana probna stavka i njen storno (zbir 0) se izostavljaju, a probna
+  uplata (i njen storno i povraćaj, koji nose njenu vrstu) se ne računa u `paidMinor`, pa ne umanjuje pravi dug.
+  Pravi dokument folija koji ima samo probne uplate i nijednu pravu stavku je 409 `document_empty`.
+
+Poznata ograničenja: ručno zaduženje nema vrstu `accommodation`, pa se prava noć umesto probne zadužuje kao usluga.
+Popunjenost, prodate noći (imenilac ADR-a i RevPAR-a) i noćenja za boravišnu taksu se računaju iz boravaka, ne iz
+stavki, pa probni boravci i dalje ulaze u njih. `chargedMinor` no-show-a u izveštaju dana je iznos noći i kad je
+probna. Izveštaji dana zatvoreni pre `0045` su sačuvani snimci i ne menjaju se.
 
 ## Izbor računa pri naplati
 

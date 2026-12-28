@@ -1,4 +1,8 @@
+import { FolioService } from '../src/folio/folio.service';
 import { startFrontDesk, type FrontDesk } from './front-desk';
+
+/** The id of a card link the hub reported paid (payFromHub takes the link id as its key). */
+const CARD_LINK = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 
 // Training mode and the pro forma (docs/contracts/proforma-and-test-mode.md, migration 0043).
 describe('training mode, receipt kinds and the pro forma (e2e)', () => {
@@ -150,9 +154,17 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     // Switching off changes only what is issued afterwards; the snapshot keeps its mark.
     expect((await setMode(false, fd.owner)).status).toBe(200);
     expect((await fd.get(`/folio-documents/${receipt.id}`)).body.content.trainingMode).toBe(true);
+    // A real document counts real money only, so it needs a real line here (the folio holds only a training payment).
+    const parking = { kind: 'service', description: 'Parking', amountMinor: 30_000, key: 'chg-docs-00001' };
+    expect((await fd.post(`/stays/${s.stayId}/folio/charges`, parking)).body.training).toBe(false);
     const real = (await issue(s.stayId, 'receipt', 'doc-train-0003')).body;
     expect(real.content).toMatchObject({ receiptKind: 'non_fiscal', trainingMode: false });
     expect(real.number).toBe('N-2026-000001');
+    // Mutation: drop the receiptKind filter on the payments in DocumentsService.contentOf -> the training 10.000 counts
+    // as paid (paidMinor 10.000, dueMinor 20.000) and this fails.
+    expect(real.content).toMatchObject({ payments: [], totalMinor: 30_000, paidMinor: 0, dueMinor: 30_000 });
+    // The training receipt issued before lists the training payment.
+    expect(receipt.content.payments).toEqual([expect.objectContaining({ amountMinor: 10_000 })]);
   });
 
   it('the receipt choice at a payment: training in training mode; outside it no device, no fiscal receipt (P8); non_fiscal per P1', async () => {
@@ -222,5 +234,160 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     // The data stays, marked.
     const folio = (await fd.get(`/stays/${s.stayId}/folio`)).body;
     expect(folio.payments.map((p: { receiptKind: string | null }) => p.receiptKind)).toEqual(['training', 'training', 'training', null]);
+  });
+
+  it('charges made in training mode are marked, kept out of the real turnover and reports, and shown apart (0045)', async () => {
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    const s = await inHouse(); // 2026-11-02 to 2026-11-04, 1.000.000 a night
+    const charge = (key: string, description: string, amountMinor: number) =>
+      fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description, amountMinor, key });
+    const reverse = (lineId: string, key: string) => fd.post(`/folio-lines/${lineId}/reverse`, { reason: 'obuka', key }, fd.manager);
+
+    // Mutation: insert the manual charge without the training column (false) in FolioService.charge -> this fails.
+    const trainingCharge = await charge('chg-train-0001', 'Parking (obuka)', 5_000);
+    expect([trainingCharge.status, trainingCharge.body.training]).toEqual([201, true]);
+    const trainingTax = await fd.post(`/stays/${s.stayId}/folio/charges`, {
+      kind: 'tourist_tax',
+      description: 'Boravišna taksa (obuka)',
+      amountMinor: 2_000,
+      key: 'chg-train-0002',
+    });
+    expect([trainingTax.status, trainingTax.body.training]).toEqual([201, true]);
+
+    // The night closed in training mode is a training night (decision: the mode at the close).
+    const first = await fd.post('/business-day/close', { day: '2026-11-02' }, fd.manager);
+    expect(first.status).toBe(200);
+    // Mutation: drop "l.training" from the grouping in NightAuditService.money (all lines real) -> 1.000.000 and 5.000 land
+    // in roomRevenueMinor and chargesByKindMinor and this fails.
+    expect(first.body.report.roomRevenueMinor).toBe(0);
+    expect(first.body.report.chargesByKindMinor).toEqual({});
+    // Mutation: pass false instead of the mode to postNight in NightAuditService.close -> the night is real and this fails.
+    const trainingBlock = {
+      accommodation: { count: 1, amountMinor: 1_000_000 },
+      service: { count: 1, amountMinor: 5_000 },
+      tourist_tax: { count: 1, amountMinor: 2_000 },
+    };
+    expect(first.body.report.trainingChargesByKind).toEqual(trainingBlock);
+
+    // Training mode off: a new charge is real, the old lines keep their mark.
+    await fd.travel(new Date('2026-11-03T08:00:00Z'));
+    expect((await setMode(false, fd.owner)).status).toBe(200);
+    const realCharge = await charge('chg-real-00001', 'Parking', 7_000);
+    expect([realCharge.status, realCharge.body.training]).toEqual([201, false]);
+    const lines = (await fd.get(`/stays/${s.stayId}/folio`)).body.lines as Array<{ id: string; kind: string; training: boolean }>;
+    expect(lines.map((l) => [l.kind, l.training])).toEqual([
+      ['service', true],
+      ['tourist_tax', true],
+      ['accommodation', true],
+      ['service', false],
+    ]);
+    const trainingNight = lines[2].id;
+
+    // A storno after the switch-off keeps the mark of the line it reverses.
+    // Mutation: insert the correction with false (or the current mode) in FolioService.reverseLine -> this fails, and the
+    // -5.000 lands in the real service total of the second close.
+    const storno = await reverse(trainingCharge.body.id, 'rev-train-0001');
+    expect([storno.status, storno.body.training]).toEqual([201, true]);
+
+    // A real document never lists a training charge: refused while one is not reversed, and no number is taken.
+    // Mutation: drop the training_charges_open check in DocumentsService.contentOf -> 201 and this fails.
+    const refused = await issue(s.stayId, 'receipt', 'doc-mixed-0001');
+    expect([refused.status, refused.body.code]).toEqual([409, 'training_charges_open']);
+    expect(await fd.sql('SELECT 1 FROM folio_document')).toEqual([]);
+    expect((await reverse(trainingNight, 'rev-train-0002')).body.training).toBe(true);
+    expect((await reverse(trainingTax.body.id, 'rev-train-0003')).body.training).toBe(true);
+
+    const second = await fd.post('/business-day/close', { day: '2026-11-03' }, fd.manager);
+    expect(second.status).toBe(200);
+    // Outside training mode the night and the charge are real, as before 0045.
+    expect(second.body.report).toMatchObject({ roomRevenueMinor: 1_000_000, chargesByKindMinor: { accommodation: 1_000_000, service: 7_000 } });
+    expect(second.body.report.trainingChargesByKind).toEqual({
+      accommodation: { count: 1, amountMinor: -1_000_000 },
+      service: { count: 1, amountMinor: -5_000 },
+      tourist_tax: { count: 1, amountMinor: -2_000 },
+    });
+    expect((await fd.get('/business-days/2026-11-02', fd.manager)).body.report.trainingChargesByKind).toEqual(trainingBlock);
+
+    // The reversed training pairs are left out of the real receipt; only the real lines are on it.
+    // Mutation: list every line in contentOf (drop the training filter) -> four more lines and this fails.
+    const receipt = await issue(s.stayId, 'receipt', 'doc-mixed-0002');
+    expect(receipt.status).toBe(201);
+    expect(receipt.body.number).toBe('N-2026-000001');
+    expect(receipt.body.content.lines.map((l: { description: string }) => l.description)).toEqual(['Parking', 'Smeštaj 3.11.2026']);
+    expect(receipt.body.content.totalMinor).toBe(1_007_000);
+
+    // Revenue per day: the training day has no revenue at all.
+    // Mutation: drop "AND NOT l.training" from revenueRowsSql -> 1.005.000 on 2026-11-02 and 2.000 on 2026-11-03, and this fails.
+    const revenue = (await fd.get('/reports/revenue?from=2026-11-02&to=2026-11-04', fd.manager)).body;
+    expect(revenue.periods.map((p: { period: string; total: { grossMinor: number } }) => [p.period, p.total.grossMinor])).toEqual([
+      ['2026-11-02', 0],
+      ['2026-11-03', 1_007_000],
+    ]);
+
+    // The tourist tax charged per day: none on the training day.
+    // Mutation: drop "AND NOT l.training" from otherChargesRows -> 2.000 on 2026-11-02 and -2.000 on 2026-11-03, and this fails.
+    const tax = (await fd.get('/reports/tourist-tax?from=2026-11-02&to=2026-11-04', fd.manager)).body;
+    expect(tax.periods.map((p: { chargedMinor: number }) => p.chargedMinor)).toEqual([0, 0]);
+
+    // The daily report and its CSV carry the training charges apart.
+    // Mutation: leave trainingChargesByKind out of ReportsService.daily -> this fails.
+    const daily = await fd.get('/reports/daily?from=2026-11-02&to=2026-11-04', fd.manager);
+    expect(daily.body[0].trainingChargesByKind).toEqual(trainingBlock);
+    expect(daily.body[0].chargesByKindMinor).toEqual({});
+    // Mutation: drop the training charge columns in dailyCsv -> this fails.
+    const csv = await fd.get('/reports/daily?from=2026-11-02&to=2026-11-04&format=csv', fd.manager);
+    expect(csv.text).toContain('Probno zaduženje accommodation (obuka, ne ulazi u zbir)');
+    expect(csv.text).toContain('Probno zaduženje service broj');
+    // The receptionist gets no amounts, the training block neither.
+    // Mutation: put trainingChargesByKind outside the includeAmounts gate in daily -> this fails.
+    expect((await fd.get('/reports/daily?from=2026-11-02&to=2026-11-04')).body[0].trainingChargesByKind).toBeUndefined();
+  });
+
+  it('outside training mode real cash and the check-out wait for the training charges to be reversed; a paid card link does not', async () => {
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    const s = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+    expect((await fd.post('/business-day/close', { day: '2026-11-02' }, fd.manager)).status).toBe(200); // a training night
+    await fd.travel(new Date('2026-11-03T08:00:00Z'));
+    expect((await setMode(false, fd.owner)).status).toBe(200);
+    const checkOut = () => fd.post(`/stays/${s.stayId}/check-out`, { version: s.version });
+
+    // Mutation: drop the hasOpenTrainingCharges check in FolioService.pay -> the cash is 201 and this fails.
+    const cash = await pay(s.stayId, 'pay-mixed-0001', { amountMinor: 1_000_000 });
+    expect([cash.status, cash.body.code]).toEqual([409, 'training_charges_open']);
+    expect(await fd.sql('SELECT 1 FROM payment')).toEqual([]);
+    // Mutation: drop the check in StayLifecycleService.checkOut -> 409 folio_balance_open instead and this fails.
+    const refused = await checkOut();
+    expect([refused.status, refused.body.code]).toEqual([409, 'training_charges_open']);
+
+    // A card link the guest already paid is money taken: it is posted, never refused.
+    // Mutation: add the training charges check to FolioService.payFromHub -> it throws and this fails.
+    const pid = (await fd.sql<{ id: string }>('SELECT id FROM property'))[0].id;
+    const card = await fd.ta.testDb.db.transaction((tx) =>
+      fd.app.get(FolioService).payFromHub(tx, pid, s.stayId, { key: CARD_LINK, amountMinor: 1_000_000, reference: null }),
+    );
+    expect(card).toEqual(expect.any(String));
+
+    // The storno of the training night (training too) frees both.
+    const night = ((await fd.get(`/stays/${s.stayId}/folio`)).body.lines as Array<{ id: string; training: boolean }>)[0];
+    expect(night.training).toBe(true);
+    const storno = await fd.post(`/folio-lines/${night.id}/reverse`, { reason: 'obuka', key: 'rev-mixed-0001' }, fd.manager);
+    expect([storno.status, storno.body.training]).toEqual([201, true]);
+    const charge = (key: string, description: string, amountMinor: number) =>
+      fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description, amountMinor, key });
+    expect((await charge('chg-mixed-0001', 'Smeštaj 2.11.2026', 1_000_000)).status).toBe(201); // settled by the card
+    expect((await charge('chg-mixed-0002', 'Mini bar', 5_000)).status).toBe(201);
+    const paid = await pay(s.stayId, 'pay-mixed-0002', { amountMinor: 5_000 });
+    expect([paid.status, paid.body.receiptKind]).toEqual([201, null]);
+    expect((await checkOut()).status).toBe(200);
+  });
+
+  it('the nights check-out posts in training mode are training nights', async () => {
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    const s = await fd.inHouse({ typeId, planId, unitId: unitIds[0] }, '2026-11-02', '2026-11-03');
+    expect((await pay(s.stayId, 'pay-co-000001', { amountMinor: 1_000_000 })).body.receiptKind).toBe('training');
+    expect((await fd.post(`/stays/${s.stayId}/check-out`, { version: s.version })).status).toBe(200);
+    // Mutation: pass false instead of the mode to postNight in StayLifecycleService.checkOut -> the night is real and this fails.
+    const lines = (await fd.get(`/stays/${s.stayId}/folio`)).body.lines as Array<{ kind: string; sourceType: string; training: boolean }>;
+    expect(lines.map((l) => [l.kind, l.sourceType, l.training])).toEqual([['accommodation', 'check_out', true]]);
   });
 });

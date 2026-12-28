@@ -182,6 +182,8 @@ export interface FolioLine {
   reversedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** Made in training mode, or the correction of such a line (0045); absent on older answers: real. */
+  training?: boolean;
 }
 
 export interface FolioPayment {
@@ -211,6 +213,8 @@ export interface TrainingModeView {
 export const TRAINING_MARK = 'TEST REŽIM - OBUKA, NE VAŽI';
 /** The label of a training receipt (fiscal contract, chat 5). */
 export const TRAINING_RECEIPT = 'PROBNI RAČUN - NIJE PRAVI FISKALNI';
+/** The mark of a training charge on the folio (0045): never part of the real turnover. */
+export const TRAINING_LINE = 'PROBNO';
 
 export interface Folio {
   /** null while the stay has no folio (nothing was charged or paid yet). */

@@ -50,6 +50,8 @@ export interface LineView {
   reversedBy: string | null;
   reason: string | null;
   createdAt: string;
+  /** Made in training mode (0045), or the correction of such a line: shown as PROBNO, never in the real turnover. */
+  training: boolean;
 }
 
 export interface PaymentView {
@@ -164,6 +166,17 @@ const stayNotFound = () => new DomainError('stay_not_found', 'Boravak ne postoji
 const lineNotFound = () => new DomainError('line_not_found', 'Stavka folija ne postoji.', 404);
 const paymentNotFound = () => new DomainError('payment_not_found', 'Plaćanje ne postoji.', 404);
 const folioClosed = () => new DomainError('folio_closed', 'Folio je zatvoren i ne prima nove stavke ni plaćanja.', 409);
+/**
+ * Outside training mode, real money taken now (a payment at the desk), a check-out and a real document wait until the
+ * folio's training charges are reversed (proforma-and-test-mode.md, "Mešovit folio"): otherwise real cash would settle
+ * charges that are in no turnover and no VAT.
+ */
+export const trainingChargesOpen = () =>
+  new DomainError(
+    'training_charges_open',
+    'Folio ima probna zaduženja (obuka) koja nisu stornirana. Stornirajte ih i, ako treba, zadužite pravi iznos, pa pokušajte ponovo.',
+    409,
+  );
 export const keyReused = () =>
   new DomainError('idempotency_key_reused', 'Ključ zahteva je već upotrebljen za drugi zahtev.', 409);
 
@@ -204,6 +217,7 @@ type LineRow = {
   reversed_by: string | null;
   reason: string | null;
   created_at: string | Date;
+  training: boolean;
 };
 
 type PaymentRow = {
@@ -233,6 +247,7 @@ function lineView(r: LineRow): LineView {
     reversedBy: r.reversed_by,
     reason: r.reason,
     createdAt: new Date(r.created_at).toISOString(),
+    training: r.training,
   };
 }
 
@@ -305,6 +320,16 @@ export class FolioService {
     };
   }
 
+  /** Whether the folio has a training charge (0045) that no correction reverses; read under the caller's folio lock. */
+  async hasOpenTrainingCharges(tx: Tx, propertyId: string, folioId: string): Promise<boolean> {
+    const { rows } = await tx.execute(sql`
+      SELECT 1 FROM folio_line l
+       WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId} AND l.training AND l.kind <> 'correction'
+         AND NOT EXISTS (SELECT 1 FROM folio_line r WHERE r.property_id = l.property_id AND r.reverses_line_id = l.id)
+       LIMIT 1`);
+    return rows.length > 0;
+  }
+
   /**
    * Posts one night of a stay at its agreed price (stay_night) with the
    * accommodation VAT of the settings. At most once per folio and night
@@ -312,7 +337,9 @@ export class FolioService {
    * is priced 0 (amount_minor <> 0). A night without a stay_night row throws
    * NightWithoutPrice; a folio that is not the stay's open folio throws
    * FolioNotOpen (Ruling 31). Call under the shared business-day lock with the
-   * folio locked; `businessDate` is what lockOpen returned.
+   * folio locked; `businessDate` is what lockOpen returned. `training`: the property's training mode at posting time
+   * (TrainingModeService.statusIn, read once by the caller for all its nights); the night audit passes the mode at
+   * the close, so a night closed in training mode is a training night even if the guest arrived before.
    */
   async postNight(
     tx: Tx,
@@ -322,6 +349,7 @@ export class FolioService {
     night: string,
     businessDate: string,
     source: NightSource,
+    training: boolean,
   ): Promise<boolean> {
     const { rows } = await tx.execute<{ price_minor: string }>(sql`
       SELECT price_minor::text AS price_minor FROM stay_night
@@ -336,9 +364,9 @@ export class FolioService {
     // stay or a closed one gets no row, and the check below refuses it.
     const { rows: inserted } = await tx.execute(sql`
       INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date, night,
-                              source_type, source_id)
+                              source_type, source_id, training)
       SELECT f.property_id, f.id, 'accommodation', ${nightDescription(night)}, ${price}, ${accommodationVatBp}::int,
-             ${businessDate}::date, ${night}::date, ${source}, ${sourceId}
+             ${businessDate}::date, ${night}::date, ${source}, ${sourceId}, ${training}
         FROM folio f
        WHERE f.id = ${folioId} AND f.property_id = ${propertyId} AND f.stay_id = ${stay.id} AND f.status = 'open'
       ON CONFLICT (folio_id, night) WHERE kind = 'accommodation' DO NOTHING
@@ -421,11 +449,13 @@ export class FolioService {
       if (vatRateBp !== null && !(await this.settings.read(tx, propertyId)).vatRatesBp.includes(vatRateBp)) {
         throw validationFailed('vatRateBp', 'PDV stopa nije među stopama u podešavanjima objekta.');
       }
+      // Not part of the request hash: a retry after the mode changed still answers the first line.
+      const { trainingMode: training } = await this.training.statusIn(tx, propertyId);
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, idempotency_key, request_hash, created_by)
+                                source_type, idempotency_key, request_hash, created_by, training)
         VALUES (${propertyId}, ${folio.id}, ${kind}, ${description}, ${amountMinor}, ${vatRateBp}::int, ${businessDate}::date,
-                'manual', ${key}, ${hash}, ${actor.id})
+                'manual', ${key}, ${hash}, ${actor.id}, ${training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -434,7 +464,7 @@ export class FolioService {
         action: 'folio.charge',
         entity: 'folio_line',
         entityId: id,
-        after: { folioId: folio.id, stayId, kind, description, amountMinor, vatRateBp, businessDate },
+        after: { folioId: folio.id, stayId, kind, description, amountMinor, vatRateBp, businessDate, ...(training ? { training } : {}) },
       });
       return { created: true, view: await this.line(tx, propertyId, id) };
     });
@@ -457,8 +487,9 @@ export class FolioService {
         description: string;
         amount_minor: string;
         vat_rate_bp: number | null;
+        training: boolean;
       }>(sql`
-        SELECT folio_id, kind, description, amount_minor::text AS amount_minor, vat_rate_bp
+        SELECT folio_id, kind, description, amount_minor::text AS amount_minor, vat_rate_bp, training
           FROM folio_line WHERE id = ${lineId} AND property_id = ${propertyId}`);
       const original = lines[0];
       if (!original) throw lineNotFound();
@@ -473,11 +504,14 @@ export class FolioService {
         SELECT 1 FROM folio_line WHERE property_id = ${propertyId} AND reverses_line_id = ${lineId}`);
       if (reversed[0]) throw new DomainError('line_already_reversed', 'Stavka je već stornirana.', 409);
       const amountMinor = negate(fromMinor(minorFrom(original.amount_minor), CURRENCY)).amount_minor;
+      // A correction takes the mark of the line it reverses, whatever the mode now (as a void keeps its payment's kind):
+      // the storno of a training line never lands in the real turnover, nor the storno of a real line outside it.
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, reverses_line_id, reason, idempotency_key, request_hash, created_by)
+                                source_type, reverses_line_id, reason, idempotency_key, request_hash, created_by, training)
         VALUES (${propertyId}, ${folio.id}, 'correction', ${`Storno: ${original.description}`}, ${amountMinor},
-                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${lineId}, ${reason}, ${key}, ${hash}, ${actor.id})
+                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${lineId}, ${reason}, ${key}, ${hash}, ${actor.id},
+                ${original.training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -486,7 +520,7 @@ export class FolioService {
         action: 'folio.reverse',
         entity: 'folio_line',
         entityId: id,
-        after: { folioId: folio.id, reversesLineId: lineId, amountMinor, businessDate, reason },
+        after: { folioId: folio.id, reversesLineId: lineId, amountMinor, businessDate, reason, ...(original.training ? { training: true } : {}) },
       });
       return { created: true, view: await this.line(tx, propertyId, id) };
     });
@@ -530,6 +564,9 @@ export class FolioService {
       // In training mode a payment taken at the desk is a training payment, also without a choice (a card link is
       // refused in training mode and posts through payFromHub, never here, so it stays real).
       const mode = await this.training.statusIn(tx, propertyId);
+      // Real money may not settle training charges (refused before any receipt rule). A card link paid through the hub
+      // (payFromHub) is money already taken and is never refused; a training payment in training mode passes.
+      if (!mode.trainingMode && (await this.hasOpenTrainingCharges(tx, propertyId, folio.id))) throw trainingChargesOpen();
       let receiptKind: PaymentReceiptKind | null = mode.trainingMode ? 'training' : null;
       if (asked) {
         if (asked === 'non_fiscal' && !nonFiscalAllowed(mode.trainingMode, mode.complianceMode)) {
@@ -624,7 +661,8 @@ export class FolioService {
 
   /**
    * A refund returns the money it comes out of, so it takes that money's kind: 'training' when the folio has no real
-   * credit (its credit without training payments and their voids and refunds is 0 or less), otherwise real (NULL).
+   * credit (its real payments minus its real lines is 0 or less; training payments and their voids and refunds, and
+   * training lines with their corrections (0045), are left out), otherwise real (NULL).
    * shortcut: a refund out of a credit that mixes real and training money is real as a whole; split it into two
    * refunds when that case shows up.
    */
@@ -635,7 +673,7 @@ export class FolioService {
                 WHERE p.property_id = ${propertyId} AND p.folio_id = ${folioId}
                   AND coalesce(p.receipt_kind, o.receipt_kind, '') <> 'training')
             - (SELECT coalesce(sum(l.amount_minor), 0) FROM folio_line l
-                WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId}))::text AS real_credit`);
+                WHERE l.property_id = ${propertyId} AND l.folio_id = ${folioId} AND NOT l.training))::text AS real_credit`);
     return minorFrom(rows[0].real_credit) > 0 ? null : 'training';
   }
 
@@ -728,11 +766,13 @@ export class FolioService {
       if (!(await this.settings.read(tx, propertyId)).vatRatesBp.includes(vatRateBp)) {
         throw validationFailed('vatRateBp', 'PDV stopa nije među stopama u podešavanjima objekta.');
       }
+      // A POS bill posted while the hotel is in training mode is a training charge too (not part of the hash).
+      const { trainingMode: training } = await this.training.statusIn(tx, propertyId);
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, source_id, idempotency_key, request_hash)
+                                source_type, source_id, idempotency_key, request_hash, training)
         VALUES (${propertyId}, ${folio.id}, 'pos', ${description}, ${amountMinor}, ${vatRateBp}::int, ${businessDate}::date,
-                'pos', ${key}, ${key}, ${hash})
+                'pos', ${key}, ${key}, ${hash}, ${training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -741,7 +781,7 @@ export class FolioService {
         action: 'pos.charge',
         entity: 'folio_line',
         entityId: id,
-        after: { deviceId, folioId: folio.id, stayId, key, description, amountMinor, vatRateBp, businessDate },
+        after: { deviceId, folioId: folio.id, stayId, key, description, amountMinor, vatRateBp, businessDate, ...(training ? { training } : {}) },
       });
       return { created: true, view: { lineId: id } };
     });
@@ -764,8 +804,9 @@ export class FolioService {
         description: string;
         amount_minor: string;
         vat_rate_bp: number | null;
+        training: boolean;
       }>(sql`
-        SELECT id, folio_id, description, amount_minor::text AS amount_minor, vat_rate_bp
+        SELECT id, folio_id, description, amount_minor::text AS amount_minor, vat_rate_bp, training
           FROM folio_line WHERE property_id = ${propertyId} AND source_type = 'pos' AND source_id = ${key}`);
       const original = lines[0];
       if (!original) throw new PosChargeNotFound(key);
@@ -778,9 +819,9 @@ export class FolioService {
       const reason = 'Storno računa sa POS-a';
       const { rows } = await tx.execute<{ id: string }>(sql`
         INSERT INTO folio_line (property_id, folio_id, kind, description, amount_minor, vat_rate_bp, business_date,
-                                source_type, reverses_line_id, reason)
+                                source_type, reverses_line_id, reason, training)
         VALUES (${propertyId}, ${folio.id}, 'correction', ${`Storno: ${original.description}`}, ${amountMinor},
-                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${original.id}, ${reason})
+                ${original.vat_rate_bp}::int, ${businessDate}::date, 'reversal', ${original.id}, ${reason}, ${original.training})
         RETURNING id`);
       const id = rows[0].id;
       await this.audit.record(tx, {
@@ -935,7 +976,7 @@ export class FolioService {
     const { rows } = await tx.execute<LineRow>(sql`
       SELECT l.id, l.kind, l.description, l.amount_minor::text AS amount_minor, l.vat_rate_bp,
              l.business_date::text AS business_date, l.night::text AS night, l.source_type, l.reverses_line_id,
-             r.id AS reversed_by, l.reason, l.created_at
+             r.id AS reversed_by, l.reason, l.created_at, l.training
         FROM folio_line l
         LEFT JOIN folio_line r ON r.reverses_line_id = l.id AND r.property_id = l.property_id
        WHERE l.property_id = ${propertyId} AND ${where}

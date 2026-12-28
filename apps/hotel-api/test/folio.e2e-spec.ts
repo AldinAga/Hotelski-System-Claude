@@ -449,7 +449,7 @@ describe('folio (e2e)', () => {
       return fd.ta.testDb.db.transaction(async (tx) => {
         const businessDate = await days.lockOpen(tx, pid, 'share');
         const f = await svc.ensureFolio(tx, pid, stayId);
-        return svc.postNight(tx, pid, f.id, { id: stayId }, night, businessDate, source);
+        return svc.postNight(tx, pid, f.id, { id: stayId }, night, businessDate, source, false);
       });
     };
 
@@ -490,7 +490,7 @@ describe('folio (e2e)', () => {
       return fd.ta.testDb.db.transaction(async (tx) => {
         const businessDate = await days.lockOpen(tx, pid, 'share');
         const f = await svc.ensureFolio(tx, pid, folioOf);
-        return svc.postNight(tx, pid, f.id, { id: stayId }, night, businessDate, 'check_out');
+        return svc.postNight(tx, pid, f.id, { id: stayId }, night, businessDate, 'check_out', false);
       });
     };
 

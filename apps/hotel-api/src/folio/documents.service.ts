@@ -18,6 +18,7 @@ import {
   FolioService,
   keyReused,
   nightDescription,
+  trainingChargesOpen,
   type Written,
 } from './folio.service';
 import { TrainingModeService } from './training-mode.service';
@@ -223,7 +224,7 @@ export class DocumentsService {
         }
 
         const issuedAt = this.clock().toISOString();
-        const body = await this.contentOf(tx, propertyId, stayId, folio.id, kind);
+        const body = await this.contentOf(tx, propertyId, stayId, folio.id, kind, trainingMode);
         if (kind === 'company_invoice' && (body.lines.length === 0 || body.totalMinor <= 0)) {
           throw new DomainError('document_empty', 'Folio nema stavku za naplatu (zbir stavki nije veći od nule), pa faktura firmi ne može da se izda.', 409);
         }
@@ -347,16 +348,28 @@ export class DocumentsService {
     return rows[0];
   }
 
-  /** Everything of the content but its number, kind and dates, read under the locked folio. */
+  /**
+   * Everything of the content but its number, kind and dates, read under the locked folio.
+   *
+   * Training lines (0045, docs/contracts/proforma-and-test-mode.md "Mešovit folio"): a training document (T-) lists
+   * every line. A real document never lists a training line: while the folio has a training charge that is not reversed
+   * it is refused (409 training_charges_open, before a number is taken); a reversed training line and its correction
+   * (net 0) are left out of it.
+   */
   private async contentOf(
     tx: Tx,
     propertyId: string,
     stayId: string,
     folioId: string,
     kind: DocumentKind,
+    trainingMode: boolean,
   ): Promise<Omit<DocumentContent, 'kind' | 'number' | 'issuedAt' | 'businessDate' | 'notice'>> {
     const settings = await this.settings.read(tx, propertyId);
-    const folioLines = await this.folio.folioLines(tx, propertyId, folioId);
+    const allLines = await this.folio.folioLines(tx, propertyId, folioId);
+    if (!trainingMode && allLines.some((l) => l.training && l.kind !== 'correction' && l.reversedBy === null)) {
+      throw trainingChargesOpen();
+    }
+    const folioLines = trainingMode ? allLines : allLines.filter((l) => !l.training);
     // A tourist tax line, or the correction of one: never VAT turnover, so never in the VAT recap.
     const taxIds = new Set(folioLines.filter((l) => l.kind === 'tourist_tax').map((l) => l.id));
     const isTax = (l: { id: string; reversesLineId: string | null }) =>
@@ -386,8 +399,11 @@ export class DocumentsService {
       }
     }
     // A company invoice is what the company owes, so what was settled to its account (and the voids of it) is not "paid".
+    // A real document counts real money only: a training payment (and its void or refund, which carry its kind) never
+    // lowers what a real N-/P-/F- document says is owed. A training document lists every payment.
     const payments = (await this.folio.folioPayments(tx, propertyId, folioId))
       .filter((p) => !(kind === 'company_invoice' && p.method === 'company_account'))
+      .filter((p) => trainingMode || p.receiptKind !== 'training')
       .map((p) => ({
         method: p.method,
         amountMinor: p.amountMinor,

@@ -665,6 +665,20 @@ describe('Poslovni dan: closed days', () => {
     expect(within(methods).getByText('Gotovina').nextElementSibling).toHaveTextContent('10.000,00 RSD');
   });
 
+  it('training charges are their own block, apart from the lines by kind (0045)', async () => {
+    const withTraining: AuditReport = { ...REPORT, day: '2026-10-30', trainingChargesByKind: { accommodation: { count: 2, amountMinor: 30_000 } } };
+    setup([VIEW], {
+      'GET /api/business-days/2026-10-30': { body: { day: '2026-10-30', closedAt: REPORT.closedAt, closedBy: 'u1', mode: 'manual', report: withTraining } },
+    });
+    const user = userEvent.setup();
+    render(<BusinessDayPage />);
+    await user.click(await screen.findByRole('button', { name: 'Izveštaj za 30.10.2026' }));
+    const report = await screen.findByRole('region', { name: 'Izveštaj za dan 30.10.2026' });
+    // Mutation: drop the training charges block from AuditReport -> the region is missing and this fails.
+    const training = within(report).getByRole('region', { name: 'Probna zaduženja (obuka, ne ulaze u zbir)' });
+    expect(within(training).getByText('Smeštaj (2)').nextElementSibling).toHaveTextContent('300,00 RSD');
+  });
+
   it('an empty report says so, shows a zero charge as "Bez naplate" and an unknown kind as it came', async () => {
     const quiet: AuditReport = {
       ...REPORT,
