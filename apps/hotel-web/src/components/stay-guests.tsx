@@ -12,21 +12,43 @@ const EDITABLE = new Set(['expected', 'in_house']);
 
 const fullName = (g: Pick<Guest, 'firstName' | 'lastName'>) => `${g.firstName} ${g.lastName}`;
 
+type Contact = { firstName: string; lastName: string; email: string; phone: string };
+
+const contactOf = (g: StayGuest): Contact => ({ firstName: g.firstName, lastName: g.lastName, email: g.email ?? '', phone: g.phone ?? '' });
+
 /**
- * The guests of one stay: who they are, who holds the stay, add, remove, change the holder. `eturista` (hotel.eturista
- * in the licence, read by the page) adds the guests' e-Turista fields; without it they are not shown at all.
+ * The guests of one stay: who they are, who holds the stay, add, remove, change the holder, correct a guest's
+ * name, e-mail and phone (PATCH /guests/:id, the guest record itself: the change shows on every reservation of
+ * that guest). `onChanged` lets the page read the reservation again, so the holder's name there follows.
+ * `eturista` (hotel.eturista in the licence, read by the page) adds the guests' e-Turista fields; without it they
+ * are not shown at all.
  */
-export function StayGuests({ stay, readOnly, eturista = false }: { stay: ReservationStay; readOnly: boolean; eturista?: boolean }) {
+export function StayGuests({
+  stay,
+  readOnly,
+  onChanged,
+  eturista = false,
+}: {
+  stay: ReservationStay;
+  readOnly: boolean;
+  onChanged?: () => void;
+  eturista?: boolean;
+}) {
   const [guests, setGuests] = useState<StayGuest[]>(stay.guests);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Guest[] | null>(null);
   const [fresh, setFresh] = useState({ firstName: '', lastName: '', email: '', phone: '' });
-  const [editing, setEditing] = useState<StayGuest | null>(null);
+  /** The guest being corrected: `initial` is what the form opened with (the diff base), `form` what is typed. */
+  const [editing, setEditing] = useState<{ id: string; initial: Contact; form: Contact } | null>(null);
+  /** The guest whose e-Turista fields are open in the dialog. */
+  const [identity, setIdentity] = useState<StayGuest | null>(null);
   const inFlight = useRef(false);
   const addRef = useRef<HTMLButtonElement>(null);
+  const editRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   // The page read the reservation again: its guests win over what this list holds.
   useEffect(() => {
@@ -42,6 +64,7 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
     inFlight.current = true;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await action();
     } catch (err) {
@@ -100,6 +123,55 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
     });
   }
 
+  function startEdit(g: StayGuest) {
+    if (adding) closeAdding();
+    setNotice(null);
+    setEditing({ id: g.id, initial: contactOf(g), form: contactOf(g) });
+  }
+
+  function closeEdit(guestId: string) {
+    setEditing(null);
+    requestAnimationFrame(() => editRefs.current[guestId]?.focus());
+  }
+
+  function saveEdit(e: FormEvent, g: StayGuest, form: Contact, initial: Contact) {
+    e.preventDefault();
+    const next = {
+      firstName: form.firstName.trim(),
+      lastName: form.lastName.trim(),
+      email: form.email.trim(),
+      phone: form.phone.trim(),
+    };
+    if (!next.firstName || !next.lastName) {
+      setError('Unesite ime i prezime gosta.');
+      return;
+    }
+    // Only what the person changed goes out, measured from the form as it opened: a list refreshed meanwhile (a
+    // colleague's new e-mail) must not be overwritten by a field nobody touched here. An emptied field is null (clears).
+    const was = initial;
+    const patch: Record<string, string | null> = {};
+    for (const k of ['firstName', 'lastName', 'email', 'phone'] as const) {
+      if (next[k] !== was[k]) patch[k] = next[k] === '' ? null : next[k];
+    }
+    if (Object.keys(patch).length === 0) {
+      closeEdit(g.id);
+      return;
+    }
+    return once(async () => {
+      const saved = await api<Guest>(`/guests/${g.id}`, send('PATCH', patch));
+      setGuests((list) =>
+        list.map((x) =>
+          x.id === g.id
+            ? { ...x, firstName: saved.firstName, lastName: saved.lastName, email: saved.email, phone: saved.phone }
+            : x,
+        ),
+      );
+      closeEdit(g.id);
+      setNotice('Podaci gosta su sačuvani.');
+      onChanged?.();
+    });
+  }
+
   function makePrimary(guestId: string) {
     return once(async () => {
       setGuests(await api<StayGuest[]>(`${base}/${guestId}/primary`, send('POST')));
@@ -108,7 +180,7 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
 
   function identitySaved(saved: Guest) {
     setGuests((list) => list.map((g) => (g.id === saved.id ? { ...g, ...saved, isPrimary: g.isPrimary } : g)));
-    setEditing(null);
+    setIdentity(null);
   }
 
   const alreadyOn = new Set(guests.map((g) => g.id));
@@ -121,6 +193,11 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
       {error && (
         <p role="alert" className="error">
           {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="notice">
+          {notice}
         </p>
       )}
       {guests.length === 0 ? (
@@ -141,8 +218,36 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
                     <span className={`badge et-${g.eturistaOutStatus}`}>{`e-Turista odjava: ${STATUS_LABEL[g.eturistaOutStatus]}`}</span>
                   )}
                 </span>
-                {editable && !g.isPrimary && (
+                {(editable || eturista) && (
                   <span className="stay-actions">
+                    {editable && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      ref={(el) => {
+                        editRefs.current[g.id] = el;
+                      }}
+                      disabled={off || editing?.id === g.id}
+                      aria-label={`Izmeni podatke: ${fullName(g)}`}
+                      onClick={() => startEdit(g)}
+                    >
+                      Izmeni
+                    </button>
+                    )}
+                    {/* Not tied to the stay's status: a guest who already left may still need the fields for e-Turista. */}
+                    {eturista && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={off}
+                      aria-label={`Podaci za e-Turistu: ${fullName(g)}`}
+                      onClick={() => setIdentity(g)}
+                    >
+                      Podaci za e-Turistu
+                    </button>
+                    )}
+                    {editable && !g.isPrimary && (
+                      <>
                     <button
                       type="button"
                       className="secondary"
@@ -161,24 +266,70 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
                     >
                       Ukloni
                     </button>
+                      </>
+                    )}
                   </span>
                 )}
               </div>
               {(g.email || g.phone) && <div className="muted">{[g.email, g.phone].filter(Boolean).join(' · ')}</div>}
               {eturista && g.documentNumberSet && <div className="muted">{`Dokument: ${documentText(g)}`}</div>}
-              {eturista && (
-              <div className="stay-actions">
-                {/* Not tied to the stay's status: a guest who already left may still need the fields for e-Turista. */}
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={off}
-                  aria-label={`Podaci za e-Turistu: ${fullName(g)}`}
-                  onClick={() => setEditing(g)}
+              {editable && editing?.id === g.id && (
+                <form
+                  className="card stack"
+                  aria-label={`Izmena gosta ${fullName(g)}`}
+                  onSubmit={(e) => void saveEdit(e, g, editing.form, editing.initial)}
                 >
-                  Podaci za e-Turistu
-                </button>
-              </div>
+                  <div className="row">
+                    <label>
+                      Ime
+                      <input
+                        value={editing.form.firstName}
+                        autoComplete="off"
+                        required
+                        autoFocus
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, firstName: e.target.value } })}
+                      />
+                    </label>
+                    <label>
+                      Prezime
+                      <input
+                        value={editing.form.lastName}
+                        autoComplete="off"
+                        required
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, lastName: e.target.value } })}
+                      />
+                    </label>
+                  </div>
+                  <div className="row">
+                    <label>
+                      E-adresa
+                      <input
+                        type="email"
+                        value={editing.form.email}
+                        autoComplete="off"
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, email: e.target.value } })}
+                      />
+                    </label>
+                    <label>
+                      Telefon
+                      <input
+                        type="tel"
+                        value={editing.form.phone}
+                        autoComplete="off"
+                        onChange={(e) => setEditing({ ...editing, form: { ...editing.form, phone: e.target.value } })}
+                      />
+                    </label>
+                  </div>
+                  <p className="muted">Izmena važi za ovog gosta na svim rezervacijama.</p>
+                  <div className="stay-actions">
+                    <button type="submit" disabled={off}>
+                      Sačuvaj
+                    </button>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => closeEdit(g.id)}>
+                      Odustani
+                    </button>
+                  </div>
+                </form>
               )}
             </li>
           ))}
@@ -187,7 +338,7 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
 
       {editable && !adding && (
         <div className="stay-actions">
-          <button type="button" ref={addRef} className="secondary" disabled={off || full} onClick={() => setAdding(true)}>
+          <button type="button" ref={addRef} className="secondary" disabled={off || full} onClick={() => { setEditing(null); setAdding(true); }}>
             Dodaj gosta
           </button>
           {full && <span className="muted">Boravak je pun: nema mesta za još jednog gosta.</span>}
@@ -294,7 +445,7 @@ export function StayGuests({ stay, readOnly, eturista = false }: { stay: Reserva
         </section>
       )}
 
-      {eturista && editing && <GuestIdentityDialog guest={editing} onSaved={identitySaved} onClose={() => setEditing(null)} />}
+      {eturista && identity && <GuestIdentityDialog guest={identity} onSaved={identitySaved} onClose={() => setIdentity(null)} />}
     </div>
   );
 }

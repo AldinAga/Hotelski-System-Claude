@@ -22,7 +22,7 @@ import {
 
 type InHouseGuest = Pick<StayGuestView, 'id' | 'firstName' | 'lastName' | 'language' | 'isPrimary'>;
 /** GET /reservations/:id under a lock (InHouseGate): what the check-out needs, nothing else of the people on it. */
-export type InHouseReservationView = Omit<ReservationView, 'note' | 'holder' | 'stays'> & {
+export type InHouseReservationView = Omit<ReservationView, 'note' | 'holder' | 'stays' | 'propertyName'> & {
   holder: Pick<ReservationView['holder'], 'id' | 'firstName' | 'lastName' | 'language'>;
   stays: Array<Omit<StayView, 'guests'> & { guests: InHouseGuest[] }>;
 };
@@ -30,10 +30,11 @@ export type InHouseReservationView = Omit<ReservationView, 'note' | 'holder' | '
 /**
  * "Gosti u kući" (owner decision 2026-12-27): only the stays in the house (the others, their guests and dates stay
  * out, and so does their amount); of the holder and the guests only the names and the language (no e-mail, phone,
- * note, nor the e-Turista identity fields: sex, birth date, citizenship, document, address); no reservation note.
+ * note, nor the e-Turista identity fields: sex, birth date, citizenship, document, address); no reservation note, and
+ * no property name (only the printed confirmation uses it, and the in-house view offers none).
  */
 export function inHouseViewOf(view: ReservationView): InHouseReservationView {
-  const { note: _note, holder, stays, ...rest } = view;
+  const { note: _note, propertyName: _propertyName, holder, stays, ...rest } = view;
   const inHouse = stays.filter((s) => s.status === 'in_house');
   return {
     ...rest,
@@ -104,6 +105,15 @@ export class ReservationsController {
   setCompany(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {
     const b = asBody(body);
     return this.reservations.setCompany(id, b.companyId, b.version, actor);
+  }
+
+  // Closed to keys like the company: the note is free text the front desk writes.
+  @Post(':id/note')
+  @HttpCode(200)
+  @LicensedAction('hotel.core', 'reservation.update')
+  setNote(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown): Promise<ReservationView> {
+    const b = asBody(body);
+    return this.reservations.setNote(id, b.note, b.version, actor);
   }
 
   // A key may not cancel a reservation with money on it ("MCP ne sme da dira novac"): the service answers 409.
