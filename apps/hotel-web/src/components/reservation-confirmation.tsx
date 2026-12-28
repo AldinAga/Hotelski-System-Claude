@@ -6,17 +6,19 @@ import { formatDay, formatRsd, nightsBetween, nightsLabel } from '@/lib/format';
 import { TRAINING_MARK, typeLabel, type Reservation, type TrainingModeView, type UnitType } from '@/lib/types';
 
 /**
- * "Štampaj potvrdu" is offered for a reservation that is not cancelled, and only on the full view: the in-house view
- * of a suspended licence has no note field (InHouseReservationView), so the confirmation would show less than it says.
+ * "Štampaj potvrdu" is offered only for a confirmed reservation (not on request, cancelled or no-show), and only on the
+ * full view: the in-house view of a suspended licence has no note field (InHouseReservationView), so it is recognised by
+ * that and gets no confirmation.
  */
 export function canPrintConfirmation(r: Reservation): boolean {
-  return r.status !== 'cancelled' && 'note' in r;
+  return r.status === 'confirmed' && 'note' in r;
 }
 
 /**
  * A one-page A4 confirmation of the booking, from GET /reservations/:id as the screen already has it: number, holder,
- * dates, room type and people, the note and the amount the screen shows. No card data, no e-mail or phone. The print
- * CSS (globals.css, @media print) prints only the article; the toolbar is .no-print.
+ * dates, room type and people of the stays that are not cancelled or no-show, and the sum of those stays. The note is
+ * the front desk's internal remark and is never printed; no card data, no e-mail or phone. The print CSS (globals.css,
+ * @media print) prints only the article; the toolbar is .no-print.
  * shortcut: the property's name is not in the reservation view and the receptionist cannot read the legal profile, so
  * the confirmation has no hotel name; add it when a view every desk role can read carries it.
  */
@@ -89,14 +91,6 @@ export function ReservationConfirmation({
             </section>
           );
         })}
-        {r.note && (
-          <section className="doc-block" aria-label="Napomena">
-            <p>
-              <span className="doc-label">Napomena</span>
-            </p>
-            <p className="pre-wrap">{r.note}</p>
-          </section>
-        )}
         <dl className="doc-totals">
           <div className="doc-due">
             <dt>Ukupno</dt>

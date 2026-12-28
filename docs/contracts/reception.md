@@ -68,9 +68,10 @@ napomene pre i posle i verzije, nikad tekst. Ključ za automatizaciju dobija 403
 `apps/hotel-api/test/reservation-note.e2e-spec.ts`.
 
 Web: „Štampaj potvrdu" na stranici rezervacije pravi A4 potvrdu iz istog `GET /reservations/:id`, bez nove rute (broj,
-nosilac, datumi, tip, osobe, napomena, ukupan iznos; bez e-adrese, telefona i kartice). Ime objekta nije na potvrdi jer ga
-pregled rezervacije ne vraća, a pravni profil recepcija ne čita. Dugme nije ponuđeno na otkazanoj rezervaciji ni na
-skraćenom pregledu gosta u kući (pregled bez polja `note`).
+nosilac, datumi, tip, osobe i zbir `totalMinor` boravaka koji nisu `cancelled` ni `no_show`; takvi boravci se ne
+štampaju). Napomena je interna beleška recepcije i nije na potvrdi, kao ni e-adresa, telefon i kartica. Ime objekta
+nije na potvrdi jer ga pregled rezervacije ne vraća, a pravni profil recepcija ne čita. Dugme je ponuđeno samo za
+rezervaciju u statusu `confirmed`, i nije na skraćenom pregledu gosta u kući (pregled bez polja `note`).
 
 ## Tabla dana i kalendar
 

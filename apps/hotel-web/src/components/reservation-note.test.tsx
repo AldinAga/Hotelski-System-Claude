@@ -158,7 +158,10 @@ describe('ReservationDetail: Štampaj potvrdu', () => {
     expect(stay).toHaveTextContent('Odlazak 7.11.2026 · 2 noći');
     expect(stay).toHaveTextContent('Smeštaj DBL – Dvokrevetna');
     expect(stay).toHaveTextContent('Osobe 2 odr. + 1 dece');
-    expect(within(doc).getByRole('region', { name: 'Napomena' })).toHaveTextContent('Kasni dolazak');
+    // The note ("Kasni dolazak" in the fixture) is the desk's internal remark: the guest never sees it on paper.
+    // Mutation: print r.note on the confirmation (any block) and these two lines fail.
+    expect(doc).not.toHaveTextContent('Kasni dolazak');
+    expect(within(doc).queryByRole('region', { name: 'Napomena' })).toBeNull();
     expect(doc).toHaveTextContent('20.000,00 RSD');
     expect(doc).not.toHaveTextContent('petar@example.com');
     expect(doc).not.toHaveTextContent('+381');
@@ -186,13 +189,41 @@ describe('ReservationDetail: Štampaj potvrdu', () => {
     expect(screen.queryByText('TEST REŽIM - OBUKA, NE VAŽI')).toBeNull();
   });
 
-  // Mutation: drop the note branch of the confirmation's block and the empty "Napomena" region appears.
-  it('without a note the confirmation has no note block', async () => {
-    mockFetch(routes('VALID', { [`GET /api/reservations/${RES}`]: { body: { ...RESERVATION, note: null } } }));
+  // Only a confirmed reservation gets a confirmation: on request it is not confirmed yet, a no-show reservation has
+  // nothing to confirm (it would print "Ukupno 0,00 RSD"), a cancelled one is covered above.
+  // Mutation: go back to status !== 'cancelled' in canPrintConfirmation and these fail.
+  it.each(['requested', 'no_show'])('a %s reservation does not offer Štampaj potvrdu', async (status) => {
+    mockFetch(
+      routes('VALID', {
+        [`GET /api/reservations/${RES}`]: {
+          body: { ...RESERVATION, status, stays: [{ ...STAY, status: status === 'no_show' ? 'no_show' : 'expected' }] },
+        },
+      }),
+    );
+    render(<ReservationDetail id={RES} />);
+    expect(await screen.findByText('Petar Petrović')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Štampaj potvrdu' })).toBeNull();
+  });
+
+  // A confirmed reservation where one stay became a no-show (closing the day): the view still lists that stay with its
+  // own totalMinor, and the reservation's totalMinor counts it. The confirmation prints only the stays that are not
+  // no-show or cancelled, and its total is the sum of those stays alone: 20.000,00 here, not the 35.000,00 of the view.
+  // Mutation: print r.totalMinor, or drop the no_show filter on the stays, and this fails.
+  it('a no-show stay of a confirmed reservation is neither printed nor counted in the total', async () => {
+    const noShow = { ...STAY, id: 's2', arrival: '2026-11-01', departure: '2026-11-02', status: 'no_show', totalMinor: 1_500_000 };
+    mockFetch(
+      routes('VALID', {
+        [`GET /api/reservations/${RES}`]: { body: { ...RESERVATION, stays: [noShow, STAY], totalMinor: 3_500_000 } },
+      }),
+    );
     const user = userEvent.setup();
     render(<ReservationDetail id={RES} />);
     await user.click(await screen.findByRole('button', { name: 'Štampaj potvrdu' }));
-    expect(screen.queryByRole('region', { name: 'Napomena' })).toBeNull();
+    const doc = screen.getByRole('article');
+    expect(within(doc).getByRole('region', { name: 'Boravak 5.11.2026 – 7.11.2026' })).toBeInTheDocument();
+    expect(within(doc).queryByRole('region', { name: 'Boravak 1.11.2026 – 2.11.2026' })).toBeNull();
+    expect(within(doc).getByText('20.000,00 RSD')).toBeInTheDocument();
+    expect(doc).not.toHaveTextContent('35.000,00');
   });
 
   // Under a suspension GET /reservations/:id answers the in-house view only: no note field, names only. The

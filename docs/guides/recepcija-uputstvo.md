@@ -197,14 +197,17 @@ zatvara polje bez izmene.
 
 - Napomena se menja dok je rezervacija „Na upitu" ili „Potvrđena". Otkazana rezervacija i „Gost nije došao" nemaju dugme.
 - Potrebna je puna licenca. Posle isteka, uz suspenziju ili opozvanu instalaciju dugme je ugašeno.
-- U napomenu ne upisujte broj kartice ni podatke iz ličnog dokumenta. Napomena se vidi na ekranu i na odštampanoj potvrdi.
+- U napomenu ne upisujte broj kartice ni podatke iz ličnog dokumenta. Napomena je interna beleška recepcije: vidi se
+  samo na ekranu, nikad na odštampanoj potvrdi.
 
 ### Štampaj potvrdu
 
 „Štampaj potvrdu" otvara potvrdu rezervacije na A4: broj rezervacije, nosilac, dolazak i odlazak sa brojem noći, tip
-smeštaja, broj osoba, napomena (ako postoji) i ukupan iznos. E-adresa, telefon i podaci kartice nisu na potvrdi. Ime
-objekta za sada nije na potvrdi. „Štampaj" šalje potvrdu na štampač (meni i dugmad se ne štampaju), „‹ Nazad" vraća na
-rezervaciju. Dugmeta nema na otkazanoj rezervaciji ni na skraćenom prikazu gosta u kući pri suspendovanoj pretplati.
+smeštaja, broj osoba i ukupan iznos. Napomena, e-adresa, telefon i podaci kartice nisu na potvrdi. Ime objekta za sada
+nije na potvrdi. Boravak koji je otkazan ili „Nije došao" se ne štampa i ne ulazi u ukupan iznos. „Štampaj" šalje potvrdu
+na štampač (meni i dugmad se ne štampaju), „‹ Nazad" vraća na rezervaciju. Dugme postoji samo na potvrđenoj
+rezervaciji: nema ga na rezervaciji „Na upitu", otkazanoj, „Gost nije došao" ni na skraćenom prikazu gosta u kući pri
+suspendovanoj pretplati.
 
 ### Poruke gostu, firma, otkaz
 
