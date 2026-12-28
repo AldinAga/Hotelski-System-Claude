@@ -13,7 +13,7 @@ import { B2B_MODULE } from '../companies/companies.service';
 import { LegalProfileService } from '../legal/legal-profile.service';
 import { LicenceService } from '../licensing/licence.service';
 import type { Actor } from '../reservations/reservations.service';
-import { nonFiscalAllowed, PAYMENT_RECEIPT_KINDS, TrainingModeService, type PaymentReceiptKind } from './training-mode.service';
+import { fiscalAllowed, nonFiscalAllowed, PAYMENT_RECEIPT_KINDS, TrainingModeService, type PaymentReceiptKind } from './training-mode.service';
 
 // The folio of a stay (spec 5.5): its lines (charges, nights, corrections)
 // and its payments (payments, refunds, voids). Append-only: rows are never
@@ -529,9 +529,12 @@ export class FolioService {
         if (asked === 'non_fiscal' && !nonFiscalAllowed(mode.trainingMode, mode.complianceMode)) {
           throw new DomainError(
             'non_fiscal_not_allowed',
-            'Nefiskalni račun pri naplati je dozvoljen samo u test režimu i samo za objekat kome je fiskalni račun po izboru.',
+            'Nefiskalni račun pri naplati je dozvoljen objektu kome je fiskalni račun po izboru, a ostalima samo u test režimu.',
             409,
           );
+        }
+        if (asked === 'fiscal' && !fiscalAllowed(mode.trainingMode)) {
+          throw new DomainError('fiscal_device_missing', 'Fiskalni uređaj nije povezan, pa fiskalni račun ne može da se izda.', 409);
         }
         // A fiscal receipt asked for in training mode is a training receipt; no fiscal provider is called either way.
         receiptKind = asked === 'fiscal' && mode.trainingMode ? 'training' : asked;

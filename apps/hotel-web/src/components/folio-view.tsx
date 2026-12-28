@@ -460,7 +460,7 @@ function FolioActions({
         ? 'Licenca nije ispravna: izmene i dokumenti nisu dostupni.'
         : open
           ? null
-          : 'Folio je zatvoren: možete ga pregledati i izdati dokumente.';
+          : 'Folio je zatvoren: možete ga pregledati i izdati nefiskalni račun. Predračun se izdaje samo za otvoren folio.';
   return (
     <div className="stack folio-actions-block">
       <div className="folio-actions">
@@ -482,9 +482,12 @@ function FolioActions({
         <button type="button" className="secondary" disabled={licence === 'none' || issuing !== null} onClick={() => onIssue('receipt')}>
           Nefiskalni račun
         </button>
-        <button type="button" className="secondary" disabled={licence === 'none' || issuing !== null} onClick={() => onIssue('proforma')}>
-          Predračun
-        </button>
+        {/* A pro forma is a preview of an open folio only (owner P6); the API refuses it on a closed one. */}
+        {open && (
+          <button type="button" className="secondary" disabled={licence === 'none' || issuing !== null} onClick={() => onIssue('proforma')}>
+            Predračun
+          </button>
+        )}
         {invoice}
       </div>
       {hint && <p className="muted">{hint}</p>}
@@ -615,7 +618,7 @@ function PaymentsTable({
                   </a>
                 )}
                 {p.receiptKind === 'training' && <span className="muted">{TRAINING_RECEIPT}</span>}
-                {p.receiptKind === 'non_fiscal' && <span className="muted">Nefiskalni račun (obuka)</span>}
+                {p.receiptKind === 'non_fiscal' && <span className="muted">Nefiskalni račun</span>}
                 {p.reference && <span className="muted">{`Referenca: ${p.reference}`}</span>}
                 {p.reason && <span className="muted">{`Razlog: ${p.reason}`}</span>}
               </div>
@@ -851,9 +854,15 @@ function PayDialog({
   // The balance the server computed is the default amount; the person can type any other.
   const [amount, setAmount] = useState(balanceMinor > 0 ? formatAmountInput(balanceMinor) : '');
   const [reference, setReference] = useState('');
-  // Only in training mode does the desk choose the receipt; outside it nothing is sent and the payment is as before.
-  const [receiptKind, setReceiptKind] = useState<'fiscal' | 'non_fiscal'>('fiscal');
-  const choosing = training?.trainingMode === true;
+  // The desk chooses the receipt in training mode (a training receipt), or when the property may go non-fiscal (owner
+  // P1). Without a fiscal device a real fiscal receipt is never offered (P8); with no choice nothing is sent, as before.
+  const trainingOn = training?.trainingMode === true;
+  const offered: Array<'fiscal' | 'non_fiscal'> = [
+    ...(trainingOn ? (['fiscal'] as const) : []),
+    ...(training?.canChooseNonFiscal ? (['non_fiscal'] as const) : []),
+  ];
+  const choosing = offered.length > 0;
+  const [receiptKind, setReceiptKind] = useState<'fiscal' | 'non_fiscal'>(offered[0] ?? 'fiscal');
   return (
     <FormDialog
       {...handlers}
@@ -885,11 +894,11 @@ function PayDialog({
         {(id) => <input id={id} value={reference} maxLength={100} autoComplete="off" onChange={(e) => setReference(e.target.value)} />}
       </Field>
       {choosing && (
-        <Field label="Vrsta računa (test režim)">
+        <Field label="Vrsta računa">
           {(id) => (
             <select id={id} value={receiptKind} onChange={(e) => setReceiptKind(e.target.value as 'fiscal' | 'non_fiscal')}>
-              <option value="fiscal">{`Probni fiskalni (${TRAINING_RECEIPT})`}</option>
-              {training?.canChooseNonFiscal && <option value="non_fiscal">Nefiskalni račun</option>}
+              {offered.includes('fiscal') && <option value="fiscal">{`Probni fiskalni (${TRAINING_RECEIPT})`}</option>}
+              {offered.includes('non_fiscal') && <option value="non_fiscal">Nefiskalni račun</option>}
             </select>
           )}
         </Field>

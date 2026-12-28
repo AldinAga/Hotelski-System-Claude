@@ -92,6 +92,9 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     // Mutation: drop the title or map proforma to 'non_fiscal' -> this fails.
     const proforma = (await issue(s.stayId, 'proforma', 'doc-train-0002')).body;
     expect(proforma.content).toMatchObject({ receiptKind: 'proforma', title: 'NIJE FISKALNI RAČUN', trainingMode: true });
+    // Owner P2: training documents have their own series and leave the real N-/P- series untouched.
+    // Mutation: drop the 'T-' prefix or the training column of the counter -> the numbers below are N-/P- and this fails.
+    expect([receipt.number, proforma.number]).toEqual(['T-N-2026-000001', 'T-P-2026-000001']);
 
     // The pro forma of an open folio neither charges, takes money nor closes the folio.
     const folioAfter = (await fd.get(`/stays/${s.stayId}/folio`)).body;
@@ -101,35 +104,61 @@ describe('training mode, receipt kinds and the pro forma (e2e)', () => {
     // Switching off changes only what is issued afterwards; the snapshot keeps its mark.
     expect((await setMode(false, fd.owner)).status).toBe(200);
     expect((await fd.get(`/folio-documents/${receipt.id}`)).body.content.trainingMode).toBe(true);
-    expect((await issue(s.stayId, 'receipt', 'doc-train-0003')).body.content).toMatchObject({ receiptKind: 'non_fiscal', trainingMode: false });
+    const real = (await issue(s.stayId, 'receipt', 'doc-train-0003')).body;
+    expect(real.content).toMatchObject({ receiptKind: 'non_fiscal', trainingMode: false });
+    expect(real.number).toBe('N-2026-000001');
   });
 
-  it('the receipt choice at a payment: training receipt in training mode, non_fiscal refused unless allowed', async () => {
+  it('the receipt choice at a payment: no device means no fiscal receipt outside training mode (P8); non_fiscal per P1', async () => {
     const s = await inHouse();
     const plain = await pay(s.stayId, 'pay-kind-00001');
     expect([plain.status, plain.body.receiptKind]).toEqual([201, null]);
+    const before = await fd.sql('SELECT 1 FROM payment');
+
+    // Mutation: make fiscalAllowed always true -> this payment is 201 and this fails.
     const fiscal = await pay(s.stayId, 'pay-kind-00002', { receiptKind: 'fiscal' });
-    expect([fiscal.status, fiscal.body.receiptKind]).toEqual([201, 'fiscal']);
+    expect([fiscal.status, fiscal.body.code]).toEqual([409, 'fiscal_device_missing']);
+    // Outside training mode and not 'optional' (no legal profile): no non-fiscal receipt either.
+    // Mutation: make nonFiscalAllowed always true -> this payment is 201 and this fails.
+    const nonFiscalOff = await pay(s.stayId, 'pay-kind-00003', { receiptKind: 'non_fiscal' });
+    expect([nonFiscalOff.status, nonFiscalOff.body.code]).toEqual([409, 'non_fiscal_not_allowed']);
+    expect(await fd.sql('SELECT 1 FROM payment')).toHaveLength(before.length);
 
     expect((await setMode(true, fd.owner)).status).toBe(200);
     // Mutation: store the asked kind as it is (drop the 'training' mapping) -> 'fiscal' comes back and this fails.
-    const training = await pay(s.stayId, 'pay-kind-00003', { receiptKind: 'fiscal' });
+    const training = await pay(s.stayId, 'pay-kind-00004', { receiptKind: 'fiscal' });
     expect([training.status, training.body.receiptKind]).toEqual([201, 'training']);
-    const replay = await pay(s.stayId, 'pay-kind-00003', { receiptKind: 'fiscal' });
+    const replay = await pay(s.stayId, 'pay-kind-00004', { receiptKind: 'fiscal' });
     expect([replay.status, replay.body.id, replay.body.receiptKind]).toEqual([200, training.body.id, 'training']);
-
-    // Training mode alone is not enough: the legal profile is not 'optional' (stricter rule of the fiscal contract).
-    // Mutation: make nonFiscalAllowed return trainingMode alone -> this payment is 201 and this fails.
-    const before = await fd.sql('SELECT 1 FROM payment');
-    const nonFiscal = await pay(s.stayId, 'pay-kind-00004', { receiptKind: 'non_fiscal' });
-    expect([nonFiscal.status, nonFiscal.body.code]).toEqual([409, 'non_fiscal_not_allowed']);
-    expect(await fd.sql('SELECT 1 FROM payment')).toHaveLength(before.length);
+    // P1: in training mode an obliged property may also choose a non-fiscal receipt.
+    // Mutation: return to trainingMode && complianceMode === 'optional' -> this payment is 409 and this fails.
+    const nonFiscal = await pay(s.stayId, 'pay-kind-00005', { receiptKind: 'non_fiscal' });
+    expect([nonFiscal.status, nonFiscal.body.receiptKind]).toEqual([201, 'non_fiscal']);
 
     // Mutation: accept any string (drop requireOneOf) -> 'training' passes the CHECK, the payment is 201 and this fails.
-    const bad = await pay(s.stayId, 'pay-kind-00005', { receiptKind: 'training' });
+    const bad = await pay(s.stayId, 'pay-kind-00006', { receiptKind: 'training' });
     expect([bad.status, bad.body.details]).toEqual([422, { field: 'receiptKind' }]);
 
     const folio = (await fd.get(`/stays/${s.stayId}/folio`)).body;
-    expect(folio.payments.map((p: { receiptKind: string | null }) => p.receiptKind)).toEqual([null, 'fiscal', 'training']);
+    expect(folio.payments.map((p: { receiptKind: string | null }) => p.receiptKind)).toEqual([null, 'training', 'non_fiscal']);
+  });
+
+  it('training payments and their voids stay on the folio but never count in the day report (owner P3, P7)', async () => {
+    const s = await inHouse();
+    expect((await setMode(true, fd.owner)).status).toBe(200);
+    expect((await pay(s.stayId, 'pay-report-001', { receiptKind: 'fiscal' })).body.receiptKind).toBe('training');
+    const voided = await fd.post(`/stays/${s.stayId}/folio/payments`, { method: 'cash', amountMinor: 20_000, key: 'pay-report-002', receiptKind: 'fiscal' });
+    expect((await fd.post(`/payments/${voided.body.id}/void`, { reason: 'obuka', key: 'void-report-01' }, fd.manager)).status).toBe(201);
+    // A payment without a choice is not marked, so it counts.
+    expect((await fd.post(`/stays/${s.stayId}/folio/payments`, { method: 'cash', amountMinor: 5_000, key: 'pay-report-003' })).status).toBe(201);
+
+    const close = await fd.post('/business-day/close', { day: '2026-11-02' });
+    expect(close.status).toBe(200);
+    // Mutation: drop the receipt_kind filter in NightAuditService.money -> cash is 15.000 (or -15.000 without the void's
+    // original) and this fails.
+    expect(close.body.report.paymentsByMethodMinor).toEqual({ cash: 5_000 });
+    // The data stays, marked.
+    const folio = (await fd.get(`/stays/${s.stayId}/folio`)).body;
+    expect(folio.payments.map((p: { receiptKind: string | null }) => p.receiptKind)).toEqual(['training', 'training', null, null]);
   });
 });

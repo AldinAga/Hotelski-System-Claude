@@ -1,18 +1,17 @@
 # Ugovor: predračun i test režim (obuka)
 
-Pravilo vlasnika od 28.12.2026, usklađeno sa ugovorom fiskala (chat 5, `@platform/fiscal-rs`). Hotel nema gateway:
-naplata je `POST /stays/:id/folio/payments`, dokumenti su `POST /stays/:id/folio/documents`. Migracija je
-`0043_training_mode.sql`.
+Pravilo vlasnika od 28.12.2026, usklađeno sa ugovorom fiskala (chat 5, `@platform/fiscal-rs`), sa odgovorima vlasnika
+na PR #131 (P1 do P8). Hotel nema gateway: naplata je `POST /stays/:id/folio/payments`, dokumenti su
+`POST /stays/:id/folio/documents`. Migracije su `0043_training_mode.sql` i `0044_training_document_series.sql`.
 
 ## Predračun (`P-`)
 
-Predračun je postojao i pre ovog ugovora (faza 1b, `kind: "proforma"`). Ovaj ugovor ga ne menja, samo dopisuje polja
-u snimak.
+Predračun postoji od faze 1b (`kind: "proforma"`). Ovaj ugovor dodaje polja u snimak i jednu zabranu.
 
-- Izdaje ga recepcija, menadžer ili vlasnik, za otvoren i za zatvoren folio. Dugme „Predračun" je na foliju.
+- Izdaje ga recepcija, menadžer ili vlasnik, **samo za otvoren folio** (P6). Za zatvoren folio odgovor je 409
+  `proforma_folio_closed` i ništa se ne upisuje. Na zatvorenom foliju dugme „Predračun" se ne prikazuje.
 - Ne naplaćuje, ne zatvara folio, ne knjiži stavku ni plaćanje, ne zove fiskalni servis i ne pravi fiskalni dokument.
-  Upisuje samo red u `folio_document`, sledeći broj svog niza `P-<godina>-<redni>` i red u auditu.
-- Niz `P-` je zaseban. Fiskalnog niza u hotelu još nema.
+  Upisuje samo red u `folio_document`, sledeći broj svog niza i red u auditu.
 - Uključuje i noći koje još nisu proknjižene (`expected: true`).
 
 Snimak (`content`) predračuna izdatog posle `0043`:
@@ -25,18 +24,35 @@ Snimak (`content`) predračuna izdatog posle `0043`:
 Preslikavanje na ugovor fiskala: `receiptKind: 'proforma'` i `title` su isti; „stavke" su `lines`, „ukupno" je
 `totalMinor`.
 
+## Natpis na dokumentu (P5)
+
+Ekran i štampa svakog dokumenta ispisuju velikim slovima „OVO NIJE FISKALNI RAČUN". Predračun umesto toga ispisuje
+svoj `title`, „NIJE FISKALNI RAČUN". Polje `notice` u snimku ostaje „Ovo nije fiskalni račun.": snimak se nikad ne
+menja, a na tu vrednost se oslanjaju stari dokumenti i smoke skripta.
+
+## Brojevi
+
+| Vrsta | Van test režima | U test režimu (P2) |
+|---|---|---|
+| nefiskalni račun | `N-<godina>-<redni>` | `T-N-<godina>-<redni>` |
+| predračun | `P-<godina>-<redni>` | `T-P-<godina>-<redni>` |
+| faktura firmi | `F-<godina>-<redni>` | `T-F-<godina>-<redni>` |
+
+Svaki niz ima svoj red u `document_counter` (kolona `training`, `0044`), bez rupa. Dokument obuke nikad ne troši broj
+pravog niza.
+
 ## `receiptKind`
 
 | Gde | Vrednost | Značenje |
 |---|---|---|
-| Dokument `P-` | `proforma` | predračun |
-| Dokument `N-` i `F-` | `non_fiscal` | nefiskalni račun i faktura firmi; hotel još ne izdaje fiskalni račun |
-| Plaćanje | `fiscal` | recepcija je tražila fiskalni račun van test režima (provajder još ne postoji, `fiscal_document_id` ostaje `NULL`) |
-| Plaćanje | `training` | recepcija je tražila fiskalni račun u test režimu: probni račun, „PROBNI RAČUN - NIJE PRAVI FISKALNI" |
-| Plaćanje | `non_fiscal` | nefiskalni isečak, samo kad `nonFiscalAllowed` dozvoljava |
+| Dokument `P-`, `T-P-` | `proforma` | predračun |
+| Dokument `N-`, `F-` i njihovi `T-` nizovi | `non_fiscal` | nefiskalni račun i faktura firmi |
+| Plaćanje | `fiscal` | pravi fiskalni račun; danas nemoguć, jer uređaja nema (409 `fiscal_device_missing`) |
+| Plaćanje | `training` | fiskalni račun tražen u test režimu: probni račun, „PROBNI RAČUN - NIJE PRAVI FISKALNI" |
+| Plaćanje | `non_fiscal` | nefiskalni isečak, kad `nonFiscalAllowed` dozvoljava |
 | Plaćanje | `null` | ništa nije izabrano: plaćanja pre `0043`, povraćaji, storna i plaćanja bez polja |
 
-Dokumenti izdati pre `0043` nemaju `receiptKind`, `title` ni `trainingMode`. Snimak se nikad ne preračunava.
+Dokumenti izdati pre `0043` nemaju `receiptKind`, `title` ni `trainingMode`.
 
 ## Test režim
 
@@ -72,11 +88,17 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
 
 ### Šta test režim radi
 
-- Svaki dokument izdat dok je uključen ima `trainingMode: true` u snimku. Ekran i štampa dokumenta ispisuju
-  „TEST REŽIM - OBUKA, NE VAŽI" iznad natpisa „Ovo nije fiskalni račun.".
+- Dokument izdat dok je uključen ima `trainingMode: true` u snimku i broj iz `T-` niza. Ekran i štampa ispisuju
+  „TEST REŽIM - OBUKA, NE VAŽI".
 - Folio prikazuje istu oznaku, a plaćanje sa `receiptKind: "training"` nosi „PROBNI RAČUN - NIJE PRAVI FISKALNI".
-- Ne gasi nijedno pravilo: brojevi `N-`/`P-`/`F-`, storno, zatvaranje dana, licenca i fiskalni režim rade isto kao
-  van test režima.
+- Faktura firmi izdata u test režimu nikad ne ide na SEF, ni posle gašenja test režima (P4): 409
+  `sef_training_document`, bez pokušaja i bez reda u `sef_submission`.
+- Uplate obuke (`receipt_kind = 'training'`) i njihova storna ne ulaze u izveštaj zatvaranja dana
+  (`paymentsByMethodMinor`), pa ni u `GET /business-days`, dnevni izveštaj i njegov CSV (P3). Uplata u test režimu
+  bez izabranog `receiptKind` (automatizacija, link za karticu, POS) nije označena i ulazi u izveštaj.
+- Podaci obuke ostaju u bazi, označeni (P7): plaćanja po `receipt_kind`, dokumenti po `trainingMode` i `T-` broju.
+  Zaduženja (stavke folija) iz obuke nemaju oznaku i ulaze u izveštaje kao i ranije.
+- Ne gasi nijedno pravilo: storno, zatvaranje dana, licenca i fiskalni režim rade isto kao van test režima.
 
 ## Izbor računa pri naplati
 
@@ -84,27 +106,23 @@ Svaka uspešna izmena upisuje `training_mode.update` u audit (`before` i `after`
 `validation_failed`, polje `receiptKind`).
 
 - Bez polja plaćanje radi kao do sada i čuva `receipt_kind = NULL`. Heš ključa zahteva se ne menja.
-- `fiscal` u test režimu postaje `training`, van njega ostaje `fiscal`. Nijedan fiskalni servis se ne zove.
-- `non_fiscal` prolazi samo kad je `nonFiscalAllowed(trainingMode, complianceMode)`, inače 409
-  `non_fiscal_not_allowed` i ništa se ne upisuje.
-- Pravilo je u jednoj funkciji (`apps/hotel-api/src/folio/training-mode.service.ts`):
-  `nonFiscalAllowed = trainingMode && complianceMode === 'optional'`. Ovo je strože pravilo koje je chat 5
-  potvrdio. Na `master` grani `optional` još ne postoji (dolazi sa `docs/contracts/tax-fiscal-settings.md`), pa je
-  `non_fiscal` do tada uvek 409.
+- `fiscal`: u test režimu postaje `training` (probni račun). Van test režima traži fiskalni uređaj
+  (`fiscalAllowed`); hotel ga još nema, pa je odgovor 409 `fiscal_device_missing` i ništa se ne upisuje (P8).
+  Neobveznik sa uređajem se ne odbija. Nijedan fiskalni servis se ne zove.
+- `non_fiscal` (P1): `nonFiscalAllowed = complianceMode === 'optional' || trainingMode`. Neobveznik (`optional`)
+  bira nefiskalni račun i van test režima; obveznik samo u test režimu. Inače 409 `non_fiscal_not_allowed`.
+  `optional` na `master` grani još ne postoji (dolazi sa `docs/contracts/tax-fiscal-settings.md`).
+- Oba pravila su po jedna funkcija u `apps/hotel-api/src/folio/training-mode.service.ts`.
 - Polje se pamti u `payment.receipt_kind` i vraća u `PaymentView.receiptKind`. Odgovor plaćanja nema posebno polje
-  `trainingMode`: test režim se vidi iz `receiptKind: "training"`. Plaćanje u test režimu bez polja (automatizacija,
-  link za karticu, POS) nema nikakvu oznaku.
-- Ekran: u test režimu prozor „Naplata" ima polje „Vrsta računa (test režim)". „Nefiskalni račun" je ponuđen samo
-  kad je `canChooseNonFiscal`.
+  `trainingMode`: test režim se vidi iz `receiptKind: "training"`.
+- Ekran: prozor „Naplata" ima polje „Vrsta računa" kad postoji izbor: „Probni fiskalni" u test režimu, „Nefiskalni
+  račun" kad je `canChooseNonFiscal`. Bez izbora se ništa ne šalje.
 
 ## Šta chat 5 (ugovor fiskala) treba da potvrdi
 
 1. Da li predračun u hotelu ostaje nefiskalni dokument hotela (`P-`), ili kad provajder stigne ide kroz PFR kao tip
    `Proforma`.
 2. Da li probni račun (`training`) kad provajder stigne ide kroz PFR kao tip `Training`, i šta se dotle štampa gostu.
-3. Šta je „pravi fiskalni dokument" za `trainingAvailable`: `payment.fiscal_document_id` je privremeni pokazatelj,
-   jer tabela fiskalnih dokumenata u hotelu još ne postoji.
-4. Da li `fiscal` van test režima za objekat u režimu `disabled` ili `invoice_only` treba odbiti (danas se čuva kao
-   izbor, bez poziva servisu).
-5. Da li „nefiskalno po izboru za `optional` i van test režima" (pravilo vlasnika za hotel) zamenjuje strože pravilo.
-   Promena je jedna linija u `nonFiscalAllowed`.
+3. Šta je „pravi fiskalni dokument" za `trainingAvailable`: `payment.fiscal_document_id` je privremeni pokazatelj.
+4. Kako hotel saznaje da ima fiskalni uređaj (`FISCAL_DEVICE_AVAILABLE` je danas konstanta `false`).
+5. Pravilo P1 (`optional` bira nefiskalno i van test režima) je blaže od ranije potvrđenog strožeg pravila.

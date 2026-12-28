@@ -449,8 +449,11 @@ export class NightAuditService {
        WHERE l.property_id = ${propertyId} AND l.business_date = ${d}::date
        GROUP BY 1 ORDER BY 1`);
     const { rows: payments } = await tx.execute<{ method: string; amount: string }>(sql`
-      SELECT method, sum(amount_minor)::text AS amount FROM payment
-       WHERE property_id = ${propertyId} AND business_date = ${d}::date
+      SELECT p.method, sum(p.amount_minor)::text AS amount FROM payment p
+        LEFT JOIN payment o ON o.property_id = p.property_id AND o.id = p.reverses_payment_id
+       WHERE p.property_id = ${propertyId} AND p.business_date = ${d}::date
+         -- Training payments and their voids stay on the folio, marked, but never count in a report (owner P3, P7).
+         AND coalesce(p.receipt_kind, o.receipt_kind, '') <> 'training'
        GROUP BY 1 ORDER BY 1`);
     const chargesByKindMinor: Record<string, number> = {};
     for (const l of lines) chargesByKindMinor[l.kind] = minorFrom(l.amount);

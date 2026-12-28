@@ -19,12 +19,26 @@ export const PAYMENT_RECEIPT_KINDS = ['fiscal', 'non_fiscal'] as const;
 export type PaymentReceiptKind = 'fiscal' | 'training' | 'non_fiscal';
 
 /**
- * The one place that decides whether a payment may go without a fiscal receipt. The stricter rule confirmed with the
- * fiscal contract (chat 5, 2026-12-28): only in training mode AND only for a property that is not obliged to
- * fiscalise ('optional'). "optional outside training mode" is an open owner question (proforma report).
+ * The one place that decides whether a payment may go without a fiscal receipt (owner P1, 2026-12-28): a property that
+ * is not obliged to fiscalise ('optional') chooses per payment, also outside training mode; an obliged one only in
+ * training mode.
  */
 export function nonFiscalAllowed(trainingMode: boolean, complianceMode: FiscalComplianceMode | string | null): boolean {
-  return trainingMode && complianceMode === 'optional';
+  return complianceMode === 'optional' || trainingMode;
+}
+
+/**
+ * Whether the property has a fiscal device. shortcut: always false, the hotel has no fiscal provider yet
+ * (@platform/fiscal-rs is not wired in); replace with the provider's configuration when it arrives.
+ */
+export const FISCAL_DEVICE_AVAILABLE = false;
+
+/**
+ * Whether a payment may ask for a fiscal receipt (owner P8): with a device always; without one only in training mode,
+ * where the receipt is a training receipt. Never refused for not being obliged to fiscalise.
+ */
+export function fiscalAllowed(trainingMode: boolean, deviceAvailable = FISCAL_DEVICE_AVAILABLE): boolean {
+  return deviceAvailable || trainingMode;
 }
 
 export interface TrainingModeView {

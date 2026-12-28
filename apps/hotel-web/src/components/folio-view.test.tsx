@@ -316,7 +316,7 @@ describe('FolioView: training mode (0043)', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Naplati' }));
     const d = dialog('Naplata');
-    const kind = within(d).getByLabelText('Vrsta računa (test režim)');
+    const kind = within(d).getByLabelText('Vrsta računa');
     // Mutation: always offer non_fiscal (drop canChooseNonFiscal) -> two options and this fails.
     expect(within(kind).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['fiscal']);
     await user.click(within(d).getByRole('button', { name: 'Naplati' }));
@@ -328,6 +328,24 @@ describe('FolioView: training mode (0043)', () => {
       key: expect.stringMatching(KEY),
       receiptKind: 'fiscal',
     });
+  });
+
+  it('outside training mode an optional property chooses only non_fiscal: no fiscal device, no fiscal receipt (P1, P8)', async () => {
+    const OPTIONAL = { trainingMode: false, trainingAvailable: true, complianceMode: 'optional', canChooseNonFiscal: true };
+    const { calls, user } = await open({
+      extra: {
+        'GET /api/settings/training-mode': { body: OPTIONAL },
+        [`POST /api/stays/${STAY}/folio/payments`]: { status: 201, body: PAYMENT_VIEW },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Naplati' }));
+    const d = dialog('Naplata');
+    // Mutation: offer the choice only in training mode -> there is no field and this fails.
+    const kind = within(d).getByLabelText('Vrsta računa');
+    expect(within(kind).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['non_fiscal']);
+    await user.click(within(d).getByRole('button', { name: 'Naplati' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect((postsTo(calls, `/stays/${STAY}/folio/payments`)[0].body as { receiptKind: string }).receiptKind).toBe('non_fiscal');
   });
 });
 
@@ -754,8 +772,11 @@ describe('FolioView: closed folio', () => {
     }
     expect(screen.queryByRole('button', { name: /^Storniraj/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Nefiskalni račun' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Predračun' })).toBeEnabled();
-    expect(screen.getByText('Folio je zatvoren: možete ga pregledati i izdati dokumente.')).toBeInTheDocument();
+    // Mutation: render Predračun for a closed folio again -> the button is there and this fails (owner P6).
+    expect(screen.queryByRole('button', { name: 'Predračun' })).toBeNull();
+    expect(
+      screen.getByText('Folio je zatvoren: možete ga pregledati i izdati nefiskalni račun. Predračun se izdaje samo za otvoren folio.'),
+    ).toBeInTheDocument();
   });
 
   it('the same folio, open, would have those buttons (the test above is not just a missing role)', async () => {
