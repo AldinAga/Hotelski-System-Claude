@@ -212,6 +212,12 @@ export function DocumentView({ id }: { id: string }) {
                 <dt>Ukupno</dt>
                 <dd>{formatRsd(c.totalMinor)}</dd>
               </div>
+              {c.touristTaxBelow && (
+                <div>
+                  <dt>Boravišna taksa (van računa)</dt>
+                  <dd>{formatRsd(c.touristTaxBelow.totalMinor)}</dd>
+                </div>
+              )}
               <div>
                 <dt>Plaćeno</dt>
                 <dd>{formatRsd(c.paidMinor)}</dd>

@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { add, fromMinor, mulDivRound, subtract, zero, type Money } from '@platform/money';
 import { sql } from 'drizzle-orm';
 import { BusinessDayService } from '../business-day/business-day.service';
-import { SettingsService } from '../business-day/settings.service';
+import { SettingsService, type TouristTaxMode, type TouristTaxOnReceipt } from '../business-day/settings.service';
 import { AuditService } from '../common/audit.service';
 import { CLOCK, type Clock } from '../common/clock';
 import { DomainError } from '../common/domain-error';
@@ -106,6 +106,16 @@ export interface DocumentContent {
   vat: Array<{ rateBp: number; baseMinor: number; vatMinor: number }> | null;
   /** Only on a company invoice. */
   company?: CompanySnapshot;
+  /**
+   * The tourist tax settings when the document was issued (0040); absent while the mode is none. A copy: changing
+   * the settings later never changes an issued document.
+   */
+  touristTax?: { mode: Exclude<TouristTaxMode, 'none'>; amountMinor: number; onReceipt: TouristTaxOnReceipt };
+  /**
+   * Only on a receipt issued while the display is 'excluded' and the folio has tourist tax lines: those lines (and
+   * their corrections), left out of `lines` and `totalMinor`, shown separately below the total. dueMinor includes them.
+   */
+  touristTaxBelow?: { lines: DocumentLine[]; totalMinor: number };
 }
 
 export interface DocumentView {
@@ -217,7 +227,7 @@ export class DocumentsService {
         if (kind === 'company_invoice' && (body.lines.length === 0 || body.totalMinor <= 0)) {
           throw new DomainError('document_empty', 'Folio nema stavku za naplatu (zbir stavki nije veći od nule), pa faktura firmi ne može da se izda.', 409);
         }
-        if (body.lines.length === 0 && body.payments.length === 0) {
+        if (body.lines.length === 0 && body.touristTaxBelow === undefined && body.payments.length === 0) {
           throw new DomainError('document_empty', 'Folio nema nijednu stavku ni plaćanje, pa dokument ne može da se izda.', 409);
         }
 
@@ -345,20 +355,33 @@ export class DocumentsService {
     folioId: string,
     kind: DocumentKind,
   ): Promise<Omit<DocumentContent, 'kind' | 'number' | 'issuedAt' | 'businessDate' | 'notice'>> {
-    const posted: DocumentLine[] = (await this.folio.folioLines(tx, propertyId, folioId)).map((l) => ({
+    const settings = await this.settings.read(tx, propertyId);
+    const folioLines = await this.folio.folioLines(tx, propertyId, folioId);
+    // A tourist tax line, or the correction of one: never VAT turnover, so never in the VAT recap.
+    const taxIds = new Set(folioLines.filter((l) => l.kind === 'tourist_tax').map((l) => l.id));
+    const isTax = (l: { id: string; reversesLineId: string | null }) =>
+      taxIds.has(l.id) || (l.reversesLineId !== null && taxIds.has(l.reversesLineId));
+    // 'excluded' (owner decision: "odvojeno ispod"): on a receipt the tax leaves the lines and the total and is shown
+    // separately below the total.
+    const below = kind === 'receipt' && settings.touristTaxOnReceipt === 'excluded';
+    const docLine = (l: (typeof folioLines)[number]): DocumentLine => ({
       description: l.description,
       night: l.night,
       amountMinor: l.amountMinor,
       vatRateBp: l.vatRateBp,
       expected: false,
-    }));
-    const lines = [...posted];
+    });
+    const lines = folioLines.filter((l) => !(below && isTax(l))).map(docLine);
+    const taxBelow = below ? folioLines.filter(isTax).map(docLine) : [];
+    const vatLines = folioLines.filter((l) => !isTax(l)).map(docLine);
     if (kind === 'proforma') {
       const { status } = await this.stay(tx, propertyId, stayId);
       if (CHARGEABLE.has(status)) {
-        const { accommodationVatBp } = await this.settings.read(tx, propertyId);
+        const { accommodationVatBp } = settings;
         for (const n of await this.folio.unpostedNights(tx, propertyId, stayId)) {
-          lines.push({ description: nightDescription(n.night), night: n.night, amountMinor: n.priceMinor, vatRateBp: accommodationVatBp, expected: true });
+          const night = { description: nightDescription(n.night), night: n.night, amountMinor: n.priceMinor, vatRateBp: accommodationVatBp, expected: true };
+          lines.push(night);
+          vatLines.push(night);
         }
       }
     }
@@ -405,6 +428,7 @@ export class DocumentsService {
     const r = rows[0];
 
     const total = sum(lines.map((l) => l.amountMinor));
+    const tax = sum(taxBelow.map((l) => l.amountMinor));
     const paid = sum(payments.map((p) => p.amountMinor));
     return {
       seller,
@@ -414,8 +438,14 @@ export class DocumentsService {
       payments,
       totalMinor: total.amount_minor,
       paidMinor: paid.amount_minor,
-      dueMinor: subtract(total, paid).amount_minor,
-      vat: vatOf(lines, seller.vatPayer),
+      // The guest owes the tax shown below the total as well.
+      dueMinor: subtract(add(total, tax), paid).amount_minor,
+      vat: vatOf(vatLines, seller.vatPayer),
+      ...(taxBelow.length > 0 ? { touristTaxBelow: { lines: taxBelow, totalMinor: tax.amount_minor } } : {}),
+      // The DB CHECK (0040) keeps an amount with every mode but none.
+      ...(settings.touristTaxMode !== 'none' && settings.touristTaxAmountMinor !== null
+        ? { touristTax: { mode: settings.touristTaxMode, amountMinor: settings.touristTaxAmountMinor, onReceipt: settings.touristTaxOnReceipt } }
+        : {}),
     };
   }
 }

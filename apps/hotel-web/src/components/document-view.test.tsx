@@ -105,6 +105,22 @@ describe('DocumentView', () => {
     expect(screen.getByText('Za uplatu').nextElementSibling).toHaveTextContent('6.200,00 RSD');
   });
 
+  it('a receipt with the tourist tax "van računa" shows it separately, right below the total', async () => {
+    // Mutation: drop the touristTaxBelow row in document-view.tsx and the label is missing.
+    show(docOf({ touristTaxBelow: { lines: [{ description: 'Boravišna taksa', amountMinor: 12_345 }], totalMinor: 12_345 } }));
+    await screen.findByText('Ukupno');
+    const row = screen.getByText('Boravišna taksa (van računa)');
+    expect(row.nextElementSibling).toHaveTextContent('123,45 RSD');
+    expect(screen.getByText('Ukupno').parentElement?.nextElementSibling).toBe(row.parentElement);
+  });
+
+  it('a receipt without tax below the total has no such row', async () => {
+    // Mutation: render the row without the c.touristTaxBelow guard and it shows (and throws on the missing total).
+    show(docOf());
+    await screen.findByText('Ukupno');
+    expect(screen.queryByText('Boravišna taksa (van računa)')).toBeNull();
+  });
+
   it('a negative amount due is a prepayment, shown as a positive amount', async () => {
     show(docOf({ dueMinor: -300_000 }));
     await screen.findByText('Preplata');

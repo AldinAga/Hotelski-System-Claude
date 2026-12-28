@@ -328,6 +328,8 @@ export interface FolioDocumentContent {
   };
   /** VAT contained in the prices, per rate; null when the seller is not a VAT payer or a line has no rate. */
   vat: Array<{ rateBp: number; baseMinor: number; vatMinor: number }> | null;
+  /** Receipt issued with the tourist tax "van računa": the tax lines, outside `lines` and `totalMinor`; dueMinor includes them. */
+  touristTaxBelow?: { lines: Array<{ description: string; amountMinor: number }>; totalMinor: number };
 }
 
 export interface FolioDocument {

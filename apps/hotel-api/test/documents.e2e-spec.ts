@@ -478,4 +478,78 @@ describe('folio documents (e2e)', () => {
     expect((await fd.put('/legal-profile', { ...profile, fiscalComplianceMode: 'disabled' })).status).toBe(200);
     expect((await fd.get(`/stays/${b.stayId}/folio`)).body.fiscalNotice).toBeNull();
   });
+
+  // Owner decision (2026-12-27): "van računa" on a non-fiscal receipt means "odvojeno ispod" the total.
+  it('excluded: a receipt shows the tourist tax (and its correction) below the total; due includes it; a pro forma does not split', async () => {
+    // Mutation: drop the `below` filter in contentOf (the tax stays in lines and totalMinor), drop the tax from
+    // dueMinor, or leave the correction out of isTax, and this fails.
+    const s = await inHouse(0, '2026-11-02', '2026-11-03');
+    const charge = (kind: string, amountMinor: number, key: string) =>
+      fd.post(`/stays/${s.stayId}/folio/charges`, { kind, description: kind === 'tourist_tax' ? 'Boravišna taksa' : 'Mini bar', amountMinor, key });
+    await charge('service', 100_000, 'charge-ex-0001');
+    const tax = (await charge('tourist_tax', 30_000, 'charge-ex-0002')).body;
+    await charge('tourist_tax', 12_345, 'charge-ex-0003');
+    expect((await fd.post(`/folio-lines/${tax.id}/reverse`, { reason: 'Dete', key: 'reverse-ex-001' }, fd.manager)).status).toBe(201);
+    await pay(s.stayId, 50_000, 'pay-ex-000001');
+    await fd.put('/settings/business', { touristTaxOnReceipt: 'excluded' });
+
+    const receipt = (await issue(s.stayId, 'receipt', 'doc-ex-000001')).body.content;
+    expect(receipt.lines.map((l: { description: string }) => l.description)).toEqual(['Mini bar']);
+    expect(receipt).toMatchObject({ totalMinor: 100_000, paidMinor: 50_000, dueMinor: 62_345 });
+    expect(receipt.touristTaxBelow.totalMinor).toBe(12_345);
+    expect(receipt.touristTaxBelow.lines.map((l: { amountMinor: number }) => l.amountMinor)).toEqual([30_000, 12_345, -30_000]);
+
+    const proforma = (await issue(s.stayId, 'proforma', 'doc-ex-000002')).body.content;
+    expect(proforma).not.toHaveProperty('touristTaxBelow');
+    // The pro forma also lists the night not posted yet; the tax lines stay among its lines.
+    expect(proforma.lines.filter((l: { description: string }) => l.description === 'Boravišna taksa')).toHaveLength(2);
+
+    await fd.put('/settings/business', { touristTaxOnReceipt: 'line' });
+    const inLine = (await issue(s.stayId, 'receipt', 'doc-ex-000003')).body.content;
+    expect(inLine).not.toHaveProperty('touristTaxBelow');
+    expect(inLine).toMatchObject({ totalMinor: 112_345, dueMinor: 62_345 });
+  });
+
+  it('a tourist tax line has no VAT and does not take the VAT recap away from a VAT payer', async () => {
+    // Mutation: compute vat from `lines` instead of `vatLines` in contentOf and vat is null.
+    await fd.put('/legal-profile', {
+      kind: 'legal_entity', legalName: 'Demo d.o.o.', taxId: '100002887', registryId: '07036540', vatPayer: true, address: 'Glavna 1', city: 'Beograd',
+    });
+    await fd.put('/settings/business', { vatRatesBp: [2000] });
+    const s = await inHouse(0, '2026-11-02', '2026-11-03');
+    await fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'service', description: 'Mini bar', amountMinor: 120_000, vatRateBp: 2000, key: 'charge-vt-0001' });
+    await fd.post(`/stays/${s.stayId}/folio/charges`, { kind: 'tourist_tax', description: 'Boravišna taksa', amountMinor: 30_000, key: 'charge-vt-0002' });
+    const receipt = (await issue(s.stayId, 'receipt', 'doc-vt-000001')).body.content;
+    expect(receipt.totalMinor).toBe(150_000);
+    expect(receipt.vat).toEqual([{ rateBp: 2000, baseMinor: 100_000, vatMinor: 20_000 }]);
+  });
+
+  it('a document keeps the tourist tax settings it was issued under; a later change reaches only new documents (E4, 0040)', async () => {
+    // Mutation: drop the touristTax spread in contentOf (first expectation fails), or read the settings when the
+    // document is shown instead of when it is issued (the old document would show the new values).
+    const FAKE_TAX = 12_345; // invented, not any municipality's rate
+    const s = await inHouse(0, '2026-11-02', '2026-11-03');
+    await pay(s.stayId, 10_000, 'pay-tax-000001');
+
+    const noTax = (await issue(s.stayId, 'receipt', 'doc-tax-000000')).body;
+    expect(noTax.content).not.toHaveProperty('touristTax');
+
+    await fd.put('/settings/business', { touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'line' });
+    const first = (await issue(s.stayId, 'receipt', 'doc-tax-000001')).body;
+    const issuedUnder = { mode: 'per_guest_night', amountMinor: FAKE_TAX, onReceipt: 'line' };
+    expect(first.content.touristTax).toEqual(issuedUnder);
+
+    await fd.put('/settings/business', { touristTaxMode: 'flat_per_stay', touristTaxAmountMinor: FAKE_TAX * 2, touristTaxOnReceipt: 'excluded' });
+    const second = (await issue(s.stayId, 'receipt', 'doc-tax-000002')).body;
+    expect(second.content.touristTax).toEqual({ mode: 'flat_per_stay', amountMinor: FAKE_TAX * 2, onReceipt: 'excluded' });
+
+    // The issued documents, read again, are as they were issued.
+    expect((await fd.get(`/folio-documents/${first.id}`)).body.content).toEqual(first.content);
+    expect((await fd.get(`/folio-documents/${noTax.id}`)).body.content).not.toHaveProperty('touristTax');
+
+    await fd.put('/settings/business', { touristTaxMode: 'none', touristTaxAmountMinor: null });
+    expect((await fd.get(`/folio-documents/${second.id}`)).body.content.touristTax).toEqual({
+      mode: 'flat_per_stay', amountMinor: FAKE_TAX * 2, onReceipt: 'excluded',
+    });
+  });
 });

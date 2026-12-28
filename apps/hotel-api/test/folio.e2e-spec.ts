@@ -180,6 +180,23 @@ describe('folio (e2e)', () => {
     expect(await fd.sql('SELECT vat_rate_bp FROM folio_line')).toEqual([{ vat_rate_bp: 1000 }]);
   });
 
+  // Owner decision (2026-12-27): the tourist tax is written onto the guest's folio by hand, without VAT.
+  it('a manual tourist_tax charge is accepted without a rate and refused with one', async () => {
+    // Mutation: drop tourist_tax from CHARGE_KINDS (first POST 422 field kind) or the no-rate rule (second POST 201).
+    await fd.put('/settings/business', { vatRatesBp: [1000] });
+    const ok = await fd.post(`/stays/${stayId}/folio/charges`, {
+      kind: 'tourist_tax', description: 'Boravišna taksa', amountMinor: 12_345, key: 'charge-tax-01',
+    });
+    expect(ok.status).toBe(201);
+    expect(ok.body).toMatchObject({ kind: 'tourist_tax', vatRateBp: null, sourceType: 'manual' });
+    const withRate = await fd.post(`/stays/${stayId}/folio/charges`, {
+      kind: 'tourist_tax', description: 'Boravišna taksa', amountMinor: 12_345, vatRateBp: 1000, key: 'charge-tax-02',
+    });
+    expect(withRate.status).toBe(422);
+    expect(withRate.body.details).toEqual({ field: 'vatRateBp' });
+    expect(await fd.sql(`SELECT kind FROM folio_line`)).toEqual([{ kind: 'tourist_tax' }]);
+  });
+
   it('a refund needs a credit and cannot exceed it', async () => {
     await pay(30_000, 'pay-00000002');
     const tooMuch = await fd.post(
