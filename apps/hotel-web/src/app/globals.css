@@ -13,7 +13,65 @@
   --ok-bg: #e7f5ec;
   --selected: #dbe8fb;
   --closed: #eceef1;
+  --ok: #17573a;
+  --focus-ring: 0 0 0 3px rgba(31, 95, 191, 0.35);
+  /* Form controls: the same grey as --line in light; dark needs 3:1 against the field (WCAG 1.4.11). */
+  --field-border: #d9dee5;
+  --in-house: #157347;
+  --on-danger: #ffffff;
+  --conflict-ring: #b42318;
+  --channel-bg: #f1e9fb;
+  --channel-text: #4d2380;
+  --channel-line: #7b4bb8;
+  --channel-hover: #e4d5f7;
+  /* The document is paper: light on screen in both themes, exactly as it prints. */
+  --doc-paper: #ffffff;
+  --doc-ink: #111111;
+  --doc-ink-soft: #444444;
+  --doc-label: #555555;
+  --doc-note-bg: #f1f1f1;
+  --doc-rule: #cccccc;
   color-scheme: light;
+}
+
+/*
+ * Dark theme: follows the device (no switch of its own). Screen only, so a page printed from a
+ * dark device keeps the light tokens above (documents, reports, folio). Every ratio is in
+ * D:\ClaudeData\dark-theme-report.md; changing a colour here means recomputing it.
+ */
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161c;
+    --surface: #1b2129;
+    --text: #e6eaf0;
+    --muted: #a3adbb;
+    --line: #3d4756;
+    --accent: #7fb0ff;
+    --accent-text: #0b1526;
+    --danger: #ff9b91;
+    --danger-bg: #3d1a17;
+    --warn: #f2c063;
+    --warn-bg: #33270c;
+    --ok-bg: #14301f;
+    --selected: #213a5e;
+    --closed: #262d37;
+    --ok: #7ddba6;
+    --focus-ring: 0 0 0 3px rgba(127, 176, 255, 0.45);
+    --field-border: #6f7a8a;
+    --in-house: #6fd09a;
+    --on-danger: #1f0a08;
+    --conflict-ring: #5a0b06;
+    --channel-bg: #2c2140;
+    --channel-text: #d9c2f7;
+    --channel-line: #a986e3;
+    --channel-hover: #3b2c56;
+    color-scheme: dark;
+  }
+
+  /* A shadow does not lift a dark card off a dark page; the dialog gets an edge instead. */
+  .modal {
+    box-shadow: 0 0 0 1px var(--line), 0 24px 60px -20px rgba(0, 0, 0, 0.7);
+  }
 }
 
 *,
@@ -106,7 +164,7 @@ textarea {
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-border);
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
@@ -276,6 +334,7 @@ button:disabled {
   width: 220px;
   max-width: 100%;
   height: auto;
+  /* Always white, in both themes: a scanner needs dark modules on a light quiet zone, never inverted. */
   background: #fff;
   padding: 8px;
   border: 1px solid var(--line);
@@ -426,7 +485,7 @@ main.wide {
 }
 
 .bar.stay.status-in_house {
-  background: #157347;
+  background: var(--in-house);
 }
 
 .bar.stay.unassigned {
@@ -444,9 +503,9 @@ main.wide {
 
 /* Nights taken on a channel (iCal): their own colour, and a button when it can be converted. */
 .bar.block.channel {
-  background: #f1e9fb;
-  color: #4d2380;
-  border: 1px solid #7b4bb8;
+  background: var(--channel-bg);
+  color: var(--channel-text);
+  border: 1px solid var(--channel-line);
   font-weight: 600;
 }
 
@@ -459,7 +518,7 @@ button.bar {
 }
 
 button.bar.block.channel:hover:not(:disabled) {
-  background: #e4d5f7;
+  background: var(--channel-hover);
 }
 
 button.bar:focus-visible {
@@ -469,7 +528,7 @@ button.bar:focus-visible {
 
 /* A stay with an open iCal conflict: an inner ring and a mark, never the colour alone (outline stays for focus). */
 .bar.stay.ical-conflict {
-  box-shadow: inset 0 0 0 3px var(--danger);
+  box-shadow: inset 0 0 0 3px var(--conflict-ring);
 }
 
 .ical-flag {
@@ -481,7 +540,7 @@ button.bar:focus-visible {
   margin-right: 4px;
   border-radius: 50%;
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
   font-weight: 700;
 }
 
@@ -552,8 +611,8 @@ table.nights td.num {
  * gets its own palette (apricot, sea, dusk) and copper accent.
  *
  * Everything below is scoped to .portal, and the tokens use their own --p-*
- * names, so the signed-in app (calendar, settings) keeps its look. The app
- * itself has no dark theme; only the portal follows prefers-color-scheme.
+ * names, so the signed-in app (calendar, settings) keeps its look. Both the
+ * portal and the app follow prefers-color-scheme, each with its own tokens.
  *
  * Contrast was computed against the worst backdrop behind the card (page
  * background with every blob and every pair of blobs, then the glass tint):
@@ -1017,9 +1076,9 @@ html:has(.portal) body {
 }
 
 /*
- * Signed-in app: light only, so the button takes the app tokens and drops the
- * portal glass (whose --p-* tokens turn dark with a dark OS theme). It must
- * override every --p-* property of .back-to-top above.
+ * Signed-in app: the button takes the app tokens (light or dark with the
+ * device) and drops the portal glass. It must override every --p-* property
+ * of .back-to-top above.
  */
 .back-to-top--app {
   border: 1px solid var(--line);
@@ -1167,15 +1226,9 @@ html:has(.portal) body {
 /* ------------------------------------------------------------------------
  * Folio, payments and documents (/folio/[stayId], /dokumenti/[id]).
  *
- * Uses the app tokens only. The signed-in app has no dark theme (see the
- * back-to-top note above): :root pins color-scheme: light, so these pages
- * stay light, and legible, on a dark OS.
+ * Uses the app tokens only, so these pages follow the device theme; the
+ * document itself stays paper (--doc-* tokens) and prints light.
  * ---------------------------------------------------------------------- */
-:root {
-  --ok: #17573a;
-  --focus-ring: 0 0 0 3px rgba(31, 95, 191, 0.35);
-}
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -1579,8 +1632,8 @@ body.modal-open {
   padding: 32px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #ffffff;
-  color: #111111;
+  background: var(--doc-paper);
+  color: var(--doc-ink);
   box-shadow: 0 10px 34px -20px rgba(28, 36, 48, 0.4);
   font-variant-numeric: tabular-nums;
 }
@@ -1597,7 +1650,7 @@ body.modal-open {
 .doc-notice {
   margin: 0 0 8px;
   padding: 8px 12px;
-  border: 2px solid #111111;
+  border: 2px solid var(--doc-ink);
   font-size: 1.05rem;
   font-weight: 700;
   text-align: center;
@@ -1610,7 +1663,7 @@ body.modal-open {
 }
 
 .doc-dates {
-  color: #444444;
+  color: var(--doc-ink-soft);
   font-size: 0.9rem;
 }
 
@@ -1625,14 +1678,14 @@ body.modal-open {
 .doc-label {
   display: inline-block;
   min-width: 6.5em;
-  color: #555555;
+  color: var(--doc-label);
 }
 
 .doc-expected-note {
   margin: 12px 0;
   padding: 8px 12px;
-  border-left: 4px solid #111111;
-  background: #f1f1f1;
+  border-left: 4px solid var(--doc-ink);
+  background: var(--doc-note-bg);
   font-size: 0.9rem;
 }
 
@@ -1653,14 +1706,14 @@ body.modal-open {
 
 .doc-table th {
   padding: 6px 0;
-  border-bottom: 2px solid #111111;
+  border-bottom: 2px solid var(--doc-ink);
   font-size: 0.8rem;
   text-align: left;
 }
 
 .doc-table td {
   padding: 6px 0;
-  border-bottom: 1px solid #cccccc;
+  border-bottom: 1px solid var(--doc-rule);
   vertical-align: top;
 }
 
@@ -1696,7 +1749,7 @@ body.modal-open {
 
 .doc-totals .doc-due {
   padding-top: 6px;
-  border-top: 2px solid #111111;
+  border-top: 2px solid var(--doc-ink);
   font-size: 1.15rem;
   font-weight: 700;
 }
@@ -1792,7 +1845,7 @@ body.modal-open {
 
 /* ------------------------------------------------------------------------
  * Business day, business settings and legal profile (Task 12).
- * Only the app's own tokens: the signed-in app has no dark theme of its own.
+ * Only the app's own tokens, so light and dark follow the device.
  * ---------------------------------------------------------------------- */
 .visually-hidden {
   position: absolute;
