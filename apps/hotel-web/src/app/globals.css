@@ -2274,6 +2274,16 @@ p.is-late {
   display: flex;
   gap: 8px;
   align-items: center;
+  min-height: 44px;
+}
+
+/* Like .radio: the control keeps its own size instead of the 100% width every input gets. */
+.choice input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  margin: 0;
 }
 
 /* Reports (/izvestaji): wide tables scroll sideways inside their own box, so the page itself never does (375 px). */
@@ -2423,6 +2433,13 @@ table.report-table {
 
   .chip-remove {
     min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* The reservation link is the tap target of a board row (arrivals, departures, search). */
+  .board-row a {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
   }
 

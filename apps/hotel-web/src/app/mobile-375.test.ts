@@ -24,9 +24,15 @@ function media(query: string): string {
   return css.slice(at, css.indexOf('\n}\n', at));
 }
 
-/** Fixed widths wider than a 375 px phone: width or min-width in px (max-width only caps, so it is fine). */
+/**
+ * Width declarations in px: width or min-width (max-width only caps, so it is fine). Not a media query prelude:
+ * `@media (min-width: 720px)` is preceded by "(".
+ */
+const FIXED_WIDTH = /(?<![-\w(])(min-)?width:\s*(\d+)px/g;
+
+/** Fixed widths wider than a 375 px phone. */
 function wideFixedWidths(source: string): string[] {
-  return [...source.matchAll(/(?<![-\w])(min-)?width:\s*(\d+)px/g)].filter((m) => Number(m[2]) > 375).map((m) => m[0]);
+  return [...source.matchAll(FIXED_WIDTH)].filter((m) => Number(m[2]) > 375).map((m) => m[0]);
 }
 
 describe('375 px phone', () => {
@@ -39,6 +45,10 @@ describe('375 px phone', () => {
   it('the stack and list grids cannot be widened by a wide child (the 1280 px site preview, a table)', () => {
     expect(rule(css, 'form.stack,\n.stack')).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
     expect(rule(css, '.list')).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  });
+
+  it('a booking guarantee choice keeps a 20 px control, not the 100% width of every input', () => {
+    expect(rule(css, '.choice input')).toMatch(/width:\s*20px/);
   });
 
   it('a long word breaks instead of widening the page', () => {
@@ -55,6 +65,7 @@ describe('375 px phone', () => {
     expect(rule(phone, '  .topnav > a,\n  .topnav > .nav-disabled')).toMatch(/min-height:\s*44px/);
     expect(rule(phone, '  .chip-remove')).toMatch(/min-width:\s*44px;\s*min-height:\s*44px/);
     expect(rule(phone, '  .cal-row,\n  .cal-cell,\n  .bar,\n  button.bar')).toMatch(/min-height:\s*44px/);
+    expect(rule(phone, '  .board-row a')).toMatch(/min-height:\s*44px/);
     expect(phone).toMatch(/padding-bottom:\s*80px/);
   });
 
@@ -67,9 +78,10 @@ describe('375 px phone', () => {
   });
 
   it('no fixed width or min-width in the stylesheet is wider than the phone', () => {
-    // Positive control: the detector fires on a specimen, and not on max-width.
-    expect(wideFixedWidths('a { width: 400px; } b { min-width: 376px; } c { max-width: 960px; }')).toEqual(['width: 400px', 'min-width: 376px']);
-    const all = [...css.matchAll(/(?<![-\w])(min-)?width:\s*\d+px/g)];
+    // Controls: the detector fires on a specimen, and not on max-width or a media query prelude.
+    const specimen = 'a { width: 400px; } b { min-width: 376px; } c { max-width: 960px; } @media (min-width: 720px) { d { width: 1px; } }';
+    expect(wideFixedWidths(specimen)).toEqual(['width: 400px', 'min-width: 376px']);
+    const all = [...css.matchAll(FIXED_WIDTH)];
     expect(all.length).toBeGreaterThanOrEqual(10);
     expect(wideFixedWidths(css)).toEqual([]);
   });
