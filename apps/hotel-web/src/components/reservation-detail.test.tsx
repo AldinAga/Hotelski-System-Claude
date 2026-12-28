@@ -81,6 +81,41 @@ describe('ReservationDetail', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Rezervacija je otkazana.');
   });
 
+  // Mutation: render StayGuests without onChanged: the reservation is not read again and the holder line at the top
+  // still says Petar Petrović after the correction; this test fails.
+  it('a corrected guest is read again, so the holder line follows', async () => {
+    const petar = { ...RESERVATION.holder, note: null, isPrimary: true };
+    const withGuest = { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], guests: [petar] }] };
+    // The server answers with the new name only after the PATCH, however often the page reads before it.
+    let saved = false;
+    let readsAfter = 0;
+    const calls = mockFetch(
+      routes('VALID', {
+        [`GET /api/reservations/${RES}`]: () => {
+          if (!saved) return { body: withGuest };
+          readsAfter += 1;
+          return { body: { ...withGuest, holder: { ...withGuest.holder, firstName: 'Pera' }, stays: [{ ...withGuest.stays[0], guests: [{ ...petar, firstName: 'Pera' }] }] } };
+        },
+        'PATCH /api/guests/g': () => {
+          saved = true;
+          return { body: { ...RESERVATION.holder, note: null, firstName: 'Pera' } };
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    await user.click(await screen.findByRole('button', { name: 'Izmeni podatke: Petar Petrović' }));
+    const form = screen.getByRole('form', { name: 'Izmena gosta Petar Petrović' });
+    await user.clear(within(form).getByLabelText('Ime'));
+    await user.type(within(form).getByLabelText('Ime'), 'Pera');
+    await user.click(within(form).getByRole('button', { name: 'Sačuvaj' }));
+    await vi.waitFor(() => expect(readsAfter).toBeGreaterThan(0));
+    expect(calls.find((c) => c.method === 'PATCH')).toEqual({ method: 'PATCH', url: '/api/guests/g', body: { firstName: 'Pera' } });
+    // The holder line and the guest row; without the re-read only the row would say it.
+    await vi.waitFor(() => expect(screen.getAllByText('Pera Petrović').length).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByText('Petar Petrović')).toBeNull();
+  });
+
   it('a stale version shows the dictionary message', async () => {
     mockFetch(routes('VALID', { [`POST /api/reservations/${RES}/cancel`]: apiError(409, 'version_conflict', 'x', { version: 3 }) }));
     const user = userEvent.setup();

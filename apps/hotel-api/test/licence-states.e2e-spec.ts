@@ -152,6 +152,7 @@ S POST /reservations/quote
 S GET /reservations
 S GET /reservations/:id
 B POST /reservations/:id/company
+B POST /reservations/:id/note
 B POST /reservations/:id/cancel
 B POST /stays/:id/assign-unit
 B POST /stays/:id/move-unit

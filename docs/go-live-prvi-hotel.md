@@ -88,7 +88,11 @@ nedostaje nije provereno, jer nema liste primedbi osoblja. Procena: 4 do 6 dana.
 specifikacija (§13.2) predviđa. Nije provereno da li taj paket postoji u registru. Pre puštanja traži proveru ESIR-a kod Poreske
 uprave i potvrdu knjigovođe (§12.7). Procena: 8 do 12 dana, od čega veći deo zavisi od paketa i sertifikacije.
 
-**Izveštaji.** Modul sa izveštajima u hotel-api nisam našao (nema fajla ni servisa sa tim imenom), a specifikacija ih navodi uz
-hotel-web. Podaci postoje: `folio_document` je samo za dodavanje (okidač u migraciji `0012`), a rezervacije, boravci i poslovni dan
-imaju datume i status. Prvi izveštaji bi bili popunjenost po danu, promet po vrsti plaćanja i dnevni zbir iz zatvorenog
-dana. Procena: 4 do 6 dana.
+**Izveštaji.** Postoje (ispravka ranijeg navoda da ih nema). hotel-api ima `apps/hotel-api/src/reports`
+(`reports.controller.ts`, `reports.service.ts`, `report-csv.ts`) sa četiri rute: `GET /reports/occupancy` (popunjenost,
+`hotel.core`, vlasnik, menadžer i recepcija), `GET /reports/revenue` (prihod, `hotel.folio`, samo vlasnik i menadžer),
+`GET /reports/tourist-tax` (boravišna taksa, `hotel.folio`; recepcija dobija odgovor bez iznosa) i `GET /reports/daily`
+(zatvoreni dani, `hotel.folio`; recepcija bez iznosa). Svaka ruta vraća i CSV sa `?format=csv`. Akcije `report.*` su samo
+za čitanje i rade i posle isteka licence (safe mode); suspenzija i opoziv ih zaključavaju. Ekran `/izvestaji`
+(`apps/hotel-web/src/app/izvestaji/page.tsx`) prikazuje popunjenost, prihod (samo vlasniku i menadžeru) i boravišnu taksu;
+`GET /reports/daily` web za sada ne poziva. Brojke na pravim podacima objekta nisu proverene.
