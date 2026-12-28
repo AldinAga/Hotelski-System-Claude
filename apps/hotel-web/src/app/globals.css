@@ -31,6 +31,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* A long e-mail, link or key breaks instead of pushing the page sideways at 375 px. */
+  overflow-wrap: break-word;
 }
 
 main {
@@ -75,6 +77,8 @@ a {
 form.stack,
 .stack {
   display: grid;
+  /* minmax(0, 1fr), not the implicit auto: a wide child (iframe, table) scrolls in its box instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -107,6 +111,8 @@ textarea {
   background: var(--surface);
   color: var(--text);
   font: inherit;
+  /* A label is 0.9rem and the control inherits it; under 16px iOS zooms the page on focus. */
+  font-size: 1rem;
   font-weight: 400;
 }
 
@@ -224,6 +230,7 @@ button:disabled {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -1237,7 +1244,8 @@ html:has(.portal) body {
 
 .folio-totals {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  /* 200 px holds "1.234.567,00 RSD" at 1.3rem; on a 375 px phone that is one total per row. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 12px;
   margin: 0 0 16px;
 }
@@ -1944,6 +1952,8 @@ body.modal-open {
   display: grid;
   place-items: center;
   padding: 16px;
+  /* Like .modal: a short phone screen scrolls the dialog instead of cutting off its buttons. */
+  overflow: auto;
   background: rgba(28, 36, 48, 0.55);
   animation: dialog-fade 160ms ease-out both;
 }
@@ -1951,6 +1961,8 @@ body.modal-open {
 .dialog {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
   margin: 0;
   box-shadow: 0 24px 48px -16px rgba(28, 36, 48, 0.45);
   animation: dialog-rise 200ms cubic-bezier(0.23, 1, 0.32, 1) both;
@@ -2356,4 +2368,81 @@ table.report-table {
 .board-row a:focus-visible {
   outline: 3px solid currentColor;
   outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------------
+ * 375 px phone: no sideways page scroll, nothing cut off, 44 px touch targets.
+ * Static review 2026-12-28; the visual layout is confirmed on staging screenshots.
+ * ---------------------------------------------------------------------- */
+
+/* Flex children may shrink below a long name or e-mail, so it wraps (body overflow-wrap) instead of overflowing. */
+.list .head > *,
+.board-row > * {
+  min-width: 0;
+}
+
+/* Amounts at 1.3-1.5rem break rather than spill out of their tile. */
+.folio-total dd,
+.report-figures dd {
+  overflow-wrap: anywhere;
+}
+
+/* Price grid: seven ~41 px cells on a phone; a six-digit price or "zatvoreno" wraps inside its day, never over the next. */
+.grid button.day {
+  min-width: 0;
+}
+
+.grid button.day > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* The document's radio choices are labels: the whole row is the touch target. */
+.doc-format-option {
+  min-height: 44px;
+}
+
+/* screen: an 80 mm roll prints narrower than 599 px and must not get the extra bottom padding. */
+@media screen and (max-width: 599px) {
+  /* Room under the last button for the fixed back-to-top (48 px + 16 px margin). */
+  main {
+    padding-bottom: 80px;
+  }
+
+  /* Menu entries: 44 px tall targets; the rows themselves are the gap. */
+  .topnav {
+    gap: 0 16px;
+  }
+
+  .topnav > a,
+  .topnav > .nav-disabled {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .chip-remove {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Calendar: a narrower sticky unit name (it ellipsizes), wider day cells, 44 px rows. */
+  .cal {
+    --cal-label-max: 104px;
+    --cal-day-min: 44px;
+  }
+
+  .cal-row,
+  .cal-cell,
+  .bar,
+  button.bar {
+    min-height: 44px;
+  }
+}
+
+/* The document card: 32 px padding leaves ~279 px for the lines on a phone; print keeps its own rules. */
+@media screen and (max-width: 480px) {
+  .doc:not(.doc--thermal) {
+    padding: 16px;
+  }
 }
