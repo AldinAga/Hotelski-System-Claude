@@ -91,7 +91,7 @@ export default function GuideSettingsPage() {
               />
             </label>
           ))}
-          {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: vodič i kućni red su samo za pregled.`}</p>}
+          {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: vodič i kućni red su samo za pregled.`}</p>}
           <div className="row">
             <button type="submit" disabled={busy || readOnly}>
               Sačuvaj

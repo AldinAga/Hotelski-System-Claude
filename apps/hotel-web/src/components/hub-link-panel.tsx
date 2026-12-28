@@ -116,7 +116,7 @@ export function HubLinkPanel() {
             maxLength={100}
             autoComplete="off"
           />
-          {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: uparivanje sa hubom nije moguće.`}</p>}
+          {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: uparivanje sa hubom nije moguće.`}</p>}
           <div className="row">
             <button type="submit" disabled={busy || readOnly || !hubUrl.trim() || !code.trim()}>
               Upari

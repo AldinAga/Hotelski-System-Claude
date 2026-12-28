@@ -134,7 +134,7 @@ export function WidgetSettingsForm() {
         readOnly
         selectOnFocus
       />
-      {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: online rezervacije su samo za pregled.`}</p>}
+      {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: online rezervacije su samo za pregled.`}</p>}
       <div className="row">
         <button type="submit" disabled={busy || readOnly || options.length === 0}>
           Sačuvaj

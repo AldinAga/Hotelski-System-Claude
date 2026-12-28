@@ -208,7 +208,7 @@ export default function RatesPage() {
       )}
       {!plans && !error && <p className="muted">Učitavanje…</p>}
       {!roleCanChange && <p className="help">Cene menja vlasnik ili menadžer.</p>}
-      {roleCanChange && readOnly && <p className="help">{`${licenceBlockedBy(licence.mode, licence.lock)}: cene i cenovnici su samo za pregled.`}</p>}
+      {roleCanChange && readOnly && <p className="help">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: cene i cenovnici su samo za pregled.`}</p>}
 
       {plans && (
         <>

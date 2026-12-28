@@ -23,7 +23,7 @@ export function CardLinkButton({ reservationId, reservation }: { reservationId: 
   const modules = useModules();
   const enabled = modules.has('hotel.card_payments');
   // card_link.create is refused after expiry and under a lock; the list (card_link.view) stays readable after expiry.
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   const readOnly = mode !== 'full' || lock !== null;
   const [links, setLinks] = useState<CardLink[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +104,7 @@ export function CardLinkButton({ reservationId, reservation }: { reservationId: 
       )}
       {readOnly && (
         <p id={`card-link-locked-${reservationId}`} className="help">
-          {`${licenceBlockedBy(mode, lock)}: link za plaćanje karticom ne može da se pošalje.`}
+          {`${licenceBlockedBy(mode, lock, hardLock)}: link za plaćanje karticom ne može da se pošalje.`}
         </p>
       )}
       {error && (

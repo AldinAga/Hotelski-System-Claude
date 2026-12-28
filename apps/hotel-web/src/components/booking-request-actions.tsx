@@ -64,7 +64,7 @@ export function BookingRequestActions({ requestId, guaranteeOptions, ratePlans, 
           {error}
         </p>
       )}
-      {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: zahtev ne može da se potvrdi, odbije ni da se ponudi drugo.`}</p>}
+      {readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: zahtev ne može da se potvrdi, odbije ni da se ponudi drugo.`}</p>}
       <form className="stack" onSubmit={(e) => void decide(e, 'confirm', { guarantee, ratePlanId: planId })}>
         <fieldset>
           <legend>Garancija</legend>

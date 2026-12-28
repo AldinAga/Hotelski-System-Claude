@@ -37,7 +37,7 @@ const MOVABLE_RESERVATION = new Set(['requested', 'confirmed']);
 
 /** One reservation with the real stay dates (the calendar shows them clipped to its range). */
 export function ReservationDetail({ id }: { id: string }) {
-  const { mode: licence, lock } = useLicenceAccess();
+  const { mode: licence, lock, hardLock } = useLicenceAccess();
   const role = useRole();
   const headingRef = useRef<HTMLHeadingElement>(null);
   // Counts the page reads that follow a check-in or check-out: after each, focus is put back if it was lost.
@@ -190,7 +190,7 @@ export function ReservationDetail({ id }: { id: string }) {
             {r.note && <div>{r.note}</div>}
             <div className="muted">{`Napravljena ${formatDate(r.createdAt)}`}</div>
           </div>
-          {readOnly && <p className="muted">{`${licenceBlockedBy(licence, lock)}: izmene rezervacije nisu moguće.`}</p>}
+          {readOnly && <p className="muted">{`${licenceBlockedBy(licence, lock, hardLock)}: izmene rezervacije nisu moguće.`}</p>}
 
           <ReservationCompany reservation={r} readOnly={readOnly} onChanged={changed} />
 
@@ -241,6 +241,7 @@ export function ReservationDetail({ id }: { id: string }) {
                     role={role}
                     licence={licence}
                     lock={lock}
+                    hardLock={hardLock}
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />

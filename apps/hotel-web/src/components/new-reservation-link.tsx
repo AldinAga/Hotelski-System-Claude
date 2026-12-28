@@ -8,10 +8,10 @@ import { useLicenceAccess } from '@/lib/use-read-only';
  * revocation even while the licence is still VALID: the guard answers licence_revoked).
  */
 export function NewReservationLink() {
-  const { mode, lock } = useLicenceAccess();
+  const { mode, lock, hardLock } = useLicenceAccess();
   if (mode !== 'full' || lock !== null) {
     return (
-      <span className="nav-disabled" aria-disabled="true" title={`${licenceBlockedBy(mode, lock)}: nova rezervacija nije moguća.`}>
+      <span className="nav-disabled" aria-disabled="true" title={`${licenceBlockedBy(mode, lock, hardLock)}: nova rezervacija nije moguća.`}>
         Nova rezervacija
       </span>
     );

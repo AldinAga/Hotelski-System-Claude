@@ -327,7 +327,7 @@ function SefStatus({ documentId }: { documentId: string }) {
           {error}
         </p>
       )}
-      {loaded && canSubmit && readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: slanje na SEF nije moguće.`}</p>}
+      {loaded && canSubmit && readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: slanje na SEF nije moguće.`}</p>}
       {loaded && canSubmit && (
         <button type="button" disabled={busy || readOnly} onClick={() => void submit()}>
           {state ? 'Pošalji ponovo' : 'Pošalji na SEF'}

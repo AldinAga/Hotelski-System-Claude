@@ -14,6 +14,9 @@ import { discoverRoutes, type RouteInfo } from './routes';
 // safe_mode (reading, check-out, payments and documents, closing the day); B = blocked once expired
 // (everything else). The guard answers with 403 and a code (not 402): safe_mode_blocked, expired_hard_lock,
 // invalid_license, not_activated.
+// Under a suspension or a revocation the S routes whose action is in SUSPENDED_STILL_ALLOWED answer as H (wantFor):
+// check-out, payments and refunds, documents, the close, and since 2026-12-28 GET /business-day (business_day.status,
+// the open day the close sends). GET /business-days and /business-days/:day (business_day.view) stay locked.
 type RouteClass = 'O' | 'S' | 'B';
 
 const TABLE_TEXT = `

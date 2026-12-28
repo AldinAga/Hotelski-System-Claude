@@ -84,7 +84,7 @@ export function PublishPanel() {
         </p>
       )}
       {role !== null && !canPublish && <p className="muted">Sajt objavljuju i vraćaju vlasnik i menadžer.</p>}
-      {canPublish && readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: objava i vraćanje verzije nisu mogući.`}</p>}
+      {canPublish && readOnly && <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: objava i vraćanje verzije nisu mogući.`}</p>}
       {canPublish && (
         <div className="row">
           <button type="button" onClick={() => void publish()} disabled={busy || readOnly}>

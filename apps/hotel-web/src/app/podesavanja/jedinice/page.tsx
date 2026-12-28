@@ -138,7 +138,7 @@ export default function UnitsPage() {
       {!data && !error && <p className="muted">Učitavanje…</p>}
       {!roleCanChange && <p className="help">Jedinice i blokade menja vlasnik ili menadžer.</p>}
       {roleCanChange && readOnly && (
-        <p className="help">{`${licenceBlockedBy(licence.mode, licence.lock)}: jedinice, tipovi i blokade su samo za pregled.`}</p>
+        <p className="help">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: jedinice, tipovi i blokade su samo za pregled.`}</p>
       )}
 
       {data && (

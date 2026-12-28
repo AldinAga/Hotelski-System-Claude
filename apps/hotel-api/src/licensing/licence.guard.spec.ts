@@ -281,8 +281,11 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SUSPENDED_STILL_ALLOWED is only the in-house actions and a subset of SAFE_MODE_ALLOWED', () => {
-    expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual(['business_day.close', 'folio.document', 'folio.pay', 'stay.check_out']);
+  // business_day.status (GET /business-day, the open day the close sends) joined on 2026-12-28 (owner decision L1);
+  // business_day.view (the closed days and their reports) must stay out.
+  // Mutation: drop business_day.status from SUSPENDED_STILL_ALLOWED, or add business_day.view to it -> this fails.
+  it('SUSPENDED_STILL_ALLOWED is only the in-house actions and the open day the close needs, a subset of SAFE_MODE_ALLOWED', () => {
+    expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual(['business_day.close', 'business_day.status', 'folio.document', 'folio.pay', 'stay.check_out']);
     for (const action of SUSPENDED_STILL_ALLOWED) expect(SAFE_MODE_ALLOWED.has(action)).toBe(true);
   });
 
@@ -402,10 +405,11 @@ describe('LicenceGuard', () => {
     }
   });
 
-  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions, hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links), cleaner.link.revoke and the automation key list and revocation', () => {
+  it('SAFE_MODE_ALLOWED is exactly the five 1a view actions, the ten 1b actions (business_day.view split into it and business_day.status), hk.view, maint.view, company.view, the five phase 3 view actions, ical.view, the three read-only report actions and six read-only list actions (cleaners, cleaner link, hub status, POS devices, online settings, card links), cleaner.link.revoke and the automation key list and revocation', () => {
     expect([...SAFE_MODE_ALLOWED].sort()).toEqual(
       [
         'business_day.close',
+        'business_day.status',
         'business_day.view',
         'calendar.view',
         'card_link.view',

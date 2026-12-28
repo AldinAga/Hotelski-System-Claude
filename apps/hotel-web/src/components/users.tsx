@@ -342,7 +342,7 @@ export function Users() {
         završavaju prijave tog korisnika.
       </p>
       {readOnly ? (
-        <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock)}: korisnici su samo za pregled.`}</p>
+        <p className="muted">{`${licenceBlockedBy(licence.mode, licence.lock, licence.hardLock)}: korisnici su samo za pregled.`}</p>
       ) : (
         <CreateForm me={me} onCreated={(s) => saved(s, `Korisnik ${s.name} je dodat.`)} onFailed={load} />
       )}
