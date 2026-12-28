@@ -358,6 +358,40 @@ describe('Poslovanje: the list of rates', () => {
   });
 });
 
+describe('Poslovanje: training mode (owner only)', () => {
+  const OFF = { trainingMode: false, trainingAvailable: true, complianceMode: null, canChooseNonFiscal: false };
+
+  it('the owner switches it on with its own PUT, sending only enabled', async () => {
+    const calls = setup({
+      'GET /api/settings/training-mode': { body: OFF },
+      'PUT /api/settings/training-mode': { body: { ...OFF, trainingMode: true } },
+    });
+    const user = userEvent.setup();
+    await open();
+    // Mutation: drop the TrainingModeToggle line from the page -> the button never shows and this fails.
+    await user.click(await screen.findByRole('button', { name: 'Uključi test režim' }));
+    expect(await screen.findByRole('button', { name: 'Isključi test režim' })).toBeInTheDocument();
+    expect(puts(calls)).toEqual([{ method: 'PUT', url: '/api/settings/training-mode', body: { enabled: true } }]);
+  });
+
+  it('a manager gets a sentence instead of the switch, and the page never asks for it', async () => {
+    const calls = setup({ 'GET /api/settings/training-mode': { body: OFF } }, { role: 'manager' });
+    await open();
+    expect(await screen.findByText('Test režim (obuka) uključuje i isključuje samo vlasnik.')).toBeInTheDocument();
+    // Mutation: render the toggle for every role that can change settings -> the manager sees it and this fails.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByRole('button', { name: 'Uključi test režim' })).toBeNull();
+    expect(calls.filter((c) => c.url === '/api/settings/training-mode')).toEqual([]);
+  });
+
+  it('after a real fiscal document the switch cannot turn it on', async () => {
+    setup({ 'GET /api/settings/training-mode': { body: { ...OFF, trainingAvailable: false } } });
+    await open();
+    // Mutation: drop the trainingAvailable condition from disabled -> the button is enabled and this fails.
+    expect(await screen.findByRole('button', { name: 'Uključi test režim' })).toBeDisabled();
+  });
+});
+
 // Owner decision E4 (2026-12-27): mode, amount and how the receipt shows the tax, changeable at any time.
 describe('Poslovanje: tourist tax', () => {
   const TAXED: BusinessSettings = { ...SETTINGS, touristTaxMode: 'per_guest_night', touristTaxAmountMinor: FAKE_TAX, touristTaxOnReceipt: 'excluded' };

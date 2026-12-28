@@ -106,6 +106,8 @@ export function dailyCsv(rows: DailyRow[], amounts: boolean): string {
     [...new Set(rows.flatMap((r) => Object.keys(pick(r) ?? {})))].sort();
   const kinds = amounts ? union((r) => r.chargesByKindMinor) : [];
   const methods = amounts ? union((r) => r.paymentsByMethodMinor) : [];
+  // Training turnover in its own columns, only when some day had it; never part of the Uplata columns (owner P3).
+  const training = amounts ? [...new Set(rows.flatMap((r) => Object.keys(r.trainingPaymentsByMethod ?? {})))].sort() : [];
   const header = [
     'Dan',
     'Način',
@@ -114,6 +116,7 @@ export function dailyCsv(rows: DailyRow[], amounts: boolean): string {
     'U objektu',
     'Nisu došli',
     ...(amounts ? ['Smeštaj', ...kinds.map((k) => `Zaduženje ${k}`), ...methods.map((m) => `Uplata ${m}`)] : []),
+    ...training.flatMap((m) => [`Probni promet ${m} broj`, `Probni promet ${m} (obuka, ne ulazi u zbir)`]),
   ];
   return toCsv(
     header,
@@ -131,6 +134,7 @@ export function dailyCsv(rows: DailyRow[], amounts: boolean): string {
             ...methods.map((m) => minor(r.paymentsByMethodMinor?.[m] ?? 0)),
           ]
         : []),
+      ...training.flatMap((m) => [int(r.trainingPaymentsByMethod?.[m]?.count ?? 0), minor(r.trainingPaymentsByMethod?.[m]?.amountMinor ?? 0)]),
     ]),
   );
 }

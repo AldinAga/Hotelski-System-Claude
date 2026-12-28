@@ -59,7 +59,10 @@ export class SefService {
     private readonly property: PropertyContext,
   ) {}
 
-  /** One attempt. 404 document_not_found, 422 not_company_invoice, 409 sef_not_enabled; a failed attempt is 200 with status failed. */
+  /**
+   * One attempt. 404 document_not_found, 422 not_company_invoice, 409 sef_training_document, 409 sef_not_enabled;
+   * a failed attempt is 200 with status failed.
+   */
   async submit(documentId: string, actor: AuthUser): Promise<SefSubmissionView> {
     if (!isUuid(documentId)) throw documentNotFound();
     const propertyId = await this.property.id();
@@ -70,6 +73,10 @@ export class SefService {
       if (!doc) throw documentNotFound();
       if (doc.kind !== 'company_invoice' || !doc.content.company) {
         throw new DomainError('not_company_invoice', 'Samo faktura firmi može da se pošalje na SEF.', 422);
+      }
+      // A training invoice (owner P4, proforma-and-test-mode.md) never reaches SEF, whatever the mode is now.
+      if (doc.content.trainingMode === true) {
+        throw new DomainError('sef_training_document', 'Faktura izdata u test režimu (obuka) se ne šalje na SEF.', 409);
       }
       const { rows: companies } = await tx.execute<{ sef_enabled: boolean }>(sql`
         SELECT sef_enabled FROM company WHERE id = ${doc.content.company.id} AND property_id = ${propertyId}`);

@@ -20,13 +20,15 @@ import {
   nightDescription,
   type Written,
 } from './folio.service';
+import { TrainingModeService } from './training-mode.service';
 
 // Non-fiscal receipts and pro-forma invoices of a folio (Task 8). A document
 // is a snapshot: its content is computed once, when it is issued, stored as
 // it is and never recomputed (folio_document is append-only, trigger in 0012).
 //
 // Numbers: N-{year}-{000001} for a receipt, P-... for a pro forma, per kind and
-// year of the business date, without gaps. The counter row is updated in the
+// year of the business date, without gaps; in training mode T-N-..., T-P-..., T-F-... from their own
+// counter rows (0044). The counter row is updated in the
 // issuing transaction, so a failed issue rolls its number back too.
 //
 // Lock order (constraints): the open business_day FOR SHARE (point 0, which
@@ -41,6 +43,10 @@ export type DocumentKind = 'receipt' | 'proforma' | 'company_invoice';
 const KINDS = ['receipt', 'proforma'] as const;
 const PREFIX: Record<DocumentKind, string> = { receipt: 'N', proforma: 'P', company_invoice: 'F' };
 export const NOT_FISCAL = 'Ovo nije fiskalni račun.' as const;
+/** The title of a pro forma (fiscal contract, chat 5): an open folio's charges, never a receipt. */
+export const PROFORMA_TITLE = 'NIJE FISKALNI RAČUN' as const;
+/** No document of a folio is a fiscal receipt: a pro forma is 'proforma', the rest 'non_fiscal'. */
+export type DocumentReceiptKind = 'proforma' | 'non_fiscal';
 const CURRENCY = 'RSD';
 
 export interface DocumentLine {
@@ -72,6 +78,12 @@ export interface DocumentContent {
   issuedAt: string;
   businessDate: string;
   notice: typeof NOT_FISCAL;
+  /** Since 0043; absent on documents issued before. */
+  receiptKind?: DocumentReceiptKind;
+  /** Only on a pro forma, since 0043. */
+  title?: typeof PROFORMA_TITLE;
+  /** Whether the property was in training mode when the document was issued; since 0043. */
+  trainingMode?: boolean;
   seller: {
     legalName: string | null;
     taxId: string | null;
@@ -158,6 +170,7 @@ export class DocumentsService {
     private readonly settings: SettingsService,
     private readonly folio: FolioService,
     private readonly legal: LegalProfileService,
+    private readonly training: TrainingModeService,
   ) {}
 
   /** Issues a receipt or a pro forma for a stay's folio (created when missing). */
@@ -184,18 +197,26 @@ export class DocumentsService {
         const company = kind === 'company_invoice' ? await this.lockCompanyOf(tx, propertyId, stayId, businessDate) : null;
         // An unknown stay is 404 from ensureFolio below; the counter row it may have made rolls back.
         const year = Number(businessDate.slice(0, 4));
-        // Lock order point 5, before the folio (6): the counter row, locked but not raised yet.
+        // Read once (no lock): it picks the number series and marks the snapshot, so both always agree.
+        const { trainingMode } = await this.training.statusIn(tx, propertyId);
+        // Lock order point 5, before the folio (6): the counter row, locked but not raised yet. A training document has
+        // its own row per kind and year (0044), so it never takes a number of the real N-/P-/F- series (owner P2).
         await tx.execute(sql`
-          INSERT INTO document_counter (property_id, kind, year, last) VALUES (${propertyId}, ${kind}, ${year}, 0)
-          ON CONFLICT (property_id, kind, year) DO NOTHING`);
+          INSERT INTO document_counter (property_id, kind, year, training, last) VALUES (${propertyId}, ${kind}, ${year}, ${trainingMode}, 0)
+          ON CONFLICT (property_id, kind, year, training) DO NOTHING`);
         const { rows: locked } = await tx.execute<{ last: number }>(sql`
-          SELECT last FROM document_counter WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year} FOR UPDATE`);
+          SELECT last FROM document_counter
+           WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year} AND training = ${trainingMode} FOR UPDATE`);
         const folio = await this.folio.ensureFolio(tx, propertyId, stayId);
 
         const found = await findKey(tx, propertyId, key);
         if (found) {
           if (found.source !== 'folio_document' || found.request_hash !== hash) throw keyReused();
           return { created: false, view: await this.byId(tx, propertyId, found.id) };
+        }
+        // A pro forma previews an open folio only (owner P6); a receipt of a closed folio is still allowed.
+        if (kind === 'proforma' && folio.status === 'closed') {
+          throw new DomainError('proforma_folio_closed', 'Folio je zatvoren: predračun se izdaje samo za otvoren folio.', 409);
         }
         if (kind === 'company_invoice' && company === null) {
           throw new DomainError('no_company', 'Rezervacija nema firmu, pa se faktura firmi ne može izdati.', 422);
@@ -214,10 +235,15 @@ export class DocumentsService {
         const next = locked[0].last + 1;
         await tx.execute(sql`
           UPDATE document_counter SET last = ${next}
-           WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year}`);
-        const number = `${PREFIX[kind]}-${year}-${String(next).padStart(6, '0')}`;
+           WHERE property_id = ${propertyId} AND kind = ${kind} AND year = ${year} AND training = ${trainingMode}`);
+        // T-N-2026-000001: the training series of each kind; every rule above is the same as outside training mode.
+        const number = `${trainingMode ? 'T-' : ''}${PREFIX[kind]}-${year}-${String(next).padStart(6, '0')}`;
         const content: DocumentContent = {
-          kind, number, issuedAt, businessDate, notice: NOT_FISCAL, ...body, ...(company ? { company } : {}),
+          kind, number, issuedAt, businessDate, notice: NOT_FISCAL,
+          receiptKind: kind === 'proforma' ? 'proforma' : 'non_fiscal',
+          ...(kind === 'proforma' ? { title: PROFORMA_TITLE } : {}),
+          trainingMode,
+          ...body, ...(company ? { company } : {}),
         };
 
         const { rows } = await tx.execute<{ id: string }>(sql`

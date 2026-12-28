@@ -105,6 +105,8 @@ X POST /settings/online/rotate-key
 R GET /business-day
 R GET /settings/business
 X PUT /settings/business
+R GET /settings/training-mode
+X PUT /settings/training-mode
 W POST /business-day/close
 R GET /business-days
 R GET /business-days/:day

@@ -193,6 +193,18 @@ describe('company invoice and SEF (e2e)', () => {
       expect([refused.status, refused.body.code]).toEqual([422, 'not_company_invoice']);
     });
 
+    it('an invoice issued in training mode is T-F-, never goes to SEF, also after training mode is off (owner P2, P4)', async () => {
+      expect((await fd.put('/settings/training-mode', { enabled: true }, fd.owner)).status).toBe(200);
+      const s = await stayOf(await makeCompany({ sefEnabled: true }));
+      const doc = (await invoice(s.stayId)).body;
+      expect(doc.number).toBe('T-F-2026-000001');
+      expect((await fd.put('/settings/training-mode', { enabled: false }, fd.owner)).status).toBe(200);
+      // Mutation: drop the trainingMode check in SefService.submit -> the Noop provider answers 200 failed and this fails.
+      const res = await fd.post(`/documents/${doc.id}/sef`, {}, fd.owner);
+      expect([res.status, res.body.code]).toEqual([409, 'sef_training_document']);
+      expect(await fd.sql('SELECT 1 FROM sef_submission')).toHaveLength(0);
+    });
+
     it('a company without sef_enabled is 409 sef_not_enabled and no attempt is stored', async () => {
       const s = await stayOf(await makeCompany({ sefEnabled: false }));
       const doc = (await invoice(s.stayId)).body;
