@@ -11,6 +11,7 @@ i `receptionist` (`housekeeping` dobija 403 `forbidden_role`). Spisak ruta sa mo
 | `GET /stays/:id/change-dates-preview?arrival=&departure=` | `reservation.update` | 403 `safe_mode_blocked` |
 | `POST /stays/:id/change-dates` | `reservation.update` | 403 `safe_mode_blocked` |
 | `POST /stays/:id/move-unit` | `reservation.update` | 403 `safe_mode_blocked` |
+| `POST /reservations/:id/note` | `reservation.update` | 403 `safe_mode_blocked` |
 
 Pod suspendovanom ili otkazanom pretplatom i pod opozivom instalacije tabla dana vraća samo goste u kući (`departures`,
 `inHouse`), a `arrivals` i `overdueArrivals` su prazni (odluka vlasnika 2026-12-27, „Recepcija sme da vidi goste radi
@@ -55,6 +56,25 @@ postoji. Gost koji stigne posle zatvaranja dana dobija novu rezervaciju.
 na `stay_guest`) i unos polja kroz `PATCH /guests/:id`. Servis, rute, hook pri prijavi i odjavi i ekrani (Task 9 i 10)
 ne postoje, pa pravilo R7 (nedostajući podaci ne blokiraju prijavu ni odjavu) trenutno važi samo zato što ništa ne
 proverava podatke. Nepotvrđeno: da `ExportProvider` odgovara onome što portal prima.
+
+**Napomena rezervacije.** `POST /reservations/:id/note` prima `{ note, version }`; `note` je tekst do 2000 znakova
+(posle `trim`), a prazan tekst ili `null` briše napomenu, isto kao napomena pri rezervisanju. Bez polja `note`, sa
+tekstom dužim od 2000 znakova ili sa nečim što nije tekst odgovor je 422 `validation_failed` (`field: note`), bez
+`version` 422 (`field: version`). Zastarela verzija je 409 `version_conflict` sa trenutnom verzijom, a rezervacija koja
+nije `requested` ni `confirmed` je 409 `reservation_not_editable` (isto pravilo kao firma na rezervaciji). Uspeh povećava
+`version` za 1 i vraća ceo pregled rezervacije (`GET /reservations/:id`). Audit `reservation.set_note` beleži samo dužine
+napomene pre i posle i verzije, nikad tekst. Ključ za automatizaciju dobija 403 `api_key_write_closed`
+(`docs/contracts/mcp-keys.md`). Rezervacija drugog objekta je 404 `reservation_not_found`. Test:
+`apps/hotel-api/test/reservation-note.e2e-spec.ts`.
+
+`GET /reservations/:id` (i odgovor na izmenu napomene) nosi `propertyName`: samo `property.name` objekta kome rezervacija
+pripada, bez ostatka pravnog profila. Skraćeni pregled gosta u kući pod suspenzijom (`InHouseReservationView`) ga nema.
+
+Web: „Štampaj potvrdu" na stranici rezervacije pravi A4 potvrdu iz istog `GET /reservations/:id`, bez nove rute (broj,
+naziv objekta, nosilac, datumi, tip, osobe i zbir `totalMinor` boravaka koji nisu `cancelled` ni `no_show`; takvi
+boravci se ne štampaju). Napomena je interna beleška recepcije i nije na potvrdi, kao ni e-adresa, telefon, kartica i
+adresa ili PIB objekta. Dugme je ponuđeno samo za
+rezervaciju u statusu `confirmed`, i nije na skraćenom pregledu gosta u kući (pregled bez polja `note`).
 
 ## Tabla dana i kalendar
 

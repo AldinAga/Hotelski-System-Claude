@@ -189,6 +189,26 @@ Deo „Gosti (x od y)" pokazuje ko je upisan na boravak. Nosilac ima oznaku „N
   prezime gosta."). Radi samo uz punu licencu, dok boravak čeka dolazak ili je u objektu.
 - Gosti se menjaju dok boravak čeka dolazak ili je u objektu. Pri tome je potrebna puna licenca.
 
+### Napomena rezervacije
+
+Napomena stoji ispod nosioca. „Izmeni napomenu" otvara polje sa brojačem (najviše 2000 znakova). „Snimi" čuva tekst i
+stranica se ponovo učita; piše „Napomena je sačuvana.". Prazno polje briše napomenu („Napomena je obrisana."). „Otkaži"
+zatvara polje bez izmene.
+
+- Napomena se menja dok je rezervacija „Na upitu" ili „Potvrđena". Otkazana rezervacija i „Gost nije došao" nemaju dugme.
+- Potrebna je puna licenca. Posle isteka, uz suspenziju ili opozvanu instalaciju dugme je ugašeno.
+- U napomenu ne upisujte broj kartice ni podatke iz ličnog dokumenta. Napomena je interna beleška recepcije: vidi se
+  samo na ekranu, nikad na odštampanoj potvrdi.
+
+### Štampaj potvrdu
+
+„Štampaj potvrdu" otvara potvrdu rezervacije na A4: broj rezervacije, naziv objekta, nosilac, dolazak i odlazak sa
+brojem noći, tip smeštaja, broj osoba i ukupan iznos. Napomena, e-adresa, telefon, podaci kartice i podaci iz pravnog
+profila (adresa, PIB) nisu na potvrdi. Boravak koji je otkazan ili „Nije došao" se ne štampa i ne ulazi u ukupan iznos. „Štampaj" šalje potvrdu
+na štampač (meni i dugmad se ne štampaju), „‹ Nazad" vraća na rezervaciju. Dugme postoji samo na potvrđenoj
+rezervaciji: nema ga na rezervaciji „Na upitu", otkazanoj, „Gost nije došao" ni na skraćenom prikazu gosta u kući pri
+suspendovanoj pretplati.
+
 ### Poruke gostu, firma, otkaz
 
 - Potvrda i otkaz idu e-poštom. Ako piše „Nije poslato: SMTP nije podešen", pošta nije podešena i to javite vlasniku. Ako
@@ -353,7 +373,7 @@ koji su već u kući.
 - Gost koji je u objektu može da se vidi, naplati i odjavi. Na spisku „Rezervacije" ostaju „Odlasci" i „U kući", a
   „Dolasci" su prazni uz poruku da se prikazuju samo gosti u kući.
 - Stranica rezervacije gosta u kući se otvara, ali pokazuje samo boravke u kući. Od nosioca i gostiju vidite samo ime i
-  prezime. E-adresa, telefon i napomena rezervacije se ne vide.
+  prezime. E-adresa, telefon i napomena rezervacije se ne vide, a „Štampaj potvrdu" i „Izmeni napomenu" nisu ponuđeni.
 - Folio gosta u kući i njegovi dokumenti se otvaraju. „Naplati" i izdavanje računa rade, a „Dodaj zaduženje" je ugašeno.
 - „Odjavi gosta" radi. Posle odjave stranica rezervacije više ne može da se pročita jer gost nije u kući. Program zato
   zadrži poruku „Gost je odjavljen." i prikaže boravak kao odjavljen. Izdati račun otvorite pre odjave, jer se posle nje
