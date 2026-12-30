@@ -29,6 +29,8 @@
   /* A unit the guest has left: a quiet fill of its own, not faded (fading took the text to 2.7:1). Text 11.74:1. */
   --moved-out-bg: #d6e0f0;
   --moved-out-text: #1c2430;
+  /* iCal conflict ring on a moved-out bar: 3:1 against its fill and the cell (light 4.94 and 6.57). */
+  --moved-out-conflict-ring: #b42318;
   /* The document is paper: light on screen in both themes, exactly as it prints. */
   --doc-paper: #ffffff;
   --doc-ink: #111111;
@@ -77,6 +79,8 @@
     --modal-edge: var(--line);
     --moved-out-bg: #2b3a50;
     --moved-out-text: #dbe4f1;
+    /* --conflict-ring is dark for the light bars; on the dark moved-out fill it was 1.23:1. Now 5.67 and 7.98. */
+    --moved-out-conflict-ring: #ff9b91;
     color-scheme: dark;
   }
 }
@@ -567,12 +571,21 @@ button.bar:focus-visible {
   color: var(--moved-out-text);
 }
 
+/* Four classes, so it beats .bar.stay.ical-conflict: the moved-out fill needs a ring colour of its own. */
+.bar.stay.moved-out.ical-conflict {
+  box-shadow: inset 0 0 0 3px var(--moved-out-conflict-ring);
+}
+
 /* Two classes, before .bar.cont-*: a "continues" edge still wins on its side. */
 .bar.moved-out {
   border: 1px dashed currentColor;
 }
 
-/* Status shape beside the name (calendar-grid.tsx StatusMark): small, so a one-night bar keeps a few letters. */
+/*
+ * Status shape beside the name (calendar-grid.tsx StatusMark). Inline here, where a day column is
+ * minmax(36px, 1fr) and on a wide screen far wider; a one-night bar at the 36 px minimum keeps about one letter.
+ * On a phone (max-width: 599px block) it moves to the bar's corner and takes no width from the name.
+ */
 .stay-mark {
   flex: none;
   width: 10px;
@@ -2535,6 +2548,24 @@ table.report-table {
   .bar,
   button.bar {
     min-height: 44px;
+  }
+
+  /*
+   * A one-night stay bar is 44 px. With 6 px padding the name gets 32 px (about 3 letters and the ellipsis), and
+   * the status shape sits in the top-left corner, above the vertically centred name, out of the flex row. Its
+   * status stays in the bar's accessible name.
+   */
+  .bar.stay {
+    padding: 0 6px;
+  }
+
+  .stay-mark {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 8px;
+    height: 8px;
+    margin: 0;
   }
 }
 

@@ -69,6 +69,27 @@ describe('375 px phone', () => {
     expect(phone).toMatch(/padding-bottom:\s*80px/);
   });
 
+  it('on a phone the status shape of a one-night bar takes no width from the name', () => {
+    // A one-night bar is 44 px; inline, the 10 px shape and its 4 px gap left one letter of the name.
+    // Mutation: drop position: absolute from .stay-mark in the phone block (back to inline) -> fails.
+    const phone = media('screen and (max-width: 599px)');
+    const mark = rule(phone, '  .stay-mark');
+    expect(mark).toMatch(/position:\s*absolute/);
+    expect(mark).toMatch(/margin:\s*0/);
+    expect(rule(css, '.bar')).toMatch(/position:\s*relative/);
+    const pad = Number(rule(phone, '  .bar.stay').match(/padding:\s*0 (\d+)px/)?.[1]);
+    expect(phone).toMatch(/--cal-day-min:\s*44px/);
+    // 44 px minus both paddings: room for about 3 letters at 0.8rem plus the ellipsis.
+    expect(44 - 2 * pad).toBeGreaterThanOrEqual(32);
+    // The shape sits above the vertically centred name: its bottom (top + height) stays in the top 12 px of 44.
+    const top = Number(mark.match(/top:\s*(\d+)px/)?.[1]);
+    const height = Number(mark.match(/height:\s*(\d+)px/)?.[1]);
+    expect(top + height).toBeLessThanOrEqual(12);
+    // Wide screens keep it inline beside the name.
+    expect(rule(css, '.stay-mark')).toMatch(/flex:\s*none/);
+    expect(rule(css, '.stay-mark')).not.toMatch(/position/);
+  });
+
   it('the calendar columns read the variables the phone block sets', () => {
     const phone = media('screen and (max-width: 599px)');
     for (const name of ['--cal-label-max', '--cal-day-min']) {

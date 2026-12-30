@@ -203,6 +203,9 @@ describe('dark theme follows the device', () => {
       // Mutation: set --moved-out-bg to --accent's value and keep the dark text -> fails in light.
       ['moved-out bar text', '--moved-out-text', '--moved-out-bg', 4.5],
       ['moved-out dashed edge (currentColor) against the cell', '--moved-out-text', '--surface', 3],
+      // Mutation: set dark --moved-out-conflict-ring back to #5a0b06 (the old --conflict-ring) -> 1.23:1 and 1.15:1, both fail.
+      ['iCal conflict ring on a moved-out bar, against its fill', '--moved-out-conflict-ring', '--moved-out-bg', 3],
+      ['iCal conflict ring on a moved-out bar, against the cell', '--moved-out-conflict-ring', '--surface', 3],
       ['expected bar text and its mark', '--accent-text', '--accent', 4.5],
       ['in-house bar text and its mark', '--accent-text', '--in-house', 4.5],
     ];
@@ -219,6 +222,8 @@ describe('dark theme follows the device', () => {
       expect(rule).toMatch(/color:\s*var\(--moved-out-text\)/);
       expect(rule).not.toMatch(/opacity/);
       expect(bare).not.toMatch(/--moved-out-opacity/);
+      // Mutation: drop the .moved-out.ical-conflict rule (back to --conflict-ring, 1.23:1 in dark) -> fails.
+      expect(css).toMatch(/\n\.bar\.stay\.moved-out\.ical-conflict \{[^}]*box-shadow:\s*inset 0 0 0 3px var\(--moved-out-conflict-ring\)/);
       // Before .bar.cont-* at lower specificity, so a "continues" edge keeps its 3px --text side.
       expect(css.indexOf('\n.bar.moved-out {')).toBeGreaterThan(0);
       expect(css.indexOf('\n.bar.moved-out {')).toBeLessThan(css.indexOf('\n.bar.cont-before {'));
