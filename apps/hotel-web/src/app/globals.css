@@ -2551,9 +2551,9 @@ table.report-table {
   }
 
   /*
-   * A one-night stay bar is 44 px. With 6 px padding the name gets 32 px (about 3 letters and the ellipsis), and
-   * the status shape sits in the top-left corner, above the vertically centred name, out of the flex row. Its
-   * status stays in the bar's accessible name.
+   * On a 44 px stay bar, the name gets 32 px after padding (30 px with the moved-out border).
+   * Keep both marks out of the flex row and above the centred name, with the status on the left and the iCal flag
+   * on the right. Both stay in the bar's accessible name.
    */
   .bar.stay {
     padding: 0 6px;
@@ -2566,6 +2566,17 @@ table.report-table {
     width: 8px;
     height: 8px;
     margin: 0;
+  }
+
+  .ical-flag {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    width: 9px;
+    height: 9px;
+    margin: 0;
+    font-size: 9px;
+    line-height: 1;
   }
 }
 
