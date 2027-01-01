@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EturistaRow, ExportBundle } from '@/lib/eturista-types';
@@ -237,7 +237,65 @@ describe('EturistaQueue', () => {
     expect(screen.queryByText(/gosta se ne može označiti/)).toBeNull();
   });
 
-  // The guard refuses eturista.view under a suspension today (not in SUSPENDED_STILL_ALLOWED).
+  it.each(['open', 'loading'] as const)('replaces unrestricted departures on suspension with the print preview %s', async (preview) => {
+    const today = row({ kind: 'check_out', reference: 'ODJAVA-1', note: 'Stara napomena' });
+    const older = { ...BOJAN, kind: 'check_out' as const, status: 'failed' as const };
+    const redacted = { ...today, reference: null, note: null };
+    let suspended = false;
+    let releaseQueue!: () => void;
+    const restrictedQueue = new Promise<void>((resolve) => { releaseQueue = resolve; });
+    let releaseExport!: () => void;
+    const exportResponse = new Promise<void>((resolve) => { releaseExport = resolve; });
+    const calls = setup({
+      extra: {
+        'GET /api/licence': () => ({ body: {
+          activated: true, modules: ['hotel.core', 'hotel.eturista'], limits: {},
+          state: suspended ? 'EXPIRED' : 'VALID', expiryMode: 'safe_mode',
+          subscriptionStatus: suspended ? 'suspended' : 'active',
+        } }),
+        'GET /api/eturista/queue': async ({ url }) => {
+          if (!url.includes('kind=check_out')) return { body: [] };
+          if (!suspended) return { body: [today, older] };
+          await restrictedQueue;
+          return { body: [redacted] };
+        },
+        'GET /api/eturista/export': async () => {
+          if (preview === 'loading') await exportResponse;
+          return { body: { ...BUNDLE, kind: 'check_out' } };
+        },
+      },
+    });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const user = userEvent.setup();
+    render(<EturistaQueue />);
+    try {
+      await user.selectOptions(screen.getByLabelText('Vrsta'), 'check_out');
+      expect(await screen.findByText('Bojan Bošković')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Štampaj listu' }));
+      expect(calls.some((call) => call.url === '/api/eturista/export?kind=check_out')).toBe(true);
+      if (preview === 'open') expect(await screen.findByText(DOC)).toBeInTheDocument();
+
+      suspended = true;
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(screen.queryByText('Bojan Bošković')).toBeNull();
+      expect(screen.queryByText('Napomena: Stara napomena')).toBeNull();
+      expect(screen.queryByText('Referenca: ODJAVA-1')).toBeNull();
+      expect(screen.queryByText(DOC)).toBeNull();
+      expect(screen.getByLabelText('Vrsta')).toHaveValue('check_out');
+      await act(async () => { releaseQueue(); });
+      expect(await screen.findByRole('button', { name: 'Označi kao uneto: Ana Anić' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Štampaj listu' })).toBeDisabled();
+    } finally {
+      await act(async () => {
+        releaseQueue();
+        releaseExport();
+      });
+      visibility.mockRestore();
+    }
+    expect(screen.queryByText(DOC)).toBeNull();
+    expect(window.print).toHaveBeenCalledTimes(preview === 'open' ? 1 : 0);
+  });
+
   // Mutation: show err.message on a failed read -> the server text appears instead of the dictionary.
   it('a refused read under a suspension shows the dictionary text, not the raw error', async () => {
     mockFetch({

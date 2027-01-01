@@ -133,7 +133,7 @@ describe('e-Turista (e2e)', () => {
       ]);
     });
 
-    // Mutation (plan a): use isModuleEnabled instead of licenceIncludes in onCheckOut and the out status stays not_required.
+    // An expired licence must still let an already reported guest's departure enter the queue.
     it('safe mode (EXPIRED): check-out still opens the check-out report; check_in is blocked, view and check_out work', async () => {
       await setUp(WITH_MODULE);
       const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
@@ -152,6 +152,31 @@ describe('e-Turista (e2e)', () => {
       expect((await fd.get('/eturista/export?kind=check_out')).status).toBe(200);
       const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-2' });
       expect([out.status, out.body.status, out.body.reference]).toEqual([200, 'sent', 'et-ref-2']);
+    });
+
+    it('revocation preserves the departure obligation for a guest already reported on arrival', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      const other = await addGuest(s.stayId, 'Ana');
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-before-revocation' }).expect(200);
+      const licence = fd.app.get(LicenceService);
+      fd.fake.setRefusal({ status: 403, code: 'installation_revoked' });
+      try {
+        await licence.heartbeat();
+        await licence.idle();
+        expect((await fd.get('/licence')).body.subscriptionStatus).toBe('revoked');
+
+        await checkOut(s);
+        const queue = await fd.get('/eturista/queue?kind=check_out');
+        expect(queue.status).toBe(200);
+        expect(queue.body).toEqual([
+          expect.objectContaining({ stayGuestId: sg(s.stayId, holder), status: 'pending', reference: null, note: null }),
+          expect.objectContaining({ stayGuestId: sg(s.stayId, other), status: 'not_required' }),
+        ]);
+      } finally {
+        fd.fake.setRefusal(null);
+      }
     });
   });
 

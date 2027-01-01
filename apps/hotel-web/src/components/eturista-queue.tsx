@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, send } from '@/lib/api';
 import {
   DOCUMENT_TYPE_LABEL,
+  ETURISTA_MODULE,
   KIND_LABEL,
   SEX_LABEL,
   STATUS_LABEL,
@@ -17,7 +18,7 @@ import {
 import { formatDay } from '@/lib/format';
 import { licenceBlockedBy } from '@/lib/licence-texts';
 import { FIELD_LABELS, messageFor } from '@/lib/messages';
-import { useLicenceAccess } from '@/lib/use-read-only';
+import { useLicenceAccess, type LicenceAccess } from '@/lib/use-read-only';
 import { Modal } from './modal';
 
 type Mark = Exclude<EturistaStatus, 'pending'>;
@@ -39,10 +40,35 @@ const dash = (v: string | null) => v ?? '—';
  * and the check-out marks work, the check-in marks do not (SAFE_MODE_ALLOWED in hotel-api).
  */
 export function EturistaQueue() {
-  const { mode, lock } = useLicenceAccess();
+  const access = useLicenceAccess();
   // '' is the open business day: the API's default, so the browser's date never decides it.
   const [day, setDay] = useState('');
   const [kind, setKind] = useState<EturistaKind>('check_in');
+
+  const hasModule = access.modules?.includes(ETURISTA_MODULE) ?? true;
+  // A permission change discards the previous rows, dialogs and printout, including responses still in flight.
+  return (
+    <QueueResults
+      key={`${access.mode}:${access.lock}:${hasModule}`}
+      access={access}
+      hasModule={hasModule}
+      day={day}
+      setDay={setDay}
+      kind={kind}
+      setKind={setKind}
+    />
+  );
+}
+
+function QueueResults({ access, hasModule, day, setDay, kind, setKind }: {
+  access: LicenceAccess;
+  hasModule: boolean;
+  day: string;
+  setDay: (day: string) => void;
+  kind: EturistaKind;
+  setKind: (kind: EturistaKind) => void;
+}) {
+  const { mode, lock, hardLock, pending } = access;
   const [rows, setRows] = useState<EturistaRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -71,13 +97,14 @@ export function EturistaQueue() {
   }, [query]);
 
   useEffect(() => {
+    if (pending) return;
     setError(null);
     setNotice(null);
     setPrintout(null);
     // The old day's rows must not stay under the new choice, where their buttons would mark the wrong list.
     setRows(null);
     void load();
-  }, [load]);
+  }, [load, pending]);
 
   useEffect(() => {
     if (printout) window.print();
@@ -107,7 +134,7 @@ export function EturistaQueue() {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!dialog) return;
+    if (off || !dialog) return;
     const { row, status } = dialog;
     const value = text.trim();
     if (status !== 'sent' && !value) {
@@ -134,11 +161,10 @@ export function EturistaQueue() {
     });
   }
 
-  // Check-in marks need a full licence. Check-out marks work in safe mode and under a suspension or revocation too
-  // (eturista.check_out is in SUSPENDED_STILL_ALLOWED, owner decision Q3); the list itself is refused there
-  // (eturista.view is not), and its refusal is what shows. hard_lock refuses check-out as well: the API decides that.
+  // A suspension or revocation permits marking departures from the restricted queue, but closes export.
   const blocked = mode === 'none' || (kind === 'check_in' && (mode === 'safe' || lock !== null));
-  const off = busy || blocked;
+  const off = busy || blocked || !hasModule;
+  const printOff = busy || mode === 'none' || lock !== null || !hasModule || !rows?.length;
   const groups = rows ? groupByObject(rows) : [];
 
   return (
@@ -156,7 +182,7 @@ export function EturistaQueue() {
               <option value="check_out">{KIND_LABEL.check_out}</option>
             </select>
           </label>
-          <button type="button" className="secondary" disabled={busy || !rows || rows.length === 0} onClick={() => void print()}>
+          <button type="button" className="secondary" disabled={printOff} onClick={() => void print()}>
             Štampaj listu
           </button>
         </form>
@@ -164,7 +190,7 @@ export function EturistaQueue() {
           Prazno polje za dan prikazuje otvoreni poslovni dan. Lista ima i starije prijave koje još čekaju ili nisu uspele.
         </p>
         {blocked && rows && rows.length > 0 && (
-          <p role="status" className="warn">{`${licenceBlockedBy(mode, lock)}: ${kind === 'check_in' ? 'prijava' : 'odjava'} gosta se ne može označiti.`}</p>
+          <p role="status" className="warn">{`${licenceBlockedBy(mode, lock, hardLock)}: ${kind === 'check_in' ? 'prijava' : 'odjava'} gosta se ne može označiti.`}</p>
         )}
         {error && (
           <p role="alert" className="error">
@@ -262,7 +288,7 @@ export function EturistaQueue() {
               </p>
             )}
             <div className="row">
-              <button type="submit" disabled={busy}>
+              <button type="submit" disabled={off}>
                 Potvrdi
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setDialog(null)}>

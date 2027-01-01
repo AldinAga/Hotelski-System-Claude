@@ -165,12 +165,10 @@ export class EturistaService {
   }
 
   /**
-   * Check-out: a guest whose check-in was reported (sent) now owes a check-out report (pending); the others keep
-   * not_required. licenceIncludes, not isModuleEnabled: check-out works in safe mode, and so must this (spec 9).
+   * A sent check-in report creates a departure obligation even if the installation has since been revoked.
    * A check-out report already decided (anything but the default not_required) is left alone.
    */
   async onCheckOut(tx: Tx, propertyId: string, stayId: string): Promise<void> {
-    if (!this.licence.licenceIncludes(ETURISTA_MODULE)) return;
     // The stay's guest rows are locked first, so a mark of the check-in that runs at the same time either finished
     // before (this UPDATE sees its sent) or waits for this commit and then reads the stay as checked_out (mark).
     await tx.execute(sql`SELECT 1 FROM stay_guest WHERE property_id = ${propertyId} AND stay_id = ${stayId} FOR UPDATE`);

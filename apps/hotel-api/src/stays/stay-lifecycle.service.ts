@@ -274,7 +274,7 @@ export class StayLifecycleService {
          WHERE id = ${folio.id} AND property_id = ${propertyId}`);
       // Housekeeping (hotel.housekeeping): the unit turns dirty and gets a task; a no-op without the module.
       if (s.unit_id) await this.housekeeping.onCheckOut(tx, { propertyId, stayId, unitId: s.unit_id });
-      // e-Turista: reported guests now owe a check-out report; works in safe mode (licenceIncludes), never refuses (R7).
+      // e-Turista: previously reported guests owe a check-out report even during a licence lock.
       await this.eturista.onCheckOut(tx, propertyId, stayId);
       // Guest portal: the last stay out revokes the reservation's portal link (a no-op without one).
       await this.portal.onReservationClosed(tx, propertyId, r.id);

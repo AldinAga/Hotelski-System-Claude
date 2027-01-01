@@ -50,7 +50,7 @@ export function ReservationDetail({ id }: { id: string }) {
   // gets the mode and the lock as they are: check-out stays allowed under a lock.
   const readOnly = licence !== 'full' || lock !== null;
   const [r, setR] = useState<Reservation | null>(null);
-  const latestRead = useRef(0);
+  const pendingRead = useRef<{ id: string; guestLists: Map<string, StayGuest[]> } | null>(null);
   const pendingGuestLists = useRef(new Set<Map<string, GuestUpdate>>());
   const [businessDate, setBusinessDate] = useState<string | null>(null);
   // The calendar date and the lag of the business day behind it: a late day holds back check-in and costs a night at check-out.
@@ -68,7 +68,8 @@ export function ReservationDetail({ id }: { id: string }) {
   const [printing, setPrinting] = useState(false);
 
   const load = useCallback(async () => {
-    const read = ++latestRead.current;
+    const read = { id, guestLists: new Map<string, StayGuest[]>() };
+    pendingRead.current = read;
     const result = await Promise.all([
       api<Reservation>(`/reservations/${id}`),
       // Names only: a suspended or revoked licence locks these lists but not a guest in the house, who must still check out.
@@ -77,12 +78,20 @@ export function ReservationDetail({ id }: { id: string }) {
       // Without the open day check-in is simply not offered; the page still works.
       api<{ day: string; today?: string; lagDays?: number }>('/business-day').catch((err: unknown) => (isLicenceRefusal(err) ? err : null)),
     ]).catch((err: unknown) => {
-      if (read === latestRead.current) throw err;
-      return null;
+      if (pendingRead.current !== read) return null;
+      pendingRead.current = null;
+      throw err;
     });
-    if (!result || read !== latestRead.current) return;
+    if (!result || pendingRead.current !== read) return;
+    pendingRead.current = null;
     const [res, types, units, view] = result;
-    setR(res);
+    setR({
+      ...res,
+      stays: res.stays.map((stay) => {
+        const guests = read.guestLists.get(stay.id);
+        return guests ? { ...stay, guests } : stay;
+      }),
+    });
     setDayCheck(view instanceof ApiError ? messageFor(view) : null);
     const day = view instanceof ApiError ? null : view;
     setBusinessDate(day?.day ?? null);
@@ -92,7 +101,7 @@ export function ReservationDetail({ id }: { id: string }) {
 
   useEffect(() => {
     load().catch((err: unknown) => setError(messageFor(err)));
-    return () => { latestRead.current += 1; };
+    return () => { pendingRead.current = null; };
   }, [load]);
 
   async function updateGuestList(stayId: string, request: () => Promise<StayGuest[]>) {
@@ -101,10 +110,13 @@ export function ReservationDetail({ id }: { id: string }) {
     pendingGuestLists.current.add(savedDuringRequest);
     try {
       const guests = (await request()).map((guest) => ({ ...guest, ...savedDuringRequest.get(guest.id) }));
-      setR((prev) => prev && {
+      // A reservation read already in flight may still have the previous membership or primary guest.
+      const read = pendingRead.current;
+      if (read?.id === id) read.guestLists.set(stayId, guests);
+      setR((prev) => prev?.id === id ? {
         ...prev,
         stays: prev.stays.map((stay) => stay.id === stayId ? { ...stay, guests } : stay),
-      });
+      } : prev);
     } finally {
       pendingGuestLists.current.delete(savedDuringRequest);
     }

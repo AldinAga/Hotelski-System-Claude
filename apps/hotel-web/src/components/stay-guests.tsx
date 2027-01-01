@@ -460,7 +460,8 @@ export function StayGuests({
         </section>
       )}
 
-      {eturista && identity && (
+      {/* An invalid licence can remove the module while the open editor still has a draft to show. */}
+      {identity && (eturista || readOnly) && (
         <GuestIdentityDialog
           guest={identity}
           readOnly={readOnly}

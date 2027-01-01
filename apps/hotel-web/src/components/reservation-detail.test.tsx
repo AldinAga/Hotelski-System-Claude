@@ -276,7 +276,68 @@ describe('ReservationDetail', () => {
     expect(await dialog.findByRole('alert')).toHaveTextContent('Pretplata je suspendovana ili otkazana.');
   });
 
-  it('locks an open identity dialog when the signed-in shell reads a suspension', async () => {
+  it('keeps a successful primary change when a refresh from an identity save returns later', async () => {
+    const primary = { ...ETURISTA_GUEST, id: 'g2', firstName: 'Ana', lastName: 'Anić' };
+    const sharedGuest = { ...ETURISTA_GUEST, isPrimary: false };
+    const withTwoStays = {
+      ...RESERVATION_WITH_GUEST,
+      stays: [RESERVATION_WITH_GUEST.stays[0], {
+        ...RESERVATION.stays[0], id: 's2', arrival: '2026-11-04', departure: '2026-11-05',
+        guests: [primary, sharedGuest],
+      }],
+    };
+    const saved = { ...RESERVATION.holder, note: null, documentType: 'passport', documentNumberSet: true, documentNumberLast4: '1234' };
+    let releaseRefresh!: () => void;
+    const refresh = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    let reads = 0;
+    mockFetch(routes('VALID', {
+      'GET /api/licence': { body: ETURISTA_LICENCE },
+      [`GET /api/reservations/${RES}`]: async () => {
+        reads += 1;
+        if (reads === 1) return { body: withTwoStays };
+        const snapshot = {
+          ...withTwoStays,
+          note: 'Napomena posle osvežavanja',
+          stays: withTwoStays.stays.map((stay) => ({
+            ...stay, guests: stay.guests.map((guest) => guest.id === saved.id ? { ...guest, ...saved } : guest),
+          })),
+        };
+        await refresh;
+        return { body: snapshot };
+      },
+      'PATCH /api/guests/g': { body: saved },
+      'POST /api/stays/s2/guests/g/primary': { body: [{ ...sharedGuest, ...saved, isPrimary: true }, { ...primary, isPrimary: false }] },
+    }));
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    const first = within(await screen.findByRole('listitem', { name: 'Boravak 28.10.2026 – 3.11.2026' }));
+    const second = within(screen.getByRole('listitem', { name: 'Boravak 4.11.2026 – 5.11.2026' }));
+    const petar = () => within(second.getByRole('listitem', { name: 'Petar Petrović' }));
+    try {
+      const edit = first.getByRole('button', { name: 'Podaci za e-Turistu: Petar Petrović' });
+      await vi.waitFor(() => expect(edit).toBeEnabled());
+      await user.click(edit);
+      const dialog = within(screen.getByRole('dialog'));
+      await user.selectOptions(dialog.getByLabelText('Vrsta dokumenta'), 'passport');
+      await user.type(dialog.getByLabelText('Broj dokumenta'), 'TEST-00001234');
+      await user.click(dialog.getByRole('button', { name: 'Sačuvaj' }));
+      await vi.waitFor(() => expect(reads).toBe(2));
+
+      await user.click(second.getByRole('button', { name: 'Postavi kao nosioca: Petar Petrović' }));
+      expect(await petar().findByText('Nosilac')).toBeInTheDocument();
+    } finally {
+      await act(async () => { releaseRefresh(); });
+    }
+    await screen.findByText('Napomena posle osvežavanja');
+    expect(petar().getByText('Nosilac')).toBeInTheDocument();
+    expect(petar().getByText('Dokument: Pasoš ••••1234')).toBeInTheDocument();
+    expect(within(second.getByRole('listitem', { name: 'Ana Anić' })).queryByText('Nosilac')).toBeNull();
+  });
+
+  it.each([
+    ['a suspension', { ...ETURISTA_LICENCE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'suspended' }, 'Pretplata je suspendovana.'],
+    ['an invalid licence with no modules', { ...ETURISTA_LICENCE, state: 'INVALID', modules: [], reason: 'clock_rollback' }, 'Licenca nije ispravna.'],
+  ] as const)('locks an open identity dialog when the signed-in shell reads %s', async (_state, nextLicence, reason) => {
     let licenceReply: Reply = { body: ETURISTA_LICENCE };
     const calls = mockFetch(routes('VALID', {
       'GET /api/licence': () => licenceReply,
@@ -299,14 +360,17 @@ describe('ReservationDetail', () => {
       await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
       expect(save).toBeEnabled();
 
-      licenceReply = { body: { ...ETURISTA_LICENCE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'suspended' } };
+      licenceReply = { body: nextLicence };
       await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-      expect(screen.getByText(SUSPENDED_TEXT, { exact: false })).toBeInTheDocument();
-      expect(dialog.getByText('Pretplata je suspendovana.')).toBeInTheDocument();
+      if (nextLicence.state === 'EXPIRED') expect(screen.getByText(SUSPENDED_TEXT, { exact: false })).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toContainElement(address);
+      expect(dialog.getByText(reason)).toBeInTheDocument();
       expect(address).toBeDisabled();
       expect(address).toHaveValue('Primer 1');
       expect(save).toBeDisabled();
-      expect(edit).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Izmeni podatke: Petar Petrović' })).toBeDisabled();
+      if (nextLicence.state === 'EXPIRED') expect(edit).toBeDisabled();
+      else expect(edit).not.toBeInTheDocument();
       await user.click(save);
       expect(calls.some((call) => call.method === 'PATCH')).toBe(false);
     } finally {
