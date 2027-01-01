@@ -22,7 +22,13 @@ export function documentText(g: Pick<Guest, 'documentType' | 'documentNumberSet'
  * an emptied field is sent as null, which clears it. The document number is never shown or prefilled: it is sent
  * only when typed, and the old one is kept otherwise.
  */
-export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest; onSaved: (g: Guest) => void; onClose: () => void }) {
+export function GuestIdentityDialog({ guest, readOnly, readOnlyReason, onSaved, onClose }: {
+  guest: Guest;
+  readOnly: boolean;
+  readOnlyReason?: string;
+  onSaved: (g: Guest) => void;
+  onClose: () => void;
+}) {
   const [form, setForm] = useState<Record<IdentityField, string>>(() => ({
     sex: guest.sex ?? '',
     birthDate: guest.birthDate ?? '',
@@ -39,7 +45,7 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (inFlight.current) return;
+    if (readOnly || inFlight.current) return;
     const changes: Record<string, string | null> = {};
     for (const f of FIELDS) {
       const value = (f === 'citizenship' ? form[f].trim().toUpperCase() : form[f].trim()) || null;
@@ -55,7 +61,7 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
   }
 
   async function patch(changes: Record<string, string | null>) {
-    if (inFlight.current) return;
+    if (readOnly || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -74,11 +80,12 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
   return (
     <Modal title={`Podaci za e-Turistu: ${name}`} onClose={onClose} busy={busy}>
       <form className="stack" onSubmit={(e) => void submit(e)}>
+        {readOnly && readOnlyReason && <p role="status" className="muted">{readOnlyReason}</p>}
         <p className="muted">Sva polja su opciona. Lista za e-Turistu navodi ona koja nedostaju.</p>
         <div className="row">
           <label>
             Pol
-            <select value={form.sex} onChange={set('sex')}>
+            <select value={form.sex} disabled={readOnly} onChange={set('sex')}>
               <option value="">Nije upisan</option>
               {Object.entries(SEX_LABEL).map(([v, label]) => (
                 <option key={v} value={v}>
@@ -89,12 +96,13 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
           </label>
           <label>
             Datum rođenja
-            <input type="date" value={form.birthDate} onChange={set('birthDate')} />
+            <input type="date" value={form.birthDate} disabled={readOnly} onChange={set('birthDate')} />
           </label>
           <label>
             Državljanstvo
             <input
               value={form.citizenship}
+              disabled={readOnly}
               maxLength={2}
               autoComplete="off"
               aria-describedby={`cit-${guest.id}`}
@@ -108,7 +116,7 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
         <div className="row">
           <label>
             Vrsta dokumenta
-            <select value={form.documentType} onChange={set('documentType')}>
+            <select value={form.documentType} disabled={readOnly} onChange={set('documentType')}>
               <option value="">Nije upisana</option>
               {Object.entries(DOCUMENT_TYPE_LABEL).map(([v, label]) => (
                 <option key={v} value={v}>
@@ -121,6 +129,7 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
             Broj dokumenta
             <input
               value={documentNumber}
+              disabled={readOnly}
               maxLength={50}
               autoComplete="off"
               aria-describedby={`doc-${guest.id}`}
@@ -139,7 +148,7 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
             <div className="stack" role="group" aria-label="Potvrda uklanjanja broja dokumenta">
               <p>Upisan broj dokumenta biće obrisan. Ovo se ne može vratiti.</p>
               <div className="row">
-                <button type="button" className="danger" disabled={busy} onClick={() => void patch({ documentNumber: null })}>
+                <button type="button" className="danger" disabled={busy || readOnly} onClick={() => void patch({ documentNumber: null })}>
                   Da, ukloni broj
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmRemove(false)}>
@@ -149,14 +158,14 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
             </div>
           ) : (
             <div className="row">
-              <button type="button" className="danger" disabled={busy} onClick={() => setConfirmRemove(true)}>
+              <button type="button" className="danger" disabled={busy || readOnly} onClick={() => setConfirmRemove(true)}>
                 Ukloni broj dokumenta
               </button>
             </div>
           ))}
         <label>
           Adresa
-          <input value={form.address} maxLength={300} autoComplete="off" onChange={set('address')} />
+          <input value={form.address} disabled={readOnly} maxLength={300} autoComplete="off" onChange={set('address')} />
         </label>
         {error && (
           <p role="alert" className="error">
@@ -164,7 +173,7 @@ export function GuestIdentityDialog({ guest, onSaved, onClose }: { guest: Guest;
           </p>
         )}
         <div className="row">
-          <button type="submit" disabled={busy}>
+          <button type="submit" disabled={busy || readOnly}>
             Sačuvaj
           </button>
           <button type="button" className="secondary" disabled={busy} onClick={onClose}>

@@ -288,6 +288,27 @@ it('two clicks on Ukloni in the same tick (before the button is disabled) still 
       expect(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' })).toBeDisabled();
     });
 
+    it('locks an open identity dialog, including a pending document removal, when readOnly arrives', async () => {
+      const stay = stayWith({ guests: [ANA, { ...BOJAN, documentNumberSet: true }] });
+      const calls = mockFetch({});
+      const user = userEvent.setup();
+      const { rerender } = render(<StayGuests stay={stay} readOnly={false} eturista />);
+      await user.click(screen.getByRole('button', { name: 'Podaci za e-Turistu: Bojan Bošković' }));
+      const dialog = within(screen.getByRole('dialog'));
+      await user.type(dialog.getByLabelText('Adresa'), 'Primer 1');
+      await user.click(dialog.getByRole('button', { name: 'Ukloni broj dokumenta' }));
+
+      rerender(<StayGuests stay={stay} readOnly readOnlyReason="Pretplata je suspendovana." eturista />);
+      expect(dialog.getByRole('status')).toHaveTextContent('Pretplata je suspendovana.');
+      expect(dialog.getByLabelText('Adresa')).toBeDisabled();
+      expect(dialog.getByRole('button', { name: 'Sačuvaj' })).toBeDisabled();
+      expect(dialog.getByRole('button', { name: 'Da, ukloni broj' })).toBeDisabled();
+      fireEvent.submit(dialog.getByRole('button', { name: 'Sačuvaj' }).closest('form')!);
+      expect(calls).toEqual([]);
+      await user.click(dialog.getByRole('button', { name: 'Odustani' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
     // Mutation: drop the eturista check around the button or the document line -> they show without the module.
     it('without hotel.eturista (eturista not set) neither the button nor the document line is shown', () => {
       const bojan = { ...BOJAN, documentType: 'passport' as const, documentNumberSet: true, documentNumberLast4: '1234' };

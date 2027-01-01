@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { api, ApiError, send } from '@/lib/api';
 import { formatDate, formatDay, formatRsd, nightsBetween, nightsLabel } from '@/lib/format';
 import { LICENCE_REFUSALS, licenceBlockedBy } from '@/lib/licence-texts';
@@ -9,13 +9,14 @@ import {
   RESERVATION_STATUS_LABELS,
   STAY_STATUS_LABELS,
   typeLabel,
+  type Guest,
   type MoveUnitResult,
   type Reservation,
+  type StayGuest,
   type Unit,
   type UnitType,
 } from '@/lib/types';
 import { ETURISTA_MODULE } from '@/lib/eturista-types';
-import { useModules } from '@/lib/use-modules';
 import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { CardLinkButton } from './card-link-button';
@@ -41,10 +42,8 @@ const MOVABLE_RESERVATION = new Set(['requested', 'confirmed']);
 
 /** One reservation with the real stay dates (the calendar shows them clipped to its range). */
 export function ReservationDetail({ id }: { id: string }) {
-  const { mode: licence, lock, hardLock } = useLicenceAccess();
+  const { mode: licence, lock, hardLock, pending: licencePending, modules } = useLicenceAccess();
   const role = useRole();
-  // The guests' e-Turista fields only with the module, like the menu entry (owner decision W1).
-  const modules = useModules();
   const headingRef = useRef<HTMLHeadingElement>(null);
   // Counts the page reads that follow a check-in or check-out: after each, focus is put back if it was lost.
   const [refocus, setRefocus] = useState(0);
@@ -52,6 +51,7 @@ export function ReservationDetail({ id }: { id: string }) {
   // gets the mode and the lock as they are: check-out stays allowed under a lock.
   const readOnly = licence !== 'full' || lock !== null;
   const [r, setR] = useState<Reservation | null>(null);
+  const latestRead = useRef(0);
   const [businessDate, setBusinessDate] = useState<string | null>(null);
   // The calendar date and the lag of the business day behind it: a late day holds back check-in and costs a night at check-out.
   const [lateness, setLateness] = useState<{ today: string | null; lagDays: number }>({ today: null, lagDays: 0 });
@@ -68,14 +68,20 @@ export function ReservationDetail({ id }: { id: string }) {
   const [printing, setPrinting] = useState(false);
 
   const load = useCallback(async () => {
-    const [res, types, units, view] = await Promise.all([
+    const read = ++latestRead.current;
+    const result = await Promise.all([
       api<Reservation>(`/reservations/${id}`),
       // Names only: a suspended or revoked licence locks these lists but not a guest in the house, who must still check out.
       api<UnitType[]>('/unit-types').catch(() => [] as UnitType[]),
       api<Unit[]>('/units').catch(() => [] as Unit[]),
       // Without the open day check-in is simply not offered; the page still works.
       api<{ day: string; today?: string; lagDays?: number }>('/business-day').catch((err: unknown) => (isLicenceRefusal(err) ? err : null)),
-    ]);
+    ]).catch((err: unknown) => {
+      if (read === latestRead.current) throw err;
+      return null;
+    });
+    if (!result || read !== latestRead.current) return;
+    const [res, types, units, view] = result;
     setR(res);
     setDayCheck(view instanceof ApiError ? messageFor(view) : null);
     const day = view instanceof ApiError ? null : view;
@@ -86,7 +92,32 @@ export function ReservationDetail({ id }: { id: string }) {
 
   useEffect(() => {
     load().catch((err: unknown) => setError(messageFor(err)));
+    return () => { latestRead.current += 1; };
   }, [load]);
+
+  function guestsChanged(stayId: string, update: SetStateAction<StayGuest[]>) {
+    setR((prev) => prev && {
+      ...prev,
+      stays: prev.stays.map((stay) => stay.id === stayId
+        ? { ...stay, guests: typeof update === 'function' ? update(stay.guests) : update }
+        : stay),
+    });
+  }
+
+  function identitySaved(saved: Guest) {
+    setR((prev) => prev && {
+      ...prev,
+      stays: prev.stays.map((stay) => {
+        if (!stay.guests.some((guest) => guest.id === saved.id)) return stay;
+        return {
+          ...stay,
+          guests: stay.guests.map((guest) => guest.id === saved.id ? { ...guest, ...saved, isPrimary: guest.isPrimary } : guest),
+        };
+      }),
+    });
+    // A reservation response started before the save can still contain the old identity.
+    void load().catch(() => undefined);
+  }
 
   async function cancel() {
     if (!r) return;
@@ -209,6 +240,7 @@ export function ReservationDetail({ id }: { id: string }) {
             )}
           </div>
           {readOnly && <p className="muted">{`${licenceBlockedBy(licence, lock, hardLock)}: izmene rezervacije nisu moguće.`}</p>}
+          {licencePending && <p className="muted">Provera statusa licence je u toku.</p>}
 
           <ReservationCompany reservation={r} readOnly={readOnly} onChanged={changed} />
 
@@ -265,8 +297,12 @@ export function ReservationDetail({ id }: { id: string }) {
                   />
                   <StayGuests
                     stay={s}
-                    readOnly={readOnly}
-                    eturista={modules.has(ETURISTA_MODULE)}
+                    readOnly={readOnly || licencePending}
+                    readOnlyReason={readOnly ? `${licenceBlockedBy(licence, lock, hardLock)}.` : undefined}
+                    // The reservation's report statuses also attest to the module if the licence read is unavailable.
+                    eturista={modules?.includes(ETURISTA_MODULE) ?? s.guests.some((guest) => guest.eturistaStatus !== undefined)}
+                    onGuestsChanged={(guests) => guestsChanged(s.id, guests)}
+                    onIdentitySaved={identitySaved}
                     onChanged={() => void load().catch(() => undefined)}
                   />
 

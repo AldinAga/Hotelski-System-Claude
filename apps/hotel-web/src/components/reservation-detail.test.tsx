@@ -52,6 +52,13 @@ function routes(state: string, extra: Record<string, unknown> = {}) {
   } as Parameters<typeof mockFetch>[0];
 }
 
+const ETURISTA_LICENCE = { activated: true, modules: ['hotel.core', 'hotel.eturista'], limits: {}, state: 'VALID' };
+const ETURISTA_GUEST = { ...RESERVATION.holder, note: null, eturistaStatus: 'pending', isPrimary: true };
+const RESERVATION_WITH_GUEST = {
+  ...RESERVATION,
+  stays: [{ ...RESERVATION.stays[0], guests: [ETURISTA_GUEST] }],
+};
+
 beforeEach(() => {
   vi.spyOn(navigation, 'go').mockImplementation(() => undefined);
   window.history.replaceState(null, '', `/rezervacije/${RES}`);
@@ -114,6 +121,95 @@ describe('ReservationDetail', () => {
     // The holder line and the guest row; without the re-read only the row would say it.
     await vi.waitFor(() => expect(screen.getAllByText('Pera Petrović').length).toBeGreaterThanOrEqual(2));
     expect(screen.queryByText('Petar Petrović')).toBeNull();
+  });
+
+  it('updates the same guest in both stays and ignores a reservation read started before the identity save', async () => {
+    const withTwoStays = {
+      ...RESERVATION_WITH_GUEST,
+      stays: [RESERVATION_WITH_GUEST.stays[0], {
+        ...RESERVATION.stays[0], id: 's2', arrival: '2026-11-04', departure: '2026-11-05',
+        guests: [{ ...ETURISTA_GUEST, isPrimary: false, eturistaStatus: 'failed' }],
+      }],
+    };
+    let releaseOldRead!: () => void;
+    const oldRead = new Promise<void>((resolve) => { releaseOldRead = resolve; });
+    let reads = 0;
+    mockFetch(routes('VALID', {
+      'GET /api/licence': { body: ETURISTA_LICENCE },
+      [`GET /api/reservations/${RES}`]: async () => {
+        reads += 1;
+        if (reads === 1) return { body: withTwoStays };
+        if (reads === 2) {
+          await oldRead;
+          return { body: withTwoStays };
+        }
+        return apiError(503, 'unavailable');
+      },
+      'PATCH /api/guests/g': ({ body }) => {
+        const { phone, documentType, documentNumber } = body as { phone?: string; documentType?: string; documentNumber?: string };
+        return { body: {
+          ...RESERVATION.holder, phone: phone ?? '123', note: null, documentType,
+          documentNumberSet: Boolean(documentNumber), documentNumberLast4: documentNumber?.slice(-4) ?? null,
+        } };
+      },
+    }));
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    const first = within(await screen.findByRole('listitem', { name: 'Boravak 28.10.2026 – 3.11.2026' }));
+    const second = within(screen.getByRole('listitem', { name: 'Boravak 4.11.2026 – 5.11.2026' }));
+    try {
+      await user.click(first.getByRole('button', { name: 'Izmeni podatke: Petar Petrović' }));
+      const contact = within(first.getByRole('form', { name: 'Izmena gosta Petar Petrović' }));
+      await user.type(contact.getByLabelText('Telefon'), '123');
+      await user.click(contact.getByRole('button', { name: 'Sačuvaj' }));
+      await vi.waitFor(() => expect(reads).toBe(2));
+
+      await user.click(first.getByRole('button', { name: 'Podaci za e-Turistu: Petar Petrović' }));
+      const dialog = within(screen.getByRole('dialog'));
+      await user.selectOptions(dialog.getByLabelText('Vrsta dokumenta'), 'passport');
+      await user.type(dialog.getByLabelText('Broj dokumenta'), 'TEST-00001234');
+      await user.click(dialog.getByRole('button', { name: 'Sačuvaj' }));
+      expect(await first.findByText('Dokument: Pasoš ••••1234')).toBeInTheDocument();
+      expect(second.getByText('Dokument: Pasoš ••••1234')).toBeInTheDocument();
+    } finally {
+      await act(async () => { releaseOldRead(); });
+    }
+    expect(first.getByText('Dokument: Pasoš ••••1234')).toBeInTheDocument();
+    expect(second.getByText('Dokument: Pasoš ••••1234')).toBeInTheDocument();
+    expect(first.getByText('Nosilac')).toBeInTheDocument();
+    expect(second.queryByText('Nosilac')).toBeNull();
+    expect(second.getByText('e-Turista prijava: neuspelo')).toBeInTheDocument();
+  });
+
+  it('disables guest editing during the licence read and shows the server refusal if editing is attempted after the read fails', async () => {
+    let releaseLicence!: () => void;
+    const licenceRead = new Promise<void>((resolve) => { releaseLicence = resolve; });
+    mockFetch(routes('VALID', {
+      'GET /api/licence': async () => {
+        await licenceRead;
+        return apiError(503, 'unavailable');
+      },
+      [`GET /api/reservations/${RES}`]: { body: RESERVATION_WITH_GUEST },
+      'PATCH /api/guests/g': apiError(403, 'licence_suspended'),
+    }));
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    const edit = await screen.findByRole('button', { name: 'Izmeni podatke: Petar Petrović' });
+    try {
+      expect(edit).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Dodaj gosta' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Podaci za e-Turistu: Petar Petrović' })).toBeDisabled();
+      expect(screen.getByText('Provera statusa licence je u toku.')).toBeInTheDocument();
+    } finally {
+      await act(async () => { releaseLicence(); });
+    }
+    expect(edit).toBeEnabled();
+    expect(screen.queryByText('Provera statusa licence je u toku.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Podaci za e-Turistu: Petar Petrović' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText('Adresa'), 'Primer 1');
+    await user.click(dialog.getByRole('button', { name: 'Sačuvaj' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Pretplata je suspendovana ili otkazana.');
   });
 
   it('a stale version shows the dictionary message', async () => {

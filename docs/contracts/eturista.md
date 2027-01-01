@@ -108,7 +108,8 @@ gostiju se ne menjaju (osim pri premeštanju, gore). Ekran je Task 10.
 
 Pod suspendovanom ili otkazanom pretplatom i opozvanom instalacijom (`SUSPENDED_STILL_ALLOWED`, odluke vlasnika od
 28.12.2026; u `hard_lock` su i one zatvorene, kao odjava gosta):
-- `eturista.check_out` radi (Q3).
+- `eturista.check_out` radi za boravke odjavljene na otvoren poslovni dan (Q3). Za ostale vraća 404
+  `stay_guest_not_found`. U uspešnom odgovoru su `note` i `reference` `null`, kao na listi.
 - `eturista.view` (lista) radi samo za goste u kući, po principu `@InHouseRead`: kod `check_in` prijave boravaka koji su
   sada u kući, kod `check_out` odjave boravaka odjavljenih na otvoren poslovni dan; `note` i `reference` su `null`.
 - Izvoz (`eturista.export`) i prijava (`eturista.check_in`) su 403 `licence_suspended` (`licence_revoked`).
@@ -138,6 +139,8 @@ znakova; `null` briše, izostavljeno ostaje). Referenca ide u `eturista_checkin_
 u zajedničku `eturista_note`.
 
 - `sent` je konačan: svaki dalji upis te vrste je 409 `eturista_status_final`.
+- Prijava se označava `sent` posle prijave gosta u objekat (boravak `in_house` ili `checked_out`), inače 409
+  `eturista_guest_not_checked_in`.
 - Odjava se označava tek kad je prijava `sent` ili `not_required`, inače 409 `eturista_not_reported`.
 - Odjava se ne označava `sent` dok je gost još u kući (boravak `in_house`): 409 `eturista_guest_in_house`.
 - `not_required` traži napomenu u istom zahtevu (stara napomena se ne računa), inače 422 `validation_failed`

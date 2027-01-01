@@ -188,19 +188,35 @@ describe('e-Turista (e2e)', () => {
     });
 
     // Q3. Mutation: take eturista.check_out out of SUSPENDED_STILL_ALLOWED and the check-out mark is licence_suspended.
-    it('suspended subscription (safe_mode): the check-out report can still be marked; the check-in report and the list are locked', async () => {
+    it('suspended subscription: only check-outs on the open day can be marked, with the same redaction as the queue', async () => {
       await setUp(WITH_MODULE);
       const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
       const holder = await holderOf(s.reservationId);
       await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
       await checkOut(s);
+      const older = await fd.inHouse(target(1), '2026-11-02', '2026-11-03');
+      const olderGuest = await holderOf(older.reservationId);
+      await fd.post(`/eturista/check-in/${sg(older.stayId, olderGuest)}`, { status: 'sent' }).expect(200);
+      await checkOut(older);
+      await fd.sql(`UPDATE stay SET checked_out_business_date = '2026-11-01' WHERE id = $1`, [older.stayId]);
+
       const licence = fd.app.get(LicenceService);
       try {
         fd.fake.setLicence({ subscription_status: 'suspended' });
         await licence.heartbeat();
         await licence.idle();
-        const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-3' });
-        expect([out.status, out.body.status]).toEqual([200, 'sent']);
+        const hidden = await fd.post(`/eturista/check-out/${sg(older.stayId, olderGuest)}`, { status: 'sent' }, fd.receptionist);
+        expect([hidden.status, hidden.body.code]).toEqual([404, 'stay_guest_not_found']);
+        expect((await rowsOf(older.stayId))[0].eturista_out_status).toBe('pending');
+
+        const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, {
+          status: 'sent', reference: 'et-ref-3', note: 'Odjava uneta ručno',
+        }, fd.receptionist);
+        expect(out.status).toBe(200);
+        expect(out.body).toMatchObject({ stayId: s.stayId, status: 'sent', reference: null, note: null });
+        const queue = await fd.get('/eturista/queue?kind=check_out', fd.receptionist);
+        expect(queue.status).toBe(200);
+        expect(queue.body).toEqual([out.body]);
         // The guard answers before the handler looks at the row.
         const blocked = await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' });
         expect([blocked.status, blocked.body.code]).toEqual([403, 'licence_suspended']);
@@ -450,6 +466,26 @@ describe('e-Turista (e2e)', () => {
   });
 
   describe('marking', () => {
+    it('refuses to mark an expected check-in sent without changing the report or audit, then accepts it after check-in', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.bookStay(target(0), '2026-11-02', '2026-11-03');
+      const holder = await addGuest(s.stayId, 'Ana');
+      const path = `/eturista/check-in/${sg(s.stayId, holder)}`;
+      const before = await rowsOf(s.stayId);
+
+      const early = await fd.post(path, { status: 'sent', reference: 'et-ref-early' });
+      expect([early.status, early.body.code, early.body.message]).toEqual([
+        409, 'eturista_guest_not_checked_in', 'Prijava na e-Turisti se unosi posle prijave gosta u objekat.',
+      ]);
+      expect(await rowsOf(s.stayId)).toEqual(before);
+      expect(await audit('eturista.mark')).toEqual([]);
+
+      await fd.post(`/stays/${s.stayId}/check-in`, { version: s.version }).expect(200);
+      const sent = await fd.post(path, { status: 'sent' });
+      expect(sent.status).toBe(200);
+      expect(sent.body).toMatchObject({ status: 'sent', reference: null });
+    });
+
     // Mutation: drop the sent check, the check-out precondition or the note rule in mark, and the matching line fails.
     it('pending -> sent with a reference; sent is final; check-out before the check-in report; not_required needs a note; failed can be retried', async () => {
       await setUp(WITH_MODULE);

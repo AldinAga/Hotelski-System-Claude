@@ -85,7 +85,7 @@ function missingOf(r: RowData): ReportField[] {
   return REPORT_FIELDS.filter((f) => values[f] === null);
 }
 
-function rowOf(r: RowData, kind: EturistaKind): EturistaRow {
+function rowOf(r: RowData, kind: EturistaKind, redact = false): EturistaRow {
   return {
     stayGuestId: `${r.stay_id}.${r.guest_id}`,
     stayId: r.stay_id,
@@ -98,8 +98,8 @@ function rowOf(r: RowData, kind: EturistaKind): EturistaRow {
     arrival: r.arrival,
     departure: r.departure,
     missingFields: missingOf(r),
-    reference: r.reference,
-    note: r.note,
+    reference: redact ? null : r.reference,
+    note: redact ? null : r.note,
   };
 }
 
@@ -220,15 +220,12 @@ export class EturistaService {
     // SUSPENDED_STILL_ALLOWED, owner decision 28.12.2026) for the guests in the house only, as @InHouseRead: check-in
     // reports of stays in the house, check-out reports of stays that left on the open business day; no note, no reference.
     const houseOnly = this.lockedLicence();
-    const house =
-      kind === 'check_in'
-        ? sql`AND s.status = 'in_house'`
-        : sql`AND s.checked_out_business_date = (SELECT day FROM business_day WHERE property_id = ${propertyId} AND status = 'open')`;
+    const scope = this.stayScope(propertyId, kind, houseOnly);
     return this.db.transaction(
       async (tx) => {
         const filter = this.dayFilter(kind, day ?? (await this.defaultDay(tx, propertyId)));
-        const rows = await this.select(tx, propertyId, kind, houseOnly ? sql`${filter} ${house}` : filter);
-        return rows.map((r) => (houseOnly ? { ...rowOf(r, kind), note: null, reference: null } : rowOf(r, kind)));
+        const rows = await this.select(tx, propertyId, kind, sql`${filter} ${scope}`);
+        return rows.map((r) => rowOf(r, kind, houseOnly));
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -265,7 +262,7 @@ export class EturistaService {
   /**
    * Sets the status of one guest's report by hand. sent is final (409 eturista_status_final); a check-out report
    * needs the check-in report sent or not_required first (409 eturista_not_reported); not_required needs a note
-   * (422); a check-out is not marked sent while the guest is still in the house (409 eturista_guest_in_house).
+   * (422). Marking a check-in as sent requires an arrived stay; a check-out cannot be marked sent while in house.
    * failed can be marked again, that is how a report is retried (owner decision E6). Reporting a check-in as
    * sent after the guest left opens the check-out report too (pending), as the check-out hook would have.
    */
@@ -278,12 +275,16 @@ export class EturistaService {
     // The reason is given with this mark: an older note (say, of a failed attempt) is not a reason for not_required.
     if (status === 'not_required' && (note === undefined || note === null)) throw validationFailed('note');
     const propertyId = await this.property.id();
+    const houseOnly = this.lockedLicence();
+    const scope = this.stayScope(propertyId, kind, houseOnly);
+    const guestFilter = sql`sg.stay_id = ${stayId} AND sg.guest_id = ${guestId}`;
 
     return this.db.transaction(async (tx) => {
       const { rows: locked } = await tx.execute<{ eturista_status: EturistaStatus; eturista_out_status: EturistaStatus }>(sql`
-        SELECT eturista_status, eturista_out_status FROM stay_guest
-         WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND guest_id = ${guestId}
-           FOR UPDATE`);
+        SELECT sg.eturista_status, sg.eturista_out_status FROM stay_guest sg
+        JOIN stay s ON s.property_id = sg.property_id AND s.id = sg.stay_id
+         WHERE sg.property_id = ${propertyId} AND ${guestFilter} ${scope}
+           FOR UPDATE OF sg`);
       const row = locked[0];
       if (!row) throw stayGuestNotFound();
       const current = kind === 'check_in' ? row.eturista_status : row.eturista_out_status;
@@ -313,9 +314,21 @@ export class EturistaService {
       if (kind === 'check_in' && status === 'sent' && stayStatus === 'checked_out' && row.eturista_out_status === 'not_required') {
         sets.push(sql`eturista_out_status = 'pending'`);
       }
-      await tx.execute(sql`
-        UPDATE stay_guest SET ${sql.join(sets, sql`, `)}
-         WHERE property_id = ${propertyId} AND stay_id = ${stayId} AND guest_id = ${guestId}`);
+      const arrived = kind === 'check_in' && status === 'sent' ? sql`AND s.status IN ('in_house', 'checked_out')` : sql``;
+      const { rows: updated } = await tx.execute(sql`
+        UPDATE stay_guest sg SET ${sql.join(sets, sql`, `)}
+          FROM stay s
+         WHERE s.property_id = sg.property_id AND s.id = sg.stay_id
+           AND sg.property_id = ${propertyId} AND ${guestFilter} ${scope} ${arrived}
+        RETURNING sg.guest_id`);
+      if (updated.length === 0) {
+        if (!houseOnly && kind === 'check_in' && status === 'sent') {
+          throw new DomainError('eturista_guest_not_checked_in', 'Prijava na e-Turisti se unosi posle prijave gosta u objekat.', 409);
+        }
+        throw stayGuestNotFound();
+      }
+      const [view] = await this.select(tx, propertyId, kind, sql`${guestFilter} ${scope}`);
+      if (!view) throw stayGuestNotFound();
       // Who, which guest, which report, from and to: no reference, no note, no identity value.
       await this.audit.record(tx, {
         propertyId,
@@ -326,8 +339,7 @@ export class EturistaService {
         before: { guestId, kind, status: current },
         after: { guestId, kind, status },
       });
-      const [view] = await this.select(tx, propertyId, kind, sql`sg.stay_id = ${stayId} AND sg.guest_id = ${guestId}`);
-      return rowOf(view, kind);
+      return rowOf(view, kind, houseOnly);
     });
   }
 
@@ -357,6 +369,13 @@ export class EturistaService {
     if (this.licence.isRevoked()) return true;
     const evaluation = this.licence.evaluation();
     return evaluation?.state === 'EXPIRED' && LOCKING_SUBSCRIPTION_STATUSES.has(evaluation.payload.subscription_status);
+  }
+
+  /** The same stay scope for listing and marking a report under a locked licence. */
+  private stayScope(propertyId: string, kind: EturistaKind, houseOnly: boolean): SQL {
+    if (!houseOnly) return sql``;
+    if (kind === 'check_in') return sql`AND s.status = 'in_house'`;
+    return sql`AND s.checked_out_business_date = (SELECT day FROM business_day WHERE property_id = ${propertyId} AND status = 'open')`;
   }
 
   private parseQuery(query: unknown): { day: string | undefined; kind: EturistaKind } {

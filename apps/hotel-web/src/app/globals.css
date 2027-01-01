@@ -1853,6 +1853,19 @@ body.modal-open {
   .doc-block {
     break-inside: avoid;
   }
+
+  .eturista-print {
+    margin: 0;
+    font-size: 9pt;
+  }
+
+  .eturista-print .table-scroll {
+    overflow: visible;
+  }
+
+  .eturista-print tr {
+    break-inside: avoid;
+  }
 }
 
 /* ------------------------------------------------------------------------
@@ -2275,22 +2288,9 @@ select[aria-invalid='true'] {
   align-items: flex-end;
 }
 
-.eturista-print {
-  margin-top: 24px;
-}
-
-@media print {
+@media screen {
   .eturista-print {
-    margin: 0;
-    font-size: 9pt;
-  }
-
-  .eturista-print .table-scroll {
-    overflow: visible;
-  }
-
-  .eturista-print tr {
-    break-inside: avoid;
+    margin-top: 24px;
   }
 }
 

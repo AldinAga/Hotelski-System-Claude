@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { api, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import type { Guest, ReservationStay, StayGuest } from '@/lib/types';
@@ -26,15 +26,21 @@ const contactOf = (g: StayGuest): Contact => ({ firstName: g.firstName, lastName
 export function StayGuests({
   stay,
   readOnly,
+  readOnlyReason,
   onChanged,
+  onGuestsChanged,
+  onIdentitySaved,
   eturista = false,
 }: {
   stay: ReservationStay;
   readOnly: boolean;
+  readOnlyReason?: string;
   onChanged?: () => void;
+  onGuestsChanged?: Dispatch<SetStateAction<StayGuest[]>>;
+  onIdentitySaved?: (guest: Guest) => void;
   eturista?: boolean;
 }) {
-  const [guests, setGuests] = useState<StayGuest[]>(stay.guests);
+  const [localGuests, setLocalGuests] = useState<StayGuest[]>(stay.guests);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -50,17 +56,20 @@ export function StayGuests({
   const addRef = useRef<HTMLButtonElement>(null);
   const editRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  // The page read the reservation again: its guests win over what this list holds.
+  const managedByReservation = onGuestsChanged !== undefined;
+  // When rendered on its own, the list also follows a refreshed stay.
   useEffect(() => {
-    setGuests(stay.guests);
-  }, [stay.guests]);
+    if (!managedByReservation) setLocalGuests(stay.guests);
+  }, [managedByReservation, stay.guests]);
 
+  const guests = managedByReservation ? stay.guests : localGuests;
+  const setGuests = onGuestsChanged ?? setLocalGuests;
   const capacity = stay.adults + stay.children;
   const full = guests.length >= capacity;
   const editable = EDITABLE.has(stay.status);
 
   async function once(action: () => Promise<void>) {
-    if (inFlight.current) return;
+    if (readOnly || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -179,7 +188,8 @@ export function StayGuests({
   }
 
   function identitySaved(saved: Guest) {
-    setGuests((list) => list.map((g) => (g.id === saved.id ? { ...g, ...saved, isPrimary: g.isPrimary } : g)));
+    if (onIdentitySaved) onIdentitySaved(saved);
+    else setGuests((list) => list.map((g) => g.id === saved.id ? { ...g, ...saved, isPrimary: g.isPrimary } : g));
     setIdentity(null);
   }
 
@@ -445,7 +455,15 @@ export function StayGuests({
         </section>
       )}
 
-      {eturista && identity && <GuestIdentityDialog guest={identity} onSaved={identitySaved} onClose={() => setIdentity(null)} />}
+      {eturista && identity && (
+        <GuestIdentityDialog
+          guest={identity}
+          readOnly={readOnly}
+          readOnlyReason={readOnlyReason}
+          onSaved={identitySaved}
+          onClose={() => setIdentity(null)}
+        />
+      )}
     </div>
   );
 }
