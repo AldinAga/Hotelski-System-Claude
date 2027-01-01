@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, send } from '@/lib/api';
 import { formatDate, formatDay, formatRsd, nightsBetween, nightsLabel } from '@/lib/format';
 import { LICENCE_REFUSALS, licenceBlockedBy } from '@/lib/licence-texts';
@@ -9,7 +9,6 @@ import {
   RESERVATION_STATUS_LABELS,
   STAY_STATUS_LABELS,
   typeLabel,
-  type Guest,
   type MoveUnitResult,
   type Reservation,
   type StayGuest,
@@ -28,7 +27,7 @@ import { ReservationMessages } from './reservation-messages';
 import { ReservationNote } from './reservation-note';
 import { StayActions } from './stay-actions';
 import { StayDatesPanel } from './stay-dates-panel';
-import { StayGuests } from './stay-guests';
+import { StayGuests, type GuestUpdate } from './stay-guests';
 
 const CANCELLABLE = new Set(['requested', 'confirmed']);
 /**
@@ -52,6 +51,7 @@ export function ReservationDetail({ id }: { id: string }) {
   const readOnly = licence !== 'full' || lock !== null;
   const [r, setR] = useState<Reservation | null>(null);
   const latestRead = useRef(0);
+  const pendingGuestLists = useRef(new Set<Map<string, GuestUpdate>>());
   const [businessDate, setBusinessDate] = useState<string | null>(null);
   // The calendar date and the lag of the business day behind it: a late day holds back check-in and costs a night at check-out.
   const [lateness, setLateness] = useState<{ today: string | null; lagDays: number }>({ today: null, lagDays: 0 });
@@ -95,23 +95,32 @@ export function ReservationDetail({ id }: { id: string }) {
     return () => { latestRead.current += 1; };
   }, [load]);
 
-  function guestsChanged(stayId: string, update: SetStateAction<StayGuest[]>) {
-    setR((prev) => prev && {
-      ...prev,
-      stays: prev.stays.map((stay) => stay.id === stayId
-        ? { ...stay, guests: typeof update === 'function' ? update(stay.guests) : update }
-        : stay),
-    });
+  async function updateGuestList(stayId: string, request: () => Promise<StayGuest[]>) {
+    // A list response can contain older guest details alongside a successful change to its stay membership.
+    const savedDuringRequest = new Map<string, GuestUpdate>();
+    pendingGuestLists.current.add(savedDuringRequest);
+    try {
+      const guests = (await request()).map((guest) => ({ ...guest, ...savedDuringRequest.get(guest.id) }));
+      setR((prev) => prev && {
+        ...prev,
+        stays: prev.stays.map((stay) => stay.id === stayId ? { ...stay, guests } : stay),
+      });
+    } finally {
+      pendingGuestLists.current.delete(savedDuringRequest);
+    }
   }
 
-  function identitySaved(saved: Guest) {
+  function guestSaved(saved: GuestUpdate) {
+    for (const pending of pendingGuestLists.current) {
+      pending.set(saved.id, { ...pending.get(saved.id), ...saved });
+    }
     setR((prev) => prev && {
       ...prev,
       stays: prev.stays.map((stay) => {
         if (!stay.guests.some((guest) => guest.id === saved.id)) return stay;
         return {
           ...stay,
-          guests: stay.guests.map((guest) => guest.id === saved.id ? { ...guest, ...saved, isPrimary: guest.isPrimary } : guest),
+          guests: stay.guests.map((guest) => guest.id === saved.id ? { ...guest, ...saved } : guest),
         };
       }),
     });
@@ -301,11 +310,9 @@ export function ReservationDetail({ id }: { id: string }) {
                     readOnlyReason={readOnly ? `${licenceBlockedBy(licence, lock, hardLock)}.` : undefined}
                     // The reservation's report statuses also attest to the module if the licence read is unavailable.
                     eturista={modules?.includes(ETURISTA_MODULE) ?? s.guests.some((guest) => guest.eturistaStatus !== undefined)}
-                    onGuestsChanged={(guests) => guestsChanged(s.id, guests)}
-                    onIdentitySaved={identitySaved}
-                    onChanged={() => void load().catch(() => undefined)}
+                    onGuestListRequest={(request) => updateGuestList(s.id, request)}
+                    onGuestSaved={guestSaved}
                   />
-
                 </li>
               );
             })}

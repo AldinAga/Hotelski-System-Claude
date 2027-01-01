@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import type { Guest, ReservationStay, StayGuest } from '@/lib/types';
@@ -13,13 +13,14 @@ const EDITABLE = new Set(['expected', 'in_house']);
 const fullName = (g: Pick<Guest, 'firstName' | 'lastName'>) => `${g.firstName} ${g.lastName}`;
 
 type Contact = { firstName: string; lastName: string; email: string; phone: string };
+export type GuestUpdate = Partial<Guest> & Pick<Guest, 'id'>;
 
 const contactOf = (g: StayGuest): Contact => ({ firstName: g.firstName, lastName: g.lastName, email: g.email ?? '', phone: g.phone ?? '' });
 
 /**
  * The guests of one stay: who they are, who holds the stay, add, remove, change the holder, correct a guest's
  * name, e-mail and phone (PATCH /guests/:id, the guest record itself: the change shows on every reservation of
- * that guest). `onChanged` lets the page read the reservation again, so the holder's name there follows.
+ * that guest). The reservation can handle guest saves and guest-list requests across all its stays.
  * `eturista` (hotel.eturista in the licence, read by the page) adds the guests' e-Turista fields; without it they
  * are not shown at all.
  */
@@ -28,16 +29,16 @@ export function StayGuests({
   readOnly,
   readOnlyReason,
   onChanged,
-  onGuestsChanged,
-  onIdentitySaved,
+  onGuestListRequest,
+  onGuestSaved,
   eturista = false,
 }: {
   stay: ReservationStay;
   readOnly: boolean;
   readOnlyReason?: string;
   onChanged?: () => void;
-  onGuestsChanged?: Dispatch<SetStateAction<StayGuest[]>>;
-  onIdentitySaved?: (guest: Guest) => void;
+  onGuestListRequest?: (request: () => Promise<StayGuest[]>) => Promise<void>;
+  onGuestSaved?: (guest: GuestUpdate) => void;
   eturista?: boolean;
 }) {
   const [localGuests, setLocalGuests] = useState<StayGuest[]>(stay.guests);
@@ -56,14 +57,13 @@ export function StayGuests({
   const addRef = useRef<HTMLButtonElement>(null);
   const editRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  const managedByReservation = onGuestsChanged !== undefined;
+  const managedByReservation = onGuestListRequest !== undefined;
   // When rendered on its own, the list also follows a refreshed stay.
   useEffect(() => {
     if (!managedByReservation) setLocalGuests(stay.guests);
   }, [managedByReservation, stay.guests]);
 
   const guests = managedByReservation ? stay.guests : localGuests;
-  const setGuests = onGuestsChanged ?? setLocalGuests;
   const capacity = stay.adults + stay.children;
   const full = guests.length >= capacity;
   const editable = EDITABLE.has(stay.status);
@@ -86,6 +86,17 @@ export function StayGuests({
 
   const base = `/stays/${stay.id}/guests`;
 
+  async function updateGuestList(path: string, options: RequestInit) {
+    const request = () => api<StayGuest[]>(path, options);
+    if (onGuestListRequest) await onGuestListRequest(request);
+    else setLocalGuests(await request());
+  }
+
+  function guestSaved(saved: GuestUpdate) {
+    if (onGuestSaved) onGuestSaved(saved);
+    else setLocalGuests((list) => list.map((g) => g.id === saved.id ? { ...g, ...saved, isPrimary: g.isPrimary } : g));
+  }
+
   function closeAdding() {
     setAdding(false);
     setQuery('');
@@ -104,7 +115,7 @@ export function StayGuests({
 
   function addExisting(guestId: string) {
     return once(async () => {
-      setGuests(await api<StayGuest[]>(base, send('POST', { guestId })));
+      await updateGuestList(base, send('POST', { guestId }));
       closeAdding();
     });
   }
@@ -121,14 +132,14 @@ export function StayGuests({
     const phone = fresh.phone.trim();
     return once(async () => {
       const guest = { firstName, lastName, ...(email ? { email } : {}), ...(phone ? { phone } : {}) };
-      setGuests(await api<StayGuest[]>(base, send('POST', { guest })));
+      await updateGuestList(base, send('POST', { guest }));
       closeAdding();
     });
   }
 
   function remove(guestId: string) {
     return once(async () => {
-      setGuests(await api<StayGuest[]>(`${base}/${guestId}`, send('DELETE')));
+      await updateGuestList(`${base}/${guestId}`, send('DELETE'));
     });
   }
 
@@ -167,14 +178,8 @@ export function StayGuests({
       return;
     }
     return once(async () => {
-      const saved = await api<Guest>(`/guests/${g.id}`, send('PATCH', patch));
-      setGuests((list) =>
-        list.map((x) =>
-          x.id === g.id
-            ? { ...x, firstName: saved.firstName, lastName: saved.lastName, email: saved.email, phone: saved.phone }
-            : x,
-        ),
-      );
+      const { id, firstName, lastName, email, phone } = await api<Guest>(`/guests/${g.id}`, send('PATCH', patch));
+      guestSaved({ id, firstName, lastName, email, phone });
       closeEdit(g.id);
       setNotice('Podaci gosta su sačuvani.');
       onChanged?.();
@@ -183,13 +188,13 @@ export function StayGuests({
 
   function makePrimary(guestId: string) {
     return once(async () => {
-      setGuests(await api<StayGuest[]>(`${base}/${guestId}/primary`, send('POST')));
+      await updateGuestList(`${base}/${guestId}/primary`, send('POST'));
     });
   }
 
   function identitySaved(saved: Guest) {
-    if (onIdentitySaved) onIdentitySaved(saved);
-    else setGuests((list) => list.map((g) => g.id === saved.id ? { ...g, ...saved, isPrimary: g.isPrimary } : g));
+    const { id, sex, birthDate, citizenship, documentType, documentNumberSet, documentNumberLast4, address } = saved;
+    guestSaved({ id, sex, birthDate, citizenship, documentType, documentNumberSet, documentNumberLast4, address });
     setIdentity(null);
   }
 

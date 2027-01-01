@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { PropertyContext } from '../src/common/property-context';
 import { EturistaService } from '../src/eturista/eturista.service';
 import { LicenceService } from '../src/licensing/licence.service';
@@ -473,10 +474,20 @@ describe('e-Turista (e2e)', () => {
       const path = `/eturista/check-in/${sg(s.stayId, holder)}`;
       const before = await rowsOf(s.stayId);
 
-      const early = await fd.post(path, { status: 'sent', reference: 'et-ref-early' });
-      expect([early.status, early.body.code, early.body.message]).toEqual([
-        409, 'eturista_guest_not_checked_in', 'Prijava na e-Turisti se unosi posle prijave gosta u objekat.',
-      ]);
+      const queries = jest.spyOn(PgDialect.prototype, 'sqlToQuery');
+      try {
+        const early = await fd.post(path, { status: 'sent', reference: 'et-ref-early' });
+        expect([early.status, early.body.code, early.body.message]).toEqual([
+          409, 'eturista_guest_not_checked_in', 'Prijava na e-Turisti se unosi posle prijave gosta u objekat.',
+        ]);
+        // A separate status read could go stale before the write. Require the predicate on the actual UPDATE.
+        const statements = queries.mock.results.filter((result) => result.type === 'return').map((result) => result.value.sql);
+        expect(statements).toContainEqual(expect.stringMatching(
+          /UPDATE stay_guest sg\b[\s\S]*\bAND s\.status IN \('in_house', 'checked_out'\)/,
+        ));
+      } finally {
+        queries.mockRestore();
+      }
       expect(await rowsOf(s.stayId)).toEqual(before);
       expect(await audit('eturista.mark')).toEqual([]);
 

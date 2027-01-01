@@ -1,8 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { isRevoked, isSuspended, type LicenceSnapshot } from '@/components/licence-banner';
-import { api } from './api';
+import { isRevoked, isSuspended, useLicenceStatus, type LicenceSnapshot } from '@/components/licence-banner';
 
 /**
  * What the licence lets a screen do, from GET /licence:
@@ -56,21 +54,9 @@ function lockOf(l: LicenceSnapshot): LicenceLock {
  * submit the edit and display any refusal from the API.
  */
 export function useLicenceAccess(): LicenceAccess {
-  const [access, setAccess] = useState<LicenceAccess>({ ...UNKNOWN_ACCESS, pending: true });
-  useEffect(() => {
-    let live = true;
-    api<LicenceSnapshot>('/licence')
-      .then((l) => {
-        if (live) setAccess({ mode: modeOf(l), lock: lockOf(l), hardLock: isHardLock(l), pending: false, modules: l.modules });
-      })
-      .catch(() => {
-        if (live) setAccess({ ...UNKNOWN_ACCESS, pending: false });
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
-  return access;
+  const { licence, pending } = useLicenceStatus();
+  if (!licence) return { ...UNKNOWN_ACCESS, pending };
+  return { mode: modeOf(licence), lock: lockOf(licence), hardLock: isHardLock(licence), pending, modules: licence.modules };
 }
 
 export function useLicenceMode(): LicenceMode {
