@@ -68,8 +68,8 @@ ili gost tuđeg objekta, je 404 `stay_guest_not_found`.
   'owner'`) postaje `not_required` sa razlogom „Prijavu radi vlasnik". Red koji je recepcija već odredila (`sent`,
   `failed`, `not_required` sa napomenom) ostaje. Bez modula `pending` postaje `not_required`, pa se lista i brojač ne
   pune gostima koje hotel kroz sistem ne prijavljuje. Kod dodatog gosta menja se samo njegov red.
-- Odjava (`POST /stays/:id/check-out`): gost čija je prijava `sent` dobija odjavu `pending`, ostali zadržavaju
-  `not_required`. Koristi `licenceIncludes` (VALID, GRACE, EXPIRED), pa radi i u sigurnom režimu. Hook prvo zaključa
+- Odjava (`POST /stays/:id/check-out`): gost čija je prijava `sent` dobija odjavu `pending` ako je njeno stanje
+  `not_required`. Obaveza nastaje i u sigurnom režimu, pri suspenziji pretplate i posle opoziva instalacije. Hook prvo zaključa
   redove gostiju boravka (`FOR UPDATE`), a označavanje čita boravak tek posle zaključavanja svog reda: prijava označena
   `sent` u istom trenutku kad se gost odjavljuje uvek otvara odjavu (ili je hook vidi kao `sent`, ili označavanje čeka
   kraj odjave i vidi boravak kao odjavljen).
@@ -139,6 +139,8 @@ znakova; `null` briše, izostavljeno ostaje). Referenca ide u `eturista_checkin_
 u zajedničku `eturista_note`.
 
 - `sent` je konačan: svaki dalji upis te vrste je 409 `eturista_status_final`.
+- Prijava se označava `sent` posle prijave gosta u objekat (boravak `in_house` ili `checked_out`), inače 409
+  `eturista_guest_not_checked_in`.
 - Odjava se označava tek kad je prijava `sent` ili `not_required`, inače 409 `eturista_not_reported`.
 - Odjava se ne označava `sent` dok boravak nije `checked_out` (gost je još u kući ili tek treba da stigne, `in_house`
   i `expected`): 409 `eturista_guest_in_house`.

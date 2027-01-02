@@ -118,6 +118,26 @@ describe('Poslovni dan: the open day', () => {
     expect(badge).toHaveTextContent('kasni 1 dan');
   });
 
+  // Mutation: drop the "> 0" check or the warning itself -> the 0 case or the 3 case fails.
+  it('warns about unsent e-Turista reports only when eturistaUnsent is there and not 0, and links to the list', async () => {
+    setup([view({ pending: { ...VIEW.pending, eturistaUnsent: 3 } })]);
+    const { unmount } = render(<BusinessDayPage />);
+    const warning = await screen.findByText(/^Neposlate prijave i odjave na e-Turistu: 3\./);
+    expect(within(warning).getByRole('link', { name: 'Otvori listu za e-Turistu' })).toHaveAttribute('href', '/eturista');
+    // A warning, not a blocker: the close stays possible.
+    expect(closeButton()).toBeEnabled();
+    unmount();
+
+    for (const pending of [{ ...VIEW.pending, eturistaUnsent: 0 }, VIEW.pending]) {
+      setup([view({ pending })]);
+      const r = render(<BusinessDayPage />);
+      // The warning comes with the same answer as the open day: once the day is shown, it would be too.
+      await screen.findByRole('region', { name: 'Otvoreni poslovni dan' });
+      expect(screen.queryByText(/e-Turistu/)).toBeNull();
+      r.unmount();
+    }
+  });
+
   it('a lag of several days says "dana"', async () => {
     setup([view({ lagDays: 3 })]);
     render(<BusinessDayPage />);

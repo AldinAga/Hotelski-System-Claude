@@ -134,7 +134,7 @@ describe('e-Turista (e2e)', () => {
       ]);
     });
 
-    // Mutation (plan a): use isModuleEnabled instead of licenceIncludes in onCheckOut and the out status stays not_required.
+    // An expired licence must still let an already reported guest's departure enter the queue.
     it('safe mode (EXPIRED): check-out still opens the check-out report; check_in is blocked, view and check_out work', async () => {
       await setUp(WITH_MODULE);
       const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
@@ -153,6 +153,31 @@ describe('e-Turista (e2e)', () => {
       expect((await fd.get('/eturista/export?kind=check_out')).status).toBe(200);
       const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-2' });
       expect([out.status, out.body.status, out.body.reference]).toEqual([200, 'sent', 'et-ref-2']);
+    });
+
+    it('revocation preserves the departure obligation for a guest already reported on arrival', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      const other = await addGuest(s.stayId, 'Ana');
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-before-revocation' }).expect(200);
+      const licence = fd.app.get(LicenceService);
+      fd.fake.setRefusal({ status: 403, code: 'installation_revoked' });
+      try {
+        await licence.heartbeat();
+        await licence.idle();
+        expect((await fd.get('/licence')).body.subscriptionStatus).toBe('revoked');
+
+        await checkOut(s);
+        const queue = await fd.get('/eturista/queue?kind=check_out');
+        expect(queue.status).toBe(200);
+        expect(queue.body).toEqual([
+          expect.objectContaining({ stayGuestId: sg(s.stayId, holder), status: 'pending', reference: null, note: null }),
+          expect.objectContaining({ stayGuestId: sg(s.stayId, other), status: 'not_required' }),
+        ]);
+      } finally {
+        fd.fake.setRefusal(null);
+      }
     });
   });
 
@@ -464,6 +489,36 @@ describe('e-Turista (e2e)', () => {
   });
 
   describe('marking', () => {
+    it('refuses to mark an expected check-in sent without changing the report or audit, then accepts it after check-in', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.bookStay(target(0), '2026-11-02', '2026-11-03');
+      const holder = await addGuest(s.stayId, 'Ana');
+      const path = `/eturista/check-in/${sg(s.stayId, holder)}`;
+      const before = await rowsOf(s.stayId);
+
+      const queries = jest.spyOn(PgDialect.prototype, 'sqlToQuery');
+      try {
+        const early = await fd.post(path, { status: 'sent', reference: 'et-ref-early' });
+        expect([early.status, early.body.code, early.body.message]).toEqual([
+          409, 'eturista_guest_not_checked_in', 'Prijava na e-Turisti se unosi posle prijave gosta u objekat.',
+        ]);
+        // A separate status read could go stale before the write. Require the predicate on the actual UPDATE.
+        const statements = queries.mock.results.filter((result) => result.type === 'return').map((result) => result.value.sql);
+        expect(statements).toContainEqual(expect.stringMatching(
+          /UPDATE stay_guest sg\b[\s\S]*\bAND s\.status IN \('in_house', 'checked_out'\)/,
+        ));
+      } finally {
+        queries.mockRestore();
+      }
+      expect(await rowsOf(s.stayId)).toEqual(before);
+      expect(await audit('eturista.mark')).toEqual([]);
+
+      await fd.post(`/stays/${s.stayId}/check-in`, { version: s.version }).expect(200);
+      const sent = await fd.post(path, { status: 'sent' });
+      expect(sent.status).toBe(200);
+      expect(sent.body).toMatchObject({ status: 'sent', reference: null });
+    });
+
     // Mutation: drop the sent check, the check-out precondition or the note rule in mark, and the matching line fails.
     it('pending -> sent with a reference; sent is final; check-out before the check-in report; not_required needs a note; failed can be retried', async () => {
       await setUp(WITH_MODULE);

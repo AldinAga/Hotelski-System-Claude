@@ -1882,6 +1882,19 @@ body.modal-open {
   .doc-block {
     break-inside: avoid;
   }
+
+  .eturista-print {
+    margin: 0;
+    font-size: 9pt;
+  }
+
+  .eturista-print .table-scroll {
+    overflow: visible;
+  }
+
+  .eturista-print tr {
+    break-inside: avoid;
+  }
 }
 
 /* ------------------------------------------------------------------------
@@ -2276,6 +2289,38 @@ select[aria-invalid='true'] {
 .badge.hk-inspected {
   background: var(--selected);
   color: var(--text);
+}
+
+/* e-Turista (/eturista): status badges, filters and the printout. */
+.badge.et-pending {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.badge.et-failed {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.badge.et-sent {
+  background: var(--ok-bg);
+  color: var(--text);
+}
+
+.badge.et-not_required {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.eturista-filters {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+@media screen {
+  .eturista-print {
+    margin-top: 24px;
+  }
 }
 
 .cleaner-list {

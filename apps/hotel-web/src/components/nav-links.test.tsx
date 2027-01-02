@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
-import { BusinessMenu, ReportsMenu, ReservationsMenu, UsersMenu } from './nav-links';
+import { BusinessMenu, EturistaMenu, HousekeepingMenu, IcalMenu, ReportsMenu, ReservationsMenu, UsersMenu } from './nav-links';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -106,6 +106,50 @@ describe('ReportsMenu: the Izveštaji link', () => {
     expect(screen.queryByRole('link', { name: 'Izveštaji' })).toBeNull();
   });
 });
+describe('EturistaMenu: the e-Turista link', () => {
+  const setup = (modules: string[], role: string) =>
+    mockFetch({
+      'GET /api/licence': { body: { activated: true, modules, limits: {}, state: 'VALID' } },
+      'GET /api/auth/me': { body: { role } },
+    });
+
+  // Mutation: return null from EturistaMenu (or narrow ETURISTA_ROLES to SETTINGS_ROLES) -> no link, or none for the receptionist.
+  it.each(['owner', 'manager', 'receptionist'])('%s with hotel.eturista sees it', async (role) => {
+    setup(['hotel.core', 'hotel.eturista'], role);
+    render(<EturistaMenu />);
+    expect(await screen.findByRole('link', { name: 'e-Turista' })).toHaveAttribute('href', '/eturista');
+  });
+
+  // Mutation: drop the module check -> the link shows beside iCal kalendari (both read the same /licence and role).
+  it('is hidden without hotel.eturista', async () => {
+    setup(['hotel.core', 'hotel.channels'], 'receptionist');
+    render(
+      <>
+        <EturistaMenu />
+        <IcalMenu />
+      </>,
+    );
+    // iCal kalendari needs the same two answers (modules and a front desk role): once it is there, both are in.
+    await screen.findByRole('link', { name: 'iCal kalendari' });
+    expect(screen.queryByRole('link', { name: 'e-Turista' })).toBeNull();
+  });
+
+  // Mutation: allow housekeeping in ETURISTA_ROLES (or check only the module) -> the link shows and this fails.
+  it('housekeeping does not see it, even with the module', async () => {
+    const calls = setup(['hotel.core', 'hotel.eturista', 'hotel.housekeeping'], 'housekeeping');
+    render(
+      <>
+        <EturistaMenu />
+        <HousekeepingMenu />
+      </>,
+    );
+    await screen.findByRole('link', { name: 'Čišćenje' });
+    await vi.waitFor(() => expect(calls.some((c) => c.url === '/api/auth/me')).toBe(true));
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole('link', { name: 'e-Turista' })).toBeNull();
+  });
+});
+
 describe('ReservationsMenu: the Rezervacije link', () => {
   it.each(['owner', 'manager', 'receptionist'])('%s sees it', async (role) => {
     const calls = mockFetch({ 'GET /api/auth/me': { body: { role } } });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { dayInZone, formatDateTime } from '@/lib/format';
 import {
@@ -44,8 +44,70 @@ export interface LicenceSnapshot {
 
 /** localStorage: "<threshold>:<day>" of the warning hidden for that day. */
 export const DISMISS_KEY = 'hotel.licenceWarningDismissed';
-/** How often the banner asks again while a screen stays open. */
+/** How often the licence is checked while a screen stays open. */
 export const REFRESH_MS = 5 * 60_000;
+
+interface LicenceStatus {
+  licence: LicenceSnapshot | null;
+  pending: boolean;
+  /** The last refresh failed: the snapshot may be old (say, a locked one after a renewal), so it does not block editing. */
+  stale?: boolean;
+}
+
+/** A failed refresh is tried again soon, not after the full REFRESH_MS. */
+export const RETRY_MS = 15_000;
+
+const LicenceStatusContext = createContext<LicenceStatus | null>(null);
+
+function useLicenceStatusRead(enabled: boolean): LicenceStatus {
+  const [status, setStatus] = useState<LicenceStatus>({ licence: null, pending: true });
+
+  useEffect(() => {
+    if (!enabled) return;
+    let latestRead = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      clearTimeout(retry);
+      const read = ++latestRead;
+      api<LicenceSnapshot>('/licence')
+        .then((licence) => {
+          if (read === latestRead) setStatus({ licence, pending: false });
+        })
+        .catch(() => {
+          if (read !== latestRead) return;
+          // A failed read ends the pending state and marks the snapshot stale: the server decides on the save and its
+          // refusal is shown, so a hotel that was just renewed is not kept locked by an old snapshot. Tried again soon.
+          setStatus((prev) => ({ ...prev, pending: false, stale: true }));
+          retry = setTimeout(load, RETRY_MS);
+        });
+    };
+    load();
+    const timer = setInterval(load, REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      latestRead += 1;
+      clearTimeout(retry);
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [enabled]);
+
+  return status;
+}
+
+export function LicenceStatusProvider({ children }: { children: ReactNode }) {
+  const status = useLicenceStatusRead(true);
+  return <LicenceStatusContext.Provider value={status}>{children}</LicenceStatusContext.Provider>;
+}
+
+export function useLicenceStatus(): LicenceStatus {
+  const shared = useContext(LicenceStatusContext);
+  const local = useLicenceStatusRead(shared === null);
+  return shared ?? local;
+}
 
 export function isRevoked(licence: { subscriptionStatus?: string | null }): boolean {
   return licence.subscriptionStatus === 'revoked';
@@ -119,37 +181,14 @@ function LastAttempt({ renewal }: { renewal: LicenceSnapshot['renewal'] }) {
  * refusal of an action on the screen, so the banner never doubles it.
  */
 export function LicenceBanner() {
-  const [licence, setLicence] = useState<LicenceSnapshot | null>(null);
+  const { licence } = useLicenceStatus();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [justHidden, setJustHidden] = useState(false);
   const hiddenNote = useRef<HTMLParagraphElement>(null);
-  const live = useRef(true);
-
-  const load = useCallback(() => {
-    api<LicenceSnapshot>('/licence')
-      .then((l) => {
-        if (!live.current) return;
-        setDismissed(readDismissed());
-        setLicence(l);
-      })
-      // The banner is extra information; the screen shows its own errors.
-      .catch(() => undefined);
-  }, []);
 
   useEffect(() => {
-    live.current = true;
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') load();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      live.current = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [load]);
+    setDismissed(readDismissed());
+  }, [licence]);
 
   // The hide button is gone with the banner: focus goes to the note that replaced it.
   useEffect(() => {

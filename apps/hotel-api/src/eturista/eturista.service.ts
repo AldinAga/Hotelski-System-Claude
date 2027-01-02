@@ -166,11 +166,10 @@ export class EturistaService {
 
   /**
    * Check-out: a guest whose check-in was reported (sent) now owes a check-out report (pending); the others keep
-   * not_required. licenceIncludes, not isModuleEnabled: check-out works in safe mode, and so must this (spec 9).
+   * not_required. No licence or module check: the obligation exists whatever the licence says (safe mode, revoked).
    * A check-out report already decided (anything but the default not_required) is left alone.
    */
   async onCheckOut(tx: Tx, propertyId: string, stayId: string): Promise<void> {
-    if (!this.licence.licenceIncludes(ETURISTA_MODULE)) return;
     // The stay's guest rows are locked first, so a mark of the check-in that runs at the same time either finished
     // before (this UPDATE sees its sent) or waits for this commit and then reads the stay as checked_out (mark).
     await tx.execute(sql`SELECT 1 FROM stay_guest WHERE property_id = ${propertyId} AND stay_id = ${stayId} FOR UPDATE`);
@@ -307,7 +306,13 @@ export class EturistaService {
       }
 
       const sendingDeparture = kind === 'check_out' && status === 'sent';
-      const stayStatus = sendingDeparture ? sql`AND s.status = 'checked_out'` : sql``;
+      const sendingArrival = kind === 'check_in' && status === 'sent';
+      // The stay status is part of the UPDATE, so a mark that races a check-in or check-out is decided by the row.
+      const stayStatus = sendingDeparture
+        ? sql`AND s.status = 'checked_out'`
+        : sendingArrival
+          ? sql`AND s.status IN ('in_house', 'checked_out')`
+          : sql``;
       const { rows: updated } = await tx.execute(sql`
         UPDATE stay_guest sg SET ${sql.join(sets, sql`, `)}
           FROM stay s
@@ -317,6 +322,9 @@ export class EturistaService {
       if (updated.length === 0) {
         if (sendingDeparture && !locked) {
           throw new DomainError('eturista_guest_in_house', 'Gost još nije odjavljen; odjava na e-Turisti se unosi posle odjave gosta.', 409);
+        }
+        if (sendingArrival && !locked) {
+          throw new DomainError('eturista_guest_not_checked_in', 'Prijava na e-Turisti se unosi posle prijave gosta u objekat.', 409);
         }
         throw stayGuestNotFound();
       }

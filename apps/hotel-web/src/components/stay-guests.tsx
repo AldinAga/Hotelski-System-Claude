@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, send } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import type { Guest, ReservationStay, StayGuest } from '@/lib/types';
+import { STATUS_LABEL } from '@/lib/eturista-types';
+import { GuestIdentityDialog, documentText } from './guest-identity-dialog';
 
 /** Guests can be changed while the stay is waiting or in the house (the API refuses the rest). */
 const EDITABLE = new Set(['expected', 'in_house']);
@@ -11,16 +13,35 @@ const EDITABLE = new Set(['expected', 'in_house']);
 const fullName = (g: Pick<Guest, 'firstName' | 'lastName'>) => `${g.firstName} ${g.lastName}`;
 
 type Contact = { firstName: string; lastName: string; email: string; phone: string };
+export type GuestUpdate = Partial<Guest> & Pick<Guest, 'id'>;
 
 const contactOf = (g: StayGuest): Contact => ({ firstName: g.firstName, lastName: g.lastName, email: g.email ?? '', phone: g.phone ?? '' });
 
 /**
  * The guests of one stay: who they are, who holds the stay, add, remove, change the holder, correct a guest's
  * name, e-mail and phone (PATCH /guests/:id, the guest record itself: the change shows on every reservation of
- * that guest). `onChanged` lets the page read the reservation again, so the holder's name there follows.
+ * that guest). The reservation can handle guest saves and guest-list requests across all its stays.
+ * `eturista` (hotel.eturista in the licence, read by the page) adds the guests' e-Turista fields; without it they
+ * are not shown at all.
  */
-export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationStay; readOnly: boolean; onChanged?: () => void }) {
-  const [guests, setGuests] = useState<StayGuest[]>(stay.guests);
+export function StayGuests({
+  stay,
+  readOnly,
+  readOnlyReason,
+  onChanged,
+  onGuestListRequest,
+  onGuestSaved,
+  eturista = false,
+}: {
+  stay: ReservationStay;
+  readOnly: boolean;
+  readOnlyReason?: string;
+  onChanged?: () => void;
+  onGuestListRequest?: (request: () => Promise<StayGuest[]>) => Promise<void>;
+  onGuestSaved?: (guest: GuestUpdate) => void;
+  eturista?: boolean;
+}) {
+  const [localGuests, setLocalGuests] = useState<StayGuest[]>(stay.guests);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -30,21 +51,25 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
   const [fresh, setFresh] = useState({ firstName: '', lastName: '', email: '', phone: '' });
   /** The guest being corrected: `initial` is what the form opened with (the diff base), `form` what is typed. */
   const [editing, setEditing] = useState<{ id: string; initial: Contact; form: Contact } | null>(null);
+  /** The guest whose e-Turista fields are open in the dialog. */
+  const [identity, setIdentity] = useState<StayGuest | null>(null);
   const inFlight = useRef(false);
   const addRef = useRef<HTMLButtonElement>(null);
   const editRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  // The page read the reservation again: its guests win over what this list holds.
+  const managedByReservation = onGuestListRequest !== undefined;
+  // When rendered on its own, the list also follows a refreshed stay.
   useEffect(() => {
-    setGuests(stay.guests);
-  }, [stay.guests]);
+    if (!managedByReservation) setLocalGuests(stay.guests);
+  }, [managedByReservation, stay.guests]);
 
+  const guests = managedByReservation ? stay.guests : localGuests;
   const capacity = stay.adults + stay.children;
   const full = guests.length >= capacity;
   const editable = EDITABLE.has(stay.status);
 
   async function once(action: () => Promise<void>) {
-    if (inFlight.current) return;
+    if (readOnly || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -60,6 +85,17 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
   }
 
   const base = `/stays/${stay.id}/guests`;
+
+  async function updateGuestList(path: string, options: RequestInit) {
+    const request = () => api<StayGuest[]>(path, options);
+    if (onGuestListRequest) await onGuestListRequest(request);
+    else setLocalGuests(await request());
+  }
+
+  function guestSaved(saved: GuestUpdate) {
+    if (onGuestSaved) onGuestSaved(saved);
+    else setLocalGuests((list) => list.map((g) => g.id === saved.id ? { ...g, ...saved, isPrimary: g.isPrimary } : g));
+  }
 
   function closeAdding() {
     setAdding(false);
@@ -79,7 +115,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
 
   function addExisting(guestId: string) {
     return once(async () => {
-      setGuests(await api<StayGuest[]>(base, send('POST', { guestId })));
+      await updateGuestList(base, send('POST', { guestId }));
       closeAdding();
     });
   }
@@ -96,14 +132,14 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
     const phone = fresh.phone.trim();
     return once(async () => {
       const guest = { firstName, lastName, ...(email ? { email } : {}), ...(phone ? { phone } : {}) };
-      setGuests(await api<StayGuest[]>(base, send('POST', { guest })));
+      await updateGuestList(base, send('POST', { guest }));
       closeAdding();
     });
   }
 
   function remove(guestId: string) {
     return once(async () => {
-      setGuests(await api<StayGuest[]>(`${base}/${guestId}`, send('DELETE')));
+      await updateGuestList(`${base}/${guestId}`, send('DELETE'));
     });
   }
 
@@ -142,14 +178,8 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
       return;
     }
     return once(async () => {
-      const saved = await api<Guest>(`/guests/${g.id}`, send('PATCH', patch));
-      setGuests((list) =>
-        list.map((x) =>
-          x.id === g.id
-            ? { ...x, firstName: saved.firstName, lastName: saved.lastName, email: saved.email, phone: saved.phone }
-            : x,
-        ),
-      );
+      const { id, firstName, lastName, email, phone } = await api<Guest>(`/guests/${g.id}`, send('PATCH', patch));
+      guestSaved({ id, firstName, lastName, email, phone });
       closeEdit(g.id);
       setNotice('Podaci gosta su sačuvani.');
       onChanged?.();
@@ -158,8 +188,14 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
 
   function makePrimary(guestId: string) {
     return once(async () => {
-      setGuests(await api<StayGuest[]>(`${base}/${guestId}/primary`, send('POST')));
+      await updateGuestList(`${base}/${guestId}/primary`, send('POST'));
     });
+  }
+
+  function identitySaved(saved: Guest) {
+    const { id, sex, birthDate, citizenship, documentType, documentNumberSet, documentNumberLast4, address } = saved;
+    guestSaved({ id, sex, birthDate, citizenship, documentType, documentNumberSet, documentNumberLast4, address });
+    setIdentity(null);
   }
 
   const alreadyOn = new Set(guests.map((g) => g.id));
@@ -189,9 +225,17 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                 <span>
                   <strong>{fullName(g)}</strong>
                   {g.isPrimary && <span className="badge">Nosilac</span>}
+                  {/* Status only, never the reference or a field value. A check-out report shows once one is owed. */}
+                  {eturista && g.eturistaStatus && (
+                    <span className={`badge et-${g.eturistaStatus}`}>{`e-Turista prijava: ${STATUS_LABEL[g.eturistaStatus]}`}</span>
+                  )}
+                  {eturista && g.eturistaOutStatus && g.eturistaOutStatus !== 'not_required' && (
+                    <span className={`badge et-${g.eturistaOutStatus}`}>{`e-Turista odjava: ${STATUS_LABEL[g.eturistaOutStatus]}`}</span>
+                  )}
                 </span>
-                {editable && (
+                {(editable || eturista) && (
                   <span className="stay-actions">
+                    {editable && (
                     <button
                       type="button"
                       className="secondary"
@@ -204,7 +248,20 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                     >
                       Izmeni
                     </button>
-                    {!g.isPrimary && (
+                    )}
+                    {/* Not tied to the stay's status: a guest who already left may still need the fields for e-Turista. */}
+                    {eturista && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={off}
+                      aria-label={`Podaci za e-Turistu: ${fullName(g)}`}
+                      onClick={() => setIdentity(g)}
+                    >
+                      Podaci za e-Turistu
+                    </button>
+                    )}
+                    {editable && !g.isPrimary && (
                       <>
                     <button
                       type="button"
@@ -230,6 +287,7 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
                 )}
               </div>
               {(g.email || g.phone) && <div className="muted">{[g.email, g.phone].filter(Boolean).join(' · ')}</div>}
+              {eturista && g.documentNumberSet && <div className="muted">{`Dokument: ${documentText(g)}`}</div>}
               {editable && editing?.id === g.id && (
                 <form
                   className="card stack"
@@ -400,6 +458,17 @@ export function StayGuests({ stay, readOnly, onChanged }: { stay: ReservationSta
             </div>
           </form>
         </section>
+      )}
+
+      {/* An invalid licence can remove the module while the open editor still has a draft to show. */}
+      {identity && (eturista || readOnly) && (
+        <GuestIdentityDialog
+          guest={identity}
+          readOnly={readOnly}
+          readOnlyReason={readOnlyReason}
+          onSaved={identitySaved}
+          onClose={() => setIdentity(null)}
+        />
       )}
     </div>
   );

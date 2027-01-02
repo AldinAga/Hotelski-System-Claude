@@ -186,6 +186,13 @@ export default function BusinessDayPage() {
               {`Poslovni dan kasni ${daysLabel(view.lagDays)}. Zatvorite dan ${dayMonth(view.day)} da biste prijavljivali današnje goste.`}
             </p>
           )}
+          {/* Only with hotel.eturista (the API leaves the field out otherwise); a warning, the close is not refused for it. */}
+          {view.pending.eturistaUnsent !== undefined && view.pending.eturistaUnsent > 0 && (
+            <p role="status" className="warn">
+              {`Neposlate prijave i odjave na e-Turistu: ${view.pending.eturistaUnsent}. `}
+              <a href="/eturista">Otvori listu za e-Turistu</a>
+            </p>
+          )}
           {view.lastAutoError && (
             <p role="alert" className="error">
               {autoErrorText(view.lastAutoError)}

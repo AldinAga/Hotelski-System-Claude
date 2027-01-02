@@ -27,6 +27,8 @@ export interface BusinessDayPending {
   nightsToPost: number;
   /** Stays the close would mark as no-show. */
   noShows: number;
+  /** e-Turista check-in and check-out reports still pending or failed, up to this day; only with hotel.eturista. */
+  eturistaUnsent?: number;
 }
 
 /** GET /business-day */

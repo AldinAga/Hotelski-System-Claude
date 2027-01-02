@@ -11,9 +11,11 @@ import {
   typeLabel,
   type MoveUnitResult,
   type Reservation,
+  type StayGuest,
   type Unit,
   type UnitType,
 } from '@/lib/types';
+import { ETURISTA_MODULE } from '@/lib/eturista-types';
 import { useLicenceAccess } from '@/lib/use-read-only';
 import { useRole } from '@/lib/use-role';
 import { CardLinkButton } from './card-link-button';
@@ -25,7 +27,7 @@ import { ReservationMessages } from './reservation-messages';
 import { ReservationNote } from './reservation-note';
 import { StayActions } from './stay-actions';
 import { StayDatesPanel } from './stay-dates-panel';
-import { StayGuests } from './stay-guests';
+import { StayGuests, type GuestUpdate } from './stay-guests';
 
 const CANCELLABLE = new Set(['requested', 'confirmed']);
 /**
@@ -39,7 +41,7 @@ const MOVABLE_RESERVATION = new Set(['requested', 'confirmed']);
 
 /** One reservation with the real stay dates (the calendar shows them clipped to its range). */
 export function ReservationDetail({ id }: { id: string }) {
-  const { mode: licence, lock, hardLock } = useLicenceAccess();
+  const { mode: licence, lock, hardLock, pending: licencePending, modules } = useLicenceAccess();
   const role = useRole();
   const headingRef = useRef<HTMLHeadingElement>(null);
   // Counts the page reads that follow a check-in or check-out: after each, focus is put back if it was lost.
@@ -48,6 +50,11 @@ export function ReservationDetail({ id }: { id: string }) {
   // gets the mode and the lock as they are: check-out stays allowed under a lock.
   const readOnly = licence !== 'full' || lock !== null;
   const [r, setR] = useState<Reservation | null>(null);
+  const pendingRead = useRef<{ id: string; seq: number; guestLists: Map<string, StayGuest[]>; listSeq: Map<string, number> } | null>(null);
+  const pendingGuestLists = useRef(new Set<Map<string, GuestUpdate>>());
+  /** Order of the requests that rewrite guest data: a response older than the newest one already applied is dropped. */
+  const requestSeq = useRef(0);
+  const appliedSeq = useRef(0);
   const [businessDate, setBusinessDate] = useState<string | null>(null);
   // The calendar date and the lag of the business day behind it: a late day holds back check-in and costs a night at check-out.
   const [lateness, setLateness] = useState<{ today: string | null; lagDays: number }>({ today: null, lagDays: 0 });
@@ -64,15 +71,43 @@ export function ReservationDetail({ id }: { id: string }) {
   const [printing, setPrinting] = useState(false);
 
   const load = useCallback(async () => {
-    const [res, types, units, view] = await Promise.all([
+    const seq = ++requestSeq.current;
+    const read = { id, seq, guestLists: new Map<string, StayGuest[]>(), listSeq: new Map<string, number>() };
+    pendingRead.current = read;
+    const result = await Promise.all([
       api<Reservation>(`/reservations/${id}`),
       // Names only: a suspended or revoked licence locks these lists but not a guest in the house, who must still check out.
       api<UnitType[]>('/unit-types').catch(() => [] as UnitType[]),
       api<Unit[]>('/units').catch(() => [] as Unit[]),
       // Without the open day check-in is simply not offered; the page still works.
       api<{ day: string; today?: string; lagDays?: number }>('/business-day').catch((err: unknown) => (isLicenceRefusal(err) ? err : null)),
-    ]);
-    setR(res);
+    ]).catch((err: unknown) => {
+      if (pendingRead.current !== read) return null;
+      pendingRead.current = null;
+      throw err;
+    });
+    if (!result || pendingRead.current !== read) return;
+    pendingRead.current = null;
+    // Guest lists that came back while this read ran are merged in below; a list that started earlier and comes back
+    // after this read was applied is dropped in updateGuestList.
+    appliedSeq.current = Math.max(appliedSeq.current, seq);
+    const [res, types, units, view] = result;
+    setR({
+      ...res,
+      stays: res.stays.map((stay) => {
+        const listed = read.guestLists.get(stay.id);
+        if (!listed) return stay;
+        // This read started after the list request: its report statuses are newer than the ones in the list response.
+        const newer = (read.listSeq.get(stay.id) ?? read.seq) < read.seq;
+        const guests = newer
+          ? listed.map((guest) => {
+              const fresh = stay.guests.find((g) => g.id === guest.id);
+              return fresh ? { ...guest, eturistaStatus: fresh.eturistaStatus, eturistaOutStatus: fresh.eturistaOutStatus } : guest;
+            })
+          : listed;
+        return { ...stay, guests };
+      }),
+    });
     setDayCheck(view instanceof ApiError ? messageFor(view) : null);
     const day = view instanceof ApiError ? null : view;
     setBusinessDate(day?.day ?? null);
@@ -82,7 +117,62 @@ export function ReservationDetail({ id }: { id: string }) {
 
   useEffect(() => {
     load().catch((err: unknown) => setError(messageFor(err)));
+    return () => { pendingRead.current = null; };
   }, [load]);
+
+  async function updateGuestList(stayId: string, request: () => Promise<StayGuest[]>) {
+    // A list response can contain older guest details alongside a successful change to its stay membership.
+    const savedDuringRequest = new Map<string, GuestUpdate>();
+    pendingGuestLists.current.add(savedDuringRequest);
+    const seq = ++requestSeq.current;
+    try {
+      const guests = (await request()).map((guest) => ({ ...guest, ...savedDuringRequest.get(guest.id) }));
+      // A read that started after this request has been applied already: its report statuses (a departure report opened
+      // by a check-out, say) are newer than the ones in this response, which only brings the membership and the holder.
+      const stale = seq < appliedSeq.current;
+      appliedSeq.current = Math.max(appliedSeq.current, seq);
+      // A reservation read already in flight may still have the previous membership or primary guest.
+      const read = pendingRead.current;
+      if (read?.id === id) {
+        read.guestLists.set(stayId, guests);
+        read.listSeq.set(stayId, seq);
+      }
+      setR((prev) => prev?.id === id ? {
+        ...prev,
+        stays: prev.stays.map((stay) => {
+          if (stay.id !== stayId) return stay;
+          if (!stale) return { ...stay, guests };
+          return {
+            ...stay,
+            guests: guests.map((guest) => {
+              const current = stay.guests.find((g) => g.id === guest.id);
+              return current ? { ...guest, eturistaStatus: current.eturistaStatus, eturistaOutStatus: current.eturistaOutStatus } : guest;
+            }),
+          };
+        }),
+      } : prev);
+    } finally {
+      pendingGuestLists.current.delete(savedDuringRequest);
+    }
+  }
+
+  function guestSaved(saved: GuestUpdate) {
+    for (const pending of pendingGuestLists.current) {
+      pending.set(saved.id, { ...pending.get(saved.id), ...saved });
+    }
+    setR((prev) => prev && {
+      ...prev,
+      stays: prev.stays.map((stay) => {
+        if (!stay.guests.some((guest) => guest.id === saved.id)) return stay;
+        return {
+          ...stay,
+          guests: stay.guests.map((guest) => guest.id === saved.id ? { ...guest, ...saved } : guest),
+        };
+      }),
+    });
+    // A reservation response started before the save can still contain the old identity.
+    void load().catch(() => undefined);
+  }
 
   async function cancel() {
     if (!r) return;
@@ -205,6 +295,7 @@ export function ReservationDetail({ id }: { id: string }) {
             )}
           </div>
           {readOnly && <p className="muted">{`${licenceBlockedBy(licence, lock, hardLock)}: izmene rezervacije nisu moguće.`}</p>}
+          {licencePending && <p className="muted">Provera statusa licence je u toku.</p>}
 
           <ReservationCompany reservation={r} readOnly={readOnly} onChanged={changed} />
 
@@ -259,7 +350,15 @@ export function ReservationDetail({ id }: { id: string }) {
                     dayCheck={dayCheck}
                     onChanged={changed}
                   />
-                  <StayGuests stay={s} readOnly={readOnly} onChanged={() => void load().catch(() => undefined)} />
+                  <StayGuests
+                    stay={s}
+                    readOnly={readOnly || licencePending}
+                    readOnlyReason={readOnly ? `${licenceBlockedBy(licence, lock, hardLock)}.` : undefined}
+                    // The reservation's report statuses also attest to the module if the licence read is unavailable.
+                    eturista={modules?.includes(ETURISTA_MODULE) ?? s.guests.some((guest) => guest.eturistaStatus !== undefined)}
+                    onGuestListRequest={(request) => updateGuestList(s.id, request)}
+                    onGuestSaved={guestSaved}
+                  />
                 </li>
               );
             })}
