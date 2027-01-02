@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarGrid, type MovedStay } from '@/components/calendar-grid';
+import { CalendarGrid, CalendarLegend, type MovedStay } from '@/components/calendar-grid';
 import { IcalConflictsBanner } from '@/components/ical-conflicts-banner';
 import { api, ApiError, navigation, send } from '@/lib/api';
 import { addDays, isDay, today } from '@/lib/format';
@@ -159,6 +159,7 @@ export default function CalendarPage() {
             drugu jedinicu istog tipa; datumi se ne menjaju. Tastaturom i dodirom boravak se premešta dugmetom „Premesti“
             na stranici rezervacije. Traka sa isprekidanom ivicom traje i van prikazanih dana.
           </p>
+          <CalendarLegend />
           <CalendarGrid
             view={view}
             readOnly={readOnly || busy}

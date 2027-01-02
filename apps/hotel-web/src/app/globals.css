@@ -593,6 +593,47 @@ button.bar:focus-visible {
   margin-right: 4px;
 }
 
+/* Calendar legend: the swatches are real bars, so the theme colours apply. */
+.cal-legend {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.cal-legend summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.cal-legend ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legend-swatch {
+  flex: none;
+  display: flex;
+  width: 56px;
+}
+
+.legend-swatch .bar {
+  flex: 1;
+  min-height: 24px;
+  cursor: default;
+}
+
 /* The stay or block goes on beyond the shown days. */
 .bar.cont-before {
   border-top-left-radius: 0;

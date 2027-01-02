@@ -309,6 +309,20 @@ napomenu „Storno stavki i plaćanja radi menadžer ili vlasnik." Ako ste pogre
 
 Snimci ekrana dijaloga „Naplati" i izdatog dokumenta: snimak nedostaje.
 
+### Predračun, fiskalni i nefiskalni račun, test režim
+
+**Predračun** pokazuje trenutno zaduženje i nosi natpis „NIJE FISKALNI RAČUN“. **Nefiskalni račun** nosi natpis „Ovo nije fiskalni račun.“ Nijedan ne zamenjuje fiskalni račun.
+
+Obveznik fiskalizacije van test režima uvek izdaje fiskalni račun. Nefiskalni služi za test režim i za onoga ko nije obveznik. Ovaj program još ne izdaje fiskalne račune, pa ga obveznik izdaje na svom fiskalnom uređaju.
+
+**Test režim (obuka)** uključuje i isključuje samo vlasnik, na ekranu Podešavanja → Poslovanje.
+
+- Svaki novi dokument nosi natpis „TEST REŽIM - OBUKA, NE VAŽI“.
+- Pravila naplate, fiskalizacije i storna ostaju ista.
+- Prva prava uplata ga trajno gasi. Objekat koji već ima pravu uplatu ne može da ga uključi.
+
+Na staging smo 28.12. u aplikaciji videli ekran za test režim. Predračun i test režim tamo nismo probali.
+
 ## 9. Poslovni dan i zatvaranje dana
 
 Program ima „otvoren poslovni dan". Prijave, odjave i noćenja se knjiže na njega. Datum je prikazan u zaglavlju svake
