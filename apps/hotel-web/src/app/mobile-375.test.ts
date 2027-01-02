@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { render, screen } from '@testing-library/react';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
+import { CalendarGrid } from '../components/calendar-grid';
 
 /*
- * jsdom applies no stylesheet, so the 375 px rules are pinned in the CSS text itself (like the print tests in
- * document-view.test.tsx). The real layout is confirmed on staging screenshots (scripts/staging-screenshots.mjs).
+ * jsdom does not lay out the grid, so measure the 375 px rules from the CSS text.
  */
 const css = readFileSync(resolve(__dirname, 'globals.css'), 'utf8');
 const calendar = readFileSync(resolve(__dirname, '../components/calendar-grid.tsx'), 'utf8');
@@ -22,6 +24,10 @@ function media(query: string): string {
   const at = css.indexOf(`@media ${query} {`);
   expect(at, query).toBeGreaterThanOrEqual(0);
   return css.slice(at, css.indexOf('\n}\n', at));
+}
+
+function pixels(body: string, property: string): number {
+  return Number(body.match(new RegExp(`^\\s*${property}:\\s*(\\d+)px;`, 'm'))?.[1]);
 }
 
 /**
@@ -67,6 +73,92 @@ describe('375 px phone', () => {
     expect(rule(phone, '  .cal-row,\n  .cal-cell,\n  .bar,\n  button.bar')).toMatch(/min-height:\s*44px/);
     expect(rule(phone, '  .board-row a')).toMatch(/min-height:\s*44px/);
     expect(phone).toMatch(/padding-bottom:\s*80px/);
+  });
+
+  it('on a phone the status shape of a one-night bar takes no width from the name', () => {
+    // A one-night bar is 44 px; inline, the 10 px shape and its 4 px gap left one letter of the name.
+    // Mutation: drop position: absolute from .stay-mark in the phone block (back to inline) -> fails.
+    const phone = media('screen and (max-width: 599px)');
+    const mark = rule(phone, '  .stay-mark');
+    expect(mark).toMatch(/position:\s*absolute/);
+    expect(mark).toMatch(/margin:\s*0/);
+    expect(rule(css, '.bar')).toMatch(/position:\s*relative/);
+    const pad = Number(rule(phone, '  .bar.stay').match(/padding:\s*0 (\d+)px/)?.[1]);
+    expect(phone).toMatch(/--cal-day-min:\s*44px/);
+    // 44 px minus both paddings: room for about 3 letters at 0.8rem plus the ellipsis.
+    expect(44 - 2 * pad).toBeGreaterThanOrEqual(32);
+    // The shape sits above the vertically centred name: its bottom (top + height) stays in the top 12 px of 44.
+    const top = Number(mark.match(/top:\s*(\d+)px/)?.[1]);
+    const height = Number(mark.match(/height:\s*(\d+)px/)?.[1]);
+    expect(top + height).toBeLessThanOrEqual(12);
+    // Wide screens keep it inline beside the name.
+    expect(rule(css, '.stay-mark')).toMatch(/flex:\s*none/);
+    expect(rule(css, '.stay-mark')).not.toMatch(/position/);
+  });
+
+  it.each([
+    { barType: 'one-night conflict bar', movedOut: false },
+    { barType: 'moved-out one-night conflict bar', movedOut: true },
+  ])('on a phone the $barType keeps the guest name and both marks visible', ({ movedOut }) => {
+    const arrival = '2026-11-03';
+    const nextDay = '2026-11-04';
+    render(createElement(CalendarGrid, {
+      view: {
+        days: [arrival, nextDay],
+        availability: [],
+        unassigned: [],
+        units: [{
+          id: 'unit-1',
+          name: 'Soba 101',
+          unitTypeId: null,
+          cleanliness: 'clean',
+          bars: [{
+            kind: 'stay',
+            stayId: 'stay-1',
+            reservationId: 'reservation-1',
+            number: 'R-2026-000001',
+            guest: 'Petar Petrović',
+            arrival,
+            departure: movedOut ? '2026-11-05' : nextDay,
+            status: 'in_house',
+            icalConflict: true,
+            ...(movedOut ? { movedOut: true, segment: { from: arrival, to: nextDay } } as const : {}),
+          }],
+        }],
+      },
+      readOnly: false,
+      onPickCell: () => {},
+      onAssign: () => {},
+      onMove: () => {},
+    }));
+    const bar = screen.getByRole('link', { name: 'R-2026-000001 · Petar Petrović · U objektu · Moguća dupla rezervacija (iCal)' });
+    expect(bar).toHaveClass('ical-conflict');
+    expect(bar.classList.contains('moved-out')).toBe(movedOut);
+    expect(bar.style.gridColumn).toBe('2 / span 1');
+    expect(bar.querySelector('.bar-text')).toHaveTextContent('Petar Petrović');
+    expect(bar.querySelector('.ical-flag')).toHaveTextContent('!');
+    expect(bar.querySelector('.stay-mark')).not.toBeNull();
+
+    const phone = media('screen and (max-width: 599px)');
+    const flag = rule(phone, '  .ical-flag');
+    expect(flag).toMatch(/position:\s*absolute;/);
+    expect(flag).toMatch(/margin:\s*0;/);
+    expect(rule(css, '.ical-flag')).toMatch(/display:\s*inline-grid;/);
+    const dayWidth = pixels(phone, '--cal-day-min');
+    const pad = Number(rule(phone, '  .bar.stay').match(/padding:\s*0 (\d+)px/)?.[1]);
+    const border = movedOut ? Number(rule(css, '.bar.moved-out').match(/border:\s*(\d+)px/)?.[1]) : 0;
+    // Both marks are out of the flex row. A moved-out bar uses one more pixel on each side.
+    expect(dayWidth - 2 * (pad + border)).toBeGreaterThanOrEqual(movedOut ? 30 : 32);
+    const mark = rule(phone, '  .stay-mark');
+    const flagWidth = pixels(flag, 'width');
+    const flagHeight = pixels(flag, 'height');
+    expect(flagWidth).toBeGreaterThanOrEqual(8);
+    expect(flagHeight).toBeGreaterThanOrEqual(8);
+    const markRight = pixels(mark, 'left') + pixels(mark, 'width');
+    const flagLeft = dayWidth - 2 * border - pixels(flag, 'right') - flagWidth;
+    const flagBottom = border + pixels(flag, 'top') + flagHeight;
+    expect(flagLeft).toBeGreaterThan(markRight);
+    expect(flagBottom).toBeLessThanOrEqual(12);
   });
 
   it('the calendar columns read the variables the phone block sets', () => {
