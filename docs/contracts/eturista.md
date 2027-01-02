@@ -110,8 +110,8 @@ Pod suspendovanom ili otkazanom pretplatom i opozvanom instalacijom (`SUSPENDED_
 28.12.2026; u `hard_lock` su i one zatvorene, kao odjava gosta):
 - `eturista.check_out` radi za boravke odjavljene na otvoren poslovni dan (Q3). Za ostale vraća 404
   `stay_guest_not_found`.
-- `eturista.view` (lista) radi samo za goste u kući, po principu `@InHouseRead`: kod `check_in` prijave boravaka koji su
-  sada u kući, kod `check_out` odjave boravaka odjavljenih na otvoren poslovni dan; `note` i `reference` su `null`.
+- `eturista.view` (lista) za `check_in` vraća praznu listu. Za `check_out` vraća samo boravke u statusu
+  `checked_out` koji su odjavljeni na otvoren poslovni dan. Polja `note` i `reference` su `null`.
 - Izvoz (`eturista.export`) i prijava (`eturista.check_in`) su 403 `licence_suspended` (`licence_revoked`).
 
 Izvoz odgovara sa `Cache-Control: no-store` i `Pragma: no-cache`.

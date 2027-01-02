@@ -216,9 +216,8 @@ export class EturistaService {
   async queue(query: unknown): Promise<EturistaRow[]> {
     const { day, kind } = this.parseQuery(query);
     const propertyId = await this.property.id();
-    // Under a suspended or cancelled subscription, or a revoked installation, the list stays readable (eturista.view in
-    // SUSPENDED_STILL_ALLOWED, owner decision 28.12.2026) for the guests in the house only, as @InHouseRead: check-in
-    // reports of stays in the house, check-out reports of stays that left on the open business day; no note, no reference.
+    // Under a licence lock the queue supports reporting departures from the open business day, with notes and
+    // references redacted. Check-in reports are unavailable while the lock is in effect.
     const locked = this.lockedLicence();
     const scope = locked ? this.lockedStayScope(propertyId, kind) : sql``;
     return this.db.transaction(
@@ -369,7 +368,7 @@ export class EturistaService {
 
   /** The same visibility limit applies to the queue and to a report addressed by guest ID. */
   private lockedStayScope(propertyId: string, kind: EturistaKind): SQL {
-    if (kind === 'check_in') return sql`AND s.status = 'in_house'`;
+    if (kind === 'check_in') return sql`AND FALSE`;
     return sql`AND s.status = 'checked_out'
       AND s.checked_out_business_date = (SELECT day FROM business_day WHERE property_id = ${propertyId} AND status = 'open')`;
   }
