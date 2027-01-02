@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { api, send } from '@/lib/api';
 import { addDays, formatDay, nightsBetween } from '@/lib/format';
 import { CHANNEL_BLOCK_LABEL, CONFLICT_MARK, CONVERT, CONVERT_HELP, channelNames, icalErrorMessage } from '@/lib/ical-messages';
@@ -113,6 +113,38 @@ function StatusMark({ status }: { status: string | undefined }) {
       <title>{mark.label}</title>
       <path d={mark.path} fill="currentColor" />
     </svg>
+  );
+}
+
+/**
+ * What the bars on the calendar mean (T-015). Each swatch is the real bar class, so it follows the theme; the words
+ * beside it carry the meaning, so nothing depends on colour (WCAG 1.4.1). The swatch is hidden from a screen reader.
+ */
+export function CalendarLegend() {
+  const items: Array<{ key: string; swatch: ReactNode; text: string }> = [
+    { key: 'expected', swatch: <span className="bar stay status-expected"><StatusMark status="expected" /></span>, text: `${STAY_STATUS_LABELS.expected}: strelica ulazi` },
+    { key: 'in_house', swatch: <span className="bar stay status-in_house"><StatusMark status="in_house" /></span>, text: `${STAY_STATUS_LABELS.in_house}: kuća` },
+    { key: 'moved-out', swatch: <span className="bar stay status-in_house moved-out"><StatusMark status="in_house" /></span>, text: 'Noći koje je gost već proveo na jedinici iz koje je premešten: bleda traka sa isprekidanom ivicom' },
+    { key: 'unassigned', swatch: <span className="bar stay unassigned" />, text: 'Nedodeljeno: boravak bez jedinice, prevlači se na jedinicu' },
+    { key: 'conflict', swatch: <span className="bar stay status-expected ical-conflict"><span className="ical-flag">!</span></span>, text: `${CONFLICT_MARK}: crveni prsten i znak !` },
+    { key: 'channel', swatch: <span className="bar block channel" />, text: CHANNEL_BLOCK_LABEL },
+    { key: 'block', swatch: <span className="bar block" />, text: `Blokada: ${BLOCK_REASONS.map((r) => r.label).join(', ')}` },
+    { key: 'cont', swatch: <span className="bar stay status-expected cont-before cont-after" />, text: 'Isprekidana ivica sa strane: boravak traje i van prikazanih dana' },
+  ];
+  return (
+    <details className="cal-legend" open>
+      <summary>Legenda kalendara</summary>
+      <ul>
+        {items.map((i) => (
+          <li key={i.key}>
+            <span className="legend-swatch" aria-hidden="true">
+              {i.swatch}
+            </span>
+            <span>{i.text}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

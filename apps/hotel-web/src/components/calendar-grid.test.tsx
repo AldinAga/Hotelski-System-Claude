@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockFetch } from '@/test/fetch-mock';
 import type { CalendarBar, CalendarView } from '@/lib/types';
-import { CalendarGrid } from './calendar-grid';
+import { CalendarGrid, CalendarLegend } from './calendar-grid';
 
 const DBL = '11111111-1111-4111-8111-111111111111';
 const SGL = '99999999-9999-4999-8999-999999999999';
@@ -614,5 +614,28 @@ describe('CalendarGrid', () => {
     expect(screen.getByRole('button', { name: 'Soba 102, 4.11.2026' })).toBeDisabled();
     const item = screen.getByRole('listitem', { name: /R-2026-000009/ });
     expect(within(item).getByRole('button', { name: 'Dodeli' })).toBeDisabled();
+  });
+});
+
+describe('CalendarLegend', () => {
+  // Mutation: drop an entry (or its words) from the items list, or render the swatch without aria-hidden.
+  it('names every kind of bar in words, with the same names as the calendar, and hides the swatches from a screen reader', () => {
+    const { container } = render(<CalendarLegend />);
+    const legend = within(screen.getByText('Legenda kalendara').closest('details') as HTMLElement);
+    for (const text of [
+      /^Očekuje se/,
+      /^U objektu/,
+      /premešten/,
+      /^Nedodeljeno/,
+      /^Moguća dupla rezervacija \(iCal\)/,
+      /^Zauzeto na kanalu \(iCal\)/,
+      /^Blokada: Održavanje, Korišćenje vlasnika, Drugo/,
+      /traje i van prikazanih dana/,
+    ]) {
+      expect(legend.getByText(text)).toBeInTheDocument();
+    }
+    const swatches = container.querySelectorAll('.legend-swatch');
+    expect(swatches).toHaveLength(8);
+    for (const swatch of swatches) expect(swatch).toHaveAttribute('aria-hidden', 'true');
   });
 });
