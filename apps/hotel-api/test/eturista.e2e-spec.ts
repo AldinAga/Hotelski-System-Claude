@@ -187,20 +187,34 @@ describe('e-Turista (e2e)', () => {
       expect((await notes(owned.stayId)).find((r) => r.guest_id === later)).toEqual({ guest_id: later, eturista_status: 'not_required', eturista_note: 'Prijavu radi vlasnik' });
     });
 
-    // Q3. Mutation: take eturista.check_out out of SUSPENDED_STILL_ALLOWED and the check-out mark is licence_suspended.
-    it('suspended subscription (safe_mode): the check-out report can still be marked; the check-in report and the list are locked', async () => {
+    it('suspended subscription: only departures on the open business day are listed and can be marked', async () => {
       await setUp(WITH_MODULE);
       const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
       const holder = await holderOf(s.reservationId);
       await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
       await checkOut(s);
+      const older = await fd.inHouse(target(1), '2026-11-02', '2026-11-03');
+      const olderGuest = await holderOf(older.reservationId);
+      await fd.post(`/eturista/check-in/${sg(older.stayId, olderGuest)}`, { status: 'sent' }).expect(200);
+      await checkOut(older);
+      await fd.sql(`UPDATE stay SET checked_out_business_date = '2026-11-01' WHERE id = $1`, [older.stayId]);
+
       const licence = fd.app.get(LicenceService);
       try {
         fd.fake.setLicence({ subscription_status: 'suspended' });
         await licence.heartbeat();
         await licence.idle();
-        const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-3' });
+        const hidden = await fd.post(`/eturista/check-out/${sg(older.stayId, olderGuest)}`, { status: 'failed' });
+        expect([hidden.status, hidden.body.code]).toEqual([404, 'stay_guest_not_found']);
+        expect((await rowsOf(older.stayId))[0].eturista_out_status).toBe('pending');
+        expect((await fd.get('/eturista/queue?kind=check_out&day=2026-11-01')).body).toEqual([]);
+
+        const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, {
+          status: 'sent', reference: 'et-ref-3', note: 'Odjava uneta ručno',
+        });
         expect([out.status, out.body.status]).toEqual([200, 'sent']);
+        expect(out.body).toMatchObject({ stayId: s.stayId, reference: null, note: null });
+        expect((await fd.get('/eturista/queue?kind=check_out')).body).toEqual([out.body]);
         // The guard answers before the handler looks at the row.
         const blocked = await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' });
         expect([blocked.status, blocked.body.code]).toEqual([403, 'licence_suspended']);
@@ -463,7 +477,7 @@ describe('e-Turista (e2e)', () => {
       const sent = await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-9' });
       expect(sent.status).toBe(200);
       expect(sent.body).toMatchObject({ stayGuestId: sg(s.stayId, holder), kind: 'check_in', status: 'sent', reference: 'et-ref-9' });
-      // Mutation: drop the in-house check in mark and the check-out of a guest still in the house is accepted as sent.
+      // Without the stay status condition in the UPDATE, an in-house guest's departure can be marked sent.
       const stillIn = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent' });
       expect([stillIn.status, stillIn.body.code]).toEqual([409, 'eturista_guest_in_house']);
       expect((await rowsOf(s.stayId))[0].eturista_out_status).toBe('not_required');
@@ -500,7 +514,7 @@ describe('e-Turista (e2e)', () => {
       expect([garbled.status, garbled.body.code]).toEqual([404, 'stay_guest_not_found']);
     });
 
-    // Mutation: test only stayStatus === 'in_house' in mark (not !== 'checked_out') and an expected stay's check-out is accepted as sent.
+    // A condition that only excludes in-house stays would accept this expected stay.
     it('a check-out is not marked sent for a stay that is not checked out, expected included', async () => {
       await setUp(WITH_MODULE);
       const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');

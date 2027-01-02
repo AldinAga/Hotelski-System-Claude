@@ -108,7 +108,8 @@ gostiju se ne menjaju (osim pri premeštanju, gore). Ekran je Task 10.
 
 Pod suspendovanom ili otkazanom pretplatom i opozvanom instalacijom (`SUSPENDED_STILL_ALLOWED`, odluke vlasnika od
 28.12.2026; u `hard_lock` su i one zatvorene, kao odjava gosta):
-- `eturista.check_out` radi (Q3).
+- `eturista.check_out` radi za boravke odjavljene na otvoren poslovni dan (Q3). Za ostale vraća 404
+  `stay_guest_not_found`.
 - `eturista.view` (lista) radi samo za goste u kući, po principu `@InHouseRead`: kod `check_in` prijave boravaka koji su
   sada u kući, kod `check_out` odjave boravaka odjavljenih na otvoren poslovni dan; `note` i `reference` su `null`.
 - Izvoz (`eturista.export`) i prijava (`eturista.check_in`) su 403 `licence_suspended` (`licence_revoked`).
