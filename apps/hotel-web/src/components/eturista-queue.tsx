@@ -43,7 +43,9 @@ export function EturistaQueue() {
   const access = useLicenceAccess();
   // '' is the open business day: the API's default, so the browser's date never decides it.
   const [day, setDay] = useState('');
-  const [kind, setKind] = useState<EturistaKind>('check_in');
+  // Until the user picks one: under a licence lock the check-in list is empty, so it opens on the check-outs.
+  const [picked, setKind] = useState<EturistaKind | null>(null);
+  const kind: EturistaKind = picked ?? (access.lock !== null ? 'check_out' : 'check_in');
 
   const hasModule = access.modules?.includes(ETURISTA_MODULE) ?? true;
   // A permission change discards the previous rows, dialogs and printout, including responses still in flight.

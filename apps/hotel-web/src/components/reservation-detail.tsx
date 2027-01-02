@@ -50,7 +50,7 @@ export function ReservationDetail({ id }: { id: string }) {
   // gets the mode and the lock as they are: check-out stays allowed under a lock.
   const readOnly = licence !== 'full' || lock !== null;
   const [r, setR] = useState<Reservation | null>(null);
-  const pendingRead = useRef<{ id: string; guestLists: Map<string, StayGuest[]> } | null>(null);
+  const pendingRead = useRef<{ id: string; seq: number; guestLists: Map<string, StayGuest[]>; listSeq: Map<string, number> } | null>(null);
   const pendingGuestLists = useRef(new Set<Map<string, GuestUpdate>>());
   /** Order of the requests that rewrite guest data: a response older than the newest one already applied is dropped. */
   const requestSeq = useRef(0);
@@ -71,9 +71,9 @@ export function ReservationDetail({ id }: { id: string }) {
   const [printing, setPrinting] = useState(false);
 
   const load = useCallback(async () => {
-    const read = { id, guestLists: new Map<string, StayGuest[]>() };
-    pendingRead.current = read;
     const seq = ++requestSeq.current;
+    const read = { id, seq, guestLists: new Map<string, StayGuest[]>(), listSeq: new Map<string, number>() };
+    pendingRead.current = read;
     const result = await Promise.all([
       api<Reservation>(`/reservations/${id}`),
       // Names only: a suspended or revoked licence locks these lists but not a guest in the house, who must still check out.
@@ -95,8 +95,17 @@ export function ReservationDetail({ id }: { id: string }) {
     setR({
       ...res,
       stays: res.stays.map((stay) => {
-        const guests = read.guestLists.get(stay.id);
-        return guests ? { ...stay, guests } : stay;
+        const listed = read.guestLists.get(stay.id);
+        if (!listed) return stay;
+        // This read started after the list request: its report statuses are newer than the ones in the list response.
+        const newer = (read.listSeq.get(stay.id) ?? read.seq) < read.seq;
+        const guests = newer
+          ? listed.map((guest) => {
+              const fresh = stay.guests.find((g) => g.id === guest.id);
+              return fresh ? { ...guest, eturistaStatus: fresh.eturistaStatus, eturistaOutStatus: fresh.eturistaOutStatus } : guest;
+            })
+          : listed;
+        return { ...stay, guests };
       }),
     });
     setDayCheck(view instanceof ApiError ? messageFor(view) : null);
@@ -124,7 +133,10 @@ export function ReservationDetail({ id }: { id: string }) {
       appliedSeq.current = Math.max(appliedSeq.current, seq);
       // A reservation read already in flight may still have the previous membership or primary guest.
       const read = pendingRead.current;
-      if (read?.id === id) read.guestLists.set(stayId, guests);
+      if (read?.id === id) {
+        read.guestLists.set(stayId, guests);
+        read.listSeq.set(stayId, seq);
+      }
       setR((prev) => prev?.id === id ? {
         ...prev,
         stays: prev.stays.map((stay) => {

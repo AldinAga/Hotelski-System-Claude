@@ -228,13 +228,14 @@ describe('EturistaQueue', () => {
     });
     const user = userEvent.setup();
     render(<EturistaQueue />);
-    expect(await screen.findByText('Pretplata je suspendovana: prijava gosta se ne može označiti.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Označi kao uneto: Ana Anić' })).toBeDisabled();
-    await user.selectOptions(screen.getByLabelText('Vrsta'), 'check_out');
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/eturista/queue?kind=check_out')).toBe(true));
+    // Under a lock the screen opens on the check-outs: the check-in list is empty there.
     const mark = await screen.findByRole('button', { name: 'Označi kao uneto: Ana Anić' });
+    expect(calls.some((c) => c.url === '/api/eturista/queue?kind=check_out')).toBe(true);
     await waitFor(() => expect(mark).toBeEnabled());
     expect(screen.queryByText(/gosta se ne može označiti/)).toBeNull();
+    await user.selectOptions(screen.getByLabelText('Vrsta'), 'check_in');
+    expect(await screen.findByText('Pretplata je suspendovana: prijava gosta se ne može označiti.')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Označi kao uneto: Ana Anić' })).toBeDisabled();
   });
 
   it.each(['open', 'loading'] as const)('replaces unrestricted departures on suspension with the print preview %s', async (preview) => {

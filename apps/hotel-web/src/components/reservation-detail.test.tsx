@@ -279,21 +279,23 @@ describe('ReservationDetail', () => {
   // Mutation: drop `stale` from useLicenceAccess (use-read-only.ts): the suspended snapshot stays in force after the
   // failed refresh and the edit button stays disabled.
   it('a failed licence refresh after a locked snapshot lets reception try the save again', async () => {
-    let reads = 0;
+    // Not a call counter: other components on the page read /licence too. The answer follows this switch.
+    let failing = false;
+    let failedReads = 0;
     mockFetch(routes('VALID', {
       'GET /api/licence': () => {
-        reads += 1;
-        if (reads === 1) return { body: { ...ETURISTA_LICENCE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'suspended' } };
+        if (!failing) return { body: { ...ETURISTA_LICENCE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'suspended' } };
+        failedReads += 1;
         return apiError(503, 'unavailable');
       },
       [`GET /api/reservations/${RES}`]: { body: RESERVATION_WITH_GUEST },
     }));
     render(<ReservationDetail id={RES} />);
     const edit = await screen.findByRole('button', { name: 'Izmeni podatke: Petar Petrović' });
-    await vi.waitFor(() => expect(reads).toBe(1));
     await vi.waitFor(() => expect(edit).toBeDisabled());
+    failing = true;
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(failedReads).toBeGreaterThan(0));
     await vi.waitFor(() => expect(edit).toBeEnabled());
   });
 
@@ -344,6 +346,61 @@ describe('ReservationDetail', () => {
     const ana = within(stay.getByRole('listitem', { name: 'Ana Anić' }));
     expect(await ana.findByText('Nosilac')).toBeInTheDocument();
     expect(stay.getByText('e-Turista odjava: čeka')).toBeInTheDocument();
+  });
+
+  // Mutation: in load(), use the list response as it is (drop the `newer` merge): the list arrives while the newer read is
+  // still running, and the read's departure report status is lost.
+  it('a primary-guest response that arrives before a newer read ends still takes the read\'s report statuses', async () => {
+    const guest = { ...ETURISTA_GUEST, eturistaStatus: 'sent', eturistaOutStatus: 'not_required' };
+    const other = { ...ETURISTA_GUEST, id: 'g2', firstName: 'Ana', lastName: 'Anić', isPrimary: false, eturistaStatus: 'not_required', eturistaOutStatus: 'not_required' };
+    const withTwo = { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], guests: [guest, other] }] };
+    const saved = { ...RESERVATION.holder, note: null, documentType: 'passport', documentNumberSet: true, documentNumberLast4: '1234' };
+    let releaseList!: () => void;
+    const delayedList = new Promise<void>((resolve) => { releaseList = resolve; });
+    let releaseRead!: () => void;
+    const delayedRead = new Promise<void>((resolve) => { releaseRead = resolve; });
+    let identitySaved = false;
+    let newerReadStarted = false;
+    mockFetch(routes('VALID', {
+      'GET /api/licence': { body: ETURISTA_LICENCE },
+      [`GET /api/reservations/${RES}`]: async () => {
+        if (!identitySaved) return { body: withTwo };
+        newerReadStarted = true;
+        await delayedRead;
+        return { body: { ...withTwo, stays: [{ ...withTwo.stays[0], guests: [{ ...guest, ...saved, eturistaOutStatus: 'pending' }, other] }] } };
+      },
+      [`POST /api/stays/${RESERVATION.stays[0].id}/guests/g2/primary`]: async () => {
+        await delayedList;
+        return { body: [{ ...guest, isPrimary: false }, { ...other, isPrimary: true }] };
+      },
+      'PATCH /api/guests/g': () => {
+        identitySaved = true;
+        return { body: saved };
+      },
+    }));
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    const stay = within(await screen.findByRole('listitem', { name: 'Boravak 28.10.2026 – 3.11.2026' }));
+    try {
+      const makePrimary = await stay.findByRole('button', { name: 'Postavi kao nosioca: Ana Anić' });
+      await vi.waitFor(() => expect(makePrimary).toBeEnabled());
+      await user.click(makePrimary);
+      const edit = stay.getByRole('button', { name: 'Podaci za e-Turistu: Petar Petrović' });
+      await vi.waitFor(() => expect(edit).toBeEnabled());
+      await user.click(edit);
+      const dialog = within(screen.getByRole('dialog'));
+      await user.selectOptions(dialog.getByLabelText('Vrsta dokumenta'), 'passport');
+      await user.type(dialog.getByLabelText('Broj dokumenta'), 'TEST-00001234');
+      await user.click(dialog.getByRole('button', { name: 'Sačuvaj' }));
+      await vi.waitFor(() => expect(newerReadStarted).toBe(true));
+      // The list answers now, while the newer read is still running.
+      await act(async () => { releaseList(); });
+      expect(await within(stay.getByRole('listitem', { name: 'Ana Anić' })).findByText('Nosilac')).toBeInTheDocument();
+    } finally {
+      await act(async () => { releaseRead(); });
+    }
+    expect(await stay.findByText('e-Turista odjava: čeka')).toBeInTheDocument();
+    expect(within(stay.getByRole('listitem', { name: 'Ana Anić' })).getByText('Nosilac')).toBeInTheDocument();
   });
 
   it('keeps a successful primary change when a refresh from an identity save returns later', async () => {
