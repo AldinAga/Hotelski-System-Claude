@@ -84,7 +84,7 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
 // decision of 2026-12-23 (docs/contracts/admin-panel.md): check-out, payment, documents and closing the day.
 // These still go through the normal resolver, so the licence's own expiry_mode and modules apply to them.
 // Owner decisions of 2026-12-28, e-Turista: the check-out report of a guest who leaves (Q3) and the list
-// (eturista.view), which the service then cuts to the guests in the house, without notes (EturistaService.queue).
+// (eturista.view), which the service scopes to departures on the open business day and redacts (EturistaService.queue).
 // eturista.check_in and eturista.export stay locked.
 // Owner decision of 2026-12-28: the open day the close sends (GET /business-day, business_day.status: the day, its
 // blockers by reservation number and unit, and counts; no guest data) is read with it. The closed days and their

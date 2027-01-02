@@ -8,8 +8,8 @@ import { EturistaService } from './eturista.service';
 // e-Turista, hotel.eturista, for the front desk (owner, manager, receptionist; housekeeping sees no guests).
 // In safe mode eturista.view (list), eturista.export and eturista.check_out keep working (spec 9: the guests in the
 // house leave and their check-out is reported); eturista.check_in does not. Under a suspension or revocation only
-// eturista.view (guests in the house, EturistaService.queue) and eturista.check_out (SUSPENDED_STILL_ALLOWED). Closed to automation keys (@RejectApiKey): the
-// export carries identity data and the document number, which a key never reads (docs/contracts/eturista.md).
+// eturista.view and eturista.check_out are allowed, scoped to departures on the open business day. Closed to
+// automation keys (@RejectApiKey) because the export carries identity data (docs/contracts/eturista.md).
 
 @Controller('eturista')
 @Roles('owner', 'manager', 'receptionist')
@@ -23,8 +23,7 @@ export class EturistaController {
     return this.eturista.queue(query);
   }
 
-  // Its own action: under a suspension the list stays readable for the guests in the house (eturista.view), the export
-  // with identity data and the document number does not. Never cached: it carries the guests' data.
+  // The export has its own action so access can be restricted under suspension. Never cached: it carries identity data.
   @Get('export')
   @Header('Cache-Control', 'no-store')
   @Header('Pragma', 'no-cache')

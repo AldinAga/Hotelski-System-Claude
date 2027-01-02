@@ -295,7 +295,7 @@ describe('LicenceGuard', () => {
   // folio.line.reverse joined on 2026-12-28 (training lines): the storno of a training line, which the payment and the
   // check-out wait for; a real line is still held to folio.correct (refusalFor, tested below and in training-mode.e2e-spec).
   // eturista.check_out and eturista.view: owner decisions of 2026-12-28 (a guest who leaves is still reported out; the
-  // list stays readable, cut to the guests in the house by the service). eturista.export and eturista.check_in are not here.
+  // service scopes the list to departures on the open business day). eturista.export and eturista.check_in are blocked.
   // Mutation: drop business_day.status, folio.line.reverse or an eturista action from SUSPENDED_STILL_ALLOWED, or add
   // business_day.view, eturista.export or folio.correct (payment voids) to it -> this fails.
   it('SUSPENDED_STILL_ALLOWED is only the in-house actions, the open day the close needs and the e-Turista check-out and list, a subset of SAFE_MODE_ALLOWED', () => {
