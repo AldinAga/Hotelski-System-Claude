@@ -54,8 +54,9 @@ function lockOf(l: LicenceSnapshot): LicenceLock {
  * submit the edit and display any refusal from the API.
  */
 export function useLicenceAccess(): LicenceAccess {
-  const { licence, pending } = useLicenceStatus();
-  if (!licence) return { ...UNKNOWN_ACCESS, pending };
+  const { licence, pending, stale } = useLicenceStatus();
+  // A failed refresh leaves the old snapshot readable (modules), but it no longer locks editing: the API is the guard.
+  if (!licence || stale) return { ...UNKNOWN_ACCESS, modules: licence?.modules ?? null, pending };
   return { mode: modeOf(licence), lock: lockOf(licence), hardLock: isHardLock(licence), pending, modules: licence.modules };
 }
 

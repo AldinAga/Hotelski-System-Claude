@@ -276,6 +276,76 @@ describe('ReservationDetail', () => {
     expect(await dialog.findByRole('alert')).toHaveTextContent('Pretplata je suspendovana ili otkazana.');
   });
 
+  // Mutation: drop `stale` from useLicenceAccess (use-read-only.ts): the suspended snapshot stays in force after the
+  // failed refresh and the edit button stays disabled.
+  it('a failed licence refresh after a locked snapshot lets reception try the save again', async () => {
+    let reads = 0;
+    mockFetch(routes('VALID', {
+      'GET /api/licence': () => {
+        reads += 1;
+        if (reads === 1) return { body: { ...ETURISTA_LICENCE, state: 'EXPIRED', expiryMode: 'safe_mode', subscriptionStatus: 'suspended' } };
+        return apiError(503, 'unavailable');
+      },
+      [`GET /api/reservations/${RES}`]: { body: RESERVATION_WITH_GUEST },
+    }));
+    render(<ReservationDetail id={RES} />);
+    const edit = await screen.findByRole('button', { name: 'Izmeni podatke: Petar Petrović' });
+    await vi.waitFor(() => expect(reads).toBe(1));
+    await vi.waitFor(() => expect(edit).toBeDisabled());
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(edit).toBeEnabled());
+  });
+
+  // Mutation: replace the whole guest list with the delayed response (the old `{ ...stay, guests }`): the departure
+  // report that the read opened goes back to not_required and its badge disappears.
+  it('a delayed primary-guest response does not hide a departure report that a newer read opened', async () => {
+    const guest = { ...ETURISTA_GUEST, eturistaStatus: 'sent', eturistaOutStatus: 'not_required' };
+    const other = { ...ETURISTA_GUEST, id: 'g2', firstName: 'Ana', lastName: 'Anić', isPrimary: false, eturistaStatus: 'not_required', eturistaOutStatus: 'not_required' };
+    const withTwo = { ...RESERVATION, stays: [{ ...RESERVATION.stays[0], guests: [guest, other] }] };
+    const saved = { ...RESERVATION.holder, note: null, documentType: 'passport', documentNumberSet: true, documentNumberLast4: '1234' };
+    let releaseList!: () => void;
+    const delayedList = new Promise<void>((resolve) => { releaseList = resolve; });
+    let identitySaved = false;
+    mockFetch(routes('VALID', {
+      'GET /api/licence': { body: ETURISTA_LICENCE },
+      [`GET /api/reservations/${RES}`]: () => {
+        if (!identitySaved) return { body: withTwo };
+        // After the save the server shows the departure report as opened (a check-out happened meanwhile).
+        return { body: { ...withTwo, stays: [{ ...withTwo.stays[0], guests: [{ ...guest, ...saved, eturistaOutStatus: 'pending' }, other] }] } };
+      },
+      [`POST /api/stays/${RESERVATION.stays[0].id}/guests/g2/primary`]: async () => {
+        await delayedList;
+        return { body: [{ ...guest, isPrimary: false }, { ...other, isPrimary: true }] };
+      },
+      'PATCH /api/guests/g': () => {
+        identitySaved = true;
+        return { body: saved };
+      },
+    }));
+    const user = userEvent.setup();
+    render(<ReservationDetail id={RES} />);
+    const stay = within(await screen.findByRole('listitem', { name: 'Boravak 28.10.2026 – 3.11.2026' }));
+    try {
+      const makePrimary = await stay.findByRole('button', { name: 'Postavi kao nosioca: Ana Anić' });
+      await vi.waitFor(() => expect(makePrimary).toBeEnabled());
+      await user.click(makePrimary);
+      const edit = stay.getByRole('button', { name: 'Podaci za e-Turistu: Petar Petrović' });
+      await vi.waitFor(() => expect(edit).toBeEnabled());
+      await user.click(edit);
+      const dialog = within(screen.getByRole('dialog'));
+      await user.selectOptions(dialog.getByLabelText('Vrsta dokumenta'), 'passport');
+      await user.type(dialog.getByLabelText('Broj dokumenta'), 'TEST-00001234');
+      await user.click(dialog.getByRole('button', { name: 'Sačuvaj' }));
+      expect(await stay.findByText('e-Turista odjava: čeka')).toBeInTheDocument();
+    } finally {
+      await act(async () => { releaseList(); });
+    }
+    const ana = within(stay.getByRole('listitem', { name: 'Ana Anić' }));
+    expect(await ana.findByText('Nosilac')).toBeInTheDocument();
+    expect(stay.getByText('e-Turista odjava: čeka')).toBeInTheDocument();
+  });
+
   it('keeps a successful primary change when a refresh from an identity save returns later', async () => {
     const primary = { ...ETURISTA_GUEST, id: 'g2', firstName: 'Ana', lastName: 'Anić' };
     const sharedGuest = { ...ETURISTA_GUEST, isPrimary: false };

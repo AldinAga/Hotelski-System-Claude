@@ -52,6 +52,9 @@ export function ReservationDetail({ id }: { id: string }) {
   const [r, setR] = useState<Reservation | null>(null);
   const pendingRead = useRef<{ id: string; guestLists: Map<string, StayGuest[]> } | null>(null);
   const pendingGuestLists = useRef(new Set<Map<string, GuestUpdate>>());
+  /** Order of the requests that rewrite guest data: a response older than the newest one already applied is dropped. */
+  const requestSeq = useRef(0);
+  const appliedSeq = useRef(0);
   const [businessDate, setBusinessDate] = useState<string | null>(null);
   // The calendar date and the lag of the business day behind it: a late day holds back check-in and costs a night at check-out.
   const [lateness, setLateness] = useState<{ today: string | null; lagDays: number }>({ today: null, lagDays: 0 });
@@ -70,6 +73,7 @@ export function ReservationDetail({ id }: { id: string }) {
   const load = useCallback(async () => {
     const read = { id, guestLists: new Map<string, StayGuest[]>() };
     pendingRead.current = read;
+    const seq = ++requestSeq.current;
     const result = await Promise.all([
       api<Reservation>(`/reservations/${id}`),
       // Names only: a suspended or revoked licence locks these lists but not a guest in the house, who must still check out.
@@ -84,6 +88,9 @@ export function ReservationDetail({ id }: { id: string }) {
     });
     if (!result || pendingRead.current !== read) return;
     pendingRead.current = null;
+    // Guest lists that came back while this read ran are merged in below; a list that started earlier and comes back
+    // after this read was applied is dropped in updateGuestList.
+    appliedSeq.current = Math.max(appliedSeq.current, seq);
     const [res, types, units, view] = result;
     setR({
       ...res,
@@ -108,14 +115,29 @@ export function ReservationDetail({ id }: { id: string }) {
     // A list response can contain older guest details alongside a successful change to its stay membership.
     const savedDuringRequest = new Map<string, GuestUpdate>();
     pendingGuestLists.current.add(savedDuringRequest);
+    const seq = ++requestSeq.current;
     try {
       const guests = (await request()).map((guest) => ({ ...guest, ...savedDuringRequest.get(guest.id) }));
+      // A read that started after this request has been applied already: its report statuses (a departure report opened
+      // by a check-out, say) are newer than the ones in this response, which only brings the membership and the holder.
+      const stale = seq < appliedSeq.current;
+      appliedSeq.current = Math.max(appliedSeq.current, seq);
       // A reservation read already in flight may still have the previous membership or primary guest.
       const read = pendingRead.current;
       if (read?.id === id) read.guestLists.set(stayId, guests);
       setR((prev) => prev?.id === id ? {
         ...prev,
-        stays: prev.stays.map((stay) => stay.id === stayId ? { ...stay, guests } : stay),
+        stays: prev.stays.map((stay) => {
+          if (stay.id !== stayId) return stay;
+          if (!stale) return { ...stay, guests };
+          return {
+            ...stay,
+            guests: guests.map((guest) => {
+              const current = stay.guests.find((g) => g.id === guest.id);
+              return current ? { ...guest, eturistaStatus: current.eturistaStatus, eturistaOutStatus: current.eturistaOutStatus } : guest;
+            }),
+          };
+        }),
       } : prev);
     } finally {
       pendingGuestLists.current.delete(savedDuringRequest);

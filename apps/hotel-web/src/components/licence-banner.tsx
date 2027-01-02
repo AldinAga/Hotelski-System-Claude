@@ -50,7 +50,12 @@ export const REFRESH_MS = 5 * 60_000;
 interface LicenceStatus {
   licence: LicenceSnapshot | null;
   pending: boolean;
+  /** The last refresh failed: the snapshot may be old (say, a locked one after a renewal), so it does not block editing. */
+  stale?: boolean;
 }
+
+/** A failed refresh is tried again soon, not after the full REFRESH_MS. */
+export const RETRY_MS = 15_000;
 
 const LicenceStatusContext = createContext<LicenceStatus | null>(null);
 
@@ -60,15 +65,20 @@ function useLicenceStatusRead(enabled: boolean): LicenceStatus {
   useEffect(() => {
     if (!enabled) return;
     let latestRead = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
+      clearTimeout(retry);
       const read = ++latestRead;
       api<LicenceSnapshot>('/licence')
         .then((licence) => {
           if (read === latestRead) setStatus({ licence, pending: false });
         })
         .catch(() => {
-          // Keep the last known access on a failed refresh. A first failure ends the pending state.
-          if (read === latestRead) setStatus((prev) => prev.pending ? { ...prev, pending: false } : prev);
+          if (read !== latestRead) return;
+          // A failed read ends the pending state and marks the snapshot stale: the server decides on the save and its
+          // refusal is shown, so a hotel that was just renewed is not kept locked by an old snapshot. Tried again soon.
+          setStatus((prev) => ({ ...prev, pending: false, stale: true }));
+          retry = setTimeout(load, RETRY_MS);
         });
     };
     load();
@@ -79,6 +89,7 @@ function useLicenceStatusRead(enabled: boolean): LicenceStatus {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       latestRead += 1;
+      clearTimeout(retry);
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
