@@ -449,7 +449,7 @@ Ostavljeno je kako je bilo (`SUSPENDED_STILL_ALLOWED` u `safe-mode.ts`: `stay.ch
 `folio.document`, `business_day.close`), pa rade u `safe_mode`, a u `hard_lock` su zatvoreni kao pre.
 Odlukom vlasnika od 2026-12-28 (Q3) dodata je `eturista.check_out` (odjava gosta na e-Turisti, `POST
 /eturista/check-out/:stayGuestId`) po istom pravilu, a istog dana i `eturista.view` (lista `GET /eturista/queue`,
-samo gosti u kući i odjave tog poslovnog dana, bez napomene i reference). `eturista.check_in` i izvoz
+samo odjave na otvoren poslovni dan, bez napomene i reference). `eturista.check_in` i izvoz
 (`eturista.export`, posebna radnja) ostaju zaključani. `SUSPENDED_STILL_ALLOWED` sada ima šest radnji.
 Povraćaj novca (`POST /stays/:id/folio/refunds`) deli akciju `folio.pay`, pa pod suspenzijom prati isto pravilo.
 

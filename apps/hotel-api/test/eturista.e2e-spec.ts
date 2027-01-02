@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { PropertyContext } from '../src/common/property-context';
+import { DB, type Db } from '../src/db/tokens';
 import { EturistaService } from '../src/eturista/eturista.service';
 import { LicenceService } from '../src/licensing/licence.service';
 import { DAY_MS, startFrontDesk, type FrontDesk } from './front-desk';
@@ -213,8 +214,7 @@ describe('e-Turista (e2e)', () => {
       expect((await notes(owned.stayId)).find((r) => r.guest_id === later)).toEqual({ guest_id: later, eturista_status: 'not_required', eturista_note: 'Prijavu radi vlasnik' });
     });
 
-    // Q3. Mutation: take eturista.check_out out of SUSPENDED_STILL_ALLOWED and the check-out mark is licence_suspended.
-    it('suspended subscription: only check-outs on the open day can be marked, with the same redaction as the queue', async () => {
+    it('suspended subscription: only departures on the open business day are listed and can be marked', async () => {
       await setUp(WITH_MODULE);
       const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
       const holder = await holderOf(s.reservationId);
@@ -231,18 +231,17 @@ describe('e-Turista (e2e)', () => {
         fd.fake.setLicence({ subscription_status: 'suspended' });
         await licence.heartbeat();
         await licence.idle();
-        const hidden = await fd.post(`/eturista/check-out/${sg(older.stayId, olderGuest)}`, { status: 'sent' }, fd.receptionist);
+        const hidden = await fd.post(`/eturista/check-out/${sg(older.stayId, olderGuest)}`, { status: 'failed' });
         expect([hidden.status, hidden.body.code]).toEqual([404, 'stay_guest_not_found']);
         expect((await rowsOf(older.stayId))[0].eturista_out_status).toBe('pending');
+        expect((await fd.get('/eturista/queue?kind=check_out&day=2026-11-01')).body).toEqual([]);
 
         const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, {
           status: 'sent', reference: 'et-ref-3', note: 'Odjava uneta ručno',
-        }, fd.receptionist);
-        expect(out.status).toBe(200);
-        expect(out.body).toMatchObject({ stayId: s.stayId, status: 'sent', reference: null, note: null });
-        const queue = await fd.get('/eturista/queue?kind=check_out', fd.receptionist);
-        expect(queue.status).toBe(200);
-        expect(queue.body).toEqual([out.body]);
+        });
+        expect([out.status, out.body.status]).toEqual([200, 'sent']);
+        expect(out.body).toMatchObject({ stayId: s.stayId, reference: null, note: null });
+        expect((await fd.get('/eturista/queue?kind=check_out')).body).toEqual([out.body]);
         // The guard answers before the handler looks at the row.
         const blocked = await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' });
         expect([blocked.status, blocked.body.code]).toEqual([403, 'licence_suspended']);
@@ -252,10 +251,7 @@ describe('e-Turista (e2e)', () => {
       }
     });
 
-    // List under a suspension (owner decision 28.12.2026). Mutation: drop the house filter in queue (the guest who left,
-    // whose check-in was today, shows in the check-in list) or keep the note (it shows); take eturista.view out of
-    // SUSPENDED_STILL_ALLOWED and the list is 403; put the export on eturista.view and it answers 200.
-    it('suspended subscription: the list shows the guests in the house only, without note or reference; the export stays locked', async () => {
+    it('suspended subscription: check-in queues are empty, the departure queue is redacted, and export is locked', async () => {
       await setUp(WITH_MODULE);
       const inside = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
       const insideGuest = await holderOf(inside.reservationId);
@@ -272,12 +268,13 @@ describe('e-Turista (e2e)', () => {
         fd.fake.setLicence({ subscription_status: 'suspended' });
         await licence.heartbeat();
         await licence.idle();
-        const checkIns = await fd.get('/eturista/queue');
-        expect(checkIns.status).toBe(200);
-        expect(checkIns.body).toEqual([expect.objectContaining({ stayId: inside.stayId, status: 'failed', note: null, reference: null })]);
-        expect(checkIns.text).not.toContain('Portal nije radio');
+        for (const path of ['/eturista/queue', '/eturista/queue?kind=check_in&day=2026-11-02']) {
+          const checkIns = await fd.get(path);
+          expect([checkIns.status, checkIns.body]).toEqual([200, []]);
+        }
         const checkOuts = await fd.get('/eturista/queue?kind=check_out');
-        expect((checkOuts.body as Array<{ stayId: string; status: string }>).map((r) => [r.stayId, r.status])).toEqual([[left.stayId, 'pending']]);
+        expect(checkOuts.status).toBe(200);
+        expect(checkOuts.body).toEqual([expect.objectContaining({ stayId: left.stayId, status: 'pending', note: null, reference: null })]);
         const exported = await fd.get('/eturista/export');
         expect([exported.status, exported.body.code]).toEqual([403, 'licence_suspended']);
       } finally {
@@ -535,7 +532,7 @@ describe('e-Turista (e2e)', () => {
       const sent = await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent', reference: 'et-ref-9' });
       expect(sent.status).toBe(200);
       expect(sent.body).toMatchObject({ stayGuestId: sg(s.stayId, holder), kind: 'check_in', status: 'sent', reference: 'et-ref-9' });
-      // Mutation: drop the in-house check in mark and the check-out of a guest still in the house is accepted as sent.
+      // Without the stay status condition in the UPDATE, an in-house guest's departure can be marked sent.
       const stillIn = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent' });
       expect([stillIn.status, stillIn.body.code]).toEqual([409, 'eturista_guest_in_house']);
       expect((await rowsOf(s.stayId))[0].eturista_out_status).toBe('not_required');
@@ -570,6 +567,68 @@ describe('e-Turista (e2e)', () => {
       expect([missing.status, missing.body.code]).toEqual([404, 'stay_guest_not_found']);
       const garbled = await fd.post(`/eturista/check-in/not-an-id`, { status: 'sent' });
       expect([garbled.status, garbled.body.code]).toEqual([404, 'stay_guest_not_found']);
+    });
+
+    // A condition that only excludes in-house stays would accept this expected stay.
+    it('a check-out is not marked sent for a stay that is not checked out, expected included', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
+      await fd.sql(`UPDATE stay SET status = 'expected' WHERE id = $1`, [s.stayId]);
+      const db = fd.app.get<Db>(DB);
+      const transaction = db.transaction.bind(db);
+      const dialect = new PgDialect();
+      const statements: string[] = [];
+      const trace = jest.spyOn(db, 'transaction').mockImplementation((run, config) =>
+        transaction(async (tx) => {
+          const execute = jest.spyOn(tx, 'execute');
+          try {
+            return await run(tx);
+          } finally {
+            for (const [query] of execute.mock.calls) {
+              statements.push(typeof query === 'string' ? query : dialect.sqlToQuery(query.getSQL()).sql);
+            }
+            execute.mockRestore();
+          }
+        }, config),
+      );
+      try {
+        const res = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'sent' });
+        expect([res.status, res.body.code]).toEqual([409, 'eturista_guest_in_house']);
+      } finally {
+        trace.mockRestore();
+      }
+      // A separate status read can produce the same 409 without guarding the write.
+      const updates = statements.filter((statement) => /^\s*UPDATE\s+stay_guest\b/i.test(statement));
+      expect(updates).toEqual([expect.stringMatching(/\bWHERE\b[\s\S]*\bs\.status\s*=\s*'checked_out'/i)]);
+      expect((await rowsOf(s.stayId))[0].eturista_out_status).toBe('not_required');
+    });
+
+    // Mutation: return rowOf(view, kind) as it is under a suspension and the answer carries the note and the reference.
+    it('suspended subscription: the answer to a check-out mark carries no note and no reference, the values are stored', async () => {
+      await setUp(WITH_MODULE);
+      const s = await fd.inHouse(target(0), '2026-11-02', '2026-11-03');
+      const holder = await holderOf(s.reservationId);
+      await fd.post(`/eturista/check-in/${sg(s.stayId, holder)}`, { status: 'sent' }).expect(200);
+      await checkOut(s);
+      const licence = fd.app.get(LicenceService);
+      try {
+        fd.fake.setLicence({ subscription_status: 'suspended' });
+        await licence.heartbeat();
+        await licence.idle();
+        const out = await fd.post(`/eturista/check-out/${sg(s.stayId, holder)}`, { status: 'failed', reference: 'et-ref-5', note: 'Portal nije radio' });
+        expect([out.status, out.body.status, out.body.note, out.body.reference]).toEqual([200, 'failed', null, null]);
+        expect(out.text).not.toContain('Portal nije radio');
+        expect(out.text).not.toContain('et-ref-5');
+      } finally {
+        fd.fake.setLicence({ subscription_status: 'active' });
+        // The service keeps the last answer until the next heartbeat: without this the queue below is still read as suspended.
+        await licence.heartbeat();
+        await licence.idle();
+      }
+      const after = await fd.get('/eturista/queue?kind=check_out');
+      expect(after.body).toEqual([expect.objectContaining({ stayId: s.stayId, status: 'failed', note: 'Portal nije radio', reference: 'et-ref-5' })]);
     });
 
     // Mutation: drop the checked_out branch of mark and the holder's check-out report stays not_required.
