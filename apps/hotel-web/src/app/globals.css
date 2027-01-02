@@ -15,8 +15,8 @@
   --closed: #eceef1;
   --ok: #17573a;
   --focus-ring: 0 0 0 3px rgba(31, 95, 191, 0.35);
-  /* Form controls: the same grey as --line in light; dark needs 3:1 against the field (WCAG 1.4.11). */
-  --field-border: #d9dee5;
+  /* Form controls need 3:1 (WCAG 1.4.11): 3.78:1 on --surface, 3.53:1 on --bg. Cards keep the lighter --line. */
+  --field-border: #7a8494;
   --in-house: #157347;
   --on-danger: #ffffff;
   --conflict-ring: #b42318;
@@ -26,8 +26,11 @@
   --channel-hover: #e4d5f7;
   /* A dialog's edge: none in light (the shadow lifts it); a shadow does not lift a dark card off a dark page. */
   --modal-edge: transparent;
-  /* A unit the guest has left: dark text on a lighter fill needs less fading to stay at 4.5:1. */
-  --moved-out-opacity: 0.6;
+  /* A unit the guest has left: a quiet fill of its own, not faded (fading took the text to 2.7:1). Text 11.74:1. */
+  --moved-out-bg: #d6e0f0;
+  --moved-out-text: #1c2430;
+  /* iCal conflict ring on a moved-out bar: 3:1 against its fill and the cell (light 4.94 and 6.57). */
+  --moved-out-conflict-ring: #b42318;
   /* The document is paper: light on screen in both themes, exactly as it prints. */
   --doc-paper: #ffffff;
   --doc-ink: #111111;
@@ -45,8 +48,7 @@
  *
  * WCAG ratios, worst case per kind: body text 13.4:1, muted text 6.1:1 (on --closed), links and
  * secondary buttons 7.4:1, primary button 8.3:1, danger 7.6:1, warn 8.7:1, ok 8.5:1, channel bar
- * 7.7:1, moved-out bar text 5.2:1 (composited at the opacity below), focus ring 7.4:1, field
- * border 3.7:1, conflict ring 6.4:1. Changing a colour here means recomputing those numbers.
+ * 7.7:1, moved-out bar text 8.98:1, focus ring 7.4:1, field border 3.7:1, conflict ring 6.4:1. Changing a colour here means recomputing those numbers.
  */
 @media screen and (prefers-color-scheme: dark) {
   :root {
@@ -75,7 +77,10 @@
     --channel-line: #a986e3;
     --channel-hover: #3b2c56;
     --modal-edge: var(--line);
-    --moved-out-opacity: 0.75;
+    --moved-out-bg: #2b3a50;
+    --moved-out-text: #dbe4f1;
+    /* --conflict-ring is dark for the light bars; on the dark moved-out fill it was 1.23:1. Now 5.67 and 7.98. */
+    --moved-out-conflict-ring: #ff9b91;
     color-scheme: dark;
   }
 }
@@ -558,10 +563,34 @@ button.bar:focus-visible {
   font-weight: 400;
 }
 
-/* A unit the guest has left: the nights already slept there, quieter than the current bar. */
+/* A unit the guest has left: the nights already slept there, quieter than the current bar. After .status-in_house
+ * (same specificity), so it wins for both statuses; the status mark still tells them apart. The dashed edge carries
+ * the bar's outline against the cell, the fill does not need to. */
 .bar.stay.moved-out {
-  opacity: var(--moved-out-opacity);
-  border-style: dashed;
+  background: var(--moved-out-bg);
+  color: var(--moved-out-text);
+}
+
+/* Four classes, so it beats .bar.stay.ical-conflict: the moved-out fill needs a ring colour of its own. */
+.bar.stay.moved-out.ical-conflict {
+  box-shadow: inset 0 0 0 3px var(--moved-out-conflict-ring);
+}
+
+/* Two classes, before .bar.cont-*: a "continues" edge still wins on its side. */
+.bar.moved-out {
+  border: 1px dashed currentColor;
+}
+
+/*
+ * Status shape beside the name (calendar-grid.tsx StatusMark). Inline here, where a day column is
+ * minmax(36px, 1fr) and on a wide screen far wider; a one-night bar at the 36 px minimum keeps about one letter.
+ * On a phone (max-width: 599px block) it moves to the bar's corner and takes no width from the name.
+ */
+.stay-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
 }
 
 /* The stay or block goes on beyond the shown days. */
@@ -2519,6 +2548,35 @@ table.report-table {
   .bar,
   button.bar {
     min-height: 44px;
+  }
+
+  /*
+   * On a 44 px stay bar, the name gets 32 px after padding (30 px with the moved-out border).
+   * Keep both marks out of the flex row and above the centred name, with the status on the left and the iCal flag
+   * on the right. Both stay in the bar's accessible name.
+   */
+  .bar.stay {
+    padding: 0 6px;
+  }
+
+  .stay-mark {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 8px;
+    height: 8px;
+    margin: 0;
+  }
+
+  .ical-flag {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    width: 9px;
+    height: 9px;
+    margin: 0;
+    font-size: 9px;
+    line-height: 1;
   }
 }
 
