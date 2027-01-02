@@ -335,6 +335,15 @@ describe('migrations 0008+ on a database holding phase 1a data', () => {
     }
   });
 
+  // Mutation: default the column to 'owner' (or drop the CHECK) and this fails.
+  it('0041: 1a units report through the operator; registration_party takes only owner or operator', async () => {
+    const { rows } = await pool.query(`SELECT DISTINCT registration_party FROM unit`);
+    expect(rows).toEqual([{ registration_party: 'operator' }]);
+    await expect(pool.query(`UPDATE unit SET registration_party = 'agency' WHERE id = $1`, [seed.unitIds[0]])).rejects.toMatchObject({
+      constraint: 'unit_registration_party_check',
+    });
+  });
+
   // Mutation: give tourist_tax_mode another default, drop 'optional' from the new CHECK, or rename the CHECK, and this fails.
   it('0040: the existing settings row has no tourist tax and shows it as a line; the legal row keeps its mode and accepts optional', async () => {
     const { rows: settings } = await pool.query(

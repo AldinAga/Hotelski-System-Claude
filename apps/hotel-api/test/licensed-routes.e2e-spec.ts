@@ -154,7 +154,6 @@ describe('licensed routes (e2e)', () => {
       }
     });
 
-    // The e-Turista routes (plan tasks 9 and 10) are not on master yet and are not pinned here.
     // Mutation: remove @LicensedAction from one of these handlers (or change its module or action) and the list below fails;
     // remove @Roles from a controller and the housekeeping check fails.
     it('reception: exactly the routes of this plan, with the module and action, closed to housekeeping and to a licence not activated', async () => {
@@ -165,6 +164,11 @@ describe('licensed routes (e2e)', () => {
           'GET /stays/:id/change-dates-preview hotel.core:reservation.update',
           'POST /stays/:id/change-dates hotel.core:reservation.update',
           'POST /stays/:id/move-unit hotel.core:reservation.update',
+          // e-Turista (Task 9)
+          'GET /eturista/queue hotel.eturista:eturista.view',
+          'GET /eturista/export hotel.eturista:eturista.export',
+          'POST /eturista/check-in/:stayGuestId hotel.eturista:eturista.check_in',
+          'POST /eturista/check-out/:stayGuestId hotel.eturista:eturista.check_out',
         ];
         const plannedPaths = planned.map((p) => p.split(' ').slice(0, 2).join(' '));
         const found = discoverRoutes(app)
@@ -191,7 +195,7 @@ describe('licensed routes (e2e)', () => {
           expect([line, res.status, res.body.code]).toEqual([line, 403, 'not_activated']);
         }
 
-        await app.get(ActivationService).activate(fake.issueCode());
+        await app.get(ActivationService).activate(fake.issueCode({ licence: { modules: ['hotel.core', 'hotel.eturista'] } }));
         await app.get(LicenceService).reload();
         for (const line of plannedPaths) {
           const denied = await call(line, housekeeping);

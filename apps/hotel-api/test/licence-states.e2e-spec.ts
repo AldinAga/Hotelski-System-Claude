@@ -59,6 +59,10 @@ S GET /business-days
 S GET /business-days/:day
 S GET /calendar
 S GET /front-desk/board
+S GET /eturista/queue
+S GET /eturista/export
+B POST /eturista/check-in/:stayGuestId
+S POST /eturista/check-out/:stayGuestId
 S GET /companies
 S GET /companies/:id
 B POST /companies
@@ -212,6 +216,7 @@ const ALL_MODULES = [
   'hotel.website',
   'hotel.guest_portal',
   'hotel.card_payments',
+  'hotel.eturista',
 ];
 
 /** The 403 codes LicenceGuard answers with. Anything else (422, 404, a role refusal) means the licence let the request in. */

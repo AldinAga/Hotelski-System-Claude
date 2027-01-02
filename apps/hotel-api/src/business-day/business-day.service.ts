@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { CLOCK, type Clock } from '../common/clock';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db, type Tx } from '../db/tokens';
+import { EturistaService } from '../eturista/eturista.service';
 import { localDate } from '../inventory/inventory.service';
 
 // The business day (spec 5.6): the one open day of the property, the date
@@ -56,6 +57,11 @@ export type BusinessDayPending = {
   nightsToPost: number;
   /** Expected stays of confirmed reservations with arrival <= day: the close marks them no-show (preflight F39). */
   noShows: number;
+  /**
+   * e-Turista reports still pending or failed for stays checked in (or out) on or before `day`. Only with
+   * hotel.eturista in the licence (absent otherwise). A warning: the close is never refused for it (R7).
+   */
+  eturistaUnsent?: number;
 };
 
 /** Retries of lockOpen; see the comment there. */
@@ -71,6 +77,7 @@ export class BusinessDayService {
     @Inject(DB) private readonly db: Db,
     @Inject(CLOCK) private readonly clock: Clock,
     private readonly property: PropertyContext,
+    private readonly eturista: EturistaService,
   ) {}
 
   /**
@@ -181,7 +188,8 @@ export class BusinessDayService {
            JOIN reservation r ON r.property_id = s.property_id AND r.id = s.reservation_id
           WHERE s.property_id = ${propertyId} AND s.status = 'expected' AND s.arrival <= ${day}::date
             AND r.status = 'confirmed') AS "noShows"`);
-    return rows[0];
+    const eturistaUnsent = await this.eturista.unsentCount(q, propertyId, day);
+    return eturistaUnsent === null ? rows[0] : { ...rows[0], eturistaUnsent };
   }
 
   /** The property's calendar date at `at` (CLOCK, never SQL now()). */

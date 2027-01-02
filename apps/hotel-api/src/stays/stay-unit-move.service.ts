@@ -7,6 +7,7 @@ import { DomainError } from '../common/domain-error';
 import { asBody, isExclusionViolation, isUuid, optionalText, validationFailed } from '../common/input';
 import { PropertyContext } from '../common/property-context';
 import { DB, type Db } from '../db/tokens';
+import { EturistaService } from '../eturista/eturista.service';
 import { HousekeepingService } from '../housekeeping/housekeeping.service';
 import { ReservationsService, versionConflict, versionOf, type Actor } from '../reservations/reservations.service';
 
@@ -43,6 +44,7 @@ export class StayUnitMoveService {
     private readonly days: BusinessDayService,
     private readonly reservations: ReservationsService,
     private readonly housekeeping: HousekeepingService,
+    private readonly eturista: EturistaService,
   ) {}
 
   async move(stayId: string, body: unknown, actor: Actor): Promise<MoveUnitResult> {
@@ -109,6 +111,8 @@ export class StayUnitMoveService {
           VALUES (${propertyId}, ${stayId}, ${fromUnitId}, ${toUnitId}, ${businessDate}::date, ${reason}, ${actor.id},
                   ${this.clock().toISOString()}::timestamptz)`);
         await this.housekeeping.onUnitVacated(tx, { propertyId, stayId, unitId: fromUnitId });
+        // e-Turista: reports not yet sent follow the reporter of the new unit (owner or hotel); one UPDATE, never refuses.
+        await this.eturista.onUnitMoved(tx, propertyId, stayId, fromUnitId, toUnitId);
 
         const next = r.version + 1;
         await tx.execute(sql`UPDATE reservation SET version = ${next} WHERE id = ${r.id} AND property_id = ${propertyId}`);

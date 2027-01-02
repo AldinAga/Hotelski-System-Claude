@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { BusinessDayModule } from '../business-day/business-day.module';
+import { EturistaModule } from '../eturista/eturista.module';
 import { FolioModule } from '../folio/folio.module';
 import { GuestPortalModule } from '../guest-portal/guest-portal.module';
 import { GuestsModule } from '../guests/guests.module';
@@ -19,7 +20,7 @@ import { StayUnitMoveService } from './stay-unit-move.service';
 // StayDatesService (change of dates) prices added nights through ReservationsService
 // and withdraws a voided card link at the hub (HubOutbox, card_link.cancel).
 @Module({
-  imports: [BusinessDayModule, FolioModule, GuestPortalModule, GuestsModule, HousekeepingModule, HubLinkModule, InventoryModule, ReservationsModule],
+  imports: [BusinessDayModule, EturistaModule, FolioModule, GuestPortalModule, GuestsModule, HousekeepingModule, HubLinkModule, InventoryModule, ReservationsModule],
   controllers: [StayLifecycleController, StayDatesController, StayUnitMoveController],
   providers: [StayLifecycleService, StayDatesService, StayUnitMoveService],
   exports: [StayLifecycleService],

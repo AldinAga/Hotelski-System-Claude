@@ -72,12 +72,20 @@ export const SAFE_MODE_ALLOWED: ReadonlySet<string> = new Set([
   // a real expiry; making a key (mcp_key.manage) stays blocked.
   'mcp_key.view',
   'mcp_key.revoke',
+  // e-Turista (spec 9): the list and the export stay readable, and a guest who leaves is still reported out;
+  // eturista.check_in stays blocked (nobody new moves in).
+  'eturista.view',
+  'eturista.export',
+  'eturista.check_out',
 ]);
 
 // A suspended or cancelled subscription locks reading too (it is not an expiry, so "reading stays after expiry"
 // does not apply). Only what the guest already in the house needs is left as it was, by the owner's confirmed
 // decision of 2026-12-23 (docs/contracts/admin-panel.md): check-out, payment, documents and closing the day.
 // These still go through the normal resolver, so the licence's own expiry_mode and modules apply to them.
+// Owner decisions of 2026-12-28, e-Turista: the check-out report of a guest who leaves (Q3) and the list
+// (eturista.view), which the service then cuts to the guests in the house, without notes (EturistaService.queue).
+// eturista.check_in and eturista.export stay locked.
 // Owner decision of 2026-12-28: the open day the close sends (GET /business-day, business_day.status: the day, its
 // blockers by reservation number and unit, and counts; no guest data) is read with it. The closed days and their
 // reports (business_day.view) stay locked.
@@ -91,6 +99,8 @@ export const SUSPENDED_STILL_ALLOWED: ReadonlySet<string> = new Set([
   'folio.line.reverse',
   'business_day.status',
   'business_day.close',
+  'eturista.check_out',
+  'eturista.view',
 ]);
 
 // Owner decision of 2026-12-28 (D1): under a lock an automation key gets nothing new (rule of 2026-12-27), so the open

@@ -183,6 +183,13 @@ export const MESSAGES: Record<string, string> = {
   primary_guest_required: 'Nosilac boravka se ne može ukloniti. Prvo postavite drugog nosioca.',
   stay_not_editable: 'Gosti se ne mogu menjati na boravku u ovom stanju.',
 
+  // e-Turista
+  guest_reported_eturista: 'Gost je već prijavljen na e-Turistu, pa se ne može ukloniti sa boravka.',
+  eturista_guest_in_house: 'Gost je još u objektu. Odjavu na e-Turisti unesite posle odjave gosta.',
+  stay_guest_not_found: 'Gost nije na tom boravku. Osvežite listu.',
+  eturista_status_final: 'Ova prijava je već uneta na e-Turistu i više se ne menja.',
+  eturista_not_reported: 'Odjava se beleži tek kad je prijava gosta uneta na e-Turistu (ili nije obavezna).',
+
   // reservation e-mails
   message_not_found: 'Poruka ne postoji. Osvežite stranicu.',
   message_already_sent: 'Poruka je već poslata.',

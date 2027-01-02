@@ -294,12 +294,16 @@ describe('LicenceGuard', () => {
   // business_day.view (the closed days and their reports) must stay out.
   // folio.line.reverse joined on 2026-12-28 (training lines): the storno of a training line, which the payment and the
   // check-out wait for; a real line is still held to folio.correct (refusalFor, tested below and in training-mode.e2e-spec).
-  // Mutation: drop business_day.status or folio.line.reverse from SUSPENDED_STILL_ALLOWED, or add business_day.view or
-  // folio.correct (payment voids) to it -> this fails.
-  it('SUSPENDED_STILL_ALLOWED is only the in-house actions and the open day the close needs, a subset of SAFE_MODE_ALLOWED', () => {
+  // eturista.check_out and eturista.view: owner decisions of 2026-12-28 (a guest who leaves is still reported out; the
+  // list stays readable, cut to the guests in the house by the service). eturista.export and eturista.check_in are not here.
+  // Mutation: drop business_day.status, folio.line.reverse or an eturista action from SUSPENDED_STILL_ALLOWED, or add
+  // business_day.view, eturista.export or folio.correct (payment voids) to it -> this fails.
+  it('SUSPENDED_STILL_ALLOWED is only the in-house actions, the open day the close needs and the e-Turista check-out and list, a subset of SAFE_MODE_ALLOWED', () => {
     expect([...SUSPENDED_STILL_ALLOWED].sort()).toEqual([
       'business_day.close',
       'business_day.status',
+      'eturista.check_out',
+      'eturista.view',
       'folio.document',
       'folio.line.reverse',
       'folio.pay',
@@ -481,6 +485,9 @@ describe('LicenceGuard', () => {
         'cleaner.task.view',
         'cleaner.view',
         'company.view',
+        'eturista.check_out',
+        'eturista.export',
+        'eturista.view',
         'folio.document',
         'folio.line.reverse',
         'folio.pay',
